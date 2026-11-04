@@ -647,7 +647,7 @@ export default function (pi: ExtensionAPI): void {
   pi.registerTool({
     ...TRACKER_TOOL_METADATA,
 
-    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+    async execute(_toolCallId, params: TrackerToolParams, _signal, _onUpdate, ctx) {
       const action = params.action;
       // Error-nudging gate: reject incorrect calls (missing required fields,
       // unknown fields, mixed update_items forms) with a precise message that

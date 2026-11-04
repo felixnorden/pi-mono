@@ -97,7 +97,7 @@ export type QuestionListParams = typeof QuestionListParamsSchema.Type;
 
 /**
  * JSON Schema form of the wire params, passed to pi as the tool's
- * `parameters`. `onExcessProperty: "ignore"` mirrors the legacy typebox
+ * `parameters`. `onExcessProperty: "ignore"` mirrors the legacy tool
  * contract (unknown keys such as the old `value` field are tolerated) and
  * matches Effect's own struct decoding, which ignores unknown keys.
  */

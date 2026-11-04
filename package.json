@@ -18,7 +18,7 @@
     "publish:packages": "bun run publish:tui && bun run publish:tracker && bun run publish:inquiry && bun run publish:qrspi"
   },
   "devDependencies": {
-    "@changesets/cli": "^3.0.0",
+    "@changesets/cli": "^3.0.3",
     "@effect/tsgo": "catalog:effect",
     "@types/bun": "catalog:tooling",
     "oxfmt": "catalog:tooling",
@@ -35,9 +35,10 @@
       "effect": "4.1.1"
     },
     "pi": {
-      "@earendil-works/pi-ai": "1.4.0",
-      "@earendil-works/pi-coding-agent": "1.4.0",
-      "@earendil-works/pi-tui": "1.4.0"
+      "@earendil-works/pi-ai": "1.5.0",
+      "@earendil-works/pi-coding-agent": "1.5.0",
+      "@earendil-works/pi-schema": "1.5.0",
+      "@earendil-works/pi-tui": "1.5.0"
     },
     "tooling": {
       "@types/bun": "latest",
@@ -45,7 +46,7 @@
       "oxlint": "1.90.0",
       "oxlint-tsgolint": "7.0.2005",
       "typescript": "7.0.2",
-      "vitest": "^5.0.5"
+      "vitest": "^5.1.0"
     }
   }
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Value } from "typebox/value";
+import { compile } from "@earendil-works/pi-schema";
 import { TodoItem, TodoList, TrackerState, emptyState } from "../core/domain.ts";
 import {
   TOOL_ACTIONS,
@@ -11,6 +11,8 @@ import {
   blockedDoneNote,
   validateTrackerCall,
 } from "./tool-metadata.ts";
+
+const paramsCheck = compile(TrackerToolParams);
 
 describe("tracker tool parameter schema", () => {
   it("accepts valid parameters for every action", () => {
@@ -48,59 +50,55 @@ describe("tracker tool parameter schema", () => {
       { action: "remove_item", item_id: "Work:2" },
     ];
     for (const params of valid) {
-      expect(Value.Check(TrackerToolParams, params), JSON.stringify(params)).toBe(true);
+      expect(paramsCheck.check(params), JSON.stringify(params)).toBe(true);
     }
   });
 
   it("rejects unknown actions", () => {
-    expect(Value.Check(TrackerToolParams, { action: "bogus" })).toBe(false);
-    expect(Value.Check(TrackerToolParams, {})).toBe(false);
+    expect(paramsCheck.check({ action: "bogus" })).toBe(false);
+    expect(paramsCheck.check({})).toBe(false);
   });
 
   it("rejects wrong parameter types", () => {
     expect(
-      Value.Check(TrackerToolParams, {
+      paramsCheck.check({
         action: "add_items",
         list_id: "one",
         items: [{ title: "x" }],
       }),
     ).toBe(false);
-    expect(Value.Check(TrackerToolParams, { action: "create_list", name: 42 })).toBe(false);
-    expect(Value.Check(TrackerToolParams, { action: "create_list", activate: "yes" })).toBe(false);
-    expect(Value.Check(TrackerToolParams, { action: "update_items", done: "yes" })).toBe(false);
+    expect(paramsCheck.check({ action: "create_list", name: 42 })).toBe(false);
+    expect(paramsCheck.check({ action: "create_list", activate: "yes" })).toBe(false);
+    expect(paramsCheck.check({ action: "update_items", done: "yes" })).toBe(false);
+    expect(paramsCheck.check({ action: "add_items", list_id: 1, items: [1, "x"] })).toBe(false);
     expect(
-      Value.Check(TrackerToolParams, { action: "add_items", list_id: 1, items: [1, "x"] }),
-    ).toBe(false);
-    expect(
-      Value.Check(TrackerToolParams, {
+      paramsCheck.check({
         action: "update_items",
         list_id: 1,
         items: [{ item_id: 1, done: "yes" }],
       }),
     ).toBe(false);
     expect(
-      Value.Check(TrackerToolParams, {
+      paramsCheck.check({
         // index inside the batch is the old positional field; patch objects are strict.
         action: "update_items",
         list_id: 1,
         items: [{ index: 1, done: true }],
       }),
     ).toBe(false);
-    expect(Value.Check(TrackerToolParams, { action: "update_items", item_id: 2 })).toBe(false); // ids are strings
+    expect(paramsCheck.check({ action: "update_items", item_id: 2 })).toBe(false); // ids are strings
   });
 
   it("rejects empty batch arrays", () => {
-    expect(Value.Check(TrackerToolParams, { action: "add_items", list_id: 1, items: [] })).toBe(
+    expect(paramsCheck.check({ action: "add_items", list_id: 1, items: [] })).toBe(false);
+    expect(paramsCheck.check({ action: "update_items", items: [] })).toBe(false);
+    expect(paramsCheck.check({ action: "create_list", name: "Work", initial_items: [] })).toBe(
       false,
     );
-    expect(Value.Check(TrackerToolParams, { action: "update_items", items: [] })).toBe(false);
-    expect(
-      Value.Check(TrackerToolParams, { action: "create_list", name: "Work", initial_items: [] }),
-    ).toBe(false);
-    expect(
-      Value.Check(TrackerToolParams, { action: "create_list", name: "Work", initial_items: [1] }),
-    ).toBe(false);
-    expect(Value.Check(TrackerToolParams, { action: "set_active", list_id: "one" })).toBe(false);
+    expect(paramsCheck.check({ action: "create_list", name: "Work", initial_items: [1] })).toBe(
+      false,
+    );
+    expect(paramsCheck.check({ action: "set_active", list_id: "one" })).toBe(false);
   });
 });
 
@@ -376,7 +374,7 @@ describe("validateTrackerCall (error-nudging layer)", () => {
       },
     ];
     for (const call of calls) {
-      expect(Value.Check(TrackerToolParams, call), JSON.stringify(call)).toBe(true);
+      expect(paramsCheck.check(call), JSON.stringify(call)).toBe(true);
       expect(validateTrackerCall(call).ok, JSON.stringify(call)).toBe(true);
     }
   });
@@ -420,7 +418,7 @@ describe("validateTrackerCall (error-nudging layer)", () => {
       { action: "update_items", list_id: 1, items: [{ item_id: "Work:2", deps: ["Work:1"] }] },
     ];
     for (const call of valid) {
-      expect(Value.Check(TrackerToolParams, call), JSON.stringify(call)).toBe(true);
+      expect(paramsCheck.check(call), JSON.stringify(call)).toBe(true);
       const result = validateTrackerCall(call);
       expect(result.ok, JSON.stringify(call)).toBe(true);
     }
@@ -448,7 +446,7 @@ describe("validateTrackerCall (error-nudging layer)", () => {
 
   it("rejects a batch entry that carries both an item_id and a stray index", () => {
     expect(
-      Value.Check(TrackerToolParams, {
+      paramsCheck.check({
         action: "update_items",
         list_id: 1,
         items: [{ item_id: "Work:1", index: 1, deps: [] }],

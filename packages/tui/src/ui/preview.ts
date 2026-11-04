@@ -39,11 +39,20 @@ import {
   type ImageDimensions,
 } from "@earendil-works/pi-tui";
 import { makeBorderedBox } from "../components/bordered-box.ts";
-import { Type } from "typebox";
+import { obj, str, type Static } from "@earendil-works/pi-schema";
 
 export const MAX_BYTES = 50 * 1024; // 50KB, matching the built-in read limits
 export const MAX_LINES = 2000;
 export const COLLAPSED_LINES = 40;
+
+const PreviewParams = obj({
+  path: str({
+    description:
+      "File path to display. Accepts @-references (@src/main.ts), ~ expansion, relative or absolute paths.",
+  }),
+});
+
+type PreviewParams = Static<typeof PreviewParams>;
 
 /** MIME types pi-tui's Image component can size and render (PNG/JPEG/GIF/WebP
  * plus AVIF, whose size this module parses itself). */
@@ -477,19 +486,14 @@ export function registerPreview(
     // The custom renderers draw their own framed box; skip pi's standard
     // tool shell so the element is not double-framed.
     renderShell: "self",
-    parameters: Type.Object({
-      path: Type.String({
-        description:
-          "File path to display. Accepts @-references (@src/main.ts), ~ expansion, relative or absolute paths.",
-      }),
-    }),
+    parameters: PreviewParams,
 
     // What the MODEL sees — a stub plus, for images, a pi-native `type: "image"`
     // content block. The block is what makes the TUI render the picture through
     // pi's own managed image pipeline (the same path the built-in `read` tool
     // uses); pi auto-resizes it for provider requests, so the model receives a
     // compressed thumbnail rather than raw bytes. Text previews stay stub-only.
-    async execute(_toolCallId, { path }, _signal, _onUpdate, ctx) {
+    async execute(_toolCallId, { path }: PreviewParams, _signal, _onUpdate, ctx) {
       return Effect.runPromiseWith(effectContext)(
         Effect.gen(function* () {
           const svc = yield* PreviewService;
@@ -526,7 +530,8 @@ export function registerPreview(
     },
 
     renderCall(args, theme) {
-      return makeBorderedBox(new Text(args.path, 0, 0), theme, {
+      const { path } = args as PreviewParams;
+      return makeBorderedBox(new Text(path, 0, 0), theme, {
         label: theme.style("preview", { fg: "toolTitle", bold: true }),
         bg: "customMessageBg",
       });

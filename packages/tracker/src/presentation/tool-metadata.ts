@@ -3,9 +3,19 @@
  * contract, and the prompt-facing strings. Everything here is free of runtime
  * state; behavior (execute and rendering) lives in index.ts.
  */
-import { StringEnum } from "@earendil-works/pi-ai";
-import { Type } from "typebox";
-import type { Static } from "typebox";
+import {
+  arr,
+  bool,
+  lit,
+  num,
+  obj,
+  oneOf,
+  opt,
+  str,
+  union,
+  type Schema,
+  type Static,
+} from "@earendil-works/pi-schema";
 import { dependentsOf, formatItemRef, parseItemRef, unsatisfiedDeps } from "../core/deps.ts";
 import type { TodoItem, TodoList, TrackerState } from "../core/domain.ts";
 import type { EncodedState } from "../core/persistence.ts";
@@ -23,6 +33,15 @@ export const TOOL_ACTIONS = [
 
 export type TrackerToolAction = (typeof TOOL_ACTIONS)[number];
 
+/**
+ * The action enum keeps an explicit `type: "string"`. Some providers reject an
+ * enum without a type, and TypeBox's `StringEnum` existed for that reason.
+ */
+const actionSchema: Schema<TrackerToolAction> = {
+  type: "string",
+  ...oneOf(TOOL_ACTIONS, { description: "Tracker operation to perform" }),
+};
+
 export const TRACKER_TOOL_NAME = "tracker";
 export const TRACKER_TOOL_LABEL = "Tracker";
 
@@ -30,96 +49,72 @@ export const TRACKER_TOOL_LABEL = "Tracker";
  * How an item is declared when it is created: bare text, or an object that
  * also carries the same-list items it must wait for.
  */
-const depsSchema = Type.Array(
-  Type.String({ description: 'A dependency as listName:id, e.g. "Work:1".' }),
-  { description: "Same-list items that must be done before this one." },
-);
+const depsSchema = arr(str({ description: 'A dependency as listName:id, e.g. "Work:1".' }), {
+  description: "Same-list items that must be done before this one.",
+});
 
 /** The item-title cap. Enforced only at the tool input, never persisted. */
 export const TITLE_LIMIT = 200;
 
-const titleField = Type.String({
+const titleField = str({
   description:
     "Item title: one short action line (max 200 characters). Move longer detail into 'description'.",
 });
 
-const descriptionField = Type.String({
+const descriptionField = str({
   description:
     "Optional: the longer explanation of the item. Put the essential detail in the first paragraph.",
 });
 
 /** A declared reference: a path (optionally narrowed to a symbol or span) or a decision topic. */
-const referenceSchema = Type.Union([
-  Type.Object(
-    {
-      kind: Type.Literal("path"),
-      path: Type.String({ description: "The file path this item must read next." }),
-      symbol: Type.Optional(Type.String({ description: "A symbol inside the path." })),
-      span: Type.Optional(Type.String({ description: 'A line span, e.g. "12-14" or "12".' })),
-    },
-    { additionalProperties: false },
-  ),
-  Type.Object(
-    {
-      kind: Type.Literal("decision"),
-      topic: Type.String({ description: "The decision the item depends on." }),
-    },
-    { additionalProperties: false },
-  ),
+const referenceSchema = union([
+  obj({
+    kind: lit("path"),
+    path: str({ description: "The file path this item must read next." }),
+    symbol: opt(str({ description: "A symbol inside the path." })),
+    span: opt(str({ description: 'A line span, e.g. "12-14" or "12".' })),
+  }),
+  obj({
+    kind: lit("decision"),
+    topic: str({ description: "The decision the item depends on." }),
+  }),
 ]);
 
-const refsSchema = Type.Array(referenceSchema, {
+const refsSchema = arr(referenceSchema, {
   description:
     "Optional: the files, symbols, regions, or decisions this item must read after the completed item finishes.",
 });
 
-const producesSchema = Type.Array(
-  Type.Object(
-    { path: Type.String({ description: "A document the item will write." }) },
-    { additionalProperties: false },
-  ),
-  { description: "Optional: every document this item will write." },
-);
+const producesSchema = arr(obj({ path: str({ description: "A document the item will write." }) }), {
+  description: "Optional: every document this item will write.",
+});
 
 /** One new item, as the strict item object both add paths accept. */
-const ItemObjectSchema = Type.Object(
-  {
-    title: titleField,
-    description: Type.Optional(descriptionField),
-    refs: Type.Optional(refsSchema),
-    produces: Type.Optional(producesSchema),
-    deps: Type.Optional(depsSchema),
-  },
-  // Item objects are strict: a typo inside one fails here.
-  { additionalProperties: false },
-);
+const ItemObjectSchema = obj({
+  title: titleField,
+  description: opt(descriptionField),
+  refs: opt(refsSchema),
+  produces: opt(producesSchema),
+  deps: opt(depsSchema),
+});
 
 /** One `update_items` patch: the item id plus the fields to replace. */
-const UpdatePatchSchema = Type.Object(
-  {
-    item_id: Type.String({
+const UpdatePatchSchema = obj({
+  item_id: str({
+    description: 'The id of the item within list_id, as shown by the list action (e.g. "Work:2").',
+  }),
+  title: opt(str({ description: "Replacement title for the item." })),
+  description: opt(str({ description: "Replacement description for the item." })),
+  refs: opt(refsSchema),
+  produces: opt(producesSchema),
+  done: opt(bool({ description: "true marks the item done, false reopens it." })),
+  deps: opt(
+    arr(str({ description: 'A dependency as listName:id, e.g. "Work:1".' }), {
       description:
-        'The id of the item within list_id, as shown by the list action (e.g. "Work:2").',
+        "Replacement dependency set for this item. Pass [] to clear. Must not form a cycle.",
     }),
-    title: Type.Optional(Type.String({ description: "Replacement title for the item." })),
-    description: Type.Optional(
-      Type.String({ description: "Replacement description for the item." }),
-    ),
-    refs: Type.Optional(refsSchema),
-    produces: Type.Optional(producesSchema),
-    done: Type.Optional(
-      Type.Boolean({ description: "true marks the item done, false reopens it." }),
-    ),
-    deps: Type.Optional(
-      Type.Array(Type.String({ description: 'A dependency as listName:id, e.g. "Work:1".' }), {
-        description:
-          "Replacement dependency set for this item. Pass [] to clear. Must not form a cycle.",
-      }),
-    ),
-  },
-  // Patch objects are strict: a typo inside an item update fails here.
-  { additionalProperties: false },
-);
+  ),
+});
 
 /** One item to add, as the tool accepts it. */
 export type TrackerItemSpec = Static<typeof ItemObjectSchema>;
@@ -135,61 +130,63 @@ export type TrackerUpdatePatch = Static<typeof UpdatePatchSchema>;
  * receives a precise, actionable error message instead of a generic schema
  * rejection.
  */
-export const TrackerToolParams = Type.Object({
-  action: StringEnum(TOOL_ACTIONS, { description: "Tracker operation to perform" }),
-  list_id: Type.Optional(
-    Type.Number({
-      description:
-        "List id, as shown by the list action. Required for delete_list, add_items, and for update_items' items={...} batch; optional for set_active (omit to deselect).",
-    }),
-  ),
-  item_id: Type.Optional(
-    Type.String({
-      description:
-        'Item id, as shown by the list action: listName:id (e.g. "Work:2"). Ids are permanent: removing an item does not change the other ids. Required for update_items (scalar form) and remove_item.',
-    }),
-  ),
-  name: Type.Optional(
-    Type.String({ description: "Name for the new list. Required for create_list." }),
-  ),
-  initial_items: Type.Optional(
-    Type.Array(ItemObjectSchema, {
-      description:
-        "For create_list: initial items, each {title, description?, refs?, produces?, deps?}, added when the list is created.",
-      minItems: 1,
-    }),
-  ),
-  activate: Type.Optional(
-    Type.Boolean({
-      description:
-        "For create_list: switch the active list to the new list (defaults to true; pass false to keep the current active list).",
-    }),
-  ),
-  title: Type.Optional(
-    Type.String({
-      description: "For update_items: the replacement title for the item (max 200 characters).",
-    }),
-  ),
-  description: Type.Optional(descriptionField),
-  refs: Type.Optional(refsSchema),
-  produces: Type.Optional(producesSchema),
-  done: Type.Optional(
-    Type.Boolean({ description: "For update_items: true marks the item done, false reopens it." }),
-  ),
-  deps: Type.Optional(
-    Type.Array(Type.String({ description: 'A dependency as listName:id, e.g. "Work:1".' }), {
-      description:
-        "For update_items: the replacement dependency set (same-list items that must be done first). Pass [] to clear. Must not form a cycle.",
-    }),
-  ),
-  items: Type.Optional(
-    Type.Array(Type.Union([ItemObjectSchema, UpdatePatchSchema]), {
-      description:
-        "For add_items: the item objects to add, each {title, description?, refs?, produces?, deps?}. For update_items: the item patches, each with an item_id.",
-      minItems: 1,
-    }),
-  ),
-});
+export const TrackerToolParams = obj(
+  {
+    action: actionSchema,
+    list_id: opt(
+      num({
+        description:
+          "List id, as shown by the list action. Required for delete_list, add_items, and for update_items' items={...} batch; optional for set_active (omit to deselect).",
+      }),
+    ),
+    item_id: opt(
+      str({
+        description:
+          'Item id, as shown by the list action: listName:id (e.g. "Work:2"). Ids are permanent: removing an item does not change the other ids. Required for update_items (scalar form) and remove_item.',
+      }),
+    ),
+    name: opt(str({ description: "Name for the new list. Required for create_list." })),
+    initial_items: opt(
+      arr(ItemObjectSchema, {
+        description:
+          "For create_list: initial items, each {title, description?, refs?, produces?, deps?}, added when the list is created.",
+        minItems: 1,
+      }),
+    ),
+    activate: opt(
+      bool({
+        description:
+          "For create_list: switch the active list to the new list (defaults to true; pass false to keep the current active list).",
+      }),
+    ),
+    title: opt(
+      str({
+        description: "For update_items: the replacement title for the item (max 200 characters).",
+      }),
+    ),
+    description: opt(descriptionField),
+    refs: opt(refsSchema),
+    produces: opt(producesSchema),
+    done: opt(
+      bool({ description: "For update_items: true marks the item done, false reopens it." }),
+    ),
+    deps: opt(
+      arr(str({ description: 'A dependency as listName:id, e.g. "Work:1".' }), {
+        description:
+          "For update_items: the replacement dependency set (same-list items that must be done first). Pass [] to clear. Must not form a cycle.",
+      }),
+    ),
+    items: opt(
+      arr(union([ItemObjectSchema, UpdatePatchSchema]), {
+        description:
+          "For add_items: the item objects to add, each {title, description?, refs?, produces?, deps?}. For update_items: the item patches, each with an item_id.",
+        minItems: 1,
+      }),
+    ),
+  },
+  // Unknown top-level fields are tolerated and reported by `validateTrackerCall`.
+  { open: true },
+);
 
 export type TrackerToolParams = Static<typeof TrackerToolParams>;
 

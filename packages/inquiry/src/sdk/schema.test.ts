@@ -1,7 +1,7 @@
 /**
  * Pins the contract between the Effect-generated parameter schema and pi's
  * runtime validation. `validateToolCall` is the real pipeline pi runs on
- * every tool call: prepareArguments -> typebox Convert/Compile/Check.
+ * every tool call: prepareArguments -> pi-schema coercion and validation.
  */
 import { describe, expect, it } from "vitest";
 import { validateToolCall } from "@earendil-works/pi-ai";
@@ -86,7 +86,7 @@ describe("pi validation of the generated schema", () => {
         tools,
         call({ questions: [{ prompt: "p", options: [{ label: "a", recommended: "yes" }] }] }),
       ),
-    ).toThrow(/recommended.*must be boolean/);
+    ).toThrow(/recommended: expected boolean, got string/);
   });
 
   it("accepts an empty questions array (handled in execute)", () => {

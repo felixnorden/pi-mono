@@ -11,7 +11,6 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
-import type { TSchema } from "typebox";
 import {
   QuestionListParamsJsonSchema,
   decodeParams,
@@ -61,7 +60,7 @@ export default function question(pi: ExtensionAPI) {
     description:
       "Ask the user one or more multiple-choice questions. The tool returns the user's answers. Use the tool when you need input from the user. Clarify requirements, choose an approach, or confirm a decision. Prefer this over asking in plain text. A single question shows an option list. Multiple questions show a tabbed interface with a submit tab. The user can also type a custom answer. Set multiple: true to ask for one or more answers as checkboxes.",
     // Single source of truth: generated from the Effect schema in the core.
-    parameters: QuestionListParamsJsonSchema as TSchema,
+    parameters: QuestionListParamsJsonSchema,
     promptSnippet: questionToolSystemPromptContribution.snippet,
     promptGuidelines: [...questionToolSystemPromptContribution.guidelines],
     executionMode: "sequential",
