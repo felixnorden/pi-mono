@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "@effect/vitest";
+import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { Schema } from "effect";
+import { questionParamsArbitrary } from "../../test-support/generators.ts";
 import {
   Option,
   QuestionListParamsJsonSchema,
@@ -299,14 +301,6 @@ describe("normalizeQuestions", () => {
     expect(questions[0]?.multiple).toBe(false);
   });
 
-  it("maps option labels and descriptions", () => {
-    const questions = normalizeQuestions(
-      decodeParams({ questions: [{ prompt: "p", options: [{ label: "a", description: "d" }] }] }),
-    );
-    expect(questions[0]?.options[0]?.label).toBe("a");
-    expect(questions[0]?.options[0]?.description).toBe("d");
-  });
-
   it("strips leading marker emoji from prompt, label and options", () => {
     const questions = normalizeQuestions(
       decodeParams({
@@ -374,3 +368,33 @@ describe("Option", () => {
     expect(new Option({ label: "Yes", recommended: true }).recommended).toBe(true);
   });
 });
+
+it.prop(
+  "normalization preserves each question's id and options",
+  { params: questionParamsArbitrary },
+  ({ params }) => {
+    const normalized = normalizeQuestions(decodeParams(params));
+    assert.strictEqual(normalized.length, params.questions.length);
+    params.questions.forEach((wire, index) => {
+      const question = normalized[index]!;
+      assert.strictEqual(question.id, wire.id ?? `q${index + 1}`);
+      assert.deepStrictEqual(
+        question.options.map((option) => [option.label, option.description]),
+        wire.options.map((option) => [option.label, option.description]),
+      );
+    });
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);
+
+it.prop(
+  "normalization keeps at most one recommendation per single-choice question",
+  { params: questionParamsArbitrary },
+  ({ params }) => {
+    for (const question of normalizeQuestions(decodeParams(params))) {
+      if (question.multiple) continue;
+      assert.isAtMost(question.options.filter((option) => option.recommended).length, 1);
+    }
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);

@@ -1,4 +1,6 @@
 import { assert, it } from "@effect/vitest";
+import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
+import { frameOptionsArbitrary } from "../../test-support/generators.ts";
 import { buildBoxFrame, composeBorderLine } from "./box-frame.ts";
 
 const compose = (
@@ -22,13 +24,6 @@ it("honors a custom label suffix", () => {
   assert.strictEqual(compose(frame), `╭─── ↓ 5 more ${"─".repeat(5)}╮`);
 });
 
-it("clips to a plain frame when the label plus a custom suffix would overflow", () => {
-  // 4 (─── ) + 8 (label) + 1 (suffix) = 13 > width - 2 = 10 → label dropped.
-  const frame = buildBoxFrame(12, { label: "↓ 5 more", labelWidth: 8, labelSuffix: " " });
-  assert.strictEqual(frame!.top.label, null);
-  assert.strictEqual(`${frame!.top.left}${frame!.top.fill}${frame!.top.right}`, "╭──────────╮");
-});
-
 it("leaves the bottom border untouched by the label options", () => {
   const frame = buildBoxFrame(20, { label: "hi", labelWidth: 2, labelSuffix: " " })!;
   assert.strictEqual(frame.bottom.left, "╰");
@@ -42,3 +37,54 @@ it("paints the chrome but passes the label through raw", () => {
   assert.strictEqual(composeBorderLine(frame, "top", paint), `<╭><─── >hi< ─────><──────><╮>`);
   assert.strictEqual(composeBorderLine(frame, "bottom", paint), `<╰><──────────────────><╯>`);
 });
+
+it.prop(
+  "the composed top and bottom lines are exactly the requested width",
+  { frame: frameOptionsArbitrary },
+  ({ frame }) => {
+    const built = buildBoxFrame(frame.width, {
+      paddingX: frame.paddingX,
+      label: frame.label,
+      labelSuffix: frame.labelSuffix,
+    })!;
+    // ASCII label and suffix, one unit per cell, so `.length` is the cell count.
+    assert.strictEqual(compose(built, "top").length, frame.width);
+    assert.strictEqual(compose(built, "bottom").length, frame.width);
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);
+
+it.prop(
+  "the content width stays inside the interior",
+  { frame: frameOptionsArbitrary },
+  ({ frame }) => {
+    const built = buildBoxFrame(frame.width, {
+      paddingX: frame.paddingX,
+      label: frame.label,
+      labelSuffix: frame.labelSuffix,
+    })!;
+    assert.isAtLeast(built.contentWidth, 1);
+    assert.isAtMost(built.contentWidth, frame.width - 2);
+    assert.strictEqual(built.padLeft.length, frame.paddingX);
+    assert.strictEqual(built.padRight.length, frame.paddingX);
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);
+
+it.prop(
+  "the label is dropped exactly when the fixed chrome cannot fit",
+  { frame: frameOptionsArbitrary },
+  ({ frame }) => {
+    const built = buildBoxFrame(frame.width, {
+      paddingX: frame.paddingX,
+      label: frame.label,
+      labelSuffix: frame.labelSuffix,
+    })!;
+    // The chrome fits when the minimum label width is met and the corners plus
+    // the decorative runs leave room inside the rails.
+    const fits =
+      frame.width >= 8 && 4 + frame.label.length + frame.labelSuffix.length <= frame.width - 2;
+    assert.strictEqual(built.top.label === null, !fits);
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);

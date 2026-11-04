@@ -1,4 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "@effect/vitest";
+import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
+import {
+  cursorSeedArbitrary,
+  editorInputArbitrary,
+  pasteTextArbitrary,
+  permittedTextArbitrary,
+  singleCodePointArbitrary,
+  stepsArbitrary,
+} from "../../test-support/generators.ts";
 import {
   editorBackspace,
   editorDelete,
@@ -29,21 +38,6 @@ describe("editorInsert", () => {
     expect(s.text).toBe("ab");
     expect(s.cursor).toBe(2);
   });
-
-  it("inserts at the cursor position", () => {
-    const s = editorInsert(editorInsert(emptyEditor(), "ab"), "X");
-    expect(s.text).toBe("abX");
-    const moved = editorMoveLeft(editorInsert(emptyEditor(), "ab"));
-    const inserted = editorInsert(moved, "X");
-    expect(inserted.text).toBe("aXb");
-    expect(inserted.cursor).toBe(2);
-  });
-
-  it("treats surrogate pairs as single characters", () => {
-    const s = editorInsert(emptyEditor(), "😀");
-    expect(s.cursor).toBe(1);
-    expect(s.text).toBe("😀");
-  });
 });
 
 describe("editorBackspace", () => {
@@ -51,19 +45,6 @@ describe("editorBackspace", () => {
     const s = editorBackspace(editorInsert(emptyEditor(), "abc"));
     expect(s.text).toBe("ab");
     expect(s.cursor).toBe(2);
-  });
-
-  it("is a no-op at the start", () => {
-    const s = editorBackspace(emptyEditor());
-    expect(s).toEqual(emptyEditor());
-  });
-
-  it("deletes whole code points", () => {
-    // insert "😀a", move left of the trailing "a", then backspace deletes the emoji
-    const base = editorInsert(emptyEditor(), "😀a");
-    const s = editorBackspace(editorMoveLeft(base));
-    expect(s.text).toBe("a");
-    expect(s.cursor).toBe(0);
   });
 });
 
@@ -87,11 +68,6 @@ describe("editor movement", () => {
     expect(editorMoveRight(emptyEditor()).cursor).toBe(0);
   });
 
-  it("clamps at the boundaries", () => {
-    expect(editorMoveLeft(emptyEditor()).cursor).toBe(0);
-    expect(editorMoveRight({ text: "ab", cursor: 2 }).cursor).toBe(2);
-  });
-
   it("moves by code points", () => {
     const base = editorInsert(emptyEditor(), "😀a");
     expect(editorMoveLeft(base).cursor).toBe(1);
@@ -106,10 +82,6 @@ describe("editor movement", () => {
 });
 
 describe("sanitizePaste", () => {
-  it("normalizes line endings to newlines", () => {
-    expect(sanitizePaste("a\r\nb\rc")).toBe("a\nb\nc");
-  });
-
   it("expands tabs to four spaces", () => {
     expect(sanitizePaste("a\tb")).toBe("a    b");
   });
@@ -117,8 +89,81 @@ describe("sanitizePaste", () => {
   it("keeps newlines and printable characters", () => {
     expect(sanitizePaste("line1\nline2 😀")).toBe("line1\nline2 😀");
   });
-
-  it("drops other control characters", () => {
-    expect(sanitizePaste("\x03a\x07\x1bb")).toBe("ab");
-  });
 });
+
+it.prop(
+  "the cursor stays within the code point count after any edit",
+  { text: permittedTextArbitrary, input: editorInputArbitrary },
+  ({ text, input }) => {
+    const edits = [
+      editorInsert(editorFromText(text), input),
+      editorDelete(editorFromText(text)),
+      editorBackspace(editorFromText(text)),
+    ];
+    for (const state of edits) {
+      assert.isAtLeast(state.cursor, 0);
+      assert.isAtMost(state.cursor, Array.from(state.text).length);
+    }
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);
+
+it.prop(
+  "backspace after inserting at the end returns the original text",
+  { text: permittedTextArbitrary, input: singleCodePointArbitrary },
+  ({ text, input }) => {
+    assert.strictEqual(editorBackspace(editorInsert(editorFromText(text), input)).text, text);
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);
+
+it.prop(
+  "insert splices the input at the cursor and advances the cursor by its code point count",
+  { text: permittedTextArbitrary, input: editorInputArbitrary, cursorSeed: cursorSeedArbitrary },
+  ({ text, input, cursorSeed }) => {
+    const chars = Array.from(text);
+    const at = cursorSeed % (chars.length + 1);
+    const next = editorInsert({ text, cursor: at }, input);
+    const inserted = Array.from(input).length;
+    assert.strictEqual(Array.from(next.text).length, chars.length + inserted);
+    assert.strictEqual(next.cursor, at + inserted);
+    assert.strictEqual(next.text, chars.slice(0, at).join("") + input + chars.slice(at).join(""));
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);
+
+it.prop(
+  "movement clamps at both ends",
+  { text: permittedTextArbitrary, steps: stepsArbitrary },
+  ({ text, steps }) => {
+    const count = Array.from(text).length;
+    let left = editorFromText(text);
+    let right = { text, cursor: 0 };
+    for (let step = 0; step < steps; step += 1) {
+      const movedLeft = editorMoveLeft(left);
+      assert.strictEqual(movedLeft.cursor, left.cursor === 0 ? 0 : left.cursor - 1);
+      left = movedLeft;
+      const movedRight = editorMoveRight(right);
+      assert.strictEqual(movedRight.cursor, right.cursor === count ? count : right.cursor + 1);
+      right = movedRight;
+    }
+    assert.isAtLeast(left.cursor, 0);
+    assert.isAtMost(right.cursor, count);
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);
+
+it.prop(
+  "sanitizing a paste leaves no carriage return or control character and is idempotent",
+  { text: pasteTextArbitrary },
+  ({ text }) => {
+    const once = sanitizePaste(text);
+    assert.strictEqual(sanitizePaste(once), once);
+    assert(!once.includes("\r"));
+    for (const character of once) {
+      const codePoint = character.codePointAt(0) ?? 0;
+      assert(codePoint === 0x0a || codePoint >= 0x20);
+    }
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);

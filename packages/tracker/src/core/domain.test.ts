@@ -1,5 +1,7 @@
 import { assert, it } from "@effect/vitest";
+import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { Effect, Option, Result } from "effect";
+import { migrationStateArbitrary, trackerStateArbitrary } from "../../test-support/generators.ts";
 import {
   decodeStateEffect,
   emptyState,
@@ -53,48 +55,26 @@ it("emptyState produces the canonical empty snapshot", () => {
   });
 });
 
-it("empty state round-trips through encode/decode", () => {
-  roundTripsTo(emptyState(), encodeState(emptyState()));
-});
+it.prop(
+  "any tracker state round-trips through encode and decode",
+  { state: trackerStateArbitrary },
+  ({ state }) => {
+    // Compare encoded forms: decoding applies the schema's defaults, so the
+    // decoded value diffs from the fixture on those fields.
+    assert.deepStrictEqual(encodeState(decodeOrThrow(encodeState(state))), encodeState(state));
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);
 
-it("a realistic state round-trips, preserving order", () => {
-  const state = sampleState();
-  roundTripsTo(state, encodeState(state));
-  const decoded = decodeOrThrow(encodeState(state));
-  assert.deepStrictEqual(decoded.lists, state.lists);
-  assert.strictEqual(decoded.activeListId, 1);
-  assert.strictEqual(decoded.nextListId, 3);
-});
-
-it("item ids and deps round-trip", () => {
-  const state = new TrackerState({
-    lists: [
-      new TodoList({
-        id: 1,
-        name: "Work",
-        nextItemId: 4,
-        items: [
-          new TodoItem({ id: 1, title: "a", done: true }),
-          new TodoItem({ id: 3, title: "b", done: false, deps: ["Work:1"] }),
-        ],
-      }),
-    ],
-    activeListId: 1,
-    nextListId: 2,
-  });
-
-  roundTripsTo(state, encodeState(state));
-
-  const decoded = decodeOrThrow(encodeState(state));
-  assert.deepStrictEqual(
-    decoded.lists[0]?.items.map((i) => [i.id, i.deps]),
-    [
-      [1, []],
-      [3, ["Work:1"]],
-    ],
-  );
-  assert.strictEqual(decoded.lists[0]?.nextItemId, 4);
-});
+it.prop(
+  "an encoded tracker snapshot is plain JSON",
+  { state: trackerStateArbitrary },
+  ({ state }) => {
+    const encoded = encodeState(state);
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(encoded)), encoded);
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);
 
 it("encoded snapshots carry item ids, deps, and the list counter", () => {
   const encoded = encodeState(sampleState());
@@ -122,12 +102,6 @@ it("constructors validate their input", () => {
   assert.throws(() => new TodoItem({ title: 42, done: false } as never));
   assert.throws(() => new TodoItem({ title: "x" } as never));
   assert.throws(() => new TrackerState({} as never));
-});
-
-it("encoded snapshots are JSON-serializable", () => {
-  const state = sampleState();
-  const encoded = encodeState(state);
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(encoded)), encoded);
 });
 
 it("activeListId: null round-trips as null (not undefined)", () => {
@@ -233,3 +207,60 @@ it("rejects non-object input", () => {
     assert(Result.isFailure(result), `expected ${JSON.stringify(bad)} to fail`);
   }
 });
+
+it.prop(
+  "migration gives every item a positive id",
+  { state: migrationStateArbitrary },
+  ({ state }) => {
+    for (const list of migrateState(state).lists) {
+      assert(list.items.every((item) => item.id >= 1));
+    }
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);
+
+it.prop(
+  "migration leaves each list counter above the highest item id",
+  { state: migrationStateArbitrary },
+  ({ state }) => {
+    for (const list of migrateState(state).lists) {
+      assert(list.nextItemId > Math.max(0, ...list.items.map((item) => item.id)));
+    }
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);
+
+it.prop(
+  "migration is idempotent",
+  { state: migrationStateArbitrary },
+  ({ state }) => {
+    assert.deepStrictEqual(
+      encodeState(migrateState(migrateState(state))),
+      encodeState(migrateState(state)),
+    );
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);
+
+it.prop(
+  "migration preserves titles, completion flags, descriptions, references and dependencies",
+  { state: migrationStateArbitrary },
+  ({ state }) => {
+    const migrated = migrateState(state);
+    assert.strictEqual(migrated.lists.length, state.lists.length);
+    for (const [listIndex, list] of state.lists.entries()) {
+      const after = migrated.lists[listIndex]!;
+      assert.strictEqual(after.items.length, list.items.length);
+      for (const [position, item] of list.items.entries()) {
+        const kept = after.items[position]!;
+        assert.strictEqual(kept.title, item.title);
+        assert.strictEqual(kept.done, item.done);
+        assert.strictEqual(kept.description, item.description);
+        assert.deepStrictEqual(kept.refs, item.refs);
+        assert.deepStrictEqual(kept.produces, item.produces);
+        assert.deepStrictEqual(kept.deps, item.deps);
+      }
+    }
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);

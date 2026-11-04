@@ -36,7 +36,8 @@
           "@effect/platform-node-shared",
           "effect/FileSystem",
           "effect/Path",
-          "effect/PlatformError"
+          "effect/PlatformError",
+          "effect/Arbitrary"
         ]
       }
     ]

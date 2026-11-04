@@ -65,6 +65,7 @@
     "@earendil-works/pi-tui": "catalog:pi",
     "@effect/tsgo": "catalog:effect",
     "@effect/vitest": "catalog:effect",
+    "@ftrdotdev/pi-test-kit": "workspace:*",
     "@types/bun": "catalog:tooling",
     "oxfmt": "catalog:tooling",
     "oxlint": "catalog:tooling",

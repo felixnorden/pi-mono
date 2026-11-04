@@ -1,0 +1,36 @@
+{
+  "name": "@ftrdotdev/pi-test-kit",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Private, unpublished support code shared by the property tests in this workspace",
+  "license": "MIT",
+  "author": "Felix Nordén <felixnorden@gmail.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/felixnorden/pi-mono.git",
+    "directory": "packages/test-kit"
+  },
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "lint": "oxlint && oxlint --type-aware -A all -D typescript/unbound-method",
+    "fmt": "oxfmt",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "effect": "catalog:effect"
+  },
+  "devDependencies": {
+    "@effect/tsgo": "catalog:effect",
+    "@types/bun": "catalog:tooling",
+    "oxfmt": "catalog:tooling",
+    "oxlint": "catalog:tooling",
+    "oxlint-tsgolint": "catalog:tooling",
+    "typescript": "catalog:tooling"
+  }
+}

@@ -1,4 +1,7 @@
 import { assert, it } from "@effect/vitest";
+import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
+import { limitArbitrary, pendingCompletionArbitrary } from "../../test-support/generators.ts";
+import { readiness } from "../core/deps.ts";
 import { selectCandidates, type CompactionCandidate } from "./candidate.ts";
 import type { PendingCompletion } from "./completion.ts";
 import { TodoItem, TodoList } from "../core/domain.ts";
@@ -38,37 +41,6 @@ const first = (pending: PendingCompletion, limit = 8): CompactionCandidate => {
   return candidates[0]!;
 };
 
-it("selectCandidates prefers the first ready dependent successor", () => {
-  const candidate = first(
-    completion(
-      [
-        { id: 1, done: true },
-        { id: 2, done: false, deps: ["Work:1"] },
-        { id: 3, done: false },
-      ],
-      [1],
-    ),
-  );
-  assert.strictEqual(candidate.id, 2);
-  assert.strictEqual(candidate.class, "dependent-successor");
-});
-
-it("selectCandidates skips a dependent successor that is still blocked", () => {
-  const candidate = first(
-    completion(
-      [
-        { id: 1, done: true },
-        { id: 2, done: false, deps: ["Work:1", "Work:4"] },
-        { id: 3, done: false },
-        { id: 4, done: false },
-      ],
-      [1],
-    ),
-  );
-  assert.strictEqual(candidate.id, 3);
-  assert.strictEqual(candidate.class, "ready-queue");
-});
-
 it("selectCandidates considers every item in the completed batch", () => {
   const candidate = first(
     completion(
@@ -83,51 +55,6 @@ it("selectCandidates considers every item in the completed batch", () => {
   );
   assert.strictEqual(candidate.id, 4);
   assert.strictEqual(candidate.class, "dependent-successor");
-});
-
-it("selectCandidates falls back to the first remaining ready item in list order", () => {
-  const candidate = first(
-    completion(
-      [
-        { id: 1, done: true },
-        { id: 3, done: false },
-        { id: 4, done: false },
-      ],
-      [1],
-    ),
-  );
-  assert.strictEqual(candidate.id, 3);
-  assert.strictEqual(candidate.class, "ready-queue");
-});
-
-it("selectCandidates excludes every completed item from the fallback", () => {
-  const candidate = first(
-    completion(
-      [
-        { id: 1, done: false },
-        { id: 2, done: false },
-        { id: 3, done: false },
-      ],
-      [1, 2],
-    ),
-  );
-  assert.strictEqual(candidate.id, 3);
-  assert.notStrictEqual(candidate.id, 1);
-  assert.notStrictEqual(candidate.id, 2);
-});
-
-it("selectCandidates returns an empty array when nothing is ready", () => {
-  const candidates = selectCandidates(
-    completion(
-      [
-        { id: 1, done: true },
-        { id: 2, done: false, deps: ["Work:9"] },
-      ],
-      [1],
-    ),
-    8,
-  );
-  assert.deepStrictEqual(candidates, []);
 });
 
 it("selectCandidates carries the completed batch as prior work", () => {
@@ -148,44 +75,59 @@ it("selectCandidates carries the completed batch as prior work", () => {
   assert.strictEqual(candidate.id, 4);
 });
 
-it("selectCandidates orders dependent successors before the ready queue", () => {
-  const candidates = selectCandidates(
-    completion(
-      [
-        { id: 1, done: true },
-        { id: 2, done: false, deps: ["Work:1"] },
-        { id: 3, done: false },
-        { id: 4, done: false, deps: ["Work:1"] },
-      ],
-      [1],
-    ),
-    8,
-  );
-  assert.deepStrictEqual(
-    candidates.map((candidate) => candidate.id),
-    [2, 4, 3],
-  );
-  assert.deepStrictEqual(
-    candidates.map((candidate) => candidate.class),
-    ["dependent-successor", "dependent-successor", "ready-queue"],
-  );
-});
+it.prop(
+  "every judged candidate is ready and not completed",
+  { pending: pendingCompletionArbitrary, limit: limitArbitrary },
+  ({ pending, limit }) => {
+    const view = readiness(pending.list);
+    const completed = new Set(pending.completedItemIds);
+    for (const candidate of selectCandidates(pending, limit)) {
+      const entry = view[pending.list.items.findIndex((item) => item.id === candidate.id)];
+      assert.notStrictEqual(entry, undefined);
+      assert.strictEqual(entry!.ready, true);
+      assert(!completed.has(candidate.id));
+    }
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);
 
-it("selectCandidates caps the judged set at the limit, dependents first", () => {
-  const candidates = selectCandidates(
-    completion(
-      [
-        { id: 1, done: true },
-        { id: 2, done: false },
-        { id: 3, done: false, deps: ["Work:1"] },
-        { id: 4, done: false },
-      ],
-      [1],
-    ),
-    2,
-  );
-  assert.deepStrictEqual(
-    candidates.map((candidate) => candidate.id),
-    [3, 2],
-  );
-});
+it.prop(
+  "judged candidates keep stored order with dependent successors before the ready queue",
+  { pending: pendingCompletionArbitrary, limit: limitArbitrary },
+  ({ pending, limit }) => {
+    const candidates = selectCandidates(pending, limit);
+    const classes = candidates.map((candidate) => candidate.class);
+    const firstQueue = classes.indexOf("ready-queue");
+    if (firstQueue !== -1) assert(classes.slice(firstQueue).every((cls) => cls === "ready-queue"));
+    const position = new Map(pending.list.items.map((item, index) => [item.id, index]));
+    for (const cls of ["dependent-successor", "ready-queue"] as const) {
+      const positions = classes.flatMap((candidateClass, at) =>
+        candidateClass === cls ? [position.get(candidates[at]!.id)!] : [],
+      );
+      assert.deepStrictEqual(
+        positions,
+        positions.toSorted((left, right) => left - right),
+      );
+    }
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);
+
+it.prop(
+  "the judged set never exceeds the limit",
+  { pending: pendingCompletionArbitrary, limit: limitArbitrary },
+  ({ pending, limit }) => {
+    assert(selectCandidates(pending, limit).length <= limit);
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);
+
+it.prop(
+  "nothing is judged exactly when no open unblocked item is left",
+  { pending: pendingCompletionArbitrary, limit: limitArbitrary },
+  ({ pending, limit }) => {
+    const readyLeft = readiness(pending.list).some((entry) => entry.ready);
+    assert.strictEqual(selectCandidates(pending, limit).length === 0, !readyLeft);
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);

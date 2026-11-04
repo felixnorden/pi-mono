@@ -1,5 +1,7 @@
 import { assert, it } from "@effect/vitest";
+import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { Duration, Effect, Layer } from "effect";
+import { porcelainLineArbitrary, porcelainLinesArbitrary } from "../../test-support/generators.ts";
 import type { StubEntry } from "./git-execution.ts";
 import { GitExecutionService } from "./git-execution.ts";
 import {
@@ -140,13 +142,6 @@ it("parseFileLines counts the full captured matrix", () => {
       conflicted: 1,
       untracked: 1,
     }),
-  );
-});
-
-it("parseFileLines ignores the branch header and empty lines", () => {
-  assert.deepStrictEqual(
-    parseFileLines(["## main", "", " M a.txt"]),
-    FileCounts.make({ ...FileCounts.empty(), modified: 1 }),
   );
 });
 
@@ -376,4 +371,37 @@ it.effect("read degrades the detached tag to null when describe fails", () =>
     assert.strictEqual(result.commit?.tag, null);
     assert.strictEqual(result.commit?.oid, "0502eea0d67bf502c9f910af4c61fbb5c89d474c");
   }),
+);
+
+it.prop(
+  "a branch header never changes the counts",
+  { porcelain: porcelainLinesArbitrary },
+  ({ porcelain }) => {
+    const counts = parseFileLines(porcelain.lines);
+    assert.deepStrictEqual(parseFileLines([...porcelain.headers, ...porcelain.lines]), counts);
+    assert.deepStrictEqual(parseFileLines([...porcelain.lines, ""]), counts);
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);
+
+it.prop(
+  "a status line contributes at most two counts",
+  { line: porcelainLineArbitrary },
+  ({ line }) => {
+    const counts = parseFileLines([line]);
+    const fields = [
+      counts.modified,
+      counts.untracked,
+      counts.staged,
+      counts.conflicted,
+      counts.renamed,
+      counts.deleted,
+    ];
+    assert.isAtMost(
+      fields.reduce((total, value) => total + value, 0),
+      2,
+    );
+    for (const value of fields) assert.isAtMost(value, 1);
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
 );

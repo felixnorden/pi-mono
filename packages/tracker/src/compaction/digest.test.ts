@@ -1,4 +1,7 @@
 import { assert, it } from "@effect/vitest";
+import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
+import { limitArbitrary, pendingCompletionArbitrary } from "../../test-support/generators.ts";
+import { selectCandidates } from "./candidate.ts";
 import { NEEDS_CONTEXT_LABEL, NEEDS_NONE_LABEL } from "./classifier.ts";
 import type { CompactionCandidate } from "./candidate.ts";
 import {
@@ -151,13 +154,6 @@ it("compactQuestions keys each question by its candidate reference and index", (
   assert.strictEqual(questions[0]!.key, `${QUESTION_KEY_PREFIX}.Work_2.0`);
 });
 
-it("compactQuestions produces ids that satisfy the provider pattern", () => {
-  const questions = compactQuestions([dependent, readyQueue]);
-  for (const { key } of questions) {
-    assert.match(key, /^[A-Za-z0-9_.-]{1,100}$/);
-  }
-});
-
 it("compactQuestions asks one two-label choice question per candidate", () => {
   const questions = compactQuestions([dependent, readyQueue]);
   assert.strictEqual(questions.length, 2);
@@ -183,3 +179,25 @@ it("compactQuestions uses the class-specific wording", () => {
     queueQuestion!.question.instructions,
   );
 });
+
+it.prop(
+  "a question key is provider-safe for any reference",
+  { pending: pendingCompletionArbitrary, limit: limitArbitrary },
+  ({ pending, limit }) => {
+    const candidates = selectCandidates(pending, limit);
+    const questions = compactQuestions(candidates);
+    assert.strictEqual(questions.length, candidates.length);
+    for (const { key } of questions) assert.match(key, /^[A-Za-z0-9_.-]{1,100}$/);
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);
+
+it.prop(
+  "question keys are unique within one candidate list",
+  { pending: pendingCompletionArbitrary, limit: limitArbitrary },
+  ({ pending, limit }) => {
+    const keys = compactQuestions(selectCandidates(pending, limit)).map((entry) => entry.key);
+    assert.strictEqual(new Set(keys).size, keys.length);
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);

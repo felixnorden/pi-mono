@@ -1,4 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "@effect/vitest";
+import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
+import {
+  permittedTextArbitrary,
+  refusedControlByteArbitrary,
+} from "../../test-support/generators.ts";
 import { parseKey } from "./keys.ts";
 import { KeyEvent } from "../core/keyboard.ts";
 
@@ -57,3 +62,21 @@ describe("parseKey", () => {
     expect(parseKey("\x1b[1;5C")).toBeNull(); // ctrl+right, unsupported
   });
 });
+
+it.prop(
+  "a bracketed paste of any text parses back to that text",
+  { text: permittedTextArbitrary },
+  ({ text }) => {
+    assert.deepStrictEqual(parseKey(`\x1b[200~${text}\x1b[201~`), KeyEvent.paste(text));
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);
+
+it.prop(
+  "a lone control byte yields no event",
+  { byte: refusedControlByteArbitrary },
+  ({ byte }) => {
+    assert.strictEqual(parseKey(String.fromCharCode(byte)), null);
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);

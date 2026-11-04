@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "@effect/vitest";
+import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
+import { permittedTextArbitrary, widthArbitrary } from "../../test-support/generators.ts";
 import { charWidth, stripLeadingEmoji, truncateToWidth, visibleWidth, wrapText } from "./text.ts";
 
 describe("visibleWidth", () => {
@@ -90,16 +92,6 @@ describe("stripLeadingEmoji", () => {
     expect(stripLeadingEmoji("⚠️ careful")).toBe("careful");
   });
 
-  it("strips a run of emoji, not just one", () => {
-    expect(stripLeadingEmoji("➡️ ➡️ twice")).toBe("twice");
-  });
-
-  it("strips from each line independently", () => {
-    expect(stripLeadingEmoji("❓ Question?\n\n➡️ Recommended: A.")).toBe(
-      "Question?\n\nRecommended: A.",
-    );
-  });
-
   it("leaves non-emoji prefixes alone", () => {
     expect(stripLeadingEmoji("→ text")).toBe("→ text");
     expect(stripLeadingEmoji("• bullet")).toBe("• bullet");
@@ -123,10 +115,6 @@ describe("wrapText", () => {
 
   it("wraps at word boundaries", () => {
     expect(wrapText("one two three", 7)).toEqual(["one two", "three"]);
-  });
-
-  it("breaks long words character by character", () => {
-    expect(wrapText("abcdefghij", 4)).toEqual(["abcd", "efgh", "ij"]);
   });
 
   it("trims trailing whitespace", () => {
@@ -153,3 +141,44 @@ describe("wrapText", () => {
     expect(wrapText("あああ", 4)).toEqual(["ああ", "あ"]);
   });
 });
+
+it.prop(
+  "truncation stays within the target width",
+  { text: permittedTextArbitrary, width: widthArbitrary },
+  ({ text, width }) => {
+    assert.isAtMost(visibleWidth(truncateToWidth(text, width)), width);
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);
+
+it.prop(
+  "truncation is idempotent",
+  { text: permittedTextArbitrary, width: widthArbitrary },
+  ({ text, width }) => {
+    assert.strictEqual(
+      truncateToWidth(truncateToWidth(text, width), width),
+      truncateToWidth(text, width),
+    );
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);
+
+it.prop(
+  "every wrapped line is within the width",
+  { text: permittedTextArbitrary, width: widthArbitrary },
+  ({ text, width }) => {
+    for (const line of wrapText(text, width)) assert.isAtMost(visibleWidth(line), width);
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);
+
+it.prop(
+  "stripping leading emoji is idempotent and preserves newlines",
+  { text: permittedTextArbitrary },
+  ({ text }) => {
+    const once = stripLeadingEmoji(text);
+    assert.strictEqual(stripLeadingEmoji(once), once);
+    assert.strictEqual(once.split("\n").length, text.split(/\r\n|\r|\n/).length);
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);

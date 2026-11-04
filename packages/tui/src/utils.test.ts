@@ -1,8 +1,15 @@
 import { afterEach, assert, it } from "@effect/vitest";
+import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
+import {
+  alignArbitrary,
+  pathArbitrary,
+  segmentMarker,
+  segmentsArbitrary,
+} from "../test-support/generators.ts";
 import {
   alignRight,
   cacheHitColor,
@@ -23,6 +30,7 @@ import {
   stressColor,
   stripAnsi,
   truncatePath,
+  visibleWidth,
 } from "./utils.ts";
 
 // Identity theme: styling is a no-op so assertions read the plain text.
@@ -150,3 +158,71 @@ it("editor border detection and bottom-border lookup", () => {
   assert.strictEqual(findBottomBorderIndex(["a", "─", "b"]), 1);
   assert.strictEqual(findBottomBorderIndex(["a", "b"]), 1);
 });
+
+it.prop(
+  "truncatePath never exceeds the requested width",
+  { path: pathArbitrary },
+  ({ path }) => {
+    assert.isAtMost(truncatePath(path.path, path.maxLen).length, path.maxLen);
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);
+
+it.prop(
+  "truncatePath invents no character",
+  { path: pathArbitrary },
+  ({ path }) => {
+    for (const character of truncatePath(path.path, path.maxLen)) {
+      assert(character === "." || path.path.includes(character));
+    }
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);
+
+it.prop(
+  "alignRight never exceeds the width and fills it when both blocks fit",
+  { align: alignArbitrary },
+  ({ align }) => {
+    const result = alignRight(align.left, align.right, align.width, theme);
+    assert.isAtMost(visibleWidth(result), align.width);
+    if (visibleWidth(align.left) + visibleWidth(align.right) < align.width) {
+      assert.strictEqual(visibleWidth(result), align.width);
+    }
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);
+
+it.prop(
+  "fitSegmentsByPriority keeps a kept subset in original order without inventing text",
+  { segments: segmentsArbitrary },
+  ({ segments }) => {
+    // Each segment text starts with a position-unique marker, so it is never a
+    // prefix of another; the join order can be checked without guessing.
+    const inputs = segments.segments.map(
+      (segment, index) => `${segmentMarker[index]}${segment.body}`,
+    );
+    const items = inputs.map((text, index) => ({
+      text,
+      priority: segments.segments[index]!.priority,
+    }));
+    // A kept text is its input, or a truncated prefix followed by the ellipsis.
+    // The truncation carries pi's ANSI reset codes; they are styling, not text.
+    const sourceOf = (kept: string): number => {
+      const plain = stripAnsi(kept);
+      return inputs.findIndex(
+        (input) =>
+          plain === input || (plain.endsWith("...") && input.startsWith(plain.slice(0, -3))),
+      );
+    };
+    const kept = fitSegmentsByPriority(items, segments.maxWidth);
+    let cursor = -1;
+    for (const text of kept) {
+      const at = sourceOf(text);
+      assert.notStrictEqual(at, -1);
+      assert.isAbove(at, cursor);
+      cursor = at;
+    }
+    assert.isAtMost(visibleWidth(kept.join(" ")), segments.maxWidth);
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);

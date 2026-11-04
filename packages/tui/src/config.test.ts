@@ -1,10 +1,12 @@
 import { assert, it } from "@effect/vitest";
+import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { Effect, PlatformError, Schema } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { configArbitrary } from "../test-support/generators.ts";
 import {
   adjustSmartCompactionProbability,
   adjustMaxCandidates,
@@ -632,4 +634,26 @@ it.effect("save keeps a chosen classifier through a load round trip", () =>
       maxCandidates: 3,
     });
   }),
+);
+
+it.prop(
+  "a config survives decode after encode",
+  { config: configArbitrary },
+  ({ config }) => {
+    const once = encodeConfig(config);
+    assert.deepStrictEqual(
+      JSON.parse(JSON.stringify(encodeConfig(decodeConfig(once)))),
+      JSON.parse(JSON.stringify(once)),
+    );
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);
+
+it.prop(
+  "defaulting a decoded encoded config reproduces it",
+  { config: configArbitrary },
+  ({ config }) => {
+    assert.deepStrictEqual(applyDefaults(decodeConfig(encodeConfig(config))), config);
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
 );

@@ -1,25 +1,13 @@
 import { assert, it } from "@effect/vitest";
+import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { Effect, Layer } from "effect";
+import { rangeEndpointsArbitrary, wordCursorArbitrary } from "../../test-support/generators.ts";
 import { makeRange, type VimTextModelShape, VimTextModel } from "./text-model.ts";
 import { findWordBackStart, findWordEnd, findWordStart, wordForward } from "./word-motion.ts";
 
 // ---------------------------------------------------------------------------
 // Range normalization (binding decision 3)
 // ---------------------------------------------------------------------------
-
-it("makeRange keeps anchor and active and normalizes start/end", () => {
-  const r = makeRange({ line: 0, col: 1 }, { line: 0, col: 3 });
-  assert.deepStrictEqual(r.anchor, { line: 0, col: 1 });
-  assert.deepStrictEqual(r.active, { line: 0, col: 3 });
-  assert.deepStrictEqual(r.start, { line: 0, col: 1 });
-  assert.deepStrictEqual(r.end, { line: 0, col: 3 });
-});
-
-it("makeRange orders multi-line ranges by line then column", () => {
-  const r = makeRange({ line: 2, col: 0 }, { line: 1, col: 5 });
-  assert.deepStrictEqual(r.start, { line: 1, col: 5 });
-  assert.deepStrictEqual(r.end, { line: 2, col: 0 });
-});
 
 // ---------------------------------------------------------------------------
 // Word-motion geometry
@@ -82,4 +70,51 @@ it.effect("VimTextModel.layerFrom provides the shape through the service tag", (
     const model = yield* VimTextModel;
     assert.strictEqual(model.getText(), "hello");
   }).pipe(Effect.provide(VimTextModel.layerFrom(noopShape) as Layer.Layer<VimTextModel>)),
+);
+
+it.prop(
+  "makeRange normalizes start and end whatever the endpoint order",
+  { endpoints: rangeEndpointsArbitrary },
+  ({ endpoints }) => {
+    const range = makeRange(endpoints.anchor, endpoints.active);
+    const before = (left: { line: number; col: number }, right: { line: number; col: number }) =>
+      left.line < right.line || (left.line === right.line && left.col <= right.col);
+    assert(before(range.start, range.end));
+    const swapped = makeRange(endpoints.active, endpoints.anchor);
+    assert.deepStrictEqual(swapped.start, range.start);
+    assert.deepStrictEqual(swapped.end, range.end);
+    assert.deepStrictEqual(range.anchor, endpoints.anchor);
+    assert.deepStrictEqual(range.active, endpoints.active);
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);
+
+it.prop(
+  "word motion returns an index inside the line",
+  { cursor: wordCursorArbitrary },
+  ({ cursor }) => {
+    const line = cursor.lines[cursor.cursor.line]!;
+    for (const index of [
+      findWordStart(line, cursor.cursor.col),
+      findWordBackStart(line, cursor.cursor.col),
+      findWordEnd(line, cursor.cursor.col),
+    ]) {
+      assert.isAtLeast(index, 0);
+      assert.isAtMost(index, line.length);
+    }
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);
+
+it.prop(
+  "wordForward never moves backwards",
+  { cursor: wordCursorArbitrary },
+  ({ cursor }) => {
+    const next = wordForward(cursor.lines, cursor.cursor);
+    assert(
+      next.line > cursor.cursor.line ||
+        (next.line === cursor.cursor.line && next.col >= cursor.cursor.col),
+    );
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
 );

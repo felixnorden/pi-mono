@@ -37,7 +37,8 @@
           "effect/FileSystem",
           "effect/Path",
           "effect/PlatformError",
-          "effect/Graph"
+          "effect/Graph",
+          "effect/Arbitrary"
         ]
       }
     ]
