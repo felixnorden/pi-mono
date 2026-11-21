@@ -1,0 +1,357 @@
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { arr, lit, obj, oneOf, opt, str, union, type Static } from "@earendil-works/pi-schema";
+import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
+import type { SessionRuntime } from "../runtime/session.ts";
+import {
+  assertInlineDefinition,
+  type DefinitionCatalogue,
+  type InlineDefinition,
+} from "../domain/definitions.ts";
+import {
+  launch,
+  type HostDefaults,
+  type LaunchRequest,
+  type SingleRequest,
+} from "../domain/orchestration/launch.ts";
+import { viewSession, type LaneView, type RunView, type SessionView } from "../domain/view.ts";
+import { control, type ControlRequest } from "../domain/orchestration/control.ts";
+
+export interface ToolDeps {
+  /** Resolved per call, so a reload's fresh runtime replaces the previous one. */
+  readonly runtime: () => SessionRuntime;
+  readonly catalogue: DefinitionCatalogue;
+  readonly host: HostDefaults;
+  readonly launchWaitMs: () => number;
+}
+
+/**
+ * The same fields as `InlineDefinition`: no `extensions`, no `approval`. The
+ * objects are open so unknown fields reach the launch path, which strips them;
+ * `assertInlineDefinition` names the owner-only fields before that.
+ */
+const definitionSchema = obj(
+  {
+    name: str(),
+    role: str(),
+    prompt: obj({ shared: opt(str()), role: str() }, { open: true }),
+    model: opt(obj({ provider: str(), modelId: str() }, { open: true })),
+    thinkingLevel: opt(oneOf(["off", "minimal", "low", "medium", "high", "xhigh", "max"])),
+    tools: arr(str()),
+    cwd: opt(str()),
+  },
+  { open: true },
+);
+
+type Assert<T extends true> = T;
+type SameKeys<A, B> = [Exclude<keyof A, keyof B>, Exclude<keyof B, keyof A>] extends [never, never]
+  ? true
+  : false;
+type DeepMutable<T> = T extends readonly (infer U)[]
+  ? DeepMutable<U>[]
+  : T extends object
+    ? { -readonly [K in keyof T]: DeepMutable<T[K]> }
+    : T;
+type SameShape<A, B> = [DeepMutable<A>] extends [DeepMutable<B>]
+  ? [DeepMutable<B>] extends [DeepMutable<A>]
+    ? true
+    : false
+  : false;
+type WireDefinition = Static<typeof definitionSchema>;
+
+type _DefinitionSchemaMatchesInline = Assert<
+  [
+    SameKeys<WireDefinition, InlineDefinition>,
+    SameKeys<WireDefinition["prompt"], InlineDefinition["prompt"]>,
+    SameKeys<NonNullable<WireDefinition["model"]>, NonNullable<InlineDefinition["model"]>>,
+    SameShape<WireDefinition, InlineDefinition>,
+  ] extends [true, true, true, true]
+    ? true
+    : false
+>;
+
+const singleRequestSchema = obj({
+  kind: lit("single"),
+  agent: str({ description: 'Registered agent or preset name, for example "scout".' }),
+  task: str({ description: "The task the delegated agent must do." }),
+  definition: opt(definitionSchema),
+});
+
+const fanoutRequestSchema = obj({
+  kind: lit("fanout"),
+  lane: str({ description: "The lane this fanout runs in." }),
+  agents: arr(obj({ agent: str(), task: str() }), {
+    description: "One entry per child run, in order.",
+  }),
+  policy: opt(
+    oneOf(["allSettled", "failFast"], {
+      description:
+        "Absent: allSettled. failFast aborts the other children after the first failing child.",
+    }),
+  ),
+});
+
+const reviewRequestSchema = obj({
+  kind: lit("review"),
+  task: str({ description: "What the reviewers review." }),
+  reviewers: arr(obj({ agent: str() }), {
+    description: "One reviewer per entry, in order.",
+  }),
+  lane: opt(str({ description: "The lane; default review." })),
+});
+
+const launchParameters = obj({
+  request: union([singleRequestSchema, fanoutRequestSchema, reviewRequestSchema]),
+});
+
+const statusParameters = obj({
+  run: opt(str({ description: "A run id, as a launch returned it." })),
+  lane: opt(str({ description: "Only runs in this lane." })),
+});
+
+const runParameter = str({ description: "The run id." });
+const gateParameter = str({ description: "The gate name for approve or deny." });
+const noteParameter = opt(str({ description: "An optional note for a gate decision." }));
+
+const controlParameters = union([
+  obj({
+    action: lit("steer", { description: "The control verb to run." }),
+    run: runParameter,
+    message: str({ description: "The steer message." }),
+  }),
+  obj({ action: lit("stop", { description: "The control verb to run." }), run: runParameter }),
+  obj({ action: lit("resume", { description: "The control verb to run." }), run: runParameter }),
+  obj({
+    action: lit("approve", { description: "The control verb to run." }),
+    run: runParameter,
+    gate: gateParameter,
+    note: noteParameter,
+  }),
+  obj({
+    action: lit("deny", { description: "The control verb to run." }),
+    run: runParameter,
+    gate: gateParameter,
+    note: noteParameter,
+  }),
+]);
+
+const lineComponent = (text: string) => ({
+  render: () => [text],
+  invalidate: () => {},
+});
+
+const collapsedRow = (view: RunView | undefined, expanded: boolean): string => {
+  if (view === undefined) return "Delegate launch: no run";
+  const answer = view.answer === null ? "" : `: ${view.answer}`;
+  if (!expanded) return `Delegate ${view.definition} ${view.status}${answer}`;
+  const lines = [
+    `run ${view.runId}`,
+    `definition ${view.definition} · lane ${view.lane} · ${view.status}`,
+    ...(view.missing.length > 0 ? [`missing ${view.missing.join(", ")}`] : []),
+    ...(view.diagnostic === null ? [] : [`diagnostic ${view.diagnostic}`]),
+    ...(view.answer === null ? [] : [view.answer]),
+    ...view.children.map(
+      (child) =>
+        `child ${child.child} ${child.runId} ${child.agent} ${child.status}` +
+        (child.answer === null ? "" : `: ${child.answer}`),
+    ),
+  ];
+  return lines.join("\n");
+};
+
+const laneLine = (lane: LaneView): string =>
+  `${lane.name}: running ${lane.running}, queued ${lane.queued}, answered ${lane.answered}`;
+
+export const renderStatusText = (view: SessionView, lane?: string): string => {
+  const runs = lane === undefined ? view.runs : view.runs.filter((run) => run.lane === lane);
+  const lanes = lane === undefined ? view.lanes : view.lanes.filter((entry) => entry.name === lane);
+  const runIds = new Set(runs.map((run) => run.runId));
+  const reviews = view.reviews.filter((review) => runIds.has(review.runId));
+  const lines: string[] = [];
+  for (const run of runs) {
+    const group = run.definition === "fanout" || run.definition === "review";
+    lines.push(
+      `${run.runId} ${run.definition} ${run.status}` +
+        (run.diagnostic === null ? "" : ` (${run.diagnostic})`) +
+        (run.children.length > 1 ? ` · ${run.children.length} children` : "") +
+        (!group && run.answer !== null ? `: ${run.answer}` : ""),
+    );
+    if (run.gates.length > 0) lines.push(`  gates: ${run.gates.join(", ")}`);
+    if (run.missing.length > 0) lines.push(`  missing: ${run.missing.join(", ")}`);
+    const showChildren = run.children.length > 1 || group;
+    if (showChildren) {
+      for (const child of run.children) {
+        lines.push(
+          `  child ${child.child} ${child.runId} ${child.agent} ${child.status}` +
+            (child.answer === null ? "" : `: ${child.answer}`),
+        );
+      }
+    }
+  }
+  lines.push(...lanes.map(laneLine));
+  for (const review of reviews) {
+    lines.push(`review ${review.runId} ${review.aggregate}`);
+    for (const row of review.reviewers) {
+      lines.push(
+        `  reviewer ${row.child} ${row.runId} ${row.disposition}` +
+          (row.note === null ? "" : `: ${row.note}`) +
+          (row.diagnostic === null ? "" : ` (${row.diagnostic})`),
+      );
+    }
+  }
+  return lines.length === 0 ? "No delegation runs in this session." : lines.join("\n");
+};
+
+export const hostFrom = (ctx: ExtensionContext, fallback: HostDefaults): HostDefaults => {
+  if (ctx.model === undefined) return fallback;
+  return {
+    model: { provider: ctx.model.provider, modelId: ctx.model.id },
+    thinkingLevel: (ctx.thinkingLevel ?? fallback.thinkingLevel) as ModelThinkingLevel,
+  };
+};
+
+export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void => {
+  pi.registerTool({
+    name: "delegate_launch",
+    label: "Delegate launch",
+    description:
+      "Delegate work to a named agent. Returns the answer, or a run id when the run is still " +
+      "working or waits for a gate.",
+    parameters: launchParameters,
+    async execute(_toolCallId, rawParams, signal, _onUpdate, ctx) {
+      const request = (rawParams as { readonly request: LaunchRequest }).request;
+      try {
+        if (request.kind === "single") assertInlineDefinition(request.definition);
+        const runtime = deps.runtime();
+        const result = await launch(request, {
+          runtime,
+          catalogue: deps.catalogue,
+          host: hostFrom(ctx, deps.host),
+          waitMs: deps.launchWaitMs(),
+          timers: runtime.timers,
+          ...(signal === undefined ? {} : { signal }),
+        });
+        return {
+          content: [{ type: "text", text: result.text }],
+          details: { run: result.view },
+        };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return {
+          content: [{ type: "text", text: message }],
+          details: { error: message },
+        };
+      }
+    },
+    renderResult(result, options) {
+      const details = result.details as { readonly run?: RunView } | undefined;
+      return lineComponent(collapsedRow(details?.run, options.expanded));
+    },
+  });
+
+  pi.registerTool({
+    name: "delegate_control",
+    label: "Delegate control",
+    description: "Steer, stop, resume, approve or deny a delegation run.",
+    parameters: controlParameters,
+    async execute(_toolCallId, rawParams, _signal, _onUpdate, _ctx) {
+      const params = rawParams as {
+        readonly action: ControlRequest["action"];
+        readonly run: string;
+      };
+      try {
+        const runtime = deps.runtime();
+        const result = await control(rawParams, {
+          runtime,
+          waitMs: deps.launchWaitMs(),
+          timers: runtime.timers,
+        });
+        return {
+          content: [
+            { type: "text", text: `${params.action} ${params.run}: ${result.view.status}` },
+          ],
+          details: {
+            run: result.view,
+            ...(result.gate === undefined ? {} : { gate: result.gate }),
+          },
+        };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return { content: [{ type: "text", text: message }], details: { error: message } };
+      }
+    },
+    renderResult(result, options) {
+      const details = result.details as { readonly run?: RunView } | undefined;
+      return lineComponent(collapsedRow(details?.run, options.expanded));
+    },
+  });
+
+  pi.registerTool({
+    name: "delegate_status",
+    label: "Delegate status",
+    description: "Show runs, lanes and pending gates for this session.",
+    parameters: statusParameters,
+    async execute(_toolCallId, rawParams, _signal, _onUpdate, _ctx) {
+      const params = rawParams as { readonly run?: string; readonly lane?: string };
+      try {
+        const session = await viewSession(deps.runtime());
+        const runs =
+          params.run === undefined
+            ? params.lane === undefined
+              ? session.runs
+              : session.runs.filter((run) => run.lane === params.lane)
+            : session.runs.filter((run) => run.runId === params.run);
+        if (params.run !== undefined && runs.length === 0) {
+          return {
+            content: [{ type: "text", text: `Run ${params.run} not found.` }],
+            details: { runs: [], lanes: [], gates: [], reviews: [] },
+          };
+        }
+        const runLanes = new Set(runs.map((run) => run.lane));
+        const lanes =
+          params.run !== undefined
+            ? session.lanes.filter((entry) => runLanes.has(entry.name))
+            : params.lane === undefined
+              ? session.lanes
+              : session.lanes.filter((entry) => entry.name === params.lane);
+        const runIds = new Set(runs.map((run) => run.runId));
+        const view: SessionView = {
+          runs,
+          lanes,
+          gates: session.gates.filter((gate) => runIds.has(gate.runId)),
+          reviews: session.reviews.filter((review) => runIds.has(review.runId)),
+        };
+        return {
+          content: [{ type: "text", text: renderStatusText(view) }],
+          details: view,
+        };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return {
+          content: [{ type: "text", text: message }],
+          details: { error: message },
+        };
+      }
+    },
+    renderResult(result, options) {
+      const details = result.details as
+        | { readonly runs?: readonly RunView[]; readonly lanes?: readonly LaneView[] }
+        | undefined;
+      if (details?.lanes === undefined || details.runs === undefined) {
+        return lineComponent("Delegate status: no data");
+      }
+      if (!options.expanded) {
+        return lineComponent(
+          `Delegate status: ${details.runs.length} runs · ${details.lanes.length} lanes`,
+        );
+      }
+      return lineComponent(
+        [
+          ...details.runs.map((run) => collapsedRow(run, true)),
+          ...details.lanes.map(laneLine),
+        ].join("\n"),
+      );
+    },
+  });
+};
+
+export type { SingleRequest };

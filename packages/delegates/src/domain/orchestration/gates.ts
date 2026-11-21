@@ -1,0 +1,307 @@
+import type { Context } from "@earendil-works/chord/context";
+import {
+  defineDoc,
+  defineDocFamily,
+  defineSignal,
+  type JsonObject,
+  type ToolExecutionApi,
+  type ToolExecutionResult,
+  type ToolPark,
+  type ToolRegistration,
+  type Tx,
+} from "@earendil-works/pi-durable";
+import { obj, oneOf, opt, str } from "@earendil-works/pi-schema";
+import { Schema } from "effect";
+import type { SessionRuntime } from "../../runtime/session.ts";
+import { ToolkitDoc, type ApprovalRule } from "../toolkit.ts";
+
+export class GateNotFound extends Schema.TaggedError<GateNotFound>()("GateNotFound", {
+  message: Schema.String,
+}) {}
+export class GateAlreadyDecided extends Schema.TaggedError<GateAlreadyDecided>()(
+  "GateAlreadyDecided",
+  { message: Schema.String },
+) {}
+
+export const DAY_MS = 24 * 60 * 60 * 1000;
+
+export const GateDecision = defineSignal({
+  name: "delegates.gate-decision",
+  version: 1,
+  schema: obj({
+    decision: oneOf(["approve", "deny"]),
+    note: opt(str()),
+    sessionId: str(),
+  }),
+});
+
+export const GateRecord = Schema.Struct({
+  runId: Schema.String,
+  gate: Schema.String,
+  status: Schema.Literals(["pending", "approved", "denied", "expired"]),
+  tool: Schema.NullOr(Schema.String),
+  /** The first parked task; kept for compatibility and status displays. */
+  taskId: Schema.NullOr(Schema.Number),
+  /** Every task parked on this gate. */
+  taskIds: Schema.Array(Schema.Number),
+  /** Every child run whose conversation reached this gate. */
+  childRunIds: Schema.Array(Schema.String),
+  requestedAt: Schema.Number,
+  deadline: Schema.Number,
+  decision: Schema.NullOr(Schema.String),
+  decidedBy: Schema.NullOr(Schema.Struct({ sessionId: Schema.String })),
+  reason: Schema.NullOr(Schema.String),
+});
+export type GateRecord = Schema.Schema.Type<typeof GateRecord>;
+
+export const GateDoc = defineDocFamily<
+  GateRecord & JsonObject,
+  { runId: string; gate: string } & JsonObject
+>({
+  kind: "delegates.gate",
+  version: 1,
+  scope: "session",
+  family: true,
+  initial: (seed) => ({
+    runId: seed.runId,
+    gate: seed.gate,
+    status: "pending",
+    tool: null,
+    taskId: null,
+    taskIds: [],
+    childRunIds: [],
+    requestedAt: 0,
+    deadline: 0,
+    decision: null,
+    decidedBy: null,
+    reason: null,
+  }),
+  checkpointWhen: () => true,
+});
+
+/** Every gate key the session ever wrote; the only enumeration a viewer needs. */
+export const GateIndexDoc = defineDoc<{ keys: string[] } & JsonObject>({
+  kind: "delegates.gate-index",
+  version: 1,
+  scope: "session",
+  initial: () => ({ keys: [] }),
+  checkpointWhen: () => true,
+});
+
+export const gateKey = (runId: string, gate: string): string => `${runId}:${gate}`;
+
+/**
+ * The rule that gates this call, or `undefined`. `match` is a case-sensitive
+ * substring of the raw bash command; it applies to `bash` only.
+ */
+export const matchRule = (
+  rules: readonly ApprovalRule[],
+  tool: string,
+  args: unknown,
+): ApprovalRule | undefined => {
+  const record = typeof args === "object" && args !== null ? (args as Record<string, unknown>) : {};
+  const command = typeof record.command === "string" ? record.command : undefined;
+  return rules.find((rule) => {
+    if (!rule.tools.includes(tool)) return false;
+    if (rule.match === undefined) return true;
+    return tool === "bash" && command !== undefined && command.includes(rule.match);
+  });
+};
+
+const blockedResult = (text: string): ToolExecutionResult => ({
+  output: [{ type: "text", text }],
+  isError: true,
+});
+
+/**
+ * A same-name override: it commits `GateDoc`, then parks on `GateDecision`.
+ * Only a tool can commit and park; a wrapper and a hook each have one power.
+ */
+export const gatedTool = (base: ToolRegistration): ToolRegistration =>
+  ({
+    ...base,
+    execute: async (
+      args: Record<string, unknown>,
+      api: ToolExecutionApi,
+      context: Context,
+    ): Promise<ToolExecutionResult | ToolPark> => {
+      const toolkit = await api.snapshot(ToolkitDoc, api.conversationId, context);
+      const rule = matchRule(toolkit?.approval.gates ?? [], base.name, args);
+      if (rule === undefined) return base.execute(args, api, context);
+
+      const key = gateKey(toolkit!.runId, rule.name);
+      const record = await api.snapshot(GateDoc, key, context);
+      if (record?.status === "approved") return base.execute(args, api, context);
+      if (record?.status === "denied") {
+        return blockedResult(`Gate ${rule.name} was denied; ${base.name} did not run.`);
+      }
+      if (record?.status === "expired") {
+        return blockedResult(`Gate ${rule.name} expired; ${base.name} did not run.`);
+      }
+
+      const until = await api.memo(`gate.deadline.${key}`, api.now() + DAY_MS, context);
+      if (record !== undefined && record.status === "pending" && api.now() >= until) {
+        await api.commit(async (tx) => {
+          const doc = await tx.doc(GateDoc, key, { runId: toolkit!.runId, gate: rule.name });
+          doc.status = "expired";
+          doc.reason = "deadline";
+        }, context);
+        return blockedResult(`Gate ${rule.name} expired; ${base.name} did not run.`);
+      }
+
+      await api.commit(async (tx) => {
+        const doc = await tx.doc(GateDoc, key, { runId: toolkit!.runId, gate: rule.name });
+        if (doc.status !== "pending") return;
+        const taskId = api.taskId as unknown as number;
+        if (doc.taskId === null) {
+          doc.tool = base.name;
+          doc.taskId = taskId;
+          doc.requestedAt = api.now();
+          doc.deadline = until;
+        }
+        const taskIds = doc.taskIds ?? [];
+        if (!taskIds.includes(taskId)) taskIds.push(taskId);
+        doc.taskIds = taskIds;
+        const childRunId = toolkit!.childRunId;
+        const childRunIds = doc.childRunIds ?? [];
+        if (childRunId.length > 0 && !childRunIds.includes(childRunId)) {
+          childRunIds.push(childRunId);
+        }
+        doc.childRunIds = childRunIds;
+        const index = await tx.doc(GateIndexDoc);
+        if (!index.keys.includes(key)) index.keys.push(key);
+      }, context);
+
+      return {
+        sleep: { checkpoint: { args: args as never }, signals: [GateDecision.key(key)], until },
+      };
+    },
+  }) as unknown as ToolRegistration;
+
+export interface GateDecisionInput {
+  readonly decision: "approve" | "deny";
+  readonly note?: string;
+  readonly sessionId: string;
+}
+
+export interface GateDecisionOutcome {
+  readonly record: GateRecord;
+  readonly deliveredTaskIds: readonly number[];
+  readonly endedTaskIds: readonly number[];
+}
+
+/** One commit writes the decision; the delivery wakes the parked call. */
+export const decideGate = async (
+  request: {
+    readonly run: string;
+    readonly gate: string;
+    readonly decision: "approve" | "deny";
+    readonly note?: string;
+  },
+  runtime: SessionRuntime,
+): Promise<GateDecisionOutcome> => {
+  const key = gateKey(request.run, request.gate);
+  const current = await runtime.snapshot(GateDoc, key);
+  if (current === undefined) {
+    throw new GateNotFound({
+      message: `Gate ${request.gate} of run ${request.run} not found.`,
+    });
+  }
+  if (current.status === "pending" && current.deadline > 0 && runtime.now() >= current.deadline) {
+    await runtime.run((context) =>
+      runtime.harness.commit(async (tx) => {
+        const doc = await tx.doc(GateDoc, key, { runId: request.run, gate: request.gate });
+        if (doc.status === "pending") {
+          doc.status = "expired";
+          doc.reason = "deadline";
+        }
+        return doc;
+      }, context),
+    );
+    throw new GateAlreadyDecided({
+      message: `Gate ${request.gate} of run ${request.run} expired before a decision.`,
+    });
+  }
+
+  const committed = await runtime.run((context) =>
+    runtime.harness.commit(async (tx: Tx) => {
+      const doc = await tx.doc(GateDoc, key, { runId: request.run, gate: request.gate });
+      const won = doc.status === "pending";
+      if (won) {
+        doc.status = request.decision === "approve" ? "approved" : "denied";
+        doc.decision = request.decision;
+        doc.decidedBy = { sessionId: runtime.sessionId };
+        doc.reason = request.note ?? null;
+      }
+      const record: GateRecord = {
+        runId: doc.runId,
+        gate: doc.gate,
+        status: doc.status,
+        tool: doc.tool,
+        taskId: doc.taskId,
+        taskIds: [...doc.taskIds],
+        childRunIds: [...doc.childRunIds],
+        requestedAt: doc.requestedAt,
+        deadline: doc.deadline,
+        decision: doc.decision,
+        decidedBy: doc.decidedBy === null ? null : { sessionId: doc.decidedBy.sessionId },
+        reason: doc.reason,
+      };
+      return { won, status: doc.status, record };
+    }, context),
+  );
+
+  if (!committed.won) {
+    throw new GateAlreadyDecided({
+      message: `Gate ${request.gate} of run ${request.run} is already ${committed.status}.`,
+    });
+  }
+
+  const record = committed.record;
+  const taskIds = [
+    ...new Set([...(record.taskIds ?? []), ...(record.taskId === null ? [] : [record.taskId])]),
+  ];
+  const deliveredTaskIds: number[] = [];
+  const endedTaskIds: number[] = [];
+  for (const taskId of taskIds) {
+    const delivery = await runtime.run((context) =>
+      runtime.harness.signal(
+        taskId as never,
+        GateDecision,
+        key,
+        {
+          decision: request.decision,
+          ...(request.note === undefined ? {} : { note: request.note }),
+          sessionId: runtime.sessionId,
+        },
+        context,
+      ),
+    );
+    if (delivery === "closed" || delivery === "not_found") endedTaskIds.push(taskId);
+    else deliveredTaskIds.push(taskId);
+  }
+  return { record, deliveredTaskIds, endedTaskIds };
+};
+
+/** Every gate record of one run, or of the whole session. */
+export const gateRecords = async (
+  runtime: SessionRuntime,
+  runId?: string,
+): Promise<readonly GateRecord[]> => {
+  const index = await runtime.snapshot(GateIndexDoc);
+  const gates: GateRecord[] = [];
+  for (const key of index?.keys ?? []) {
+    const record = await runtime.snapshot(GateDoc, key);
+    if (record === undefined) continue;
+    if (runId !== undefined && record.runId !== runId) continue;
+    gates.push(record);
+  }
+  return gates;
+};
+
+/** Pending gates of one run, or of the whole session. */
+export const pendingGates = async (
+  runtime: SessionRuntime,
+  runId?: string,
+): Promise<readonly GateRecord[]> =>
+  (await gateRecords(runtime, runId)).filter((record) => record.status === "pending");

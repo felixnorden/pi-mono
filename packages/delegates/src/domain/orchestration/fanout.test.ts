@@ -1,0 +1,413 @@
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import {
+  AgentDoc,
+  Harness,
+  MemoryStorage,
+  type HarnessInspection,
+} from "@earendil-works/pi-durable";
+import { assert, it } from "@effect/vitest";
+import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
+import { capArbitrary } from "../../../test-support/arbitraries.ts";
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { stubHostSource } from "../../../test-support/stub-model-source.ts";
+import { createCatalogue, presets } from "../definitions.ts";
+import { DEFAULTS, type DelegatesConfig } from "../../runtime/config.ts";
+import { HostModelAdapter } from "../../runtime/models.ts";
+import { openSessionRuntime, type SessionIdentity } from "../../runtime/session.ts";
+import { launch, type HostDefaults } from "./launch.ts";
+import { available, liveCounts, type AdmissionHost } from "./admission.ts";
+import { createDelegatesRegistry } from "../../runtime/extensions.ts";
+import type { FanoutInput, FanoutState } from "./fanout.ts";
+import { RunDoc, RunIndexDoc } from "../run-records.ts";
+import { viewRun, viewSession } from "../view.ts";
+
+const host: HostDefaults = {
+  model: { provider: "stub", modelId: "stub-1" },
+  thinkingLevel: "low",
+};
+
+const config = (overrides: Partial<Omit<DelegatesConfig, "diagnostics">>): DelegatesConfig => ({
+  ...DEFAULTS,
+  ...overrides,
+  diagnostics: [],
+});
+
+const identityFor = async (sessionId: string): Promise<SessionIdentity> => {
+  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-fanout-"));
+  return { sessionId, sessionDir, cwd: sessionDir, agentDir: sessionDir };
+};
+
+const deferred = (): { readonly promise: Promise<void>; readonly release: () => void } => {
+  let release: () => void = () => {};
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, release };
+};
+
+const six = ["scout", "builder", "reviewer", "scout", "builder", "reviewer"].map(
+  (agent, index) => ({
+    agent,
+    task: `task ${index}`,
+  }),
+);
+
+it("a fanout of six runs at most four generations at once", async () => {
+  const source = stubHostSource({ delayMs: 15 });
+  const runtime = await openSessionRuntime({
+    identity: await identityFor("s-1"),
+    models: new HostModelAdapter(source),
+  });
+  try {
+    const result = await launch(
+      { kind: "fanout", lane: "review", agents: six },
+      { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+    );
+    assert.strictEqual(result.view.status, "answered");
+    assert.strictEqual(result.view.children.length, 6);
+    assert.deepStrictEqual(
+      result.view.children.map((child) => child.status),
+      Array.from({ length: 6 }, () => "answered"),
+    );
+    assert.ok(source.maxConcurrent <= 4, String(source.maxConcurrent));
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("the session ceiling throttles two concurrent fanouts", async () => {
+  const source = stubHostSource({ delayMs: 15 });
+  const runtime = await openSessionRuntime({
+    identity: await identityFor("s-1"),
+    models: new HostModelAdapter(source),
+    config: config({ laneCap: 10, sessionCeiling: 8 }),
+  });
+  try {
+    const deps = { runtime, catalogue: createCatalogue(), host, waitMs: 30_000 };
+    await Promise.all([
+      launch({ kind: "fanout", lane: "a", agents: six }, deps),
+      launch({ kind: "fanout", lane: "b", agents: six }, deps),
+    ]);
+    assert.ok(source.maxConcurrent <= 8, String(source.maxConcurrent));
+  } finally {
+    await runtime.close();
+  }
+}, 20_000);
+
+it("fail-fast aborts the other children and reports the failing child", async () => {
+  const source = stubHostSource({ failAt: [2], delayAt: { 1: 0, 2: 0, 3: 2_000, 4: 2_000 } });
+  const runtime = await openSessionRuntime({
+    identity: await identityFor("s-1"),
+    models: new HostModelAdapter(source),
+  });
+  try {
+    const result = await launch(
+      { kind: "fanout", lane: "review", agents: six, policy: "failFast" },
+      { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+    );
+    assert.strictEqual(result.view.status, "failed");
+    assert.ok(result.view.children.length < 6, String(result.view.children.length));
+    assert.ok(result.view.diagnostic?.includes("child 1"), result.view.diagnostic ?? "");
+    assert.ok(
+      result.view.children.some((child) => child.status === "stopped"),
+      JSON.stringify(result.view.children),
+    );
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("caps come from delegates.json and survive a reopen", async () => {
+  const identity = await identityFor("s-1");
+  await writeFile(
+    join(identity.agentDir, "delegates.json"),
+    JSON.stringify({ caps: { laneCap: 2, sessionCeiling: 3 } }),
+  );
+  const source = stubHostSource({ delayMs: 15 });
+  const first = await openSessionRuntime({
+    identity,
+    models: new HostModelAdapter(source),
+  });
+  try {
+    assert.strictEqual(first.config.laneCap, 2);
+    await launch(
+      { kind: "fanout", lane: "review", agents: six },
+      { runtime: first, catalogue: createCatalogue(), host, waitMs: 20_000 },
+    );
+    assert.ok(source.maxConcurrent <= 2, String(source.maxConcurrent));
+  } finally {
+    await first.close();
+  }
+  const second = await openSessionRuntime({ identity, models: new HostModelAdapter(source) });
+  try {
+    assert.strictEqual(second.config.laneCap, 2);
+    await launch(
+      { kind: "fanout", lane: "review", agents: six },
+      { runtime: second, catalogue: createCatalogue(), host, waitMs: 20_000 },
+    );
+    assert.ok(source.maxConcurrent <= 2, String(source.maxConcurrent));
+  } finally {
+    await second.close();
+  }
+});
+
+it("fail-fast admits no child after the failing one", async () => {
+  const source = stubHostSource({ failAt: [1] });
+  const runtime = await openSessionRuntime({
+    identity: await identityFor("s-1"),
+    models: new HostModelAdapter(source),
+    config: config({ laneCap: 1, sessionCeiling: 8 }),
+  });
+  try {
+    const result = await launch(
+      { kind: "fanout", lane: "review", agents: six, policy: "failFast" },
+      { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+    );
+    assert.strictEqual(result.view.status, "failed");
+    assert.strictEqual(result.view.children.length, 1);
+    assert.strictEqual(result.view.children[0]?.status, "failed");
+    assert.ok(result.view.diagnostic?.includes("child 0"), result.view.diagnostic ?? "");
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("the policy defaults to allSettled", async () => {
+  const source = stubHostSource({ failAt: [2] });
+  const runtime = await openSessionRuntime({
+    identity: await identityFor("s-1"),
+    models: new HostModelAdapter(source),
+  });
+  try {
+    const result = await launch(
+      { kind: "fanout", lane: "review", agents: six },
+      { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+    );
+    assert.strictEqual(result.view.children.length, 6);
+    assert.strictEqual(result.view.children[1]?.status, "failed");
+    assert.strictEqual(result.view.status, "failed");
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("a single launch over the ceiling parks queued and is admitted later", async () => {
+  const hold = deferred();
+  const source = stubHostSource({ hold: () => hold.promise });
+  const runtime = await openSessionRuntime({
+    identity: await identityFor("s-1"),
+    models: new HostModelAdapter(source),
+    config: config({ sessionCeiling: 1 }),
+  });
+  try {
+    const first = launch(
+      { kind: "single", agent: "scout", task: "first" },
+      { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+    );
+    let firstRunId: string | undefined;
+    for (let i = 0; i < 100; i += 1) {
+      const index = await runtime.snapshot(RunIndexDoc);
+      firstRunId = index?.runIds[0];
+      if (firstRunId !== undefined) {
+        const viewed = await viewRun(firstRunId, runtime);
+        if (viewed.status === "running") break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.ok(firstRunId !== undefined);
+    const second = await launch(
+      { kind: "single", agent: "scout", task: "second" },
+      { runtime, catalogue: createCatalogue(), host, waitMs: 100 },
+    );
+    assert.strictEqual(second.view.status, "queued");
+    const queuedDoc = await runtime.snapshot(RunDoc, second.view.runId);
+    assert.notStrictEqual(queuedDoc?.taskId, null);
+
+    hold.release();
+    await first;
+    const settled = await launch(
+      { kind: "single", agent: "scout", task: "second" },
+      { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+    );
+    assert.strictEqual(settled.view.status, "answered");
+    assert.strictEqual(settled.view.runId, second.view.runId);
+    assert.ok(source.maxConcurrent <= 1, String(source.maxConcurrent));
+    const index = await runtime.snapshot(RunIndexDoc);
+    assert.strictEqual(index?.runIds.length, 2);
+  } finally {
+    await runtime.close();
+  }
+}, 20_000);
+
+it.prop(
+  "admission never overshoots a cap",
+  {
+    laneCap: capArbitrary,
+    laneLive: capArbitrary,
+    sessionCeiling: capArbitrary,
+    sessionLive: capArbitrary,
+  },
+  ({ laneCap, laneLive, sessionCeiling, sessionLive }) => {
+    const room = available(laneCap, laneLive, sessionCeiling, sessionLive);
+    assert.ok(room >= 0);
+    assert.ok(room <= Math.max(0, laneCap - laneLive));
+    assert.ok(room <= Math.max(0, sessionCeiling - sessionLive));
+    if (laneCap - laneLive <= 0 || sessionCeiling - sessionLive <= 0) {
+      assert.strictEqual(room, 0);
+    } else {
+      assert.strictEqual(room, Math.min(laneCap - laneLive, sessionCeiling - sessionLive));
+    }
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);
+
+it("a fanout reserves another fanout's created-but-pending children", async () => {
+  const record = (id: number, status: string) => ({
+    id,
+    kind: "delegates.run",
+    input: { lane: "review" },
+    state: { status },
+  });
+  const admission: AdmissionHost = {
+    inspect: async () =>
+      ({
+        tasks: [{ record: record(1, "pending") }, { record: record(2, "pending") }],
+      }) as unknown as HarnessInspection,
+    caps: () => ({ laneCap: 2, sessionCeiling: 2 }),
+    pollMs: 60_000,
+  };
+  const { registry, tasks } = createDelegatesRegistry({ admission });
+  const harness = await Harness.open(
+    new MemoryStorage(),
+    { models: new HostModelAdapter(stubHostSource()), registry },
+    BACKGROUND_CONTEXT,
+  );
+  try {
+    const root = await harness.root(BACKGROUND_CONTEXT, {
+      agent: { extensions: [], tools: [] },
+    });
+    harness.resume();
+    const input: FanoutInput = {
+      runId: "run:probe#1",
+      lane: "review",
+      children: [
+        { agent: "scout", task: "first", definition: presets[0]! },
+        { agent: "scout", task: "second", definition: presets[0]! },
+      ],
+      host,
+      maxTurns: 10,
+      policy: "allSettled",
+      review: false,
+    };
+    const taskId = await harness.commit(
+      async (tx) =>
+        tx.createTask(tasks.fanout, input, {
+          ownership: { kind: "conversation" },
+          conversationId: root.id,
+        }),
+      BACKGROUND_CONTEXT,
+    );
+    let task = await harness.getTask(taskId, BACKGROUND_CONTEXT);
+    for (let i = 0; i < 200; i += 1) {
+      if (task?.state.status !== "pending" && task?.state.status !== "running") break;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      task = await harness.getTask(taskId, BACKGROUND_CONTEXT);
+    }
+    assert.ok(task !== undefined);
+    assert.strictEqual(task.state.status, "sleeping");
+    const checkpoint = task.state.checkpoint as unknown as FanoutState;
+    assert.strictEqual(checkpoint.admitted, 0);
+  } finally {
+    await harness.close(BACKGROUND_CONTEXT);
+  }
+}, 20_000);
+
+it("live counts merge direct owned tasks without double counting", () => {
+  const record = (id: number, lane: string, status: string) => ({
+    id,
+    kind: "delegates.run",
+    input: { lane },
+    state: { status, ...(status === "sleeping" ? { signals: [{}] } : {}) },
+  });
+  const inspection = {
+    tasks: [{ record: record(1, "review", "running") }],
+  } as unknown as Parameters<typeof liveCounts>[0];
+  assert.deepStrictEqual(
+    liveCounts(inspection, "review", {
+      ownedTasks: [
+        record(1, "review", "running"),
+        record(2, "review", "sleeping"),
+      ] as unknown as NonNullable<Parameters<typeof liveCounts>[2]>["ownedTasks"],
+    }),
+    { laneLive: 2, sessionLive: 2 },
+  );
+});
+
+it("admission arithmetic never exceeds either difference", () => {
+  const values = [0, 1, 2, 3, 5, 8];
+  for (const laneCap of values) {
+    for (const laneLive of values) {
+      for (const sessionCeiling of values) {
+        for (const sessionLive of values) {
+          const room = available(laneCap, laneLive, sessionCeiling, sessionLive);
+          assert.ok(room >= 0);
+          assert.ok(room <= Math.max(0, laneCap - laneLive));
+          assert.ok(room <= Math.max(0, sessionCeiling - sessionLive));
+          if (laneCap - laneLive <= 0 || sessionCeiling - sessionLive <= 0) {
+            assert.strictEqual(room, 0);
+          } else {
+            assert.strictEqual(room, Math.min(laneCap - laneLive, sessionCeiling - sessionLive));
+          }
+        }
+      }
+    }
+  }
+});
+
+it("status reports one row per child and lane counts", async () => {
+  const runtime = await openSessionRuntime({
+    identity: await identityFor("s-1"),
+    models: new HostModelAdapter(stubHostSource()),
+  });
+  try {
+    const result = await launch(
+      { kind: "fanout", lane: "review", agents: six },
+      { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+    );
+    const run = await viewRun(result.view.runId, runtime);
+    assert.deepStrictEqual(
+      run.children.map((child) => child.status),
+      Array.from({ length: 6 }, () => "answered"),
+    );
+    const session = await viewSession(runtime);
+    assert.deepStrictEqual(session.lanes, [{ name: "review", running: 0, queued: 0, answered: 6 }]);
+    assert.strictEqual(result.text, `Run ${result.view.runId}: 6 children answered`);
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("a run with a missing toolkit name reports the diagnostic", async () => {
+  const runtime = await openSessionRuntime({
+    identity: await identityFor("s-1"),
+    models: new HostModelAdapter(stubHostSource()),
+  });
+  try {
+    const result = await launch(
+      { kind: "single", agent: "scout", task: "look" },
+      { runtime, catalogue: createCatalogue(), host, waitMs: 10_000 },
+    );
+    const doc = await runtime.snapshot(RunDoc, result.view.runId);
+    const childId = doc!.childConversationId as never;
+    await runtime.harness.commit(async (tx) => {
+      const agent = await tx.doc(AgentDoc, childId);
+      agent.extensions = ["gone-extension"];
+    }, BACKGROUND_CONTEXT);
+    const view = await viewRun(result.view.runId, runtime);
+    assert.deepStrictEqual(view.missing, ["gone-extension"]);
+  } finally {
+    await runtime.close();
+  }
+});

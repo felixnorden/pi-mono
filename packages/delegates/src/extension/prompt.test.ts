@@ -1,0 +1,93 @@
+import { assert, it } from "@effect/vitest";
+import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
+import type { AgentDefinition } from "../domain/definitions.ts";
+import { defineAgent, presets } from "../domain/definitions.ts";
+import { presetListArbitrary } from "../../test-support/arbitraries.ts";
+import { makeStubPi } from "../../test-support/stub-pi.ts";
+import { createDelegatesExtension } from "./entry.ts";
+import { DELEGATES_SECTION, renderDelegatesSection, SECTION_BUDGET_CHARS } from "./prompt.ts";
+
+const beforeAgentStart = (selectedTools: string[]) => ({
+  type: "before_agent_start" as const,
+  messageType: "user" as const,
+  prompt: "go",
+  systemPrompt: "base",
+  systemPromptOptions: { selectedTools, sections: {} },
+});
+
+const sectionAfter = async (stub: ReturnType<typeof makeStubPi>, selectedTools: string[]) => {
+  const event = beforeAgentStart(selectedTools);
+  await stub.fire("before_agent_start", event);
+  return event.systemPromptOptions.sections as Record<string, string | undefined>;
+};
+
+it("the section lists presets with role and tools", async () => {
+  const stub = makeStubPi({ settings: { packages: [] } });
+  createDelegatesExtension()(stub.api);
+  const sections = await sectionAfter(stub, ["read", "delegate_launch"]);
+  const section = sections[DELEGATES_SECTION];
+  assert.ok(section !== undefined);
+  for (const preset of presets) {
+    assert.ok(section.includes(preset.name), preset.name);
+    assert.ok(section.includes(preset.role), preset.role);
+  }
+  assert.ok(section.includes("read, bash, write, edit"), section);
+  assert.ok(section.length < 500, String(section.length));
+  assert.ok(!section.includes('"type"'), "no tool schema text");
+});
+
+it("the section is absent when the launch tool is inactive", async () => {
+  const stub = makeStubPi({ settings: { packages: [] } });
+  createDelegatesExtension()(stub.api);
+  const sections = await sectionAfter(stub, ["read"]);
+  assert.strictEqual(sections[DELEGATES_SECTION], undefined);
+});
+
+it("overflow degrades to names only", () => {
+  const many: AgentDefinition[] = Array.from({ length: 60 }, (_, index) => ({
+    name: `a${index}`,
+    role: "a very long role description that cannot fit in the budget at all",
+    prompt: { role: "role" },
+    tools: ["read", "bash", "write", "edit"],
+    extensions: [],
+    approval: { gates: [] },
+  }));
+  const section = renderDelegatesSection(many, SECTION_BUDGET_CHARS);
+  for (const definition of many) assert.ok(section.includes(definition.name), definition.name);
+  assert.ok(!section.includes("a very long role"), section);
+  assert.ok(section.length < 500, String(section.length));
+});
+
+it.prop(
+  "the section never exceeds its budget",
+  { definitions: presetListArbitrary },
+  ({ definitions }) => {
+    const section = renderDelegatesSection(definitions, SECTION_BUDGET_CHARS);
+    assert.ok(section.length <= SECTION_BUDGET_CHARS, String(section.length));
+    for (const definition of definitions) assert.ok(section.includes(definition.name), section);
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);
+
+it("the command lists the full registry", async () => {
+  const stub = makeStubPi({ settings: { packages: [] } });
+  const auditor = defineAgent({
+    name: "auditor",
+    role: "Security audit",
+    prompt: { role: "You audit the change." },
+    tools: ["read"],
+    extensions: [],
+    approval: { gates: [] },
+  });
+  createDelegatesExtension({ definitions: [auditor] })(stub.api);
+  const handler = stub.registrations.commandHandlers.get("delegates");
+  assert.ok(handler !== undefined);
+  await handler("", stub.context);
+  const text = stub.notices.map((notice) => notice.message).join("\n");
+  assert.ok(text.includes("auditor"), text);
+  assert.ok(text.includes("scout"), text);
+
+  const sections = await sectionAfter(stub, ["delegate_launch"]);
+  assert.ok(sections[DELEGATES_SECTION]?.includes("scout"));
+  assert.ok(!sections[DELEGATES_SECTION]?.includes("auditor"));
+});

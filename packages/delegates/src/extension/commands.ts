@@ -1,0 +1,47 @@
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { AgentDefinition } from "../domain/definitions.ts";
+import { laneViews, viewSession } from "../domain/view.ts";
+import type { SessionRuntime } from "../runtime/session.ts";
+
+export interface CommandDeps {
+  readonly definitions: readonly AgentDefinition[];
+  readonly runtime?: () => SessionRuntime | undefined;
+}
+
+/** `/delegates` prints the full registry, then the session's runs, lanes and pending gates. */
+export const registerDelegatesCommand = (pi: ExtensionAPI, deps: CommandDeps): void => {
+  pi.registerCommand("delegates", {
+    description: "List delegation agents, runs, lanes and pending gates",
+    handler: async (_args, ctx) => {
+      const lines = deps.definitions.map(
+        (definition) =>
+          `${definition.name} — ${definition.role} — tools: ${definition.tools.join(", ")}` +
+          ` — gates: ${definition.approval.gates.map((gate) => gate.name).join(", ") || "none"}`,
+      );
+      const runtime = deps.runtime?.();
+      if (runtime !== undefined) {
+        try {
+          const session = await viewSession(runtime);
+          if (session.runs.length > 0) lines.push("");
+          for (const run of session.runs) {
+            lines.push(
+              `${run.runId} ${run.definition} ${run.status}` +
+                (run.diagnostic === null ? "" : ` (${run.diagnostic})`),
+            );
+          }
+          for (const lane of laneViews(session.runs)) {
+            lines.push(
+              `${lane.name}: running ${lane.running}, queued ${lane.queued}, answered ${lane.answered}`,
+            );
+          }
+          for (const gate of session.gates) {
+            lines.push(`gate ${gate.gate} pending for ${gate.runId}`);
+          }
+        } catch {
+          // A viewer never fails the command; the registry is always printed.
+        }
+      }
+      ctx.ui.notify(lines.join("\n"), "info");
+    },
+  });
+};

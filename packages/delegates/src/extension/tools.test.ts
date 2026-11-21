@@ -1,0 +1,628 @@
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { AgentDoc, MemoryStorage, type Harness, type Storage } from "@earendil-works/pi-durable";
+import { compile } from "@earendil-works/pi-schema";
+import assert from "node:assert/strict";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { it } from "vitest";
+import { stubHostSource } from "../../test-support/stub-model-source.ts";
+import { makeStubPi } from "../../test-support/stub-pi.ts";
+import { createCatalogue, defineAgent } from "../domain/definitions.ts";
+import { registerDelegateTools } from "./tools.ts";
+import { launch, type HostDefaults } from "../domain/orchestration/launch.ts";
+import { RunDoc, RunIndexDoc } from "../domain/run-records.ts";
+import { ToolkitDoc } from "../domain/toolkit.ts";
+import { CODING_EXTENSION, GATE_GUARD_EXTENSION } from "../domain/names.ts";
+import { HostModelAdapter } from "../runtime/models.ts";
+import {
+  openSessionRuntime,
+  storePathFor,
+  type SessionIdentity,
+  type SessionRuntime,
+} from "../runtime/session.ts";
+
+const host: HostDefaults = {
+  model: { provider: "stub", modelId: "stub-1" },
+  thinkingLevel: "low",
+};
+
+const identityFor = async (sessionId: string): Promise<SessionIdentity> => {
+  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-launch-"));
+  return { sessionId, sessionDir, cwd: sessionDir, agentDir: sessionDir };
+};
+
+const open = async (
+  options: {
+    readonly identity?: SessionIdentity;
+    readonly storage?: Storage;
+    readonly hang?: boolean;
+    readonly text?: string;
+    readonly failAt?: readonly number[];
+  } = {},
+): Promise<SessionRuntime> =>
+  openSessionRuntime({
+    identity: options.identity ?? (await identityFor("s-1")),
+    models: new HostModelAdapter(
+      stubHostSource({
+        ...(options.hang === undefined ? {} : { hang: options.hang }),
+        ...(options.text === undefined ? {} : { text: options.text }),
+        ...(options.failAt === undefined ? {} : { failAt: options.failAt }),
+      }),
+    ),
+    ...(options.storage === undefined ? {} : { storage: options.storage }),
+  });
+
+const depsFor = (runtime: SessionRuntime, waitMs = 5_000) => ({
+  runtime,
+  catalogue: createCatalogue(),
+  host,
+  waitMs,
+});
+
+const childAgent = (harness: Harness, childId: number) =>
+  harness.snapshot(AgentDoc, childId as never, BACKGROUND_CONTEXT);
+
+const registeredTools = (runtime: SessionRuntime) => {
+  const stub = makeStubPi({ settings: { packages: [] } });
+  registerDelegateTools(stub.api, {
+    runtime: () => runtime,
+    catalogue: createCatalogue(),
+    host,
+    launchWaitMs: () => 5_000,
+  });
+  return stub;
+};
+
+it("the control parameters require the field of each action", async () => {
+  const runtime = await open();
+  try {
+    const tool = registeredTools(runtime).registrations.toolDefinitions.get("delegate_control") as {
+      parameters: object;
+    };
+    const validator = compile(tool.parameters);
+    assert.strictEqual(validator.check({ action: "steer", run: "r-1" }), false);
+    assert.strictEqual(validator.check({ action: "steer", run: "r-1", message: "go" }), true);
+    assert.strictEqual(validator.check({ action: "approve", run: "r-1" }), false);
+    assert.strictEqual(validator.check({ action: "deny", run: "r-1" }), false);
+    assert.strictEqual(validator.check({ action: "approve", run: "r-1", gate: "deploy" }), true);
+    assert.strictEqual(validator.check({ action: "stop", run: "r-1" }), true);
+    assert.strictEqual(validator.check({ action: "resume", run: "r-1" }), true);
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("a refused control returns one error row and the status still reads", async () => {
+  const runtime = await open({ text: "done" });
+  try {
+    const stub = registeredTools(runtime);
+    const controlTool = stub.registrations.toolDefinitions.get("delegate_control") as {
+      execute: (
+        id: string,
+        params: unknown,
+        signal: undefined,
+        onUpdate: undefined,
+        ctx: unknown,
+      ) => Promise<{ content: readonly { readonly text: string }[] }>;
+    };
+    const result = await controlTool.execute(
+      "",
+      { action: "steer", run: "r-1" },
+      undefined,
+      undefined,
+      stub.context,
+    );
+    assert.strictEqual(result.content.length, 1);
+    assert.match(result.content[0]?.text ?? "", /steer/);
+    assert.match(result.content[0]?.text ?? "", /message/);
+
+    const statusTool = stub.registrations.toolDefinitions.get("delegate_status") as {
+      execute: (
+        id: string,
+        params: unknown,
+        signal: undefined,
+        onUpdate: undefined,
+        ctx: unknown,
+      ) => Promise<{ content: readonly { readonly text: string }[] }>;
+    };
+    const status = await statusTool.execute("", {}, undefined, undefined, stub.context);
+    assert.strictEqual(status.content.length, 1);
+    assert.ok(!(status.content[0]?.text ?? "").includes("Session failed"));
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("status prints the answer of an answered single run", async () => {
+  const runtime = await open({ text: "done" });
+  try {
+    const result = await launch(
+      { kind: "single", agent: "scout", task: "look around" },
+      depsFor(runtime),
+    );
+    const stub = registeredTools(runtime);
+    const statusTool = stub.registrations.toolDefinitions.get("delegate_status") as {
+      execute: (
+        id: string,
+        params: unknown,
+        signal: undefined,
+        onUpdate: undefined,
+        ctx: unknown,
+      ) => Promise<{ content: readonly { readonly text: string }[] }>;
+    };
+    const status = await statusTool.execute(
+      "",
+      { run: result.view.runId },
+      undefined,
+      undefined,
+      stub.context,
+    );
+    assert.ok(
+      (status.content[0]?.text ?? "").includes(`${result.view.runId} scout answered: done`),
+      status.content[0]?.text ?? "",
+    );
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("status with a run narrows the lane counts to that run's lane", async () => {
+  const runtime = await open({ text: "done" });
+  try {
+    await launch({ kind: "single", agent: "scout", task: "look around" }, depsFor(runtime));
+    const fanout = await launch(
+      {
+        kind: "fanout",
+        lane: "review",
+        agents: [
+          { agent: "scout", task: "first" },
+          { agent: "scout", task: "second" },
+        ],
+      },
+      depsFor(runtime),
+    );
+    const stub = registeredTools(runtime);
+    const statusTool = stub.registrations.toolDefinitions.get("delegate_status") as {
+      execute: (
+        id: string,
+        params: unknown,
+        signal: undefined,
+        onUpdate: undefined,
+        ctx: unknown,
+      ) => Promise<{ content: readonly { readonly text: string }[] }>;
+    };
+    const status = await statusTool.execute(
+      "",
+      { run: fanout.view.runId },
+      undefined,
+      undefined,
+      stub.context,
+    );
+    const text = status.content[0]?.text ?? "";
+    assert.ok(text.includes("review:"), text);
+    assert.ok(!text.includes("default:"), text);
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("launching a preset writes its toolkit into the child conversation", async () => {
+  const runtime = await open({ text: "hello" });
+  try {
+    const result = await launch(
+      { kind: "single", agent: "scout", task: "look around" },
+      depsFor(runtime),
+    );
+    assert.strictEqual(result.view.status, "answered");
+    assert.strictEqual(result.view.answer, "hello");
+
+    const doc = await runtime.snapshot(RunDoc, result.view.runId);
+    assert.ok(doc?.childConversationId !== null);
+    const childId = doc!.childConversationId!;
+    const agent = await childAgent(runtime.harness, childId);
+    assert.deepStrictEqual(agent?.tools, ["read"]);
+    assert.deepStrictEqual(agent?.extensions, [CODING_EXTENSION]);
+    assert.deepStrictEqual(agent?.model, host.model);
+    assert.strictEqual(agent?.thinkingLevel, "low");
+    assert.strictEqual(agent?.maxTurns, 40);
+    assert.ok(agent?.instructions?.includes("You explore"), String(agent?.instructions));
+
+    const toolkit = await runtime.harness.snapshot(
+      ToolkitDoc,
+      childId as never,
+      BACKGROUND_CONTEXT,
+    );
+    assert.strictEqual(toolkit?.definition, "scout");
+    assert.strictEqual(toolkit?.runId, result.view.runId);
+    assert.strictEqual(toolkit?.childRunId, result.view.runId);
+    assert.deepStrictEqual(toolkit?.approval.gates, []);
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("an unknown definition name fails and lists the valid names", async () => {
+  const runtime = await open();
+  try {
+    await assert.rejects(
+      launch({ kind: "single", agent: "nope", task: "look" }, depsFor(runtime)),
+      (error: unknown) =>
+        error instanceof Error &&
+        ["nope", "scout", "builder", "reviewer"].every((part) => error.message.includes(part)),
+    );
+    const index = await runtime.snapshot(RunIndexDoc);
+    assert.deepStrictEqual(index?.runIds ?? [], []);
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("delegate_launch accepts an inline definition", async () => {
+  const runtime = await open({ text: "inline answer" });
+  try {
+    const stub = makeStubPi({ settings: { packages: [] } });
+    registerDelegateTools(stub.api, {
+      runtime: () => runtime,
+      catalogue: createCatalogue(),
+      host,
+      launchWaitMs: () => 5_000,
+    });
+    const tool = stub.registrations.toolDefinitions.get("delegate_launch") as {
+      execute: (
+        id: string,
+        params: unknown,
+        signal: undefined,
+        onUpdate: undefined,
+        ctx: unknown,
+      ) => Promise<{ content: readonly { readonly text: string }[] }>;
+    };
+    const result = await tool.execute(
+      "",
+      {
+        request: {
+          kind: "single",
+          agent: "nomad",
+          task: "look",
+          definition: {
+            name: "nomad",
+            role: "auditor",
+            prompt: { role: "audit the repo" },
+            tools: ["read"],
+          },
+        },
+      },
+      undefined,
+      undefined,
+      stub.context,
+    );
+    assert.strictEqual(result.content[0]?.text, "inline answer");
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("an inline definition tolerates unknown fields and names owner fields", async () => {
+  const runtime = await open({ text: "ok" });
+  try {
+    const stub = registeredTools(runtime);
+    const tool = stub.registrations.toolDefinitions.get("delegate_launch") as {
+      parameters: object;
+      execute: (
+        id: string,
+        params: unknown,
+        signal: undefined,
+        onUpdate: undefined,
+        ctx: unknown,
+      ) => Promise<{ content: readonly { readonly text: string }[] }>;
+    };
+    const validator = compile(tool.parameters);
+    const definition = {
+      name: "nomad",
+      role: "auditor",
+      prompt: { role: "audit" },
+      tools: ["read"],
+    };
+    const request = (value: object) => ({
+      request: { kind: "single", agent: "nomad", task: "look", definition: value },
+    });
+    assert.strictEqual(validator.check(request({ ...definition, extra: true })), true);
+    assert.strictEqual(
+      validator.check(request({ ...definition, prompt: { ...definition.prompt, extra: true } })),
+      true,
+    );
+
+    const refused = await tool.execute(
+      "",
+      request({ ...definition, extensions: [] }),
+      undefined,
+      undefined,
+      stub.context,
+    );
+    assert.match(refused.content[0]?.text ?? "", /extensions/);
+    assert.match(refused.content[0]?.text ?? "", /only a registered definition/);
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("an inline definition drops unknown fields before the request identity", async () => {
+  const runtime = await open({ hang: true });
+  try {
+    const stub = makeStubPi({ settings: { packages: [] } });
+    registerDelegateTools(stub.api, {
+      runtime: () => runtime,
+      catalogue: createCatalogue(),
+      host,
+      launchWaitMs: () => 50,
+    });
+    const tool = stub.registrations.toolDefinitions.get("delegate_launch") as {
+      execute: (
+        id: string,
+        params: unknown,
+        signal: undefined,
+        onUpdate: undefined,
+        ctx: unknown,
+      ) => Promise<{
+        content: readonly { readonly text: string }[];
+        details?: { readonly run?: { readonly runId: string } };
+      }>;
+    };
+    const definition = {
+      name: "nomad",
+      role: "auditor",
+      prompt: { role: "audit" },
+      tools: ["read"],
+    };
+    const launchOnce = (value: object) =>
+      tool.execute(
+        "",
+        { request: { kind: "single", agent: "nomad", task: "look", definition: value } },
+        undefined,
+        undefined,
+        stub.context,
+      );
+    const first = await launchOnce({ ...definition, extra: true });
+    const second = await launchOnce(definition);
+    assert.ok(first.details?.run?.runId);
+    assert.ok(second.details?.run?.runId);
+    assert.strictEqual(first.details?.run?.runId, second.details?.run?.runId);
+    const index = await runtime.snapshot(RunIndexDoc);
+    assert.strictEqual(index?.runIds.length, 1);
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("an unresolved toolkit name is refused at launch", async () => {
+  const runtime = await open();
+  try {
+    const definition = defineAgent({
+      name: "needs-missing",
+      role: "audit",
+      prompt: { role: "audit" },
+      tools: ["read"],
+      extensions: ["missing-extension"],
+      approval: { gates: [] },
+    });
+    await assert.rejects(
+      launch(
+        { kind: "single", agent: definition.name, task: "look" },
+        { ...depsFor(runtime), catalogue: createCatalogue([definition]) },
+      ),
+      (error: unknown) => error instanceof Error && error.message.includes("missing-extension"),
+    );
+    const index = await runtime.snapshot(RunIndexDoc);
+    assert.deepStrictEqual(index?.runIds ?? [], []);
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("a repeat of a terminal launch starts the next attempt", async () => {
+  const runtime = await open();
+  try {
+    const request = { kind: "single", agent: "scout", task: "look around" } as const;
+    const first = await launch(request, depsFor(runtime));
+    const second = await launch(request, depsFor(runtime));
+    assert.notStrictEqual(first.view.runId, second.view.runId);
+
+    const index = await runtime.snapshot(RunIndexDoc);
+    assert.strictEqual(index?.runIds.length, 2);
+    const firstDoc = await runtime.snapshot(RunDoc, first.view.runId);
+    const secondDoc = await runtime.snapshot(RunDoc, second.view.runId);
+    assert.notStrictEqual(firstDoc?.childConversationId, secondDoc?.childConversationId);
+    assert.strictEqual(secondDoc?.attempt, 2);
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("a launch past the soft deadline returns running", async () => {
+  const runtime = await open({ hang: true });
+  try {
+    const result = await launch(
+      { kind: "single", agent: "scout", task: "look around" },
+      depsFor(runtime, 50),
+    );
+    assert.strictEqual(result.view.status, "running");
+    assert.ok(result.text.includes(result.view.runId), result.text);
+    const index = await runtime.snapshot(RunIndexDoc);
+    assert.strictEqual(index?.runIds.length, 1);
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("the same launch after reopen reuses the unfinished run", async () => {
+  const identity = await identityFor("s-1");
+  const request = { kind: "single", agent: "scout", task: "look around" } as const;
+
+  const first = await open({ identity, hang: true });
+  const firstResult = await launch(request, depsFor(first, 50));
+  const firstDoc = await first.snapshot(RunDoc, firstResult.view.runId);
+  await first.close();
+
+  const second = await open({ identity, hang: true });
+  try {
+    const secondResult = await launch(request, depsFor(second, 50));
+    assert.strictEqual(secondResult.view.status, "running");
+    assert.strictEqual(secondResult.view.runId, firstResult.view.runId);
+    const index = await second.snapshot(RunIndexDoc);
+    assert.strictEqual(index?.runIds.length, 1);
+    const secondDoc = await second.snapshot(RunDoc, secondResult.view.runId);
+    assert.strictEqual(secondDoc?.childConversationId, firstDoc?.childConversationId);
+    assert.ok(storePathFor(identity).endsWith("delegates-s-1.sqlite"));
+  } finally {
+    await second.close();
+  }
+});
+
+it("cancelling the launch aborts the run", async () => {
+  const runtime = await open({ hang: true });
+  try {
+    const controller = new AbortController();
+    const pending = launch(
+      { kind: "single", agent: "scout", task: "look around" },
+      { ...depsFor(runtime, 5_000), signal: controller.signal },
+    );
+    setTimeout(() => controller.abort(), 25);
+    const result = await pending;
+    assert.strictEqual(result.view.status, "stopped");
+    const doc = await runtime.snapshot(RunDoc, result.view.runId);
+    assert.ok(doc?.childConversationId !== null);
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("a memory-backed runtime launches without touching a store file", async () => {
+  const storage = new MemoryStorage();
+  const runtime = await open({ storage, text: "hello" });
+  try {
+    const result = await launch(
+      { kind: "single", agent: "builder", task: "build it" },
+      depsFor(runtime),
+    );
+    assert.strictEqual(result.view.status, "answered");
+    const doc = await runtime.snapshot(RunDoc, result.view.runId);
+    const agent = await childAgent(runtime.harness, doc!.childConversationId!);
+    assert.deepStrictEqual(agent?.tools, ["read", "bash", "write", "edit"]);
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("a definition that selects only coding still gets the gate guard", async () => {
+  const deployer = defineAgent({
+    name: "deployer",
+    role: "Deploy agent",
+    prompt: { role: "You deploy things." },
+    tools: ["read"],
+    extensions: [CODING_EXTENSION],
+    approval: { gates: [{ name: "deploy", tools: ["bash"], match: "deploy" }] },
+  });
+  const runtime = await open({ text: "ready" });
+  try {
+    const result = await launch(
+      { kind: "single", agent: "deployer", task: "deploy it" },
+      { ...depsFor(runtime), catalogue: createCatalogue([deployer]) },
+    );
+    assert.strictEqual(result.view.status, "answered");
+    const doc = await runtime.snapshot(RunDoc, result.view.runId);
+    const childId = doc!.childConversationId!;
+    const agent = await childAgent(runtime.harness, childId);
+    assert.deepStrictEqual(agent?.extensions, [CODING_EXTENSION, GATE_GUARD_EXTENSION]);
+    const toolkit = await runtime.harness.snapshot(
+      ToolkitDoc,
+      childId as never,
+      BACKGROUND_CONTEXT,
+    );
+    assert.deepStrictEqual(toolkit?.approval.gates, deployer.approval.gates);
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("an inline definition cannot remove a registered approval rule", async () => {
+  const auditor = defineAgent({
+    name: "auditor",
+    role: "Audit agent",
+    prompt: { role: "You audit things." },
+    tools: ["read"],
+    extensions: [CODING_EXTENSION],
+    approval: { gates: [{ name: "deploy", tools: ["bash"], match: "deploy" }] },
+  });
+  const runtime = await open({ text: "audited" });
+  try {
+    const result = await launch(
+      {
+        kind: "single",
+        agent: "auditor",
+        task: "audit it",
+        definition: {
+          name: "auditor",
+          role: "narrowed",
+          prompt: { role: "narrowed" },
+          tools: ["read"],
+        },
+      },
+      { ...depsFor(runtime), catalogue: createCatalogue([auditor]) },
+    );
+    assert.strictEqual(result.view.status, "answered");
+    const doc = await runtime.snapshot(RunDoc, result.view.runId);
+    const childId = doc!.childConversationId!;
+    const agent = await childAgent(runtime.harness, childId);
+    assert.deepStrictEqual(agent?.extensions, [CODING_EXTENSION, GATE_GUARD_EXTENSION]);
+    assert.deepStrictEqual(agent?.tools, ["read"]);
+    const toolkit = await runtime.harness.snapshot(
+      ToolkitDoc,
+      childId as never,
+      BACKGROUND_CONTEXT,
+    );
+    assert.deepStrictEqual(toolkit?.approval.gates, auditor.approval.gates);
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("a retry of a failed launch starts the next attempt", async () => {
+  const runtime = await open({ failAt: [1, 2] });
+  try {
+    const request = { kind: "single", agent: "scout", task: "look around" } as const;
+    const first = await launch(request, depsFor(runtime));
+    assert.strictEqual(first.view.status, "failed");
+    const second = await launch(request, depsFor(runtime));
+    assert.strictEqual(second.view.status, "failed");
+    assert.notStrictEqual(second.view.runId, first.view.runId);
+
+    const index = await runtime.snapshot(RunIndexDoc);
+    assert.deepStrictEqual(index?.runIds, [first.view.runId, second.view.runId]);
+    const firstDoc = await runtime.snapshot(RunDoc, first.view.runId);
+    const secondDoc = await runtime.snapshot(RunDoc, second.view.runId);
+    assert.strictEqual(secondDoc?.attempt, 2);
+    assert.notStrictEqual(secondDoc?.childConversationId, firstDoc?.childConversationId);
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("the launch deadline uses the injected timers", async () => {
+  const runtime = await open({ hang: true });
+  try {
+    const timers = {
+      setTimeout: (callback: () => void) => {
+        callback();
+        return 1;
+      },
+      clearTimeout: () => {},
+    };
+    const result = await launch(
+      { kind: "single", agent: "scout", task: "look around" },
+      { ...depsFor(runtime, 60_000), timers },
+    );
+    assert.strictEqual(result.view.status, "running");
+  } finally {
+    await runtime.close();
+  }
+});

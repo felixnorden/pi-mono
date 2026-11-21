@@ -1,0 +1,284 @@
+import { Result, Schema } from "effect";
+import type { SessionRuntime } from "../../runtime/session.ts";
+import { systemTimers, type Timers } from "../../runtime/timers.ts";
+import { RunDoc, type RunInput } from "../run-records.ts";
+import type { FanoutInput } from "./fanout.ts";
+import { statusOf, viewRun, type RunView } from "../view.ts";
+import { resolverFor } from "../run-records.ts";
+import { resolveStoredToolkit } from "../toolkit.ts";
+import { AgentDoc } from "@earendil-works/pi-durable";
+import { decideGate } from "./gates.ts";
+
+export class RunNotFound extends Schema.TaggedError<RunNotFound>()("RunNotFound", {
+  message: Schema.String,
+}) {}
+export class RunNotRunning extends Schema.TaggedError<RunNotRunning>()("RunNotRunning", {
+  message: Schema.String,
+}) {}
+export class RunNotResumable extends Schema.TaggedError<RunNotResumable>()("RunNotResumable", {
+  message: Schema.String,
+}) {}
+export class InvalidControlRequest extends Schema.TaggedError<InvalidControlRequest>()(
+  "InvalidControlRequest",
+  { message: Schema.String },
+) {}
+
+export const ControlRequest = Schema.Union([
+  Schema.Struct({
+    action: Schema.Literal("steer"),
+    run: Schema.String,
+    message: Schema.String,
+  }),
+  Schema.Struct({ action: Schema.Literal("stop"), run: Schema.String }),
+  Schema.Struct({ action: Schema.Literal("resume"), run: Schema.String }),
+  Schema.Struct({
+    action: Schema.Literals(["approve", "deny"]),
+    run: Schema.String,
+    gate: Schema.String,
+    note: Schema.optional(Schema.String),
+  }),
+]);
+export type ControlRequest = Schema.Schema.Type<typeof ControlRequest>;
+
+const missingFieldFor = (input: unknown): string | undefined => {
+  const record =
+    typeof input === "object" && input !== null ? (input as Record<string, unknown>) : {};
+  if (record.action === "steer" && typeof record.message !== "string") return "message";
+  if (
+    (record.action === "approve" || record.action === "deny") &&
+    typeof record.gate !== "string"
+  ) {
+    return "gate";
+  }
+  if (typeof record.run !== "string") return "run";
+  return undefined;
+};
+
+/** Decode at the boundary: a bad request names its action and the field it misses. */
+const decodeControl = (input: unknown): ControlRequest => {
+  const decoded = Schema.decodeUnknownResult(ControlRequest)(input);
+  if (Result.isSuccess(decoded)) return decoded.success;
+  const record =
+    typeof input === "object" && input !== null ? (input as Record<string, unknown>) : {};
+  const action = typeof record.action === "string" ? record.action : "unknown";
+  const missing = missingFieldFor(input);
+  throw new InvalidControlRequest({
+    message:
+      `Control action "${action}" is invalid: ` +
+      (missing === undefined ? "check its fields." : `${missing} is required.`),
+  });
+};
+
+export interface ControlDeps {
+  readonly runtime: SessionRuntime;
+  readonly waitMs: number;
+  readonly timers?: Timers;
+}
+
+export interface GateOutcome {
+  readonly gate: string;
+  readonly decision: "approve" | "deny";
+  readonly deliveredTaskIds: readonly number[];
+  readonly endedTaskIds: readonly number[];
+}
+
+export interface ControlResult {
+  readonly view: RunView;
+  readonly gate?: GateOutcome;
+}
+
+const load = async (request: ControlRequest, runtime: SessionRuntime) => {
+  const doc = await runtime.snapshot(RunDoc, request.run);
+  if (doc === undefined) {
+    throw new RunNotFound({ message: `Run ${request.run} not found.` });
+  }
+  const task =
+    doc.taskId === null
+      ? undefined
+      : await runtime.run((context) => runtime.harness.getTask(doc.taskId as never, context));
+  return { doc, task };
+};
+
+const awaitSettled = async (
+  runtime: SessionRuntime,
+  taskId: number,
+  waitMs: number,
+  timers: Timers,
+): Promise<void> => {
+  let timer: unknown;
+  try {
+    await Promise.race([
+      runtime.run((context) => runtime.harness.waitForTask(taskId as never, context)),
+      new Promise<void>((resolve) => {
+        timer = timers.setTimeout(resolve, waitMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) timers.clearTimeout(timer);
+  }
+};
+
+const missingFor = async (
+  runId: string,
+  runtime: SessionRuntime,
+): Promise<{ readonly missing: readonly string[]; readonly available: string }> => {
+  const run = await viewRun(runId, runtime);
+  const doc = await runtime.snapshot(RunDoc, runId);
+  const agent =
+    doc?.childConversationId === null || doc?.childConversationId === undefined
+      ? undefined
+      : await runtime.run((context) =>
+          runtime.harness.snapshot(AgentDoc, doc.childConversationId as never, context),
+        );
+  const resolved = resolveStoredToolkit(agent, resolverFor(runtime.registry.snapshot()));
+  return {
+    missing: [...new Set([...run.missing, ...resolved.missing])],
+    available:
+      `extensions: ${resolved.available.extensions.join(", ") || "(none)"}; ` +
+      `tools: ${resolved.available.tools.join(", ") || "(none)"}`,
+  };
+};
+
+/** Three user verbs over durable primitives. */
+export const control = async (input: unknown, deps: ControlDeps): Promise<ControlResult> => {
+  const request = decodeControl(input);
+  const { runtime } = deps;
+  const { doc, task } = await load(request, runtime);
+  const status = statusOf(task);
+
+  if (request.action === "steer") {
+    const missing = await missingFor(request.run, runtime);
+    if (missing.missing.length > 0) {
+      throw new RunNotRunning({
+        message: `Run ${request.run} is missing ${missing.missing.join(", ")}; ${missing.available}.`,
+      });
+    }
+    if (status !== "running" && status !== "waiting") {
+      throw new RunNotRunning({
+        message: `Run ${request.run} is ${status}, not running; nothing to steer.`,
+      });
+    }
+    if (doc.childConversationId === null) {
+      throw new RunNotRunning({
+        message: `Run ${request.run} has no child conversation to steer.`,
+      });
+    }
+    const conversation = await runtime.run((context) =>
+      runtime.harness.conversation(doc.childConversationId as never, context),
+    );
+    if (conversation === undefined) {
+      throw new RunNotRunning({
+        message: `Run ${request.run}: child conversation is missing.`,
+      });
+    }
+    await runtime.run((context) =>
+      conversation.submit({ type: "input", content: request.message, whenBusy: "steer" }, context),
+    );
+    return { view: await viewRun(request.run, runtime) };
+  }
+
+  if (request.action === "stop") {
+    if (doc.taskId !== null) {
+      await runtime.run((context) => runtime.harness.abortTask(doc.taskId as never, context));
+      await awaitSettled(runtime, doc.taskId, deps.waitMs, deps.timers ?? systemTimers);
+    }
+    return { view: await viewRun(request.run, runtime) };
+  }
+
+  if (request.action === "approve" || request.action === "deny") {
+    const decided = await decideGate(
+      {
+        run: request.run,
+        gate: request.gate,
+        decision: request.action,
+        ...(request.note === undefined ? {} : { note: request.note }),
+      },
+      runtime,
+    );
+    if (doc.taskId !== null) {
+      await awaitSettled(runtime, doc.taskId, deps.waitMs, deps.timers ?? systemTimers);
+    }
+    return {
+      view: await viewRun(request.run, runtime),
+      gate: {
+        gate: request.gate,
+        decision: request.action,
+        deliveredTaskIds: decided.deliveredTaskIds,
+        endedTaskIds: decided.endedTaskIds,
+      },
+    };
+  }
+
+  if (status !== "failed" && status !== "stopped") {
+    throw new RunNotResumable({
+      message: `Run ${request.run} is ${status}; only a failed or stopped run can resume.`,
+    });
+  }
+
+  const missing = await missingFor(request.run, runtime);
+  if (missing.missing.length > 0) {
+    throw new RunNotResumable({
+      message: `Run ${request.run} is missing ${missing.missing.join(", ")}; ${missing.available}.`,
+    });
+  }
+  const previousTask = task;
+  if (previousTask === undefined) {
+    throw new RunNotResumable({
+      message: `Run ${request.run} has no recorded input to resume.`,
+    });
+  }
+  const previousTaskId = doc.taskId as unknown as number;
+  const seed = { definition: doc.definition, lane: doc.lane };
+  let resumedTaskId: number;
+
+  if (previousTask.kind === "delegates.fanout") {
+    const previous = previousTask.input as unknown as FanoutInput;
+    const answeredChildren: { child: number; taskId: number }[] = [];
+    for (const [child, childRunId] of doc.childRunIds.entries()) {
+      const childDoc = await runtime.snapshot(RunDoc, childRunId);
+      if (childDoc?.taskId === null || childDoc?.taskId === undefined) continue;
+      const childTask = await runtime.run((context) =>
+        runtime.harness.getTask(childDoc.taskId as never, context),
+      );
+      if (statusOf(childTask) === "answered") {
+        answeredChildren.push({ child, taskId: childDoc.taskId });
+      }
+    }
+    const resumed: FanoutInput = {
+      ...previous,
+      submissionKeyPrefix: `${request.run}:resume:${previousTaskId}`,
+      ...(answeredChildren.length === 0 ? {} : { answeredChildren }),
+    };
+    resumedTaskId = await runtime.run((context) =>
+      runtime.harness.commit(async (tx) => {
+        const taskId = await tx.createTask(runtime.tasks.fanout, resumed, {
+          ownership: { kind: "conversation" },
+          conversationId: runtime.root.id,
+        });
+        const run = await tx.doc(RunDoc, request.run, seed);
+        run.taskId = taskId as unknown as number;
+        return taskId as unknown as number;
+      }, context),
+    );
+  } else {
+    const previous = previousTask.input as unknown as RunInput;
+    const resumed: RunInput = {
+      ...previous,
+      submissionKey: `${request.run}:resume:${previousTaskId}`,
+    };
+    resumedTaskId = await runtime.run((context) =>
+      runtime.harness.commit(async (tx) => {
+        const taskId = await tx.createTask(runtime.tasks.run, resumed, {
+          ownership: { kind: "conversation" },
+          conversationId: runtime.root.id,
+        });
+        const run = await tx.doc(RunDoc, request.run, seed);
+        run.taskId = taskId as unknown as number;
+        return taskId as unknown as number;
+      }, context),
+    );
+  }
+
+  await awaitSettled(runtime, resumedTaskId, deps.waitMs, deps.timers ?? systemTimers);
+  return { view: await viewRun(request.run, runtime) };
+};

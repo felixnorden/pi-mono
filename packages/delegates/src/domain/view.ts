@@ -1,0 +1,263 @@
+import { AgentDoc, type TaskRecord } from "@earendil-works/pi-durable";
+import { Schema } from "effect";
+import { answerText, resolverFor, RunDoc, RunIndexDoc, type RunResult } from "./run-records.ts";
+import { resolveStoredToolkit } from "./toolkit.ts";
+import { GateDecision, GateRecord, pendingGates } from "./orchestration/gates.ts";
+import { ReviewDoc, ReviewRecord } from "./orchestration/review.ts";
+import type { SessionRuntime } from "../runtime/session.ts";
+
+export const RunStatus = Schema.Literals([
+  "queued",
+  "running",
+  "waiting",
+  "answered",
+  "failed",
+  "stopped",
+  "denied",
+]);
+export type RunStatus = Schema.Schema.Type<typeof RunStatus>;
+
+export const ChildView = Schema.Struct({
+  child: Schema.Number,
+  /** The child run id, so control can address one child of a fanout. */
+  runId: Schema.String,
+  agent: Schema.String,
+  status: RunStatus,
+  answer: Schema.NullOr(Schema.String),
+});
+export type ChildView = Schema.Schema.Type<typeof ChildView>;
+
+export const LaneView = Schema.Struct({
+  name: Schema.String,
+  running: Schema.Number,
+  queued: Schema.Number,
+  answered: Schema.Number,
+});
+export type LaneView = Schema.Schema.Type<typeof LaneView>;
+
+export const RunView = Schema.Struct({
+  runId: Schema.String,
+  definition: Schema.String,
+  lane: Schema.String,
+  status: RunStatus,
+  answer: Schema.NullOr(Schema.String),
+  children: Schema.Array(ChildView),
+  missing: Schema.Array(Schema.String),
+  /** Gate names the run waits on; empty unless `status` is `waiting`. */
+  gates: Schema.Array(Schema.String),
+  diagnostic: Schema.NullOr(Schema.String),
+});
+export type RunView = Schema.Schema.Type<typeof RunView>;
+
+export const SessionView = Schema.Struct({
+  runs: Schema.Array(RunView),
+  lanes: Schema.Array(LaneView),
+  gates: Schema.Array(GateRecord),
+  reviews: Schema.Array(ReviewRecord),
+});
+export type SessionView = Schema.Schema.Type<typeof SessionView>;
+
+const resultOf = (
+  task: TaskRecord<unknown, unknown, unknown> | undefined,
+): RunResult | undefined => {
+  if (task?.state.status !== "terminal") return undefined;
+  return task.state.outcome.status === "completed" || task.state.outcome.status === "aborted"
+    ? (task.state.outcome.result as RunResult | undefined)
+    : undefined;
+};
+
+/** Durable task state → the one status a person reads. */
+export const statusOf = (task: TaskRecord<unknown, unknown, unknown> | undefined): RunStatus => {
+  if (task === undefined) return "queued";
+  const state = task.state;
+  switch (state.status) {
+    case "pending":
+      return "queued";
+    case "running":
+    case "completing":
+      return "running";
+    case "waiting":
+      return "waiting";
+    case "sleeping": {
+      const signals = state.signals ?? [];
+      if (signals.length === 0) return "queued";
+      return signals.some((signal) => signal.signal === GateDecision.name) ? "waiting" : "running";
+    }
+    case "terminal": {
+      const outcome = state.outcome;
+      if (outcome.status === "aborted") return "stopped";
+      if (
+        outcome.status === "failed" ||
+        outcome.status === "faulted" ||
+        outcome.status === "orphaned"
+      ) {
+        return "failed";
+      }
+      const result = state.outcome.result as RunResult | undefined;
+      return result?.status ?? "failed";
+    }
+  }
+};
+
+const diagnosticOf = (task: TaskRecord<unknown, unknown, unknown> | undefined): string | null => {
+  if (task === undefined) return null;
+  const state = task.state;
+  if (state.status !== "terminal") return null;
+  if (state.outcome.status === "failed" || state.outcome.status === "faulted") {
+    return state.outcome.error.message;
+  }
+  if (state.outcome.status === "orphaned") return state.outcome.reason;
+  const result = state.outcome.result as RunResult | undefined;
+  return result?.status === "failed" ? result.diagnostic : null;
+};
+
+export const viewOf = (input: {
+  readonly runId: string;
+  readonly definition: string;
+  readonly lane: string;
+  readonly requestedAgent: string;
+  readonly task: TaskRecord<unknown, unknown, unknown> | undefined;
+  readonly missing: readonly string[];
+  readonly children?: readonly ChildView[];
+  readonly gates?: readonly string[];
+}): RunView => {
+  const recordedStatus = statusOf(input.task);
+  const status: RunStatus =
+    (input.gates?.length ?? 0) > 0 && recordedStatus === "running" ? "waiting" : recordedStatus;
+  const result = resultOf(input.task);
+  const answer = result?.status === "answered" ? result.answer : null;
+  return {
+    runId: input.runId,
+    definition: input.definition,
+    lane: input.lane,
+    status,
+    answer,
+    children: input.children ?? [
+      {
+        child: 0,
+        runId: input.runId,
+        agent: input.requestedAgent || input.definition,
+        status,
+        answer,
+      },
+    ],
+    missing: input.missing,
+    gates: input.gates ?? [],
+    diagnostic: diagnosticOf(input.task),
+  };
+};
+
+const childView = async (
+  runtime: SessionRuntime,
+  runId: string,
+  index: number,
+): Promise<{ readonly child: ChildView; readonly missing: readonly string[] }> => {
+  const doc = await runtime.snapshot(RunDoc, runId);
+  const task =
+    doc?.taskId === null || doc?.taskId === undefined
+      ? undefined
+      : await runtime.run((context) => runtime.harness.getTask(doc.taskId as never, context));
+  const agent =
+    doc?.childConversationId === null || doc?.childConversationId === undefined
+      ? undefined
+      : await runtime.run((context) =>
+          runtime.harness.snapshot(AgentDoc, doc.childConversationId as never, context),
+        );
+  const missing = resolveStoredToolkit(agent, resolverFor(runtime.registry.snapshot())).missing;
+  const gateRunId = doc?.gateRunId === undefined || doc.gateRunId === "" ? runId : doc.gateRunId;
+  const gateNames = (await pendingGates(runtime, gateRunId))
+    .filter((gate) => (gate.childRunIds ?? []).includes(runId))
+    .map((gate) => gate.gate);
+  const recorded = statusOf(task);
+  const status: RunStatus = gateNames.length > 0 && recorded === "running" ? "waiting" : recorded;
+  const result = resultOf(task);
+  return {
+    child: {
+      child: index,
+      runId,
+      agent: doc?.requestedAgent || doc?.definition || "unknown",
+      status,
+      answer: result?.status === "answered" ? result.answer : null,
+    },
+    missing,
+  };
+};
+
+export const viewRun = async (runId: string, runtime: SessionRuntime): Promise<RunView> => {
+  const doc = await runtime.snapshot(RunDoc, runId);
+  if (doc === undefined) throw new Error(`Run ${runId} not found.`);
+  const task =
+    doc.taskId === null
+      ? undefined
+      : await runtime.run((context) => runtime.harness.getTask(doc.taskId as never, context));
+
+  if (doc.childRunIds.length > 0) {
+    const children: ChildView[] = [];
+    const missing: string[] = [];
+    for (const [index, childRunId] of doc.childRunIds.entries()) {
+      const child = await childView(runtime, childRunId, index);
+      children.push(child.child);
+      missing.push(...child.missing);
+    }
+    return viewOf({
+      runId,
+      definition: doc.definition,
+      lane: doc.lane,
+      requestedAgent: doc.requestedAgent,
+      task,
+      missing,
+      children,
+      gates: (await pendingGates(runtime, doc.gateRunId || runId)).map((gate) => gate.gate),
+    });
+  }
+
+  const agent =
+    doc.childConversationId === null
+      ? undefined
+      : await runtime.run((context) =>
+          runtime.harness.snapshot(AgentDoc, doc.childConversationId as never, context),
+        );
+  const missing = resolveStoredToolkit(agent, resolverFor(runtime.registry.snapshot())).missing;
+  return viewOf({
+    runId,
+    definition: doc.definition,
+    lane: doc.lane,
+    requestedAgent: doc.requestedAgent,
+    task,
+    missing,
+    gates: (await pendingGates(runtime, doc.gateRunId || runId)).map((gate) => gate.gate),
+  });
+};
+
+export const laneViews = (runs: readonly RunView[]): readonly LaneView[] => {
+  const lanes = new Map<string, { running: number; queued: number; answered: number }>();
+  for (const run of runs) {
+    const lane = lanes.get(run.lane) ?? { running: 0, queued: 0, answered: 0 };
+    // A fanout reports one lane row per child; a single run has one synthetic row.
+    const rows = run.children.length > 0 ? run.children : [{ status: run.status }];
+    for (const row of rows) {
+      if (row.status === "running" || row.status === "waiting") lane.running += 1;
+      else if (row.status === "queued") lane.queued += 1;
+      else if (row.status === "answered") lane.answered += 1;
+    }
+    lanes.set(run.lane, lane);
+  }
+  return [...lanes].map(([name, counts]) => ({ name, ...counts }));
+};
+
+export const viewSession = async (runtime: SessionRuntime): Promise<SessionView> => {
+  const index = await runtime.snapshot(RunIndexDoc);
+  const runs: RunView[] = [];
+  for (const runId of index?.runIds ?? []) {
+    runs.push(await viewRun(runId, runtime));
+  }
+  const reviews: ReviewRecord[] = [];
+  for (const runId of index?.runIds ?? []) {
+    const review = await runtime.snapshot(ReviewDoc, runId);
+    if (review !== undefined) reviews.push(review);
+  }
+  return { runs, lanes: laneViews(runs), gates: await pendingGates(runtime), reviews };
+};
+
+/** The text of a child's answer, for callers that read the transcript directly. */
+export { answerText };

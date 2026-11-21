@@ -1,0 +1,259 @@
+import type { ModelRegistry } from "@earendil-works/pi-coding-agent";
+import type {
+  AnyModel,
+  Api,
+  AssistantImages,
+  AssistantMessage,
+  AssistantMessageEventStream,
+  AuthOperationOptions,
+  ClassifierApi,
+  ClassifierContext,
+  ClassifierModel,
+  ClassifierResult,
+  Context,
+  ImageApi,
+  ImageModel,
+  ImagesContext,
+  Model,
+  ModelType,
+  ModelTypeMap,
+  ModelsApiStreamOptions,
+  ModelsClassifierOptions,
+  ModelsImagesOptions,
+  ModelsRefreshOptions,
+  ModelsRefreshResult,
+  ModelsSimpleStreamOptions,
+  Provider,
+} from "@earendil-works/pi-ai";
+import type { Models } from "@earendil-works/pi-ai/models";
+import { Schema } from "effect";
+
+/**
+ * The facade subset this adapter may read. A `Pick`, so `tsc` fails when the
+ * facade moves.
+ */
+export type HostModelSource = Pick<
+  ModelRegistry,
+  | "getProvider"
+  | "getAll"
+  | "getAvailable"
+  | "find"
+  | "getModelsOfType"
+  | "getModelOfType"
+  | "getAvailableOfType"
+  | "getProviderAuthStatus"
+  | "getProviderAuth"
+  | "isUsingOAuth"
+  | "refresh"
+  | "stream"
+  | "streamSimple"
+  | "complete"
+  | "classify"
+  | "generateImages"
+>;
+
+/**
+ * The facade's members that the durable `Models` contract needs and the
+ * ModelRegistry cannot serve. Every one rejects or throws; none is emulated.
+ *
+ * | `Models` member | ModelRegistry 1.6.0 |
+ * | --- | --- |
+ * | `getProviders` | no provider enumeration |
+ * | `login` | owned by Pi's `/login` |
+ * | `logout` | owned by Pi's `/logout` |
+ * | `streamDeferred` | no deferred transport |
+ * | `fetchDeferred` | no deferred transport |
+ * | `cancelDeferred` | no deferred transport |
+ */
+export const UnsupportedCapability = Schema.Union([
+  Schema.Literal("providerSignIn"),
+  Schema.Literal("providerSignOut"),
+  Schema.Literal("deferredStream"),
+  Schema.Literal("deferredFetch"),
+  Schema.Literal("deferredCancel"),
+  Schema.Literal("providerEnumeration"),
+]);
+export type UnsupportedCapability = Schema.Schema.Type<typeof UnsupportedCapability>;
+
+export class UnsupportedModelCapability extends Schema.TaggedError<UnsupportedModelCapability>()(
+  "UnsupportedModelCapability",
+  { capability: UnsupportedCapability, message: Schema.String },
+) {}
+
+const unsupported = (
+  capability: UnsupportedCapability,
+  provider: string | undefined,
+): UnsupportedModelCapability =>
+  new UnsupportedModelCapability({
+    capability,
+    message:
+      `The host's model registry cannot serve ${capability}` +
+      (provider === undefined ? "." : ` for provider ${provider}.`),
+  });
+
+const MODEL_TYPES: readonly ModelType[] = ["chat", "image", "classifier"];
+
+/**
+ * Presents the host session's `ModelRegistry` as the durable runtime's
+ * `Models`. Catalogue and auth reads pass through; six capabilities the facade
+ * cannot serve reject with a typed error naming the capability and provider.
+ */
+export class HostModelAdapter implements Models {
+  constructor(private readonly host: HostModelSource) {}
+
+  getProviders(): readonly Provider[] {
+    throw unsupported("providerEnumeration", undefined);
+  }
+
+  getProvider(id: string): Provider | undefined {
+    return this.host.getProvider(id);
+  }
+
+  getModels(provider?: string): readonly Model<Api>[] {
+    const models = this.host.getAll();
+    return provider === undefined ? models : models.filter((model) => model.provider === provider);
+  }
+
+  getModel(provider: string, id: string): Model<Api> | undefined {
+    return this.host.find(provider, id);
+  }
+
+  getModelsOfType<TType extends ModelType>(
+    type: TType,
+    provider?: string,
+  ): readonly ModelTypeMap[TType][] {
+    return this.host.getModelsOfType(type, provider);
+  }
+
+  getModelOfType<TType extends ModelType>(
+    type: TType,
+    provider: string,
+    id: string,
+  ): ModelTypeMap[TType] | undefined {
+    return this.host.getModelOfType(type, provider, id);
+  }
+
+  getAllModels(provider?: string): readonly AnyModel[] {
+    return MODEL_TYPES.flatMap((type) => this.host.getModelsOfType(type, provider));
+  }
+
+  refresh(options?: ModelsRefreshOptions): Promise<ModelsRefreshResult> {
+    return this.host.refresh(options);
+  }
+
+  async checkAuth(
+    providerId: string,
+    _options?: AuthOperationOptions,
+  ): Promise<{ readonly source?: string; readonly type: "api_key" | "oauth" } | undefined> {
+    const status = this.host.getProviderAuthStatus(providerId);
+    if (!status.configured) return undefined;
+    const model = this.getModels(providerId)[0];
+    const type = model !== undefined && this.host.isUsingOAuth(model) ? "oauth" : "api_key";
+    return status.source === undefined ? { type } : { type, source: status.source };
+  }
+
+  async getAvailable(
+    providerId?: string,
+    options?: AuthOperationOptions,
+  ): Promise<readonly Model<Api>[]> {
+    const available = await Promise.all(
+      MODEL_TYPES.map((type) => this.host.getAvailableOfType(type, providerId, options)),
+    );
+    return (available.flat() as readonly Model<Api>[]).filter(
+      (model) => providerId === undefined || model.provider === providerId,
+    );
+  }
+
+  getAvailableOfType<TType extends ModelType>(
+    type: TType,
+    providerId?: string,
+    options?: AuthOperationOptions,
+  ): Promise<readonly ModelTypeMap[TType][]> {
+    return this.host.getAvailableOfType(type, providerId, options);
+  }
+
+  async getAllAvailable(
+    providerId?: string,
+    options?: AuthOperationOptions,
+  ): Promise<readonly AnyModel[]> {
+    const available: AnyModel[] = [];
+    for (const type of MODEL_TYPES) {
+      available.push(...(await this.host.getAvailableOfType(type, providerId, options)));
+    }
+    return available;
+  }
+
+  readonly getAuth: Models["getAuth"] = (modelOrProvider: string | AnyModel) => {
+    const provider =
+      typeof modelOrProvider === "string" ? modelOrProvider : modelOrProvider.provider;
+    return this.host.getProviderAuth(provider);
+  };
+
+  login(): Promise<never> {
+    return Promise.reject(unsupported("providerSignIn", undefined));
+  }
+
+  logout(providerId: string): Promise<never> {
+    return Promise.reject(unsupported("providerSignOut", providerId));
+  }
+
+  stream<TApi extends Api>(
+    model: Model<TApi>,
+    context: Context,
+    options?: ModelsApiStreamOptions<TApi>,
+  ): AssistantMessageEventStream {
+    return this.host.stream(model, context, options);
+  }
+
+  complete<TApi extends Api>(
+    model: Model<TApi>,
+    context: Context,
+    options?: ModelsApiStreamOptions<TApi>,
+  ): Promise<AssistantMessage> {
+    return this.host.complete(model, context, options);
+  }
+
+  streamSimple(
+    model: Model<Api>,
+    context: Context,
+    options?: ModelsSimpleStreamOptions,
+  ): AssistantMessageEventStream {
+    return this.host.streamSimple(model, context, options);
+  }
+
+  completeSimple(
+    model: Model<Api>,
+    context: Context,
+    options?: ModelsSimpleStreamOptions,
+  ): Promise<AssistantMessage> {
+    return this.streamSimple(model, context, options).result();
+  }
+
+  streamDeferred(): AssistantMessageEventStream {
+    throw unsupported("deferredStream", undefined);
+  }
+
+  fetchDeferred(model: Model<Api>): Promise<never> {
+    return Promise.reject(unsupported("deferredFetch", model.provider));
+  }
+
+  cancelDeferred(model: Model<Api>): Promise<never> {
+    return Promise.reject(unsupported("deferredCancel", model.provider));
+  }
+
+  generateImages(
+    model: ImageModel<ImageApi>,
+    context: ImagesContext,
+    options?: ModelsImagesOptions,
+  ): Promise<AssistantImages> {
+    return this.host.generateImages(model, context, options);
+  }
+
+  classify(
+    model: ClassifierModel<ClassifierApi>,
+    context: ClassifierContext,
+    options?: ModelsClassifierOptions,
+  ): Promise<ClassifierResult> {
+    return this.host.classify(model, context, options);
+  }
+}

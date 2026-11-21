@@ -1,0 +1,151 @@
+import { assert, it } from "@effect/vitest";
+import { Schema } from "effect";
+import {
+  decodeInlineDefinition,
+  DefinitionFieldNotAllowed,
+  InlineDefinition,
+} from "./definitions.ts";
+import { ControlRequest } from "./orchestration/control.ts";
+import { FanoutRequest } from "./orchestration/fanout.ts";
+import { ReviewRequest, SingleRequest } from "./orchestration/launch.ts";
+import { ChildView, LaneView, RunView, SessionView } from "./view.ts";
+
+it("the request shapes decode their wire values", () => {
+  assert.deepStrictEqual(
+    Schema.decodeUnknownSync(SingleRequest)({ kind: "single", agent: "scout", task: "look" }),
+    {
+      kind: "single",
+      agent: "scout",
+      task: "look",
+    },
+  );
+  assert.deepStrictEqual(
+    Schema.decodeUnknownSync(FanoutRequest)({
+      kind: "fanout",
+      lane: "review",
+      agents: [{ agent: "scout", task: "look" }],
+      policy: "failFast",
+    }),
+    {
+      kind: "fanout",
+      lane: "review",
+      agents: [{ agent: "scout", task: "look" }],
+      policy: "failFast",
+    },
+  );
+  assert.deepStrictEqual(
+    Schema.decodeUnknownSync(ReviewRequest)({
+      kind: "review",
+      task: "review",
+      reviewers: [{ agent: "reviewer" }],
+    }),
+    { kind: "review", task: "review", reviewers: [{ agent: "reviewer" }] },
+  );
+  assert.deepStrictEqual(
+    Schema.decodeUnknownSync(ControlRequest)({ action: "steer", run: "r-1", message: "go on" }),
+    { action: "steer", run: "r-1", message: "go on" },
+  );
+  assert.deepStrictEqual(
+    Schema.decodeUnknownSync(ControlRequest)({ action: "approve", run: "r-1", gate: "deploy" }),
+    { action: "approve", run: "r-1", gate: "deploy" },
+  );
+});
+
+it("the view shapes decode their values", () => {
+  const child = Schema.decodeUnknownSync(ChildView)({
+    child: 0,
+    runId: "r-1",
+    agent: "scout",
+    status: "answered",
+    answer: "done",
+  });
+  const lane = Schema.decodeUnknownSync(LaneView)({
+    name: "default",
+    running: 0,
+    queued: 0,
+    answered: 1,
+  });
+  const run = Schema.decodeUnknownSync(RunView)({
+    runId: "r-1",
+    definition: "scout",
+    lane: "default",
+    status: "answered",
+    answer: "done",
+    children: [child],
+    missing: [],
+    gates: [],
+    diagnostic: null,
+  });
+  assert.deepStrictEqual(
+    Schema.decodeUnknownSync(SessionView)({ runs: [run], lanes: [lane], gates: [], reviews: [] }),
+    { runs: [run], lanes: [lane], gates: [], reviews: [] },
+  );
+});
+
+it("an inline definition decodes as part of a single request", () => {
+  const definition = decodeInlineDefinition({
+    name: "custom",
+    role: "helper",
+    prompt: { role: "help" },
+    tools: ["read"],
+  });
+  assert.deepStrictEqual(
+    Schema.decodeUnknownSync(SingleRequest)({
+      kind: "single",
+      agent: "custom",
+      task: "look",
+      definition,
+    }),
+    { kind: "single", agent: "custom", task: "look", definition },
+  );
+});
+
+const inlineValue = {
+  name: "custom",
+  role: "helper",
+  prompt: { role: "help" },
+  tools: ["read"],
+};
+
+it("an inline definition cannot carry extensions or approval", () => {
+  const forbidden = [
+    ["extensions", ["coding"]],
+    ["approval", { gates: [] }],
+  ] as const;
+  for (const [field, value] of forbidden) {
+    let caught: unknown;
+    try {
+      decodeInlineDefinition({ ...inlineValue, [field]: value });
+    } catch (error) {
+      caught = error;
+    }
+    assert.ok(
+      caught instanceof DefinitionFieldNotAllowed &&
+        caught.field === field &&
+        caught.message.includes(field),
+      `${field} was not refused`,
+    );
+  }
+});
+
+it("an inline definition strips other unknown keys", () => {
+  const decoded = decodeInlineDefinition({ ...inlineValue, extra: true, nested: { value: 1 } });
+  assert.deepStrictEqual(decoded, inlineValue);
+});
+
+it("a valid inline definition carries no extensions or approval", () => {
+  const decoded = Schema.decodeUnknownSync(InlineDefinition)({
+    ...inlineValue,
+    model: { provider: "stub", modelId: "stub-1" },
+    thinkingLevel: "low",
+    cwd: "/tmp/work",
+  });
+  assert.deepStrictEqual(decoded, {
+    ...inlineValue,
+    model: { provider: "stub", modelId: "stub-1" },
+    thinkingLevel: "low",
+    cwd: "/tmp/work",
+  });
+  assert.ok(!("extensions" in decoded));
+  assert.ok(!("approval" in decoded));
+});

@@ -1,0 +1,186 @@
+import type { AgentChange, Extension, ToolRegistration } from "@earendil-works/pi-durable";
+import { assert, it } from "@effect/vitest";
+import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
+import { Effect, Result } from "effect";
+import { definitionPairArbitrary } from "../../test-support/arbitraries.ts";
+import {
+  createCatalogue,
+  DefinitionWidened,
+  presets,
+  type AgentDefinition,
+} from "./definitions.ts";
+import { CODING_EXTENSION } from "../domain/names.ts";
+import { bindToolkit, resolveStoredToolkit, ToolkitUnresolved } from "./toolkit.ts";
+import { planLaunch, type HostDefaults } from "./orchestration/launch.ts";
+
+const host: HostDefaults = {
+  model: { provider: "stub", modelId: "stub-1" },
+  thinkingLevel: "low",
+};
+
+const fakeExtension = (name: string): Extension => ({ name, tools: [] });
+const fakeTool = (name: string): ToolRegistration =>
+  ({ name, parameters: {} }) as unknown as ToolRegistration;
+
+const resolver = (
+  extensions: readonly string[],
+  tools: readonly string[],
+): Parameters<typeof bindToolkit>[1] => ({
+  availableExtensions: extensions,
+  availableTools: tools,
+  extension: (name) => (extensions.includes(name) ? fakeExtension(name) : undefined),
+  tool: (name) => (tools.includes(name) ? fakeTool(name) : undefined),
+});
+
+const toolsOf = (change: AgentChange): readonly string[] =>
+  Array.isArray(change.tools) ? change.tools.map((tool) => tool.name) : [];
+
+const scout = presets.find((preset) => preset.name === "scout")!;
+
+it.effect("a definition's tools replace the inherited selection", () =>
+  Effect.gen(function* () {
+    const bound = yield* bindToolkit(scout, resolver([CODING_EXTENSION], ["read", "bash"]));
+    assert.deepStrictEqual(bound.names.tools, ["read"]);
+    assert.deepStrictEqual(bound.names.extensions, [CODING_EXTENSION]);
+    assert.deepStrictEqual(toolsOf(bound.change), ["read"]);
+  }),
+);
+
+it.effect("an unresolved name fails and lists the available names", () =>
+  Effect.gen(function* () {
+    const failure = yield* bindToolkit(scout, resolver([], ["bash"])).pipe(Effect.flip);
+    assert.ok(failure instanceof ToolkitUnresolved);
+    assert.ok(failure.message.includes(CODING_EXTENSION), failure.message);
+    assert.ok(failure.message.includes("bash"), failure.message);
+  }),
+);
+
+it("an inline-only definition gets coding and its own tool subset", async () => {
+  const catalogue = createCatalogue();
+  const inline: AgentDefinition = {
+    name: "nomad",
+    role: "audit",
+    prompt: { role: "audit" },
+    tools: ["read"],
+    extensions: ["not-installed"],
+    approval: { gates: [{ name: "ship", tools: ["bash"] }] },
+  };
+  const plan = await Effect.runPromise(
+    planLaunch(
+      { kind: "single", agent: "nomad", task: "look", definition: inline },
+      catalogue,
+      host,
+    ),
+  );
+  assert.deepStrictEqual(plan.definition.extensions, [CODING_EXTENSION]);
+  assert.deepStrictEqual(plan.definition.approval.gates, []);
+  assert.deepStrictEqual(plan.definition.tools, ["read"]);
+  assert.deepStrictEqual(plan.definition.model, host.model);
+  assert.strictEqual(plan.definition.thinkingLevel, "low");
+});
+
+it("an omitted model takes the host's current model and thinking level", async () => {
+  const planned = await Effect.runPromise(
+    planLaunch({ kind: "single", agent: "scout", task: "look" }, createCatalogue(), host),
+  );
+  assert.deepStrictEqual(planned.definition.model, host.model);
+  assert.strictEqual(planned.definition.thinkingLevel, host.thinkingLevel);
+
+  const named = await Effect.runPromise(
+    planLaunch(
+      {
+        kind: "single",
+        agent: "scout",
+        task: "look",
+        definition: {
+          name: "scout",
+          role: "audit",
+          prompt: { role: "audit" },
+          model: { provider: "other", modelId: "other-1" },
+          thinkingLevel: "high",
+          tools: ["read"],
+        },
+      },
+      createCatalogue(),
+      host,
+    ),
+  );
+  assert.deepStrictEqual(named.definition.model, { provider: "other", modelId: "other-1" });
+  assert.strictEqual(named.definition.thinkingLevel, "high");
+});
+
+it("an unknown definition name fails and lists the presets", async () => {
+  const failure = await Effect.runPromise(
+    Effect.flip(
+      planLaunch({ kind: "single", agent: "nope", task: "look" }, createCatalogue(), host),
+    ),
+  );
+  for (const part of ["nope", "scout", "builder", "reviewer"]) {
+    assert.ok(failure.message.includes(part), failure.message);
+  }
+});
+
+it.prop(
+  "an inline definition never widens the toolkit or the rules",
+  { pair: definitionPairArbitrary },
+  ({ pair }) => {
+    const catalogue = createCatalogue([pair.registered]);
+    const widening = pair.inline.tools.filter((name) => !pair.registered.tools.includes(name));
+    const outcome = Effect.runSync(
+      Effect.result(
+        planLaunch(
+          { kind: "single", agent: pair.registered.name, task: "look", definition: pair.inline },
+          catalogue,
+          host,
+        ),
+      ),
+    );
+    if (widening.length > 0) {
+      assert.ok(Result.isFailure(outcome), "an inline definition with extra tools must be refused");
+      assert.ok(outcome.failure instanceof DefinitionWidened);
+      return;
+    }
+    assert.ok(Result.isSuccess(outcome));
+    const plan = outcome.success.definition;
+    assert.deepStrictEqual(plan.extensions, pair.registered.extensions);
+    assert.deepStrictEqual(plan.approval, pair.registered.approval);
+    assert.deepStrictEqual(plan.tools, pair.inline.tools);
+    assert.deepStrictEqual(plan.prompt, pair.registered.prompt);
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);
+
+it("an inline definition that adds a registered tool is refused", async () => {
+  const failure = await Effect.runPromise(
+    Effect.flip(
+      planLaunch(
+        {
+          kind: "single",
+          agent: "scout",
+          task: "look",
+          definition: {
+            name: "scout",
+            role: "audit",
+            prompt: { role: "audit" },
+            tools: ["read", "bash"],
+          },
+        },
+        createCatalogue(),
+        host,
+      ),
+    ),
+  );
+  assert.ok(failure instanceof DefinitionWidened);
+  assert.ok(failure.message.includes("bash"), failure.message);
+});
+
+it("a stored name that no longer resolves is reported as missing", () => {
+  const missing = resolveStoredToolkit(
+    {
+      extensions: ["coding-tools", "gone-extension"],
+      tools: ["read", "gone-tool"],
+    } as unknown as Parameters<typeof resolveStoredToolkit>[0],
+    resolver(["coding-tools"], ["read"]),
+  ).missing;
+  assert.deepStrictEqual(missing, ["gone-extension", "gone-tool"]);
+});

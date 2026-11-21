@@ -1,0 +1,92 @@
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+export type VersionSignals = {
+  readonly durablePin: string | undefined;
+  readonly hostResolved: string | undefined;
+};
+
+export type VersionVerdict =
+  | { readonly kind: "clear"; readonly note?: "unverified" }
+  | { readonly kind: "refused"; readonly message: string };
+
+type Manifest = {
+  readonly version?: string;
+  readonly dependencies?: Readonly<Record<string, string>>;
+  readonly peerDependencies?: Readonly<Record<string, string>>;
+};
+
+/** The nearest `package.json` above a resolved entry. Node blocks most `./package.json` subpaths. */
+const manifestPathFor = (entry: string): string | undefined => {
+  let directory = dirname(entry);
+  for (;;) {
+    const candidate = join(directory, "package.json");
+    if (existsSync(candidate)) return candidate;
+    const parent = dirname(directory);
+    if (parent === directory) return undefined;
+    directory = parent;
+  }
+};
+
+/** Reads durable's pinned `@earendil-works/pi-ai` and the host-resolved version. */
+export const readVersionSignals = (
+  resolve: (specifier: string, parent?: string) => string | undefined,
+): VersionSignals => {
+  const manifestOf = (entry: string): Manifest | undefined => {
+    const path = manifestPathFor(entry);
+    if (path === undefined) return undefined;
+    try {
+      return JSON.parse(readFileSync(path, "utf8")) as Manifest;
+    } catch {
+      return undefined;
+    }
+  };
+  const readManifest = (specifier: string, parent?: string): Manifest | undefined => {
+    const entry = resolve(specifier, parent);
+    return entry === undefined ? undefined : manifestOf(entry);
+  };
+  const piAiPin = (manifest: Manifest | undefined): string | undefined =>
+    manifest?.dependencies?.["@earendil-works/pi-ai"] ??
+    manifest?.peerDependencies?.["@earendil-works/pi-ai"];
+
+  const hostEntry = resolve("@earendil-works/pi-coding-agent");
+  const host = hostEntry === undefined ? undefined : manifestOf(hostEntry);
+  const durable = readManifest("@earendil-works/pi-durable");
+  const installedPiAi = readManifest("@earendil-works/pi-ai", hostEntry);
+  return {
+    durablePin: piAiPin(durable) ?? durable?.version,
+    hostResolved: installedPiAi?.version ?? piAiPin(host),
+  };
+};
+
+/** The identity constraint, checked before anything registers. */
+export const versionVerdict = (signals: VersionSignals): VersionVerdict => {
+  if (signals.durablePin === undefined) {
+    return { kind: "clear", note: "unverified" };
+  }
+  if (signals.hostResolved === undefined) {
+    return { kind: "clear", note: "unverified" };
+  }
+  if (signals.durablePin === signals.hostResolved) return { kind: "clear" };
+  return {
+    kind: "refused",
+    message:
+      `pi-delegates needs @earendil-works/pi-ai ${signals.durablePin}, the version pi-durable ` +
+      `pins, but the host resolved ${signals.hostResolved}. Run pi update, then reinstall ` +
+      `pi-delegates so both packages share one copy.`,
+  };
+};
+
+/** Resolves a package entry through the installed package graph; ESM, so `import` conditions apply. */
+export const resolveFromPackage = (specifier: string, parent?: string): string | undefined => {
+  try {
+    const resolved =
+      parent === undefined
+        ? import.meta.resolve(specifier)
+        : import.meta.resolve(specifier, pathToFileURL(parent).href);
+    return fileURLToPath(resolved);
+  } catch {
+    return undefined;
+  }
+};

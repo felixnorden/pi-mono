@@ -1,0 +1,108 @@
+---
+name: pi-delegates
+description: Runs delegated tasks in durable child conversations and controls the resulting runs. Use when work should run in a separate agent context, when independent tasks can run in parallel, when a delegated run waits on an approval gate, or when checking, stopping or resuming delegated runs.
+---
+
+# Delegated agents
+
+`delegate_launch` runs a task in a child conversation. The child has its own
+context and toolkit. Runs survive a Pi restart.
+
+Delegate only when a separate context helps. Do the work directly when one tool
+call answers the question.
+
+## Before you launch
+
+Delegate when:
+
+- The task needs its own context, and only a summary must return.
+- Two or more tasks are independent and can run at once.
+- The task needs a narrower toolset than this session.
+- The task should keep working after this turn.
+
+Do not delegate:
+
+- A question that one `read`, `grep`, `find` or `bash` call answers.
+- A task that needs this conversation's history or decisions.
+
+The prompt section lists the presets. Registered names come from the user. If a
+name is unknown, the launch error lists the available names. Presets have no
+gates. A registered definition may carry gates.
+
+## Launch
+
+```json
+{ "request": { "kind": "single", "agent": "scout", "task": "List the top-level directories." } }
+```
+
+Three request kinds:
+
+| Kind     | Use                                             |
+| -------- | ----------------------------------------------- |
+| `single` | One task in one child conversation              |
+| `fanout` | Independent tasks in one lane, started together |
+| `review` | Reviewers that each return a disposition        |
+
+Full shapes, inline definitions and policies are in
+[references/launch.md](references/launch.md).
+
+Launch once per task. While a run is live, the same request reuses it. After it
+settles, the same request starts a new attempt. Do not launch a duplicate to
+make a live run finish.
+
+## Handle the result
+
+The launch returns text and names the status. A waiting, running, queued,
+stopped, denied or failed result also names the run id. An answered single
+result is the answer. An answered fanout or review result names the run id and
+the group summary.
+
+| Status     | Action                                                       |
+| ---------- | ------------------------------------------------------------ |
+| `answered` | Use the answer. Relay it with its evidence.                  |
+| `waiting`  | Ask the user about the gate. See Gates.                      |
+| `running`  | Keep the run id, do other work, then poll `delegate_status`. |
+| `queued`   | Wait for a slot. Keep the run id and poll `delegate_status`. |
+| `failed`   | Read the diagnostic. Resume or report. Do not retry blindly. |
+| `stopped`  | Resume when the work still matters.                          |
+| `denied`   | Report the denial. Do not retry the same call.               |
+
+A launch waits up to 10 minutes, then returns `running` or `queued`. The run
+keeps working after the tool call returns. A fanout result is a count. A review
+result is the aggregate disposition. Call `delegate_status` to read child
+answers and reviewer notes. A review task must contain the diff or the files to
+read. Reviewers do not see this conversation.
+
+## Status and control
+
+Call `delegate_status` with `{}` to list every run. Pass `run` or `lane` to
+narrow the view. It prints one line per run, the gate names under a waiting
+run, child answers, lane counts and reviews.
+
+`delegate_control` supports `steer`, `stop`, `resume`, `approve` and `deny`.
+Exact arguments, resume rules and error recovery are in
+[references/control.md](references/control.md).
+
+## Gates
+
+A gate parks a tool call until a person decides. Gates belong to the agent
+definition. You cannot add or remove one at launch.
+
+1. Read the run id from the launch text, or from the run line above the
+   `gates:` line in `delegate_status`.
+2. Tell the user what the run wants to do and why it parked.
+3. Ask for `approve` or `deny`. Do not decide for the user.
+4. Call `delegate_control` with the run id, gate name and an optional note.
+5. If it returns `GateAlreadyDecided`, call `delegate_status` and report the
+   run status. Do not send the same decision again.
+
+One gate can hold several children of a fanout. One decision releases all of
+them. Use the run id on the run line, not a child run id.
+
+## Limits
+
+- The Pi process that owns the session is the only writer. Do not open or copy
+  the SQLite store.
+- Lanes and the session have run caps. A large fanout starts in waves and can
+  take longer than one wait.
+- Runs and gates survive a restart. Read status before you relaunch work.

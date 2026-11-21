@@ -1,0 +1,84 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+export interface DelegatesConfig {
+  readonly laneCap: number;
+  readonly sessionCeiling: number;
+  readonly maxTurns: number;
+  readonly launchWaitMs: number;
+  readonly diagnostics: readonly string[];
+}
+
+export const DEFAULTS: Omit<DelegatesConfig, "diagnostics"> = {
+  laneCap: 4,
+  sessionCeiling: 8,
+  maxTurns: 40,
+  launchWaitMs: 600_000,
+};
+
+const isPositiveInteger = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value > 0;
+
+/**
+ * Reads `<agentDir>/delegates.json`; never throws, reports problems as
+ * diagnostics. `read` is injectable so tests need no file system.
+ */
+export const readDelegatesConfig = (
+  agentDir: string,
+  read: (path: string) => string | undefined = (path) => {
+    try {
+      return readFileSync(path, "utf8");
+    } catch {
+      return undefined;
+    }
+  },
+): DelegatesConfig => {
+  const path = join(agentDir, "delegates.json");
+  const text = read(path);
+  if (text === undefined) return { ...DEFAULTS, diagnostics: [] };
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    return {
+      ...DEFAULTS,
+      diagnostics: [`${path} is not valid JSON: ${String(error)}`],
+    };
+  }
+
+  if (typeof parsed !== "object" || parsed === null) {
+    return {
+      ...DEFAULTS,
+      diagnostics: [`${path} must hold a JSON object.`],
+    };
+  }
+
+  const record = parsed as {
+    readonly caps?: { readonly laneCap?: unknown; readonly sessionCeiling?: unknown };
+    readonly defaults?: { readonly maxTurns?: unknown; readonly launchWaitMs?: unknown };
+  };
+  const diagnostics: string[] = [];
+  const pick = (value: unknown, fallback: number, name: string): number => {
+    if (value === undefined) return fallback;
+    if (isPositiveInteger(value)) return value;
+    diagnostics.push(`${path}: ${name} must be a positive integer; using ${fallback}.`);
+    return fallback;
+  };
+
+  return {
+    laneCap: pick(record.caps?.laneCap, DEFAULTS.laneCap, "caps.laneCap"),
+    sessionCeiling: pick(
+      record.caps?.sessionCeiling,
+      DEFAULTS.sessionCeiling,
+      "caps.sessionCeiling",
+    ),
+    maxTurns: pick(record.defaults?.maxTurns, DEFAULTS.maxTurns, "defaults.maxTurns"),
+    launchWaitMs: pick(
+      record.defaults?.launchWaitMs,
+      DEFAULTS.launchWaitMs,
+      "defaults.launchWaitMs",
+    ),
+    diagnostics,
+  };
+};

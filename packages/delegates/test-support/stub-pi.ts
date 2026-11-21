@@ -1,0 +1,138 @@
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
+export interface StubToolInfo {
+  readonly name: string;
+  readonly source: string;
+}
+
+export interface StubCommandInfo {
+  readonly name: string;
+  readonly source: string;
+}
+
+export interface StubPiOptions {
+  readonly settings?: { readonly packages?: readonly (string | { readonly source: string })[] };
+  readonly tools?: readonly StubToolInfo[];
+  readonly commands?: readonly StubCommandInfo[];
+  readonly activeTools?: readonly string[];
+  readonly sessionId?: string;
+  readonly sessionDir?: string;
+  readonly cwd?: string;
+  readonly modelRegistry?: unknown;
+}
+
+export type StubHandler = (event: unknown, ctx: unknown) => Promise<unknown> | unknown;
+
+export interface StubPi {
+  readonly api: ExtensionAPI;
+  readonly registrations: {
+    readonly tools: string[];
+    readonly commands: string[];
+    readonly renderers: unknown[];
+    readonly handlers: Map<string, StubHandler[]>;
+    readonly commandHandlers: Map<string, (args: string, ctx: unknown) => Promise<void>>;
+    readonly toolDefinitions: Map<string, unknown>;
+  };
+  readonly notices: Array<{ message: string; severity?: string }>;
+  readonly activeTools: string[];
+  readonly context: unknown;
+  fire(event: string, payload?: unknown, ctx?: unknown): Promise<unknown[]>;
+}
+
+/** A recording Pi double: it captures registrations and runs handlers on demand. */
+export const makeStubPi = (options: StubPiOptions = {}): StubPi => {
+  const tools: string[] = [];
+  const commands: string[] = [];
+  const renderers: unknown[] = [];
+  const handlers = new Map<string, StubHandler[]>();
+  const commandHandlers = new Map<string, (args: string, ctx: unknown) => Promise<void>>();
+  const toolDefinitions = new Map<string, unknown>();
+  const notices: Array<{ message: string; severity?: string }> = [];
+  const activeTools = [...(options.activeTools ?? [])];
+  const toolInfos = options.tools ?? [];
+  const commandInfos = options.commands ?? [];
+
+  const sessionManager = {
+    getSessionId: () => options.sessionId ?? "stub-session",
+    getSessionDir: () => options.sessionDir ?? "/tmp/stub-session",
+    getCwd: () => options.cwd ?? "/tmp/stub-cwd",
+    getSessionFile: () => `${options.sessionDir ?? "/tmp/stub-session"}/session.jsonl`,
+  };
+
+  const context = {
+    sessionManager,
+    cwd: options.cwd ?? "/tmp/stub-cwd",
+    modelRegistry: options.modelRegistry ?? {},
+    ui: {
+      notify: (message: string, severity?: string) => {
+        notices.push({ message, severity });
+      },
+    },
+  };
+
+  const api = {
+    on: (event: string, handler: StubHandler) => {
+      const list = handlers.get(event) ?? [];
+      list.push(handler);
+      handlers.set(event, list);
+      return () => {
+        const current = handlers.get(event) ?? [];
+        handlers.set(
+          event,
+          current.filter((candidate) => candidate !== handler),
+        );
+      };
+    },
+    registerTool: (tool: { readonly name: string }) => {
+      tools.push(tool.name);
+      toolDefinitions.set(tool.name, tool);
+    },
+    registerCommand: (
+      name: string,
+      commandOptions: { readonly handler: (args: string, ctx: unknown) => Promise<void> },
+    ) => {
+      commands.push(name);
+      commandHandlers.set(name, commandOptions.handler);
+    },
+    registerMessageRenderer: (customType: string) => {
+      renderers.push(customType);
+    },
+    getActiveTools: () => [...activeTools],
+    setActiveTools: (names: string[]) => {
+      activeTools.splice(0, activeTools.length, ...names);
+    },
+    getAllTools: () =>
+      toolInfos.map((tool) => ({
+        name: tool.name,
+        description: "",
+        parameters: {},
+        sourceInfo: { path: tool.name, source: tool.source, scope: "user", origin: "package" },
+      })),
+    getCommands: () =>
+      commandInfos.map((command) => ({
+        name: command.name,
+        source: command.source,
+        sourceInfo: {
+          path: command.name,
+          source: command.source,
+          scope: "user",
+          origin: "package",
+        },
+      })),
+    getSettings: () => ({ ...options.settings }),
+  } as unknown as ExtensionAPI;
+
+  return {
+    api,
+    registrations: { tools, commands, renderers, handlers, commandHandlers, toolDefinitions },
+    notices,
+    activeTools,
+    context,
+    fire: async (event: string, payload: unknown = {}, ctx: unknown = context) => {
+      const list = handlers.get(event) ?? [];
+      const results: unknown[] = [];
+      for (const handler of list) results.push(await handler(payload, ctx));
+      return results;
+    },
+  };
+};

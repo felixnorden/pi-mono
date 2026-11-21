@@ -1,0 +1,86 @@
+{
+  "name": "pi-delegates",
+  "version": "0.0.0",
+  "description": "Durable agent delegation for Pi",
+  "keywords": [
+    "durable",
+    "effect",
+    "extension",
+    "pi",
+    "pi-coding-agent",
+    "pi-package",
+    "subagents"
+  ],
+  "homepage": "https://github.com/felixnorden/pi-mono#readme",
+  "bugs": {
+    "url": "https://github.com/felixnorden/pi-mono/issues"
+  },
+  "license": "MIT",
+  "author": "Felix Nordén <felixnorden@gmail.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/felixnorden/pi-mono.git",
+    "directory": "packages/delegates"
+  },
+  "files": [
+    "index.ts",
+    "agents.ts",
+    "src",
+    "skills/pi-delegates",
+    "ROADMAP.md",
+    "README.md",
+    "TESTING.md",
+    "LICENSE"
+  ],
+  "type": "module",
+  "exports": {
+    ".": "./index.ts",
+    "./agents": "./agents.ts"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint && oxlint --type-aware -A all -D typescript/unbound-method",
+    "lint:fix": "oxlint --fix",
+    "fmt": "oxfmt",
+    "fmt:check": "oxfmt --check",
+    "check:identity": "bun run scripts/check-dependency-identity.ts"
+  },
+  "dependencies": {
+    "@earendil-works/chord": "catalog:pi",
+    "@earendil-works/pi-ai": "catalog:pi",
+    "@earendil-works/pi-durable": "1.6.0",
+    "@earendil-works/pi-schema": "catalog:pi",
+    "effect": "catalog:effect"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "catalog:pi",
+    "@effect/tsgo": "catalog:effect",
+    "@effect/vitest": "catalog:effect",
+    "@ftrdotdev/pi-test-kit": "workspace:*",
+    "@types/bun": "catalog:tooling",
+    "oxfmt": "catalog:tooling",
+    "oxlint": "catalog:tooling",
+    "oxlint-tsgolint": "catalog:tooling",
+    "typescript": "catalog:tooling",
+    "vitest": "catalog:tooling"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "1.6.0"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ],
+    "skills": [
+      "./skills/pi-delegates"
+    ]
+  }
+}
