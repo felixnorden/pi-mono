@@ -6,7 +6,7 @@ import type { Component } from "@earendil-works/pi-tui";
  * optional lifecycle hooks.
  */
 export interface ComponentMethods {
-  readonly render: (width: number) => string[];
+  readonly render: (width: number) => readonly string[];
   readonly invalidate: () => void;
   readonly handleInput?: (data: string) => void;
   readonly dispose?: () => void;

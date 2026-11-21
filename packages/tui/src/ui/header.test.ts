@@ -192,7 +192,7 @@ it.effect("header tips are fixed at service build while live inputs are re-read 
     // commands. The left cells re-read live inputs per run.
     // Row shape: rail │ LEFT cell │ tips cell │ rail — the tips cell is the
     // second split part after the rail-separated LEFT cell.
-    const tipsCells = (lines: string[]) =>
+    const tipsCells = (lines: readonly string[]) =>
       lines.map((line) => {
         const parts = line.split("│");
         const cell = parts.length >= 3 ? parts[2] : undefined;

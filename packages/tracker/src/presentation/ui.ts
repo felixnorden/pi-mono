@@ -250,8 +250,11 @@ export const makeTrackerWidget = (state: TrackerState, theme: Theme): Component 
  * Lines for the widget pane, or an empty array when no list is active — the
  * bridge hides the widget in that case. Kept as a convenience for tests.
  */
-export const renderTrackerWidget = (state: TrackerState, theme: Theme, width: number): string[] =>
-  makeTrackerWidget(state, theme).render(Math.max(4, width));
+export const renderTrackerWidget = (
+  state: TrackerState,
+  theme: Theme,
+  width: number,
+): readonly string[] => makeTrackerWidget(state, theme).render(Math.max(4, width));
 
 // --------------------------------------------------------------------------
 // Interactive overlay (/tracker command)

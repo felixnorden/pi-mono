@@ -60,7 +60,7 @@ const makeUi = (
   return spy;
 };
 
-const rendered = (ui: SettingsUiHandle): string[] => ui.render(RENDER_WIDTH);
+const rendered = (ui: SettingsUiHandle): readonly string[] => ui.render(RENDER_WIDTH);
 
 const selectedShows = (ui: SettingsUiHandle, label: string): boolean =>
   rendered(ui).some((line) => line.includes(`→ ${label}`));

@@ -31,7 +31,7 @@ const register = (): ToolDefinition<any, unknown, any> => {
 /** Theme double: every style and colour returns its text unchanged. */
 const theme = themeDouble();
 
-const rendered = (component: { render(width: number): string[] }): string =>
+const rendered = (component: { render(width: number): readonly string[] }): string =>
   component
     .render(200)
     .map((l) => l.trimEnd())

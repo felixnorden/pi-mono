@@ -69,7 +69,7 @@ function clearVisibleScreenOnce(): void {
  */
 export class HeaderRenderService extends Context.Service<
   HeaderRenderService,
-  { readonly render: (width: number) => Effect.Effect<string[]> }
+  { readonly render: (width: number) => Effect.Effect<readonly string[]> }
 >()("tui/header/HeaderRenderService") {
   static make(pi: ExtensionAPI, ctx: ExtensionContext): Layer.Layer<HeaderRenderService> {
     return Layer.effect(

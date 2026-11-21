@@ -354,7 +354,7 @@ function handleSettingChange(
 }
 
 export interface SettingsUiHandle {
-  render: (width: number) => string[];
+  render: (width: number) => readonly string[];
   invalidate: () => void;
   handleInput: (data: string) => void;
 }
@@ -384,7 +384,7 @@ export const makeSettingsUi = (
   const selectedItemByTab: Partial<Record<Tab, string>> = {};
   const body = new Container();
   let cachedWidth: number | undefined;
-  let cachedLines: string[] | undefined;
+  let cachedLines: readonly string[] | undefined;
   let compact = false;
 
   const adjustNeedsContextProbability = (delta: number): void => {
@@ -573,7 +573,7 @@ export const makeSettingsUi = (
     invalidate();
   };
 
-  const render = (width: number): string[] => {
+  const render = (width: number): readonly string[] => {
     // The body renders at contentWidth = width - 4 (2 rails + 2×paddingX),
     // mirroring makeBorderedBox's default paddingX of 1.
     const widthCompact = Math.max(1, width - 4) <= 60;
