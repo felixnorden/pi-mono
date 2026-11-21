@@ -70,6 +70,104 @@ Run these inside the session you started.
 6. Run `/skill:pi-delegates`. Expect the when-to-delegate rules and the launch
    shapes.
 
+## Launch shape checks
+
+### Fanout
+
+1. Call `delegate_launch` with two children in one lane:
+
+   ```json
+   {
+     "request": {
+       "kind": "fanout",
+       "lane": "audit",
+       "agents": [
+         { "agent": "scout", "task": "list the top-level directories" },
+         { "agent": "scout", "task": "list the test commands" }
+       ]
+     }
+   }
+   ```
+
+   Expect the run id and the answer `2 children answered`.
+
+2. Call `delegate_status` with `{ "run": "<run id>" }`. Expect the row
+   `<run id> fanout answered · 2 children` and one `child` line per child.
+3. Run `/delegates`. Expect the lane line
+   `audit: running 0, queued 0, answered 2` after the run rows.
+
+The `failFast` policy is covered by `fanout.test.ts`. It needs a child that
+fails before the others finish, which is hard to force by hand.
+
+### Review
+
+1. Call `delegate_launch` with two reviewers:
+
+   ```json
+   {
+     "request": {
+       "kind": "review",
+       "task": "review the top-level layout of this repository and name the files a new contributor should read first",
+       "reviewers": [{ "agent": "reviewer" }, { "agent": "reviewer" }]
+     }
+   }
+   ```
+
+   Expect the aggregate disposition as the answer, for example `accepted`.
+
+2. Call `delegate_status` with `{ "run": "<run id>" }`. Expect
+   `review <run id> <aggregate>` and one `reviewer` line per reviewer, with its
+   disposition and note.
+
+## Control checks
+
+These need a run that is still working when the launch returns. Put a short
+wait in `~/.pi/agent/delegates.json` before starting the session, and restore
+the file afterwards:
+
+```json
+{ "defaults": { "launchWaitMs": 1000 } }
+```
+
+1. Launch a `scout` with a long task, for example "read the ten largest files
+   in this repository and summarize each". Expect `running` and a run id.
+2. Steer it:
+
+   ```json
+   { "action": "steer", "run": "<run id>", "message": "stop reading and answer with what you have" }
+   ```
+
+   Expect `steer <run id>: <status>`. Poll `delegate_status` with
+   `{ "run": "<run id>" }` until it is `answered`.
+
+3. Start another long run, then stop it:
+
+   ```json
+   { "action": "stop", "run": "<run id>" }
+   ```
+
+   Expect `<run id> stopped`.
+
+4. Resume it with `{ "action": "resume", "run": "<run id>" }`. Expect the same
+   run id and a settled status, not a new run.
+5. Resume an answered run. Expect a refusal that names its status.
+6. Remove `~/.pi/agent/delegates.json`, or restore its previous content.
+
+## Status checks
+
+Run these with a gate still parked and one answered run in the session. Do the
+[gate fixture](#gate-fixture) up to the parked run, and do not approve it yet.
+
+1. Call `delegate_status` with `{}`. Expect the parked run first, then the
+   answered run, then the lane lines. The parked row contains
+   `waiting on gate deploy`. There is no separate `gates:` line.
+2. Call `delegate_status` with `{ "run": "<parked run id>" }`. Expect no lane
+   line such as `default: running 0, ...`.
+3. With more than 50 runs in the session, the last line reads
+   `<n> older runs not shown.`, and `delegate_status` with `{ "run": "<old id>" }`
+   still reads a run the session view left out. Creating 51 runs by hand is
+   slow; `view.test.ts` covers this case.
+
 ## Restart checks
 
 1. Run `/quit`.
@@ -117,6 +215,73 @@ Expect `waiting` and the gate name. Run `/delegates` and expect
 `gate deploy pending for <run id>`. Approve with `delegate_control`, then expect
 the run to settle.
 
+## Admission check
+
+1. Before starting the session, set a tight cap in
+   `~/.pi/agent/delegates.json`:
+
+   ```json
+   { "caps": { "laneCap": 1, "sessionCeiling": 2 } }
+   ```
+
+2. Launch a fanout of two slow tasks in lane `audit`, with a short
+   `launchWaitMs`. Expect the launch to return a run id.
+3. Call `delegate_status` with `{ "run": "<run id>" }`. Expect one child
+   `running` and one `queued`. Run `/delegates` and expect
+   `audit: running 1, queued 1, answered 0`.
+4. Wait. The queued child starts when the first one ends, and both answer.
+5. Restore `~/.pi/agent/delegates.json`.
+
+## Toolkit resolution checks
+
+1. **An inline definition cannot widen tools.** With the `deployer` from the
+   gate fixture registered (tools `read`, `bash`), call `delegate_launch` with
+   an inline definition that adds `write`:
+
+   ```json
+   {
+     "request": {
+       "kind": "single",
+       "agent": "deployer",
+       "task": "deploy the service",
+       "definition": {
+         "name": "deployer",
+         "role": "narrowed",
+         "prompt": { "role": "narrowed" },
+         "tools": ["read", "bash", "write"]
+       }
+     }
+   }
+   ```
+
+   Expect a refusal that names `write` and says the inline tools exceed the
+   registered set. No run appears in `/delegates`.
+
+2. **A missing name fails before any run.** Register a definition whose
+   `extensions` names an extension this package does not install, for example
+   `["missing-extension"]`, then launch it. Expect an error that names
+   `missing-extension`, and no new run in `/delegates`.
+3. A _stored_ name that stops resolving later (the `steer`/`resume` refusal
+   that writes `RunDoc.diagnostics`) needs a hand-edited store or an upgrade
+   that drops an extension. `control.test.ts` covers it.
+
+## Failure-log checks
+
+The log is at `<sessionDir>/delegates.log`, one JSON object per line. Each line
+has a stable `code` and a `detail` a person reads. Nothing parses `detail`.
+
+1. **A config diagnostic.** Put `{` in `~/.pi/agent/delegates.json`, start a
+   session with the checkout, then read the session log. Expect one `warn`
+   line with `"code":"config.invalid_json"` and the file path in `detail`.
+   Remove the bad file afterwards.
+2. **A failing run.** Launch an agent against a model that fails. Expect one
+   `report.<kind>` line with the `taskId`. The line holds no task text.
+3. **A cancelled launch.** Cancel a running launch in the TUI. Expect one
+   `wait.aborted` line, and a run that ends `stopped`.
+4. **A missing host model.** Launch from a session with no model selected and
+   a definition that sets none. Expect `launch.host_model_missing` and no new
+   run in `/delegates`.
+
 ## Guard checks
 
 - **Version guard.** Start Pi against a host that resolves a different
@@ -125,6 +290,18 @@ the run to settle.
 - **pi-subagents.** In a throwaway project with `--local`, install
   `npm:pi-subagents`, then start Pi with the checkout. Expect the refusal
   message that names `pi remove npm:pi-subagents`.
+
+## Automated-only checks
+
+These cases are proven by the suite, not by hand:
+
+| Case                                                                                              | Test                                        |
+| ------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| A storage failure logs `report.storage_failed` once and closes the runtime                        | `src/runtime/session.test.ts`               |
+| A stored toolkit name that no longer resolves is refused and written to `RunDoc.diagnostics` once | `src/domain/orchestration/control.test.ts`  |
+| The session view returns the newest 50 runs and counts the rest                                   | `src/domain/view.test.ts`                   |
+| A timeout leaves no armed timer; a gate ends the poll                                             | `src/domain/orchestration/run-wait.test.ts` |
+| The `failFast` policy aborts the other children                                                   | `src/domain/orchestration/fanout.test.ts`   |
 
 ## Cleanup
 

@@ -33,13 +33,20 @@ shapes, run status, control and gates. Pi loads it when a task matches, or run
 
 ## Tools
 
-| Tool               | Purpose                                                                |
-| ------------------ | ---------------------------------------------------------------------- |
-| `delegate_launch`  | Start a single agent, a fanout in a lane, or a panel of reviewers      |
-| `delegate_control` | `steer`, `stop`, `resume`, `approve` or `deny` a run                   |
-| `delegate_status`  | Show runs, lanes and pending gates; with no argument, all session runs |
+| Tool               | Purpose                                                                  |
+| ------------------ | ------------------------------------------------------------------------ |
+| `delegate_launch`  | Start a single agent, a fanout in a lane, or a panel of reviewers        |
+| `delegate_control` | `steer`, `stop`, `resume`, `approve` or `deny` a run                     |
+| `delegate_status`  | Show runs, lanes and pending gates; with no argument, the newest 50 runs |
 
-`delegate_status` accepts `run` or `lane` to narrow the view.
+`delegate_status` accepts `run` or `lane` to narrow the view. With `run` it
+reads only that run, prints what it waits on and its review rows, and prints no
+lane line. Without `run` it returns the newest 50 runs, prints how many older
+runs it left out, and lists what needs a person first.
+
+A launch needs a host model. When the session has no model and the definition
+sets none, the launch fails with `HostModelMissing` before a task or a run is
+written. The error names the definition, `model.provider` and `model.modelId`.
 
 A launch waits up to `defaults.launchWaitMs`, which is 10 minutes by default.
 It returns the answer for a single run, or the group summary for a fanout or
@@ -156,6 +163,25 @@ diagnostic.
 }
 ```
 
+## Failure log
+
+The package writes `<sessionDir>/delegates.log`, one JSON object per line. The
+file records every harness report, every config diagnostic, an unverified
+version note, a swallowed tool or command error, a launch with no host model,
+a control refusal for a toolkit name that no longer resolves, and every wait
+outcome other than `settled`. Nothing rotates the file; a session writes short
+lines, so it stays small.
+
+Each entry has `ts`, `level`, `code` and primitive fields. `code` is stable:
+`report.<kind>`, `config.<problem>`, `version.unverified`,
+`command.viewer_failed`, `tool.not_ready`, `launch.host_model_missing`,
+`control.missing_names` or `wait.<outcome>`. `detail` holds the error message,
+truncated to 200 characters. `detail` is for a person to read; no code path
+parses it or classifies state from it. An entry never holds the request, the
+task text, an answer, a prompt or a command.
+
+A broken log path never fails a call: the write is dropped.
+
 ## One writer
 
 The session store is at `<sessionDir>/delegates-<sessionId>.sqlite`. The Pi
@@ -173,3 +199,5 @@ publishing. It covers a new session, a restart, the gate fixture and cleanup.
 
 See [ROADMAP.md](./ROADMAP.md). It lists the deferred work: the delegated-agent
 skills toolkit, scripted workflows, MCP, late revocation, the CLI and the panel.
+It also records the wider failure log and the bounded reads that wait for a
+second reader.

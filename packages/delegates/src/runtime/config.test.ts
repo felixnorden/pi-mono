@@ -40,5 +40,6 @@ it("a malformed file yields the defaults plus one diagnostic naming the path", a
   assert.strictEqual(config.maxTurns, DEFAULTS.maxTurns);
   assert.strictEqual(config.launchWaitMs, DEFAULTS.launchWaitMs);
   assert.strictEqual(config.diagnostics.length, 1);
-  assert.ok(config.diagnostics[0]?.includes(path), String(config.diagnostics[0]));
+  assert.strictEqual(config.diagnostics[0]?.code, "config.invalid_json");
+  assert.ok(config.diagnostics[0]?.detail.includes(path), String(config.diagnostics[0]?.detail));
 });

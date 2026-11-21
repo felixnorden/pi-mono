@@ -1,0 +1,68 @@
+import type { Report } from "@earendil-works/pi-durable";
+import { appendFileSync } from "node:fs";
+
+export type LogLevel = "debug" | "info" | "warn" | "error";
+export type LogFields = Record<string, string | number | boolean | null | undefined>;
+
+export interface LogSink {
+  write(level: LogLevel, code: string, fields?: LogFields): void;
+}
+
+export const nullLogSink: LogSink = { write: () => {} };
+
+/** `detail` is display-only: it is never parsed and never classifies state. */
+export const DETAIL_LIMIT = 200;
+
+export const truncate = (text: string, max: number): string =>
+  text.length <= max ? text : text.slice(0, max);
+
+export const reasonOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
+export const errorName = (error: unknown): string =>
+  error instanceof Error ? error.name : typeof error;
+
+/** The two fields every failure entry carries: the name and the truncated message. */
+export const errorFields = (error: unknown): LogFields => ({
+  error: errorName(error),
+  detail: truncate(reasonOf(error), DETAIL_LIMIT),
+});
+
+const reportLevels: Readonly<Record<Report["kind"], LogLevel>> = {
+  storage_failed: "error",
+  task_faulted: "error",
+  task_interrupted: "error",
+  migration_failed: "error",
+  task_outdated: "error",
+  task_error: "error",
+  extension_error: "warn",
+  host_error: "warn",
+  listener_error: "warn",
+};
+
+/** One entry per harness report; the code names the kind, never the message. */
+export const logReport = (sink: LogSink, report: Report): void => {
+  const fields: LogFields = { ...errorFields(report.error) };
+  if ("task" in report && report.task !== undefined) fields.taskId = report.task.id;
+  if ("extension" in report && report.extension !== undefined) {
+    fields.extension = report.extension;
+  }
+  if ("callback" in report) fields.callback = report.callback;
+  if ("reason" in report) fields.reason = report.reason;
+  if ("restarts" in report) fields.restarts = report.restarts;
+  sink.write(reportLevels[report.kind], `report.${report.kind}`, fields);
+};
+
+/**
+ * One JSON object per line under the session directory. No rotation: a session
+ * writes a few short lines. A failed write is dropped, never thrown.
+ */
+export const fileLogSink = (path: string): LogSink => ({
+  write: (level, code, fields) => {
+    try {
+      appendFileSync(path, `${JSON.stringify({ ts: Date.now(), level, code, ...fields })}\n`);
+    } catch {
+      // A logger never throws: a dropped line is better than a failed call.
+    }
+  },
+});

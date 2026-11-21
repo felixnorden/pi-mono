@@ -29,8 +29,8 @@ export class HarnessFailure extends Schema.TaggedError<HarnessFailure>()("Harnes
 const isFatal = (error: unknown): boolean =>
   error instanceof SessionFailed || error instanceof ReadOnlySession;
 
-const reasonOf = (error: unknown): string => {
-  if (error instanceof SessionFailed && error.cause !== undefined) return reasonOf(error.cause);
+const fatalReason = (error: unknown): string => {
+  if (error instanceof SessionFailed && error.cause !== undefined) return fatalReason(error.cause);
   if (error instanceof Error) return error.message;
   if (typeof error === "object" && error !== null && "message" in error) {
     const message = (error as { readonly message?: unknown }).message;
@@ -53,10 +53,7 @@ export class DurableBridge extends EffectContext.Service<
     readonly report: (error: unknown) => Effect.Effect<void>;
   }
 >()("delegates/DurableBridge") {
-  static readonly layer = (
-    calls: HarnessCalls,
-    options: { readonly signal?: AbortSignal } = {},
-  ): Layer.Layer<DurableBridge> =>
+  static readonly layer = (calls: HarnessCalls): Layer.Layer<DurableBridge> =>
     Layer.effect(
       DurableBridge,
       Effect.gen(function* () {
@@ -69,18 +66,15 @@ export class DurableBridge extends EffectContext.Service<
             const alreadyClosed = yield* Ref.get(closedRef);
             if (alreadyClosed !== undefined) return yield* Effect.fail(alreadyClosed);
 
+            // A per-call controller, aborted on interrupt: the only correct cancellation shape.
             const controller = new AbortController();
-            const signal =
-              options.signal === undefined
-                ? controller.signal
-                : AbortSignal.any([options.signal, controller.signal]);
 
             const attempt: Effect.Effect<A, HarnessClosed | HarnessFailure> = Effect.tryPromise({
-              try: () => calls.call(operation, signal),
+              try: () => calls.call(operation, controller.signal),
               catch: (error): HarnessClosed | HarnessFailure =>
                 isFatal(error)
-                  ? new HarnessClosed({ reason: reasonOf(error) })
-                  : new HarnessFailure({ reason: reasonOf(error), cause: error }),
+                  ? new HarnessClosed({ reason: fatalReason(error) })
+                  : new HarnessFailure({ reason: fatalReason(error), cause: error }),
             }).pipe(
               Effect.matchEffect({
                 onFailure: (failure): Effect.Effect<never, HarnessClosed | HarnessFailure> =>

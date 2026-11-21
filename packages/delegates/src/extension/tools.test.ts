@@ -6,6 +6,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "vitest";
+import { countingRuntime } from "../../test-support/counting-runtime.ts";
 import { stubHostSource } from "../../test-support/stub-model-source.ts";
 import { makeStubPi } from "../../test-support/stub-pi.ts";
 import { createCatalogue, defineAgent } from "../domain/definitions.ts";
@@ -14,6 +15,7 @@ import { launch, type HostDefaults } from "../domain/orchestration/launch.ts";
 import { RunDoc, RunIndexDoc } from "../domain/run-records.ts";
 import { ToolkitDoc } from "../domain/toolkit.ts";
 import { CODING_EXTENSION, GATE_GUARD_EXTENSION } from "../domain/names.ts";
+import { nullLogSink, type LogFields, type LogLevel, type LogSink } from "../runtime/log.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
 import {
   openSessionRuntime,
@@ -70,6 +72,7 @@ const registeredTools = (runtime: SessionRuntime) => {
     catalogue: createCatalogue(),
     host,
     launchWaitMs: () => 5_000,
+    log: () => nullLogSink,
   });
   return stub;
 };
@@ -167,7 +170,7 @@ it("status prints the answer of an answered single run", async () => {
   }
 });
 
-it("status with a run narrows the lane counts to that run's lane", async () => {
+it("status for a single run prints no lane line", async () => {
   const runtime = await open({ text: "done" });
   try {
     await launch({ kind: "single", agent: "scout", task: "look around" }, depsFor(runtime));
@@ -200,8 +203,8 @@ it("status with a run narrows the lane counts to that run's lane", async () => {
       stub.context,
     );
     const text = status.content[0]?.text ?? "";
-    assert.ok(text.includes("review:"), text);
-    assert.ok(!text.includes("default:"), text);
+    assert.ok(!/running \d+, queued/.test(text), text);
+    assert.ok(!text.includes("review:"), text);
   } finally {
     await runtime.close();
   }
@@ -267,6 +270,7 @@ it("delegate_launch accepts an inline definition", async () => {
       catalogue: createCatalogue(),
       host,
       launchWaitMs: () => 5_000,
+      log: () => nullLogSink,
     });
     const tool = stub.registrations.toolDefinitions.get("delegate_launch") as {
       execute: (
@@ -355,6 +359,7 @@ it("an inline definition drops unknown fields before the request identity", asyn
       catalogue: createCatalogue(),
       host,
       launchWaitMs: () => 50,
+      log: () => nullLogSink,
     });
     const tool = stub.registrations.toolDefinitions.get("delegate_launch") as {
       execute: (
@@ -449,6 +454,9 @@ it("a launch past the soft deadline returns running", async () => {
     assert.ok(result.text.includes(result.view.runId), result.text);
     const index = await runtime.snapshot(RunIndexDoc);
     assert.strictEqual(index?.runIds.length, 1);
+    const doc = await runtime.snapshot(RunDoc, result.view.runId);
+    const task = await runtime.harness.getTask(doc!.taskId as never, BACKGROUND_CONTEXT);
+    assert.notStrictEqual(task?.state.status, "terminal");
   } finally {
     await runtime.close();
   }
@@ -489,6 +497,7 @@ it("cancelling the launch aborts the run", async () => {
     setTimeout(() => controller.abort(), 25);
     const result = await pending;
     assert.strictEqual(result.view.status, "stopped");
+    assert.ok(result.text.includes("is stopped"), result.text);
     const doc = await runtime.snapshot(RunDoc, result.view.runId);
     assert.ok(doc?.childConversationId !== null);
   } finally {
@@ -607,21 +616,128 @@ it("a retry of a failed launch starts the next attempt", async () => {
   }
 });
 
-it("the launch deadline uses the injected timers", async () => {
-  const runtime = await open({ hang: true });
-  try {
-    const timers = {
-      setTimeout: (callback: () => void) => {
-        callback();
-        return 1;
-      },
-      clearTimeout: () => {},
+const recordingSink = () => {
+  const entries: { level: LogLevel; code: string; fields: LogFields }[] = [];
+  const sink: LogSink = {
+    write: (level, code, fields = {}) => {
+      entries.push({ level, code, fields });
+    },
+  };
+  return { sink, entries };
+};
+
+it("each delegate tool logs its name and the error", async () => {
+  const { sink, entries } = recordingSink();
+  const stub = makeStubPi({ settings: { packages: [] } });
+  registerDelegateTools(stub.api, {
+    runtime: () => {
+      throw new Error("runtime not ready");
+    },
+    catalogue: createCatalogue(),
+    host,
+    launchWaitMs: () => 5_000,
+    log: () => sink,
+  });
+  const execute = async (name: string, params: unknown) => {
+    const tool = stub.registrations.toolDefinitions.get(name) as {
+      execute: (
+        id: string,
+        params: unknown,
+        signal: undefined,
+        onUpdate: undefined,
+        ctx: unknown,
+      ) => Promise<{ content: readonly { readonly text: string }[] }>;
     };
-    const result = await launch(
-      { kind: "single", agent: "scout", task: "look around" },
-      { ...depsFor(runtime, 60_000), timers },
+    const result = await tool.execute("", params, undefined, undefined, stub.context);
+    assert.match(result.content[0]?.text ?? "", /runtime not ready/);
+  };
+
+  await execute("delegate_launch", {
+    request: { kind: "single", agent: "scout", task: "look" },
+  });
+  await execute("delegate_control", { action: "stop", run: "run:x" });
+  await execute("delegate_status", {});
+
+  assert.deepStrictEqual(
+    entries.map((entry) => [entry.level, entry.code, entry.fields.tool, entry.fields.action]),
+    [
+      ["error", "tool.not_ready", "delegate_launch", undefined],
+      ["error", "tool.not_ready", "delegate_control", "stop"],
+      ["error", "tool.not_ready", "delegate_status", undefined],
+    ],
+  );
+  for (const entry of entries) assert.strictEqual(entry.fields.error, "Error");
+});
+
+const runStatus = async (runtime: SessionRuntime, params: unknown) => {
+  const stub = registeredTools(runtime);
+  const tool = stub.registrations.toolDefinitions.get("delegate_status") as {
+    execute: (
+      id: string,
+      params: unknown,
+      signal: undefined,
+      onUpdate: undefined,
+      ctx: unknown,
+    ) => Promise<{
+      content: readonly { readonly text: string }[];
+      details?: { readonly runs: readonly { readonly runId: string }[] };
+    }>;
+  };
+  return tool.execute("", params, undefined, undefined, stub.context);
+};
+
+it("status reads only the requested run", async () => {
+  const runtime = await open({ text: "done" });
+  try {
+    const first = await launch({ kind: "single", agent: "scout", task: "first" }, depsFor(runtime));
+    const target = await launch(
+      { kind: "single", agent: "scout", task: "second" },
+      depsFor(runtime),
     );
-    assert.strictEqual(result.view.status, "running");
+    const third = await launch({ kind: "single", agent: "scout", task: "third" }, depsFor(runtime));
+
+    const counted = countingRuntime(runtime);
+    const status = await runStatus(counted.runtime, { run: target.view.runId });
+    const text = status.content[0]?.text ?? "";
+    assert.ok(text.includes(`${target.view.runId} scout answered: done`), text);
+    for (const other of [first.view.runId, third.view.runId]) {
+      assert.strictEqual(counted.count("delegates.run", other), 0, other);
+    }
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("status shows the run's reviews without reading other reviews", async () => {
+  const runtime = await open({ text: '{"disposition":"accepted"}' });
+  try {
+    const reviewers = [{ agent: "reviewer" }, { agent: "reviewer" }];
+    const first = await launch(
+      { kind: "review", task: "first", reviewers },
+      depsFor(runtime, 20_000),
+    );
+    const second = await launch(
+      { kind: "review", task: "second", reviewers },
+      depsFor(runtime, 20_000),
+    );
+
+    const counted = countingRuntime(runtime);
+    const status = await runStatus(counted.runtime, { run: first.view.runId });
+    const text = status.content[0]?.text ?? "";
+    assert.ok(text.includes("reviewer 0"), text);
+    assert.ok(text.includes("reviewer 1"), text);
+    assert.strictEqual(counted.count("delegates.review", second.view.runId), 0);
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("status for an unknown run returns not found", async () => {
+  const runtime = await open();
+  try {
+    const missing = await runStatus(runtime, { run: "run:missing" });
+    assert.strictEqual(missing.content[0]?.text, "Run run:missing not found.");
+    assert.deepStrictEqual(missing.details?.runs, []);
   } finally {
     await runtime.close();
   }

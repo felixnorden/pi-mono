@@ -1,6 +1,5 @@
 import { Result, Schema } from "effect";
 import type { SessionRuntime } from "../../runtime/session.ts";
-import { systemTimers, type Timers } from "../../runtime/timers.ts";
 import { RunDoc, type RunInput } from "../run-records.ts";
 import type { FanoutInput } from "./fanout.ts";
 import { statusOf, viewRun, type RunView } from "../view.ts";
@@ -8,6 +7,7 @@ import { resolverFor } from "../run-records.ts";
 import { resolveStoredToolkit } from "../toolkit.ts";
 import { AgentDoc } from "@earendil-works/pi-durable";
 import { decideGate } from "./gates.ts";
+import { waitForTask } from "./run-wait.ts";
 
 export class RunNotFound extends Schema.TaggedError<RunNotFound>()("RunNotFound", {
   message: Schema.String,
@@ -72,7 +72,7 @@ const decodeControl = (input: unknown): ControlRequest => {
 export interface ControlDeps {
   readonly runtime: SessionRuntime;
   readonly waitMs: number;
-  readonly timers?: Timers;
+  readonly signal?: AbortSignal;
 }
 
 export interface GateOutcome {
@@ -99,22 +99,17 @@ const load = async (request: ControlRequest, runtime: SessionRuntime) => {
   return { doc, task };
 };
 
-const awaitSettled = async (
-  runtime: SessionRuntime,
-  taskId: number,
-  waitMs: number,
-  timers: Timers,
-): Promise<void> => {
-  let timer: unknown;
-  try {
-    await Promise.race([
-      runtime.run((context) => runtime.harness.waitForTask(taskId as never, context)),
-      new Promise<void>((resolve) => {
-        timer = timers.setTimeout(resolve, waitMs);
-      }),
-    ]);
-  } finally {
-    if (timer !== undefined) timers.clearTimeout(timer);
+const awaitSettled = async (runId: string, taskId: number, deps: ControlDeps): Promise<void> => {
+  const outcome = await waitForTask(
+    { runtime: deps.runtime, timers: deps.runtime.timers },
+    {
+      taskId,
+      waitMs: deps.waitMs,
+      ...(deps.signal === undefined ? {} : { signal: deps.signal }),
+    },
+  );
+  if (outcome !== "settled") {
+    deps.runtime.log.write("info", `wait.${outcome}`, { runId });
   }
 };
 
@@ -122,7 +117,6 @@ const missingFor = async (
   runId: string,
   runtime: SessionRuntime,
 ): Promise<{ readonly missing: readonly string[]; readonly available: string }> => {
-  const run = await viewRun(runId, runtime);
   const doc = await runtime.snapshot(RunDoc, runId);
   const agent =
     doc?.childConversationId === null || doc?.childConversationId === undefined
@@ -132,11 +126,31 @@ const missingFor = async (
         );
   const resolved = resolveStoredToolkit(agent, resolverFor(runtime.registry.snapshot()));
   return {
-    missing: [...new Set([...run.missing, ...resolved.missing])],
+    missing: resolved.missing,
     available:
       `extensions: ${resolved.available.extensions.join(", ") || "(none)"}; ` +
       `tools: ${resolved.available.tools.join(", ") || "(none)"}`,
   };
+};
+
+/** A refusal writes what no longer resolves; the list is append-only and never duplicated. */
+const recordMissing = async (
+  runId: string,
+  doc: { readonly definition: string; readonly lane: string },
+  missing: readonly string[],
+  runtime: SessionRuntime,
+): Promise<void> => {
+  if (missing.length === 0) return;
+  const seed = { definition: doc.definition, lane: doc.lane };
+  await runtime.run((context) =>
+    runtime.harness.commit(async (tx) => {
+      const record = await tx.doc(RunDoc, runId, seed);
+      for (const name of missing) {
+        if (!record.diagnostics.includes(name)) record.diagnostics.push(name);
+      }
+    }, context),
+  );
+  runtime.log.write("warn", "control.missing_names", { runId, missing: missing.join(", ") });
 };
 
 /** Three user verbs over durable primitives. */
@@ -149,6 +163,7 @@ export const control = async (input: unknown, deps: ControlDeps): Promise<Contro
   if (request.action === "steer") {
     const missing = await missingFor(request.run, runtime);
     if (missing.missing.length > 0) {
+      await recordMissing(request.run, doc, missing.missing, runtime);
       throw new RunNotRunning({
         message: `Run ${request.run} is missing ${missing.missing.join(", ")}; ${missing.available}.`,
       });
@@ -180,7 +195,7 @@ export const control = async (input: unknown, deps: ControlDeps): Promise<Contro
   if (request.action === "stop") {
     if (doc.taskId !== null) {
       await runtime.run((context) => runtime.harness.abortTask(doc.taskId as never, context));
-      await awaitSettled(runtime, doc.taskId, deps.waitMs, deps.timers ?? systemTimers);
+      await awaitSettled(request.run, doc.taskId, deps);
     }
     return { view: await viewRun(request.run, runtime) };
   }
@@ -196,7 +211,7 @@ export const control = async (input: unknown, deps: ControlDeps): Promise<Contro
       runtime,
     );
     if (doc.taskId !== null) {
-      await awaitSettled(runtime, doc.taskId, deps.waitMs, deps.timers ?? systemTimers);
+      await awaitSettled(request.run, doc.taskId, deps);
     }
     return {
       view: await viewRun(request.run, runtime),
@@ -217,6 +232,7 @@ export const control = async (input: unknown, deps: ControlDeps): Promise<Contro
 
   const missing = await missingFor(request.run, runtime);
   if (missing.missing.length > 0) {
+    await recordMissing(request.run, doc, missing.missing, runtime);
     throw new RunNotResumable({
       message: `Run ${request.run} is missing ${missing.missing.join(", ")}; ${missing.available}.`,
     });
@@ -279,6 +295,6 @@ export const control = async (input: unknown, deps: ControlDeps): Promise<Contro
     );
   }
 
-  await awaitSettled(runtime, resumedTaskId, deps.waitMs, deps.timers ?? systemTimers);
+  await awaitSettled(request.run, resumedTaskId, deps);
   return { view: await viewRun(request.run, runtime) };
 };

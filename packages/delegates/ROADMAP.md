@@ -2,7 +2,8 @@
 
 The first release ships durable delegation: three in-session tools, one prompt
 section, `/delegates`, single launch, fanout, control, gates and review. Each
-section below names deferred work and why it waits.
+section below names deferred work and why it waits. The last section names what
+the design rejects; that work is not deferred.
 
 ## Durability and hosts
 
@@ -16,21 +17,38 @@ section below names deferred work and why it waits.
   durable coordination primitive.
 - **Progress without an open Pi process.** Closing Pi pauses delegated work.
   A daemon needs the cooperation of the session file, which Pi owns.
+- **Scheduled launches (cron and one-shot).** Nothing starts a run without a
+  tool call. A timer surface needs a process that runs while Pi is closed, so
+  it depends on the daemon item above.
 
 ## Work items and authorization
 
 - **Gate revocation after launch.** A committed toolkit cannot change. Removing
   a gate later is not supported, because the child's conversation already runs
   with the old rules.
-- **Spend enforcement.** The package reports no spend. Budgets, goal limits and
-  cron launches are not enforced.
+- **Spend enforcement.** The package reports no spend. Budgets and goal limits
+  are not enforced.
 - **A live approval dialog.** Gates are committed records and parked calls.
   They are not interactive prompts inside a running delegate.
 
 ## Surfaces and observability
 
+- **A wider failure log.** Version 1 writes one JSONL file per session, with a
+  stable `code` and a 200-character `detail`. It adds no telemetry context, no
+  trace links and no counters, because one sink has one reader. Log rotation
+  waits until a session log reaches 5 MB.
+- **Telemetry, metrics and trace links.** Version 1 writes the JSONL file and
+  nothing else: no Effect logger, no `pi-telemetry` context, no counters and no
+  span links. A second reader or a trace view is the trigger; until then it
+  adds a failure mode without an audience.
+- **A bounded status read.** A session status returns the newest 50 runs and
+  prints how many it left out. A paging cursor, a wider bound and concurrent
+  reads wait until sessions routinely exceed 50 runs.
 - **The CLI.** `pi-delegates runs|lanes|gates|reviews|spend|diagnostics` would
   open a store read-only, aggregate sessions and reject writes.
+- **Cross-session aggregation.** Every view reads one session's store. A merge
+  across stores must decide its order, its bound, and where it finds the stores;
+  run ids already carry the session id, so they do not collide.
 - **The panel.** A read-only local page over the same view model, refreshed on
   an interval.
 - **A live inspector.** Transcript paging and per-turn evidence are not in the
@@ -54,9 +72,34 @@ section below names deferred work and why it waits.
 
 ## Isolation and execution
 
+- **One session runtime with logger, tracer, metrics and clock layers.** No
+  domain code consumes Effect services, so a session `ManagedRuntime` would
+  add a layer without a consumer. Cancellation needs a signal, not a runtime.
+- **A live task-graph watch.** The gate poll stays at 50 ms and is cancellable.
+  A stream lifecycle replaces it only when a measured need appears.
+- **`Effect.Semaphore` admission.** The durable task count is the correct
+  source across restarts; a semaphore is process-local. Do not add it.
+- **Per-part health entries.** One `RuntimeState` covers the whole runtime. The
+  log carries config diagnostics; a per-part health surface needs its own
+  reader.
 - **Worktrees per child.** Every child in a run shares one working directory.
   The package records no lane merge evidence.
 - **Multi-repo runs.** A run uses one repository. Runs across several
   repositories are not supported.
 - **Nested delegation.** `delegates-control` is not installed in the first
   release, so a definition that names it fails as an unresolved name.
+- **A non-blocking launch.** `delegate_launch` waits up to `launchWaitMs` and
+  returns a run id at the deadline. Returning at once and reading the run with
+  `delegate_status` is a UX change that needs evidence; the inline wait exists
+  because a person asked for the result.
+
+## Rejected by design
+
+The design concept rejects this work, so it is not deferred and needs a new
+design concept before it becomes a ticket.
+
+- **Mandate, Policy and an authorization layer.** Authority is the agent
+  definition plus its gate rules. There is no admission table, no mandate
+  revalidation, and no policy version separate from the committed toolkit.
+- **Source intake and work-item Tickets.** A run starts from a tool call, not
+  from a Source admitted through a Trigger.

@@ -75,9 +75,10 @@ read. Reviewers do not see this conversation.
 
 ## Status and control
 
-Call `delegate_status` with `{}` to list every run. Pass `run` or `lane` to
-narrow the view. It prints one line per run, the gate names under a waiting
-run, child answers, lane counts and reviews.
+Call `delegate_status` with `{}` to list the newest 50 runs. Pass `run` or
+`lane` to narrow the view. It prints one line per run, the gate names in the
+line of a waiting run, child answers, lane counts and reviews. A final line
+counts the older runs it left out.
 
 `delegate_control` supports `steer`, `stop`, `resume`, `approve` and `deny`.
 Exact arguments, resume rules and error recovery are in
@@ -88,8 +89,8 @@ Exact arguments, resume rules and error recovery are in
 A gate parks a tool call until a person decides. Gates belong to the agent
 definition. You cannot add or remove one at launch.
 
-1. Read the run id from the launch text, or from the run line above the
-   `gates:` line in `delegate_status`.
+1. Read the run id from the launch text, or from the run line in
+   `delegate_status`. A waiting run names its gate on the same line.
 2. Tell the user what the run wants to do and why it parked.
 3. Ask for `approve` or `deny`. Do not decide for the user.
 4. Call `delegate_control` with the run id, gate name and an optional note.

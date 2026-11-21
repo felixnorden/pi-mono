@@ -11,17 +11,20 @@ import { makeStubPi } from "../../test-support/stub-pi.ts";
 import { createCatalogue } from "./definitions.ts";
 import { launch, type HostDefaults } from "./orchestration/launch.ts";
 import { registerDelegateTools, renderStatusText } from "../extension/tools.ts";
+import { nullLogSink } from "../runtime/log.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
-import { openSessionRuntime } from "../runtime/session.ts";
+import { countingRuntime } from "../../test-support/counting-runtime.ts";
+import { openSessionRuntime, type SessionRuntime } from "../runtime/session.ts";
 import {
   laneViews,
   statusOf,
   viewRun,
   viewSession,
+  type RunStatus,
   type RunView,
   type SessionView,
 } from "./view.ts";
-import { RunDoc } from "./run-records.ts";
+import { RunDoc, RunIndexDoc } from "./run-records.ts";
 
 const host: HostDefaults = {
   model: { provider: "stub", modelId: "stub-1" },
@@ -129,6 +132,7 @@ it("status reports one row per child and lane counts", async () => {
       catalogue: createCatalogue(),
       host,
       launchWaitMs: () => 20_000,
+      log: () => nullLogSink,
     });
     const status = stub.registrations.toolDefinitions.get("delegate_status") as {
       execute: (
@@ -258,7 +262,7 @@ it("status text shows gates, missing names, children and reviews", () => {
     ],
   });
   for (const part of [
-    "gates: deploy",
+    "waiting on gate deploy",
     "missing: coding-tools",
     "child 0 run-1:child:0 scout waiting",
     "review run-1 changes_requested",
@@ -266,4 +270,185 @@ it("status text shows gates, missing names, children and reviews", () => {
   ]) {
     assert.ok(text.includes(part), `${part}\n${text}`);
   }
+});
+
+const openView = async (): Promise<SessionRuntime> => {
+  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-view-"));
+  return openSessionRuntime({
+    identity: { sessionId: "s-1", sessionDir, cwd: sessionDir, agentDir: sessionDir },
+    models: new HostModelAdapter(stubHostSource()),
+  });
+};
+
+const snapshotSpy = (runtime: SessionRuntime) => {
+  const calls = { count: 0 };
+  const proxy = new Proxy(runtime, {
+    get(target, property) {
+      if (property === "registry") {
+        const registry = target.registry;
+        return new Proxy(registry, {
+          get(reg, regProperty) {
+            if (regProperty === "snapshot") {
+              return () => {
+                calls.count += 1;
+                return registry.snapshot();
+              };
+            }
+            const value = Reflect.get(reg, regProperty, reg) as unknown;
+            return typeof value === "function" ? value.bind(reg) : value;
+          },
+        });
+      }
+      const value = Reflect.get(target, property, target) as unknown;
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  }) as SessionRuntime;
+  return { runtime: proxy, calls };
+};
+
+it("a fanout with six children builds one resolver", async () => {
+  const runtime = await openView();
+  try {
+    const agents = Array.from({ length: 6 }, (_, index) => ({
+      agent: "scout",
+      task: `task ${index}`,
+    }));
+    const result = await launch(
+      { kind: "fanout", lane: "review", agents },
+      { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+    );
+    const spied = snapshotSpy(runtime);
+    const session = await viewSession(spied.runtime);
+    assert.strictEqual(spied.calls.count, 1);
+    const run = session.runs.find((entry) => entry.runId === result.view.runId);
+    assert.strictEqual(run?.children.length, 6);
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("the session view makes one pass over the run index", async () => {
+  const runtime = await openView();
+  try {
+    for (let index = 0; index < 3; index += 1) {
+      await launch(
+        { kind: "single", agent: "scout", task: `task ${index}` },
+        { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+      );
+    }
+    for (let index = 0; index < 2; index += 1) {
+      await launch(
+        {
+          kind: "review",
+          task: `review ${index}`,
+          reviewers: [{ agent: "reviewer" }, { agent: "reviewer" }],
+        },
+        { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+      );
+    }
+
+    const counted = countingRuntime(runtime);
+    const session = await viewSession(counted.runtime);
+    assert.strictEqual(session.runs.length, 5);
+    assert.strictEqual(session.reviews.length, 2);
+    assert.strictEqual(counted.count("delegates.run-index"), 1);
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("the session status returns the newest 50 runs and counts the rest", async () => {
+  const runtime = await openView();
+  try {
+    const ids = Array.from({ length: 60 }, (_, index) => `run:seed:${index}`);
+    await runtime.harness.commit(async (tx) => {
+      const index = await tx.doc(RunIndexDoc);
+      for (const id of ids) {
+        const doc = await tx.doc(RunDoc, id, { definition: "scout", lane: "default" });
+        doc.requestedAgent = "scout";
+        index.runIds.push(id);
+      }
+    }, BACKGROUND_CONTEXT);
+
+    const counted = countingRuntime(runtime);
+    const stub = makeStubPi({ settings: { packages: [] } });
+    registerDelegateTools(stub.api, {
+      runtime: () => counted.runtime,
+      catalogue: createCatalogue(),
+      host,
+      launchWaitMs: () => 5_000,
+      log: () => nullLogSink,
+    });
+    const tool = stub.registrations.toolDefinitions.get("delegate_status") as {
+      execute: (
+        id: string,
+        params: unknown,
+        signal: undefined,
+        onUpdate: undefined,
+        ctx: unknown,
+      ) => Promise<{
+        details?: { readonly runs: readonly RunView[]; readonly omitted?: number };
+      }>;
+    };
+    const result = await tool.execute("", {}, undefined, undefined, stub.context);
+    assert.strictEqual(result.details?.runs.length, 50);
+    assert.strictEqual(result.details?.omitted, 10);
+    assert.strictEqual(counted.count("delegates.run-index"), 1);
+  } finally {
+    await runtime.close();
+  }
+});
+
+const viewRow = (runId: string, status: RunStatus): RunView => ({
+  runId,
+  definition: "scout",
+  lane: "default",
+  status,
+  answer: null,
+  children: [],
+  missing: [],
+  gates: [],
+  diagnostic: null,
+});
+
+it("status lists waiting runs before finished ones", () => {
+  const view: SessionView = {
+    runs: [
+      viewRow("run:answered", "answered"),
+      viewRow("run:running", "running"),
+      viewRow("run:waiting", "waiting"),
+    ],
+    lanes: [{ name: "default", running: 1, queued: 0, answered: 1 }],
+    gates: [],
+    reviews: [],
+  };
+  const lines = renderStatusText(view).split("\n");
+  assert.ok(lines[0]?.startsWith("run:waiting"), lines[0]);
+  const answered = lines.findIndex((line) => line.startsWith("run:answered"));
+  const lane = lines.findIndex((line) => line.startsWith("default:"));
+  assert.ok(answered >= 0 && lane > answered, lines.join("\n"));
+});
+
+it("a waiting row names the gate it waits on", () => {
+  const view: SessionView = {
+    runs: [{ ...viewRow("run:abc", "waiting"), gates: ["approve-deploy"] }],
+    lanes: [],
+    gates: [],
+    reviews: [],
+  };
+  const text = renderStatusText(view);
+  assert.ok(text.includes("waiting on gate approve-deploy"), text);
+  assert.ok(!text.includes("gates:"), text);
+});
+
+it("the status text reports omitted runs", () => {
+  const view: SessionView = {
+    runs: [viewRow("run:one", "answered")],
+    lanes: [],
+    gates: [],
+    reviews: [],
+    omitted: 3,
+  };
+  const text = renderStatusText(view);
+  assert.ok(text.endsWith("3 older runs not shown."), text);
 });

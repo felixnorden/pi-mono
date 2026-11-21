@@ -2,7 +2,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { MemoryStorage, type Harness, type Storage } from "@earendil-works/pi-durable";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdtemp, readdir } from "node:fs/promises";
+import { mkdtemp, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
@@ -12,6 +12,7 @@ import { ProbeDoc } from "../../test-support/probe-doc.ts";
 import { stubHostSource } from "../../test-support/stub-model-source.ts";
 import { HarnessClosed } from "./bridge.ts";
 import { HostModelAdapter } from "./models.ts";
+import type { LogFields, LogLevel, LogSink } from "./log.ts";
 import {
   openReadOnlyRuntime,
   openSessionRuntime,
@@ -36,6 +37,16 @@ const commitProbe = async (harness: Harness, counter: number): Promise<void> => 
     const doc = await tx.doc(ProbeDoc);
     doc.counter = counter;
   }, BACKGROUND_CONTEXT);
+};
+
+const recordingSink = () => {
+  const entries: { level: LogLevel; code: string; fields: LogFields }[] = [];
+  const sink: LogSink = {
+    write: (level, code, fields = {}) => {
+      entries.push({ level, code, fields });
+    },
+  };
+  return { sink, entries };
 };
 
 it("opening a session creates one store under the session directory", async () => {
@@ -127,6 +138,43 @@ it("a failing storage ends the runtime with its reason", async () => {
   await runtime.close();
 });
 
+it("a storage failure logs one entry and closes the runtime", async () => {
+  const identity = await identityFor("s-1");
+  const { storage, failNext } = failingStorage(new MemoryStorage());
+  const { sink, entries } = recordingSink();
+  const runtime = await openSessionRuntime({ identity, models: models(), storage, log: sink });
+  try {
+    failNext();
+    await assert.rejects(commitProbe(runtime.harness, 1));
+    await runtime.harness.closed;
+
+    assert.deepStrictEqual(
+      entries.map((entry) => entry.code),
+      ["report.storage_failed"],
+    );
+    assert.strictEqual(entries[0]?.level, "error");
+    assert.strictEqual(runtime.state.kind, "closed");
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("config diagnostics are logged when delegates.json is invalid", async () => {
+  const identity = await identityFor("s-1");
+  const path = join(identity.agentDir, "delegates.json");
+  await writeFile(path, "{\n");
+  const { sink, entries } = recordingSink();
+  const runtime = await openSessionRuntime({ identity, models: models(), log: sink });
+  try {
+    assert.strictEqual(entries.length, 1);
+    assert.strictEqual(entries[0]?.level, "warn");
+    assert.strictEqual(entries[0]?.code, "config.invalid_json");
+    assert.ok(String(entries[0]?.fields.detail).includes(path), String(entries[0]?.fields.detail));
+  } finally {
+    await runtime.close();
+  }
+});
+
 it("a failed open closes the storage", async () => {
   const identity = await identityFor("s-1");
   let closed = false;
@@ -168,6 +216,35 @@ it("the root conversation carries no tools and no extensions", async () => {
     const agent = await runtime.root.agent(BACKGROUND_CONTEXT);
     assert.deepStrictEqual(agent.tools, []);
     assert.deepStrictEqual(agent.extensions, []);
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("the caller signal reaches the harness call", async () => {
+  const identity = await identityFor("s-1");
+  const runtime = await openSessionRuntime({ identity, models: models() });
+  try {
+    const controller = new AbortController();
+    let abortedDuring: boolean | undefined;
+    let entered: () => void = () => {};
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const pending = runtime.run(async (context) => {
+      entered();
+      await new Promise<void>((resolve) => {
+        if (context.abortSignal?.aborted === true) resolve();
+        else context.abortSignal?.addEventListener("abort", () => resolve(), { once: true });
+      });
+      abortedDuring = context.abortSignal?.aborted === true;
+      return abortedDuring;
+    }, controller.signal);
+    await started;
+    controller.abort();
+    await assert.rejects(pending);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.strictEqual(abortedDuring, true);
   } finally {
     await runtime.close();
   }

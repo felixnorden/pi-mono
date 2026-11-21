@@ -21,6 +21,7 @@ import { DurableBridge, type HarnessCalls } from "./bridge.ts";
 import { operationContext } from "./context.ts";
 import { readDelegatesConfig, type DelegatesConfig } from "./config.ts";
 import { createDelegatesRegistry, type DelegatesTasks } from "./extensions.ts";
+import { logReport, nullLogSink, reasonOf, type LogSink } from "./log.ts";
 import { systemTimers, type Timers } from "./timers.ts";
 import type { AdmissionHost } from "../domain/orchestration/admission.ts";
 
@@ -43,6 +44,8 @@ export interface SessionRuntimeDeps {
   /** Overrides file-backed storage in tests. */
   readonly storage?: Storage;
   readonly config?: DelegatesConfig;
+  /** The one sink; default `nullLogSink`. */
+  readonly log?: LogSink;
   readonly onReport?: (report: Report) => void;
   /** The one clock; default `Date.now`. */
   readonly now?: () => number;
@@ -57,8 +60,13 @@ export interface SessionRuntime {
   readonly root: Conversation;
   readonly bridge: DurableBridge["Service"];
   /** Every harness call crosses the bridge; domain errors stay outside it. */
-  readonly run: <A>(operation: (context: Context) => Promise<A>) => Promise<A>;
+  readonly run: <A>(
+    operation: (context: Context) => Promise<A>,
+    signal?: AbortSignal,
+  ) => Promise<A>;
   readonly config: DelegatesConfig;
+  /** The one log sink a surface writes diagnostics and failures to. */
+  readonly log: LogSink;
   readonly registry: Registry;
   readonly tasks: DelegatesTasks;
   /** The clock the domain reads, shared with the harness. */
@@ -86,9 +94,6 @@ export type ReadOnlyRuntime = {
 export const storePathFor = (identity: SessionIdentity): string =>
   join(identity.sessionDir, `delegates-${identity.sessionId}.sqlite`);
 
-const reasonOf = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
-
 /** The harness's timer seam, armed by the runtime's one timer source. */
 const setTimerFrom =
   (timers: Timers): SetTimer =>
@@ -105,6 +110,10 @@ const setTimerFrom =
 export async function openSessionRuntime(deps: SessionRuntimeDeps): Promise<SessionRuntime> {
   const storePath = storePathFor(deps.identity);
   const config = deps.config ?? readDelegatesConfig(deps.identity.agentDir);
+  const log = deps.log ?? nullLogSink;
+  for (const diagnostic of config.diagnostics) {
+    log.write("warn", diagnostic.code, { detail: diagnostic.detail });
+  }
   const storage = deps.storage ?? (await openNodeSqliteStorage(storePath));
   const now = deps.now ?? (() => Date.now());
   const timers = deps.timers ?? systemTimers;
@@ -144,6 +153,7 @@ export async function openSessionRuntime(deps: SessionRuntimeDeps): Promise<Sess
           setTimer: setTimerFrom(timers),
           onReport: (report) => {
             deps.onReport?.(report);
+            logReport(log, report);
             if (report.kind === "storage_failed") {
               setState({ kind: "failing", reason: reasonOf(report.error) });
             }
@@ -181,8 +191,8 @@ export async function openSessionRuntime(deps: SessionRuntimeDeps): Promise<Sess
     }).pipe(Effect.provide(DurableBridge.layer(calls))),
   );
 
-  const run = <A>(operation: (context: Context) => Promise<A>): Promise<A> =>
-    Effect.runPromise(bridge.call(operation));
+  const run = <A>(operation: (context: Context) => Promise<A>, signal?: AbortSignal): Promise<A> =>
+    Effect.runPromise(bridge.call(operation), signal === undefined ? undefined : { signal });
 
   setState({ kind: "ready" });
   harness.resume();
@@ -210,6 +220,7 @@ export async function openSessionRuntime(deps: SessionRuntimeDeps): Promise<Sess
     bridge,
     run,
     config,
+    log,
     registry: installed.registry,
     tasks: installed.tasks,
     now,
@@ -230,7 +241,11 @@ export async function openSessionRuntime(deps: SessionRuntimeDeps): Promise<Sess
   };
 }
 
-/** A viewer: opens an existing store read-only and exposes only reads. */
+/**
+ * The read-only viewer path the CLI and panel plans use: it opens an existing
+ * store, exposes only reads and runs no task. No shipped command calls it yet;
+ * `session.test.ts` proves reads succeed and writes are refused.
+ */
 export async function openReadOnlyRuntime(options: {
   readonly storePath: string;
   readonly models: Models;

@@ -15,7 +15,9 @@ import {
   DAY_MS,
   GateAlreadyDecided,
   GateDoc,
+  GateIndexDoc,
   gateKey,
+  gateRecords,
   gatedTool,
   matchRule,
   pendingGates,
@@ -24,6 +26,7 @@ import {
 import { RunDoc } from "../run-records.ts";
 import { viewRun } from "../view.ts";
 import { HostModelAdapter } from "../../runtime/models.ts";
+import { countingRuntime } from "../../../test-support/counting-runtime.ts";
 import { openSessionRuntime, type SessionIdentity } from "../../runtime/session.ts";
 
 const host: HostDefaults = {
@@ -617,6 +620,37 @@ it("a denial without an answer ends the run denied", async () => {
     );
     assert.strictEqual(denied.view.status, "denied");
     assert.strictEqual(denied.view.answer, null);
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("a gate query ignores other runs' keys", async () => {
+  const runtime = await openSessionRuntime({
+    identity: await identityFor(),
+    models: new HostModelAdapter(stubHostSource()),
+  });
+  try {
+    const seeds = [
+      { key: gateKey("run:a", "approve-deploy"), runId: "run:a", gate: "approve-deploy" },
+      { key: gateKey("run:b", "approve-release"), runId: "run:b", gate: "approve-release" },
+    ];
+    await runtime.harness.commit(async (tx) => {
+      const index = await tx.doc(GateIndexDoc);
+      for (const seed of seeds) {
+        const doc = await tx.doc(GateDoc, seed.key, { runId: seed.runId, gate: seed.gate });
+        doc.status = "pending";
+        index.keys.push(seed.key);
+      }
+    }, BACKGROUND_CONTEXT);
+
+    const counted = countingRuntime(runtime);
+    const records = await gateRecords(counted.runtime, "run:a");
+    assert.deepStrictEqual(
+      records.map((record) => record.gate),
+      ["approve-deploy"],
+    );
+    assert.strictEqual(counted.count("delegates.gate", seeds[1]!.key), 0);
   } finally {
     await runtime.close();
   }

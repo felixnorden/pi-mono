@@ -23,6 +23,7 @@ import {
   type ToolkitResolver,
 } from "./toolkit.ts";
 import type { Context } from "@earendil-works/chord/context";
+import { reasonOf } from "../runtime/log.ts";
 import { GateDoc, GateIndexDoc, type GateRecord } from "./orchestration/gates.ts";
 
 export const RunMetadata = Schema.Struct({
@@ -111,9 +112,6 @@ export type RunState =
 
 type RunHooks = Record<never, never>;
 
-const reasonOf = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
-
 /** The text of the last assistant answer in a context. */
 export const answerText = (messages: readonly Message[]): string => {
   const last = [...messages].reverse().find((message) => message.role === "assistant") as
@@ -161,6 +159,8 @@ const bind = async (
     return;
   }
 
+  // Launch-time binding reads the live registry, not a snapshot: the task needs
+  // the phase's own view. A view builds one `registry.snapshot()` instead.
   const resolver = resolverFor(runtime.registry);
   let bound;
   try {

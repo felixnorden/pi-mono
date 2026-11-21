@@ -2,7 +2,6 @@ import type { Context } from "@earendil-works/chord/context";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { Effect, Schema } from "effect";
 import type { SessionRuntime } from "../../runtime/session.ts";
-import { systemTimers, type Timers } from "../../runtime/timers.ts";
 import { requestId } from "../../runtime/bridge.ts";
 import {
   AgentDefinition,
@@ -18,7 +17,7 @@ import { bindToolkit } from "../toolkit.ts";
 import type { FanoutChild, FanoutInput, FanoutPolicy, FanoutRequest } from "./fanout.ts";
 import { REVIEW_INSTRUCTION } from "./review.ts";
 import { CODING_EXTENSION } from "../names.ts";
-import { pendingGates } from "./gates.ts";
+import { waitForRun } from "./run-wait.ts";
 import { viewRun, type RunView } from "../view.ts";
 
 export const SingleRequest = Schema.Struct({
@@ -49,16 +48,50 @@ export interface RunPlan {
   readonly inline: boolean;
 }
 
+export class HostModelMissing extends Schema.TaggedError<HostModelMissing>()("HostModelMissing", {
+  message: Schema.String,
+}) {}
+
 const EMPTY_APPROVAL = { gates: [] } as const;
 
 const validateToolkit = (definition: AgentDefinition, deps: LaunchDeps): Promise<unknown> =>
   Effect.runPromise(bindToolkit(definition, resolverFor(deps.runtime.registry.snapshot())));
+
+/** Plans one single request and records a missing host model before it can claim a run. */
+const planFor = async (request: SingleRequest, deps: LaunchDeps): Promise<RunPlan> => {
+  try {
+    return await Effect.runPromise(planLaunch(request, deps.catalogue, deps.host));
+  } catch (error) {
+    if (error instanceof HostModelMissing) {
+      deps.runtime.log.write("error", "launch.host_model_missing", { agent: request.agent });
+    }
+    throw error;
+  }
+};
 
 const fillHost = (definition: AgentDefinition, host: HostDefaults): AgentDefinition => ({
   ...definition,
   model: definition.model ?? host.model,
   thinkingLevel: definition.thinkingLevel ?? host.thinkingLevel,
 });
+
+/** A launch without a model cannot generate: refuse it before a task or a run exists. */
+const planned = (
+  definition: AgentDefinition,
+  inline: boolean,
+): Effect.Effect<RunPlan, HostModelMissing> => {
+  const model = definition.model;
+  if (model === undefined || model.provider === "" || model.modelId === "") {
+    return Effect.fail(
+      new HostModelMissing({
+        message:
+          `Definition "${definition.name}" has no host model: model.provider and ` +
+          `model.modelId are empty. Select a model in the session or set both on the definition.`,
+      }),
+    );
+  }
+  return Effect.succeed({ definition, inline });
+};
 
 /**
  * Resolves a single request into one effective definition. A registered
@@ -70,7 +103,7 @@ export const planLaunch = (
   request: SingleRequest,
   catalogue: DefinitionCatalogue,
   host: HostDefaults,
-): Effect.Effect<RunPlan, DefinitionNotFound | DefinitionWidened> => {
+): Effect.Effect<RunPlan, DefinitionNotFound | DefinitionWidened | HostModelMissing> => {
   const registered = catalogue.find(request.agent);
   const inline = request.definition;
   if (registered === undefined && inline === undefined) {
@@ -82,12 +115,12 @@ export const planLaunch = (
   }
 
   if (inline === undefined) {
-    return Effect.succeed({ definition: fillHost(registered!, host), inline: false });
+    return planned(fillHost(registered!, host), false);
   }
 
   if (registered === undefined) {
-    return Effect.succeed({
-      definition: fillHost(
+    return planned(
+      fillHost(
         {
           ...inline,
           extensions: [CODING_EXTENSION],
@@ -95,8 +128,8 @@ export const planLaunch = (
         },
         host,
       ),
-      inline: true,
-    });
+      true,
+    );
   }
 
   const widened = inline.tools.filter((name) => !registered.tools.includes(name));
@@ -110,8 +143,8 @@ export const planLaunch = (
     );
   }
 
-  return Effect.succeed({
-    definition: fillHost(
+  return planned(
+    fillHost(
       {
         ...registered,
         name: registered.name,
@@ -126,8 +159,8 @@ export const planLaunch = (
       },
       host,
     ),
-    inline: true,
-  });
+    true,
+  );
 };
 
 export interface LaunchDeps {
@@ -137,43 +170,12 @@ export interface LaunchDeps {
   readonly waitMs: number;
   readonly signal?: AbortSignal;
   readonly context?: Context;
-  readonly timers?: Timers;
 }
 
 export interface LaunchResult {
   readonly view: RunView;
   readonly text: string;
 }
-
-const waitFor = async (
-  runtime: SessionRuntime,
-  taskId: number,
-  waitMs: number,
-  signal: AbortSignal | undefined,
-  timers: Timers,
-): Promise<"settled" | "timeout" | "aborted"> => {
-  let timer: unknown;
-  let onAbort: (() => void) | undefined;
-  try {
-    return await Promise.race([
-      runtime
-        .run((context) => runtime.harness.waitForTask(taskId as never, context))
-        .then(() => "settled" as const),
-      new Promise<"timeout">((resolve) => {
-        timer = timers.setTimeout(() => resolve("timeout"), waitMs);
-      }),
-      new Promise<"aborted">((resolve) => {
-        if (signal === undefined) return;
-        onAbort = () => resolve("aborted");
-        if (signal.aborted) resolve("aborted");
-        else signal.addEventListener("abort", onAbort, { once: true });
-      }),
-    ]);
-  } finally {
-    if (timer !== undefined) timers.clearTimeout(timer);
-    if (onAbort !== undefined) signal?.removeEventListener("abort", onAbort);
-  }
-};
 
 const textFor = (view: RunView): string => {
   switch (view.status) {
@@ -203,27 +205,17 @@ const finish = async (
   runtime: SessionRuntime,
   waitMs: number,
   signal: AbortSignal | undefined,
-  timers: Timers,
 ): Promise<LaunchResult> => {
   const runDoc = await runtime.snapshot(RunDoc, runId);
   if (runDoc?.taskId === undefined || runDoc.taskId === null) {
     throw new Error(`Run ${runId} did not record its task.`);
   }
   const taskId = runDoc.taskId;
-  let stopPolling = false;
-  const gatePoll = (async (): Promise<"gate"> => {
-    while (!stopPolling) {
-      if ((await pendingGates(runtime, runId)).length > 0) return "gate";
-      await new Promise<void>((resolve) => timers.setTimeout(resolve, 50));
-    }
-    return "gate";
-  })();
-  let outcome: "settled" | "timeout" | "aborted" | "gate";
-  try {
-    outcome = await Promise.race([waitFor(runtime, taskId, waitMs, signal, timers), gatePoll]);
-  } finally {
-    stopPolling = true;
-  }
+  const outcome = await waitForRun(
+    { runtime, timers: runtime.timers },
+    { runId, taskId, waitMs, ...(signal === undefined ? {} : { signal }) },
+  );
+  if (outcome !== "settled") runtime.log.write("info", `wait.${outcome}`, { runId });
   if (outcome === "aborted") {
     await runtime.run((context) => runtime.harness.abortTask(taskId as never, context));
     await runtime.run((context) => runtime.harness.waitForTask(taskId as never, context));
@@ -242,7 +234,7 @@ export const launch = async (request: LaunchRequest, deps: LaunchDeps): Promise<
     request.definition === undefined
       ? request
       : { ...request, definition: decodeInlineDefinition(request.definition) };
-  const plan = await Effect.runPromise(planLaunch(resolved, deps.catalogue, deps.host));
+  const plan = await planFor(resolved, deps);
   await validateToolkit(plan.definition, deps);
   const identity = requestId(deps.runtime.sessionId, resolved);
   const lane = "default";
@@ -287,7 +279,7 @@ export const launch = async (request: LaunchRequest, deps: LaunchDeps): Promise<
     }, deps.context ?? context),
   );
 
-  return finish(claim.runId, deps.runtime, deps.waitMs, deps.signal, deps.timers ?? systemTimers);
+  return finish(claim.runId, deps.runtime, deps.waitMs, deps.signal);
 };
 
 const startGroup = async (
@@ -341,19 +333,13 @@ const startGroup = async (
     }, deps.context ?? context),
   );
 
-  return finish(claim.runId, deps.runtime, deps.waitMs, deps.signal, deps.timers ?? systemTimers);
+  return finish(claim.runId, deps.runtime, deps.waitMs, deps.signal);
 };
 
 const launchFanout = async (request: FanoutRequest, deps: LaunchDeps): Promise<LaunchResult> => {
   const children: FanoutChild[] = [];
   for (const entry of request.agents) {
-    const plan = await Effect.runPromise(
-      planLaunch(
-        { kind: "single", agent: entry.agent, task: entry.task },
-        deps.catalogue,
-        deps.host,
-      ),
-    );
+    const plan = await planFor({ kind: "single", agent: entry.agent, task: entry.task }, deps);
     await validateToolkit(plan.definition, deps);
     children.push({ agent: entry.agent, task: entry.task, definition: plan.definition });
   }
@@ -370,13 +356,7 @@ const launchFanout = async (request: FanoutRequest, deps: LaunchDeps): Promise<L
 const launchReview = async (request: ReviewRequest, deps: LaunchDeps): Promise<LaunchResult> => {
   const children: FanoutChild[] = [];
   for (const reviewer of request.reviewers) {
-    const plan = await Effect.runPromise(
-      planLaunch(
-        { kind: "single", agent: reviewer.agent, task: request.task },
-        deps.catalogue,
-        deps.host,
-      ),
-    );
+    const plan = await planFor({ kind: "single", agent: reviewer.agent, task: request.task }, deps);
     await validateToolkit(plan.definition, deps);
     children.push({
       agent: reviewer.agent,

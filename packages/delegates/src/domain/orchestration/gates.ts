@@ -289,11 +289,12 @@ export const gateRecords = async (
   runId?: string,
 ): Promise<readonly GateRecord[]> => {
   const index = await runtime.snapshot(GateIndexDoc);
+  const prefix = runId === undefined ? undefined : `${runId}:`;
+  const keys = (index?.keys ?? []).filter((key) => prefix === undefined || key.startsWith(prefix));
   const gates: GateRecord[] = [];
-  for (const key of index?.keys ?? []) {
+  for (const key of keys) {
     const record = await runtime.snapshot(GateDoc, key);
     if (record === undefined) continue;
-    if (runId !== undefined && record.runId !== runId) continue;
     gates.push(record);
   }
   return gates;

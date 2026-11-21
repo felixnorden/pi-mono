@@ -37,18 +37,19 @@
 
 - one line per run: run id, definition and status, with the diagnostic when the
   run failed.
-- a `gates:` line under a run that waits on a gate.
+- `waiting on gate <name>` in the run line when the run waits on a gate.
 - a `missing:` line when the definition's tools or extensions cannot resolve.
 - one line per child for a fanout or review.
 - lane counts.
 - one section per review, with each reviewer's disposition and note.
+- a final count of older runs left out when the session has more than 50 runs.
 
 Status values:
 
 - `queued`: the task exists but no slot or child is active yet.
 - `running`: the child works.
-- `waiting`: the run waits. A `gates:` line means a person must decide. No gate
-  line means it waits for children.
+- `waiting`: the run waits. `waiting on gate` in the run line means a person
+  must decide. No gate name means it waits for children.
 - `answered`: the run has a result. The status line carries a single run's
   answer. Child answers appear on the child lines.
 - `failed`: the diagnostic follows the status.
@@ -74,8 +75,8 @@ starts a new attempt that continues the same child conversation.
 
 ## Gate decisions
 
-1. Read the run id from the run line, and the gate name from its `gates:`
-   line.
+1. Read the run id from the run line, and the gate name from its
+   `waiting on gate` text.
 2. Send `approve` or `deny` with the user's choice. Put their reason in `note`.
 3. On success, the control result shows the new run status. If the run is still
    `running`, poll again later.

@@ -1,12 +1,19 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+export interface ConfigDiagnostic {
+  /** A stable identifier: `config.<problem>`. */
+  readonly code: string;
+  /** Display-only text that names the file and the problem. */
+  readonly detail: string;
+}
+
 export interface DelegatesConfig {
   readonly laneCap: number;
   readonly sessionCeiling: number;
   readonly maxTurns: number;
   readonly launchWaitMs: number;
-  readonly diagnostics: readonly string[];
+  readonly diagnostics: readonly ConfigDiagnostic[];
 }
 
 export const DEFAULTS: Omit<DelegatesConfig, "diagnostics"> = {
@@ -43,14 +50,16 @@ export const readDelegatesConfig = (
   } catch (error) {
     return {
       ...DEFAULTS,
-      diagnostics: [`${path} is not valid JSON: ${String(error)}`],
+      diagnostics: [
+        { code: "config.invalid_json", detail: `${path} is not valid JSON: ${String(error)}` },
+      ],
     };
   }
 
   if (typeof parsed !== "object" || parsed === null) {
     return {
       ...DEFAULTS,
-      diagnostics: [`${path} must hold a JSON object.`],
+      diagnostics: [{ code: "config.not_object", detail: `${path} must hold a JSON object.` }],
     };
   }
 
@@ -58,11 +67,14 @@ export const readDelegatesConfig = (
     readonly caps?: { readonly laneCap?: unknown; readonly sessionCeiling?: unknown };
     readonly defaults?: { readonly maxTurns?: unknown; readonly launchWaitMs?: unknown };
   };
-  const diagnostics: string[] = [];
+  const diagnostics: ConfigDiagnostic[] = [];
   const pick = (value: unknown, fallback: number, name: string): number => {
     if (value === undefined) return fallback;
     if (isPositiveInteger(value)) return value;
-    diagnostics.push(`${path}: ${name} must be a positive integer; using ${fallback}.`);
+    diagnostics.push({
+      code: "config.invalid_value",
+      detail: `${path}: ${name} must be a positive integer; using ${fallback}.`,
+    });
     return fallback;
   };
 

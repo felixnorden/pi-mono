@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -5,8 +6,10 @@ import assert from "node:assert/strict";
 import { it } from "vitest";
 import { HostModelAdapter } from "../runtime/models.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
+import type { LogLevel, LogSink } from "../runtime/log.ts";
 import { stubHostSource } from "../../test-support/stub-model-source.ts";
 import { makeStubPi } from "../../test-support/stub-pi.ts";
+import { registerDelegatesCommand } from "./commands.ts";
 import { createDelegatesExtension } from "./entry.ts";
 import { defineAgent } from "../domain/definitions.ts";
 
@@ -98,4 +101,57 @@ it("a session registers exactly the three delegation tools", async () => {
     "delegate_status",
   ]);
   await stub.fire("session_shutdown", { type: "session_shutdown" });
+});
+
+it("an unverified version note is logged at session start", async () => {
+  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-entry-"));
+  const stub = makeStubPi({
+    settings: { packages: [] },
+    sessionId: "s-1",
+    sessionDir,
+    modelRegistry: new HostModelAdapter(stubHostSource()),
+  });
+  createDelegatesExtension({ version: { kind: "clear", note: "unverified" } })(stub.api);
+  await stub.fire("session_start", { type: "session_start", reason: "startup" });
+
+  const lines = readFileSync(join(sessionDir, "delegates.log"), "utf8").trim().split("\n");
+  const entries = lines.map((line) => JSON.parse(line) as { code: string; level: string });
+  const notes = entries.filter((entry) => entry.code === "version.unverified");
+  assert.strictEqual(notes.length, 1);
+  assert.strictEqual(notes[0]?.level, "warn");
+  await stub.fire("session_shutdown", { type: "session_shutdown" });
+});
+
+it("the delegates command logs a viewer failure and still prints the registry", async () => {
+  const stub = makeStubPi({ settings: { packages: [] } });
+  const entries: { level: LogLevel; code: string }[] = [];
+  const sink: LogSink = {
+    write: (level, code) => {
+      entries.push({ level, code });
+    },
+  };
+  const failing = {
+    snapshot: () => Promise.reject(new Error("viewer gone")),
+  } as unknown as SessionRuntime;
+  registerDelegatesCommand(stub.api, {
+    definitions: [
+      defineAgent({
+        name: "deployer",
+        role: "Deploy agent",
+        prompt: { role: "You deploy things." },
+        tools: ["bash"],
+        extensions: [],
+        approval: { gates: [{ name: "deploy", tools: ["bash"] }] },
+      }),
+    ],
+    runtime: () => failing,
+    log: () => sink,
+  });
+  const handler = stub.registrations.commandHandlers.get("delegates");
+  assert.ok(handler !== undefined);
+  await handler("", stub.context);
+
+  const notice = stub.notices.at(-1)?.message ?? "";
+  assert.ok(notice.includes("deployer — Deploy agent"), notice);
+  assert.deepStrictEqual(entries, [{ level: "warn", code: "command.viewer_failed" }]);
 });

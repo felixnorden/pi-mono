@@ -1,11 +1,13 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { AgentDefinition } from "../domain/definitions.ts";
-import { laneViews, viewSession } from "../domain/view.ts";
+import { viewSession } from "../domain/view.ts";
+import { errorFields, type LogSink } from "../runtime/log.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
 
 export interface CommandDeps {
   readonly definitions: readonly AgentDefinition[];
   readonly runtime?: () => SessionRuntime | undefined;
+  readonly log: () => LogSink;
 }
 
 /** `/delegates` prints the full registry, then the session's runs, lanes and pending gates. */
@@ -29,7 +31,7 @@ export const registerDelegatesCommand = (pi: ExtensionAPI, deps: CommandDeps): v
                 (run.diagnostic === null ? "" : ` (${run.diagnostic})`),
             );
           }
-          for (const lane of laneViews(session.runs)) {
+          for (const lane of session.lanes) {
             lines.push(
               `${lane.name}: running ${lane.running}, queued ${lane.queued}, answered ${lane.answered}`,
             );
@@ -37,7 +39,8 @@ export const registerDelegatesCommand = (pi: ExtensionAPI, deps: CommandDeps): v
           for (const gate of session.gates) {
             lines.push(`gate ${gate.gate} pending for ${gate.runId}`);
           }
-        } catch {
+        } catch (error) {
+          deps.log().write("warn", "command.viewer_failed", errorFields(error));
           // A viewer never fails the command; the registry is always printed.
         }
       }

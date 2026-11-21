@@ -2,6 +2,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { arr, lit, obj, oneOf, opt, str, union, type Static } from "@earendil-works/pi-schema";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { SessionRuntime } from "../runtime/session.ts";
+import { errorFields, type LogSink } from "../runtime/log.ts";
 import {
   assertInlineDefinition,
   type DefinitionCatalogue,
@@ -13,7 +14,18 @@ import {
   type LaunchRequest,
   type SingleRequest,
 } from "../domain/orchestration/launch.ts";
-import { viewSession, type LaneView, type RunView, type SessionView } from "../domain/view.ts";
+import {
+  gateNamesFor,
+  viewRun,
+  viewSession,
+  type LaneView,
+  type RunStatus,
+  type RunView,
+  type SessionView,
+} from "../domain/view.ts";
+import { resolverFor, RunDoc } from "../domain/run-records.ts";
+import { gateRecords } from "../domain/orchestration/gates.ts";
+import { ReviewDoc } from "../domain/orchestration/review.ts";
 import { control, type ControlRequest } from "../domain/orchestration/control.ts";
 
 export interface ToolDeps {
@@ -22,6 +34,8 @@ export interface ToolDeps {
   readonly catalogue: DefinitionCatalogue;
   readonly host: HostDefaults;
   readonly launchWaitMs: () => number;
+  /** The session sink; a no-op sink before the runtime exists. */
+  readonly log: () => LogSink;
 }
 
 /**
@@ -161,21 +175,36 @@ const collapsedRow = (view: RunView | undefined, expanded: boolean): string => {
 const laneLine = (lane: LaneView): string =>
   `${lane.name}: running ${lane.running}, queued ${lane.queued}, answered ${lane.answered}`;
 
+/** Attention first: a run that waits for a person outranks one that finished. */
+export const statusRank = (status: RunStatus): number =>
+  ({
+    waiting: 0,
+    failed: 1,
+    running: 2,
+    queued: 3,
+    answered: 4,
+    stopped: 5,
+    denied: 6,
+  })[status];
+
 export const renderStatusText = (view: SessionView, lane?: string): string => {
   const runs = lane === undefined ? view.runs : view.runs.filter((run) => run.lane === lane);
+  const ordered = [...runs].sort(
+    (left, right) => statusRank(left.status) - statusRank(right.status),
+  );
   const lanes = lane === undefined ? view.lanes : view.lanes.filter((entry) => entry.name === lane);
   const runIds = new Set(runs.map((run) => run.runId));
   const reviews = view.reviews.filter((review) => runIds.has(review.runId));
   const lines: string[] = [];
-  for (const run of runs) {
+  for (const run of ordered) {
     const group = run.definition === "fanout" || run.definition === "review";
     lines.push(
       `${run.runId} ${run.definition} ${run.status}` +
+        (run.gates.length > 0 ? ` waiting on gate ${run.gates.join(", ")}` : "") +
         (run.diagnostic === null ? "" : ` (${run.diagnostic})`) +
         (run.children.length > 1 ? ` · ${run.children.length} children` : "") +
         (!group && run.answer !== null ? `: ${run.answer}` : ""),
     );
-    if (run.gates.length > 0) lines.push(`  gates: ${run.gates.join(", ")}`);
     if (run.missing.length > 0) lines.push(`  missing: ${run.missing.join(", ")}`);
     const showChildren = run.children.length > 1 || group;
     if (showChildren) {
@@ -198,6 +227,7 @@ export const renderStatusText = (view: SessionView, lane?: string): string => {
       );
     }
   }
+  if ((view.omitted ?? 0) > 0) lines.push(`${view.omitted} older runs not shown.`);
   return lines.length === 0 ? "No delegation runs in this session." : lines.join("\n");
 };
 
@@ -227,7 +257,6 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
           catalogue: deps.catalogue,
           host: hostFrom(ctx, deps.host),
           waitMs: deps.launchWaitMs(),
-          timers: runtime.timers,
           ...(signal === undefined ? {} : { signal }),
         });
         return {
@@ -236,6 +265,10 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
         };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
+        deps.log().write("error", "tool.not_ready", {
+          tool: "delegate_launch",
+          ...errorFields(error),
+        });
         return {
           content: [{ type: "text", text: message }],
           details: { error: message },
@@ -253,7 +286,7 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
     label: "Delegate control",
     description: "Steer, stop, resume, approve or deny a delegation run.",
     parameters: controlParameters,
-    async execute(_toolCallId, rawParams, _signal, _onUpdate, _ctx) {
+    async execute(_toolCallId, rawParams, signal, _onUpdate, _ctx) {
       const params = rawParams as {
         readonly action: ControlRequest["action"];
         readonly run: string;
@@ -263,7 +296,7 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
         const result = await control(rawParams, {
           runtime,
           waitMs: deps.launchWaitMs(),
-          timers: runtime.timers,
+          ...(signal === undefined ? {} : { signal }),
         });
         return {
           content: [
@@ -276,6 +309,11 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
         };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
+        deps.log().write("error", "tool.not_ready", {
+          tool: "delegate_control",
+          action: params.action,
+          ...errorFields(error),
+        });
         return { content: [{ type: "text", text: message }], details: { error: message } };
       }
     },
@@ -288,37 +326,57 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
   pi.registerTool({
     name: "delegate_status",
     label: "Delegate status",
-    description: "Show runs, lanes and pending gates for this session.",
+    description:
+      "Show delegation runs and pending gates. With `run`: one run's status, what it " +
+      "waits on, its children and its review rows, and no lane line. Without `run`: " +
+      "the newest 50 runs, the count of older runs, and the lanes last.",
     parameters: statusParameters,
     async execute(_toolCallId, rawParams, _signal, _onUpdate, _ctx) {
       const params = rawParams as { readonly run?: string; readonly lane?: string };
       try {
-        const session = await viewSession(deps.runtime());
-        const runs =
-          params.run === undefined
-            ? params.lane === undefined
-              ? session.runs
-              : session.runs.filter((run) => run.lane === params.lane)
-            : session.runs.filter((run) => run.runId === params.run);
-        if (params.run !== undefined && runs.length === 0) {
+        if (params.run !== undefined) {
+          const runtime = deps.runtime();
+          const doc = await runtime.snapshot(RunDoc, params.run);
+          if (doc === undefined) {
+            return {
+              content: [{ type: "text", text: `Run ${params.run} not found.` }],
+              details: { runs: [], lanes: [], gates: [], reviews: [] },
+            };
+          }
+          const gateRunId = doc.gateRunId === "" ? params.run : doc.gateRunId;
+          const gateList = await gateRecords(runtime, gateRunId);
+          const run = await viewRun(params.run, runtime, {
+            gateNamesByRun: gateNamesFor(gateList.filter((gate) => gate.status === "pending")),
+            resolver: resolverFor(runtime.registry.snapshot()),
+          });
+          const review = await runtime.snapshot(ReviewDoc, params.run);
+          const view: SessionView = {
+            runs: [run],
+            lanes: [],
+            gates: gateList,
+            reviews: review === undefined ? [] : [review],
+          };
           return {
-            content: [{ type: "text", text: `Run ${params.run} not found.` }],
-            details: { runs: [], lanes: [], gates: [], reviews: [] },
+            content: [{ type: "text", text: renderStatusText(view) }],
+            details: view,
           };
         }
-        const runLanes = new Set(runs.map((run) => run.lane));
+        const session = await viewSession(deps.runtime());
+        const runs =
+          params.lane === undefined
+            ? session.runs
+            : session.runs.filter((run) => run.lane === params.lane);
         const lanes =
-          params.run !== undefined
-            ? session.lanes.filter((entry) => runLanes.has(entry.name))
-            : params.lane === undefined
-              ? session.lanes
-              : session.lanes.filter((entry) => entry.name === params.lane);
+          params.lane === undefined
+            ? session.lanes
+            : session.lanes.filter((entry) => entry.name === params.lane);
         const runIds = new Set(runs.map((run) => run.runId));
         const view: SessionView = {
           runs,
           lanes,
           gates: session.gates.filter((gate) => runIds.has(gate.runId)),
           reviews: session.reviews.filter((review) => runIds.has(review.runId)),
+          ...(session.omitted === undefined ? {} : { omitted: session.omitted }),
         };
         return {
           content: [{ type: "text", text: renderStatusText(view) }],
@@ -326,6 +384,10 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
         };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
+        deps.log().write("error", "tool.not_ready", {
+          tool: "delegate_status",
+          ...errorFields(error),
+        });
         return {
           content: [{ type: "text", text: message }],
           details: { error: message },

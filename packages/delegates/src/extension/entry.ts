@@ -1,6 +1,8 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { join } from "node:path";
 import { createCatalogue, type AgentDefinition } from "../domain/definitions.ts";
+import { fileLogSink, nullLogSink } from "../runtime/log.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
 import { openSessionRuntime, type SessionRuntime } from "../runtime/session.ts";
 import { DEFAULTS } from "../runtime/config.ts";
@@ -9,12 +11,19 @@ import { coexistenceVerdict } from "./guard.ts";
 import { readHostSignals } from "./host-signals.ts";
 import { registerPromptSection } from "./prompt.ts";
 import { registerDelegateTools } from "./tools.ts";
-import { readVersionSignals, resolveFromPackage, versionVerdict } from "./version.ts";
+import {
+  readVersionSignals,
+  resolveFromPackage,
+  versionVerdict,
+  type VersionVerdict,
+} from "./version.ts";
 
 export interface CreateDelegatesOptions {
   readonly definitions?: readonly AgentDefinition[];
   /** Observes the session runtime for host integration and reload tests. */
   readonly onRuntime?: (runtime: SessionRuntime | undefined) => void;
+  /** Overrides the version verdict in tests. */
+  readonly version?: VersionVerdict;
 }
 
 /**
@@ -27,7 +36,7 @@ export const createDelegatesExtension =
     const coexistence = coexistenceVerdict(readHostSignals(pi));
     if (coexistence.kind === "refused") throw new Error(coexistence.message);
 
-    const version = versionVerdict(readVersionSignals(resolveFromPackage));
+    const version = options.version ?? versionVerdict(readVersionSignals(resolveFromPackage));
     if (version.kind === "refused") throw new Error(version.message);
 
     const catalogue = createCatalogue(options.definitions);
@@ -35,6 +44,7 @@ export const createDelegatesExtension =
     registerDelegatesCommand(pi, {
       definitions: catalogue.all,
       runtime: () => runtime,
+      log: () => runtime?.log ?? nullLogSink,
     });
     registerPromptSection(pi, { catalogue });
 
@@ -48,6 +58,7 @@ export const createDelegatesExtension =
       catalogue,
       host: { model: { provider: "", modelId: "" }, thinkingLevel: "low" },
       launchWaitMs: () => runtime?.config.launchWaitMs ?? DEFAULTS.launchWaitMs,
+      log: () => runtime?.log ?? nullLogSink,
     });
 
     pi.on("session_start", async (_event, ctx) => {
@@ -57,6 +68,12 @@ export const createDelegatesExtension =
         options.onRuntime?.(undefined);
         await previous.close();
       }
+      const log = fileLogSink(join(ctx.sessionManager.getSessionDir(), "delegates.log"));
+      if (version.kind === "clear" && version.note === "unverified") {
+        log.write("warn", "version.unverified", {
+          detail: "The pi-ai version could not be read; the identity check did not run.",
+        });
+      }
       runtime = await openSessionRuntime({
         identity: {
           sessionId: ctx.sessionManager.getSessionId(),
@@ -65,6 +82,7 @@ export const createDelegatesExtension =
           agentDir: getAgentDir(),
         },
         models: new HostModelAdapter(ctx.modelRegistry),
+        log,
       });
       options.onRuntime?.(runtime);
     });

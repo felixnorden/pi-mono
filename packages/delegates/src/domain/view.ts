@@ -1,7 +1,7 @@
 import { AgentDoc, type TaskRecord } from "@earendil-works/pi-durable";
 import { Schema } from "effect";
 import { answerText, resolverFor, RunDoc, RunIndexDoc, type RunResult } from "./run-records.ts";
-import { resolveStoredToolkit } from "./toolkit.ts";
+import { resolveStoredToolkit, type ToolkitResolver } from "./toolkit.ts";
 import { GateDecision, GateRecord, pendingGates } from "./orchestration/gates.ts";
 import { ReviewDoc, ReviewRecord } from "./orchestration/review.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
@@ -54,6 +54,8 @@ export const SessionView = Schema.Struct({
   lanes: Schema.Array(LaneView),
   gates: Schema.Array(GateRecord),
   reviews: Schema.Array(ReviewRecord),
+  /** Runs a session view left out; absent means none. */
+  omitted: Schema.optional(Schema.Number),
 });
 export type SessionView = Schema.Schema.Type<typeof SessionView>;
 
@@ -151,6 +153,8 @@ const childView = async (
   runtime: SessionRuntime,
   runId: string,
   index: number,
+  gateNames: readonly string[],
+  resolver: ToolkitResolver,
 ): Promise<{ readonly child: ChildView; readonly missing: readonly string[] }> => {
   const doc = await runtime.snapshot(RunDoc, runId);
   const task =
@@ -163,11 +167,7 @@ const childView = async (
       : await runtime.run((context) =>
           runtime.harness.snapshot(AgentDoc, doc.childConversationId as never, context),
         );
-  const missing = resolveStoredToolkit(agent, resolverFor(runtime.registry.snapshot())).missing;
-  const gateRunId = doc?.gateRunId === undefined || doc.gateRunId === "" ? runId : doc.gateRunId;
-  const gateNames = (await pendingGates(runtime, gateRunId))
-    .filter((gate) => (gate.childRunIds ?? []).includes(runId))
-    .map((gate) => gate.gate);
+  const missing = resolveStoredToolkit(agent, resolver).missing;
   const recorded = statusOf(task);
   const status: RunStatus = gateNames.length > 0 && recorded === "running" ? "waiting" : recorded;
   const result = resultOf(task);
@@ -183,19 +183,57 @@ const childView = async (
   };
 };
 
-export const viewRun = async (runId: string, runtime: SessionRuntime): Promise<RunView> => {
+/** Gate names by owner run and by each child run, read once per view. */
+export const gateNamesFor = (
+  gates: readonly GateRecord[],
+): ReadonlyMap<string, readonly string[]> => {
+  const byRun = new Map<string, string[]>();
+  const add = (runId: string, gate: string): void => {
+    const names = byRun.get(runId) ?? [];
+    if (!names.includes(gate)) names.push(gate);
+    byRun.set(runId, names);
+  };
+  for (const gate of gates) {
+    add(gate.runId, gate.gate);
+    for (const childRunId of gate.childRunIds) add(childRunId, gate.gate);
+  }
+  return byRun;
+};
+
+export interface ViewShared {
+  readonly gateNamesByRun: ReadonlyMap<string, readonly string[]>;
+  readonly resolver: ToolkitResolver;
+}
+
+export const viewRun = async (
+  runId: string,
+  runtime: SessionRuntime,
+  shared?: ViewShared,
+): Promise<RunView> => {
   const doc = await runtime.snapshot(RunDoc, runId);
   if (doc === undefined) throw new Error(`Run ${runId} not found.`);
   const task =
     doc.taskId === null
       ? undefined
       : await runtime.run((context) => runtime.harness.getTask(doc.taskId as never, context));
+  const gateRunId = doc.gateRunId === undefined || doc.gateRunId === "" ? runId : doc.gateRunId;
+  const sharedData: ViewShared = shared ?? {
+    gateNamesByRun: gateNamesFor(await pendingGates(runtime, gateRunId)),
+    resolver: resolverFor(runtime.registry.snapshot()),
+  };
+  const gates = sharedData.gateNamesByRun.get(gateRunId) ?? [];
 
   if (doc.childRunIds.length > 0) {
     const children: ChildView[] = [];
     const missing: string[] = [];
     for (const [index, childRunId] of doc.childRunIds.entries()) {
-      const child = await childView(runtime, childRunId, index);
+      const child = await childView(
+        runtime,
+        childRunId,
+        index,
+        sharedData.gateNamesByRun.get(childRunId) ?? [],
+        sharedData.resolver,
+      );
       children.push(child.child);
       missing.push(...child.missing);
     }
@@ -207,7 +245,7 @@ export const viewRun = async (runId: string, runtime: SessionRuntime): Promise<R
       task,
       missing,
       children,
-      gates: (await pendingGates(runtime, doc.gateRunId || runId)).map((gate) => gate.gate),
+      gates,
     });
   }
 
@@ -217,7 +255,7 @@ export const viewRun = async (runId: string, runtime: SessionRuntime): Promise<R
       : await runtime.run((context) =>
           runtime.harness.snapshot(AgentDoc, doc.childConversationId as never, context),
         );
-  const missing = resolveStoredToolkit(agent, resolverFor(runtime.registry.snapshot())).missing;
+  const missing = resolveStoredToolkit(agent, sharedData.resolver).missing;
   return viewOf({
     runId,
     definition: doc.definition,
@@ -225,7 +263,7 @@ export const viewRun = async (runId: string, runtime: SessionRuntime): Promise<R
     requestedAgent: doc.requestedAgent,
     task,
     missing,
-    gates: (await pendingGates(runtime, doc.gateRunId || runId)).map((gate) => gate.gate),
+    gates,
   });
 };
 
@@ -245,18 +283,28 @@ export const laneViews = (runs: readonly RunView[]): readonly LaneView[] => {
   return [...lanes].map(([name, counts]) => ({ name, ...counts }));
 };
 
+/** A session view lists the newest runs; the count of the rest is `omitted`. */
+export const STATUS_RUN_LIMIT = 50;
+
 export const viewSession = async (runtime: SessionRuntime): Promise<SessionView> => {
   const index = await runtime.snapshot(RunIndexDoc);
+  const runIds = index?.runIds ?? [];
+  // The index is in creation order, so the tail is the newest.
+  const selected = runIds.slice(-STATUS_RUN_LIMIT);
+  const omitted = runIds.length - selected.length;
+  // The view resolver is one `registry.snapshot()`; `run-records.ts` keeps the live
+  // registry for launch-time binding only, where a task needs the phase's own view.
+  const resolver = resolverFor(runtime.registry.snapshot());
+  const pending = await pendingGates(runtime);
+  const shared: ViewShared = { gateNamesByRun: gateNamesFor(pending), resolver };
   const runs: RunView[] = [];
-  for (const runId of index?.runIds ?? []) {
-    runs.push(await viewRun(runId, runtime));
-  }
   const reviews: ReviewRecord[] = [];
-  for (const runId of index?.runIds ?? []) {
+  for (const runId of selected) {
+    runs.push(await viewRun(runId, runtime, shared));
     const review = await runtime.snapshot(ReviewDoc, runId);
     if (review !== undefined) reviews.push(review);
   }
-  return { runs, lanes: laneViews(runs), gates: await pendingGates(runtime), reviews };
+  return { runs, lanes: laneViews(runs), gates: pending, reviews, omitted };
 };
 
 /** The text of a child's answer, for callers that read the transcript directly. */

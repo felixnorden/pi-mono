@@ -12,6 +12,8 @@ import { control, InvalidControlRequest, RunNotResumable } from "./control.ts";
 import { RunDoc } from "../run-records.ts";
 import { ReviewDoc } from "./review.ts";
 import { viewRun, type RunStatus } from "../view.ts";
+import type { LogFields, LogLevel, LogSink } from "../../runtime/log.ts";
+import { countingRuntime } from "../../../test-support/counting-runtime.ts";
 import { HostModelAdapter } from "../../runtime/models.ts";
 import {
   openSessionRuntime,
@@ -371,9 +373,11 @@ it("resume continues a run stopped in this session", async () => {
 
 it("resume refuses a live run without waiting", async () => {
   const hold = deferred();
+  const entries: { code: string }[] = [];
   const runtime = await openSessionRuntime({
     identity: await identityFor("s-1"),
     models: new HostModelAdapter(stubHostSource({ hold: () => hold.promise })),
+    log: { write: (_level, code) => entries.push({ code }) },
   });
   try {
     const result = await launch(
@@ -381,19 +385,15 @@ it("resume refuses a live run without waiting", async () => {
       { ...deps(runtime), waitMs: 50 },
     );
     assert.strictEqual(result.view.status, "running");
-    let armed = 0;
-    const timers = {
-      setTimeout: () => {
-        armed += 1;
-        return 1;
-      },
-      clearTimeout: () => {},
-    };
+    entries.length = 0;
     await assert.rejects(
-      control({ action: "resume", run: result.view.runId }, { runtime, waitMs: 10_000, timers }),
+      control({ action: "resume", run: result.view.runId }, { runtime, waitMs: 10_000 }),
       (error: unknown) => error instanceof RunNotResumable && error.message.includes("running"),
     );
-    assert.strictEqual(armed, 0);
+    assert.deepStrictEqual(
+      entries.filter((entry) => entry.code.startsWith("wait.")),
+      [],
+    );
     const view = await viewRun(result.view.runId, runtime);
     assert.strictEqual(view.status, "running");
   } finally {
@@ -500,3 +500,137 @@ it("steering a run with a missing toolkit name names the alternatives", async ()
     await runtime.close();
   }
 });
+
+it("a refused resume records the names that no longer resolve", async () => {
+  const entries: { level: LogLevel; code: string; fields: LogFields }[] = [];
+  const sink: LogSink = {
+    write: (level, code, fields = {}) => {
+      entries.push({ level, code, fields });
+    },
+  };
+  const runtime = await openSessionRuntime({
+    identity: await identityFor("s-1"),
+    models: new HostModelAdapter(stubHostSource({ hang: true })),
+    log: sink,
+  });
+  try {
+    const result = await launch(
+      { kind: "single", agent: "scout", task: "look around" },
+      { ...deps(runtime), waitMs: 50 },
+    );
+    await control({ action: "stop", run: result.view.runId }, { runtime, waitMs: 10_000 });
+
+    const doc = await runtime.snapshot(RunDoc, result.view.runId);
+    await runtime.harness.commit(async (tx) => {
+      const agent = await tx.doc(AgentDoc, doc!.childConversationId as never);
+      agent.tools = ["gone-tool"];
+    }, BACKGROUND_CONTEXT);
+
+    const refuse = () =>
+      assert.rejects(
+        control({ action: "resume", run: result.view.runId }, { runtime, waitMs: 1_000 }),
+        (error: unknown) => error instanceof RunNotResumable && error.message.includes("gone-tool"),
+      );
+    await refuse();
+    await refuse();
+
+    const stored = await runtime.snapshot(RunDoc, result.view.runId);
+    assert.deepStrictEqual(stored?.diagnostics, ["gone-tool"]);
+
+    const warnings = entries.filter((entry) => entry.code === "control.missing_names");
+    assert.strictEqual(warnings.length, 2);
+    assert.strictEqual(warnings[0]?.level, "warn");
+    assert.strictEqual(warnings[0]?.fields.runId, result.view.runId);
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("control missing check reads no child runs", async () => {
+  const hold = deferred();
+  const runtime = await openSessionRuntime({
+    identity: await identityFor("s-1"),
+    models: new HostModelAdapter(stubHostSource({ hold: () => hold.promise })),
+  });
+  try {
+    const result = await launch(
+      {
+        kind: "fanout",
+        lane: "review",
+        agents: [
+          { agent: "scout", task: "first" },
+          { agent: "scout", task: "second" },
+        ],
+      },
+      { ...deps(runtime), waitMs: 50 },
+    );
+    const first = result.view.children[0]?.runId;
+    const second = result.view.children[1]?.runId;
+    assert.ok(first !== undefined && second !== undefined);
+
+    const counted = countingRuntime(runtime);
+    await control(
+      { action: "steer", run: first, message: "focus" },
+      { runtime: counted.runtime, waitMs: 10_000 },
+    );
+    assert.strictEqual(counted.count("delegates.run", second), 0);
+
+    hold.release();
+    await waitForStatus(runtime, first, "answered");
+    const doc = await runtime.snapshot(RunDoc, first);
+    const conversation = await runtime.harness.conversation(
+      doc!.childConversationId as never,
+      BACKGROUND_CONTEXT,
+    );
+    const context = await conversation!.context(BACKGROUND_CONTEXT);
+    assert.ok(
+      context.messages.some(
+        (message) =>
+          message.role === "user" &&
+          (typeof message.content === "string"
+            ? message.content
+            : message.content.map((part) => (part.type === "text" ? part.text : "")).join("")
+          ).includes("focus"),
+      ),
+    );
+  } finally {
+    hold.release();
+    await runtime.close();
+  }
+}, 20_000);
+
+it("a control wait timeout is logged and a settled wait is not", async () => {
+  const hold = deferred();
+  const entries: { code: string; fields: LogFields }[] = [];
+  const runtime = await openSessionRuntime({
+    identity: await identityFor("s-1"),
+    models: new HostModelAdapter(stubHostSource({ hold: () => hold.promise })),
+    log: { write: (_level, code, fields = {}) => entries.push({ code, fields }) },
+  });
+  try {
+    const result = await launch(
+      { kind: "single", agent: "scout", task: "look around" },
+      { ...deps(runtime), waitMs: 50 },
+    );
+    const runId = result.view.runId;
+    entries.length = 0;
+
+    await control({ action: "stop", run: runId }, { runtime, waitMs: 10_000 });
+    assert.deepStrictEqual(
+      entries.filter((entry) => entry.code.startsWith("wait.")),
+      [],
+    );
+
+    const resumed = await control({ action: "resume", run: runId }, { runtime, waitMs: 1 });
+    assert.strictEqual(resumed.view.status, "running");
+    assert.deepStrictEqual(
+      entries
+        .filter((entry) => entry.code.startsWith("wait."))
+        .map((entry) => [entry.code, entry.fields.runId]),
+      [["wait.timeout", runId]],
+    );
+  } finally {
+    hold.release();
+    await runtime.close();
+  }
+}, 20_000);
