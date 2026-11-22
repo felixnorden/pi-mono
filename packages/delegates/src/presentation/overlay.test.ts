@@ -1,0 +1,366 @@
+import { assert, it } from "@effect/vitest";
+import type { Theme } from "@earendil-works/pi-coding-agent";
+import { visibleWidth } from "@earendil-works/pi-tui";
+import { Effect } from "effect";
+import { VimRouter } from "@ftrdotdev/pi-tui";
+import type { GateRow, InspectorRow, InspectorSnapshot } from "./snapshot.ts";
+import { makeDelegatesOverlay } from "./overlay.ts";
+import { OVERLAY_FOOTER, laneLine } from "./wording.ts";
+
+const plainTheme = {
+  fg: (_color: string, text: string): string => text,
+  bg: (_color: string, text: string): string => text,
+  bold: (text: string): string => text,
+  style: (text: string): string => text,
+} as unknown as Theme;
+
+const vimRouter = (enabled: boolean): VimRouter["Service"] =>
+  Effect.runSync(Effect.service(VimRouter).pipe(Effect.provide(VimRouter.make(() => enabled))));
+
+const row = (input: Partial<InspectorRow> & { readonly id: string }): InspectorRow => ({
+  runId: input.id,
+  label: input.id,
+  lane: "default",
+  status: "running",
+  conversationId: null,
+  taskId: null,
+  gates: [],
+  tool: null,
+  slot: null,
+  idleMs: null,
+  diagnostic: null,
+  ...input,
+});
+
+const gate = (input: Partial<GateRow> & { readonly gate: string }): GateRow => ({
+  id: `gate:run:one:${input.gate}`,
+  runId: "run:one",
+  lane: "default",
+  tool: "bash",
+  idleMs: 40_000,
+  ...input,
+});
+
+const snapshot = (
+  input: Partial<InspectorSnapshot> & { readonly rows: readonly InspectorRow[] },
+): InspectorSnapshot => ({
+  revision: 1,
+  gates: [],
+  lanes: [],
+  counts: { running: 0, queued: 0, waiting: 0, gates: 0 },
+  omitted: 0,
+  ...input,
+});
+
+const make = (
+  getSnapshot: () => InspectorSnapshot,
+  options: {
+    readonly router?: VimRouter["Service"];
+    readonly onAction?: (rowId: string, verb: string) => void;
+    readonly onClose?: () => void;
+    readonly statusLine?: () => string | null;
+  } = {},
+) =>
+  makeDelegatesOverlay({
+    getSnapshot,
+    theme: plainTheme,
+    requestRender: () => {},
+    onClose: options.onClose ?? (() => {}),
+    ...(options.router === undefined ? {} : { router: options.router }),
+    ...(options.onAction === undefined ? {} : { onAction: options.onAction as never }),
+    ...(options.statusLine === undefined ? {} : { statusLine: options.statusLine }),
+  });
+
+it("the overlay lists runs newest first under the pinned headers", () => {
+  const current = snapshot({
+    rows: [
+      row({ id: "child:r1", label: "deployer", tool: "bash" }),
+      row({ id: "child:r2", label: "scout", idleMs: 72_000 }),
+    ],
+    gates: [gate({ gate: "deploy" })],
+  });
+  const overlay = make(() => current);
+  const lines = overlay.render(80);
+  const runs = lines.findIndex((line) => line.includes("Runs"));
+  const first = lines.findIndex((line) => line.includes("deployer"));
+  const second = lines.findIndex((line) => line.includes("scout"));
+  const gates = lines.findIndex((line) => line.includes("Gates"));
+  assert.ok(runs >= 0 && runs < first, lines.join("\n"));
+  assert.ok(first < second && second < gates, lines.join("\n"));
+  assert.ok(lines[first]?.includes("deployer · running · bash"));
+  assert.ok(lines[second]?.includes("scout · running · 1m 12s ago"));
+});
+
+it("arrows move the cursor across run and gate rows", () => {
+  const current = snapshot({
+    rows: [row({ id: "child:r1" }), row({ id: "child:r2" })],
+    gates: [gate({ gate: "deploy" })],
+  });
+  const overlay = make(() => current);
+  assert.strictEqual(overlay.selectedId(), "child:r1");
+  overlay.handleInput("\x1b[B");
+  assert.strictEqual(overlay.selectedId(), "child:r2");
+  overlay.handleInput("\x1b[B");
+  assert.strictEqual(overlay.selectedId(), "gate:run:one:deploy");
+  overlay.handleInput("\x1b[A");
+  assert.strictEqual(overlay.selectedId(), "child:r2");
+});
+
+it("vim keys move only when the shared toggle is on", () => {
+  const current = snapshot({
+    rows: [row({ id: "child:r1" }), row({ id: "child:r2" }), row({ id: "child:r3" })],
+  });
+  const enabled = make(() => current, { router: vimRouter(true) });
+  const disabled = make(() => current, { router: vimRouter(false) });
+  enabled.handleInput("j");
+  disabled.handleInput("j");
+  assert.strictEqual(enabled.selectedId(), "child:r2");
+  assert.strictEqual(disabled.selectedId(), "child:r1");
+  enabled.handleInput("\x1b[B");
+  disabled.handleInput("\x1b[B");
+  assert.strictEqual(enabled.selectedId(), "child:r3");
+  assert.strictEqual(disabled.selectedId(), "child:r2");
+});
+
+it("escape closes once and returns to the chat", () => {
+  const current = snapshot({ rows: [row({ id: "child:r1" })] });
+  let closes = 0;
+  const overlay = make(() => current, { onClose: () => (closes += 1) });
+  overlay.handleInput("\x1b");
+  overlay.handleInput("\x1b");
+  assert.strictEqual(closes, 1);
+});
+
+it("selection survives a snapshot replacement", () => {
+  let current = snapshot({
+    rows: [row({ id: "child:r1" }), row({ id: "child:r2" }), row({ id: "child:r3" })],
+  });
+  const actions: string[] = [];
+  const overlay = make(() => current, { onAction: (id) => actions.push(id) });
+  overlay.handleInput("\x1b[B");
+  overlay.handleInput("\x1b[B");
+  assert.strictEqual(overlay.selectedId(), "child:r3");
+  overlay.handleInput("\x1b[A");
+  assert.strictEqual(overlay.selectedId(), "child:r2");
+  current = snapshot({ rows: [row({ id: "child:r1" }), row({ id: "child:r3" })] });
+  overlay.render(60);
+  assert.strictEqual(overlay.selectedId(), "child:r3");
+  assert.deepStrictEqual(actions, []);
+});
+
+it("a snapshot with no rows still renders the lane summary, the footer and no cursor", () => {
+  const current = snapshot({
+    rows: [],
+    lanes: [{ name: "coding", running: 0, queued: 0, answered: 0 }],
+  });
+  const overlay = make(() => current);
+  const lines = overlay.render(80);
+  assert.ok(lines.some((line) => line.includes("coding: running 0, queued 0, answered 0")));
+  assert.strictEqual(lines.at(-2)?.includes(OVERLAY_FOOTER), true);
+  assert.strictEqual(overlay.selectedId(), undefined);
+  overlay.handleInput("\r");
+  assert.strictEqual(overlay.selectedId(), undefined);
+});
+
+it("the lane summary reuses the house formatter", () => {
+  const lanes = [
+    { name: "coding", running: 1, queued: 0, answered: 0 },
+    { name: "review", running: 0, queued: 0, answered: 2 },
+  ];
+  const overlay = make(() => snapshot({ rows: [row({ id: "child:r1" })], lanes }));
+  const lines = overlay.render(70);
+  for (const lane of lanes) {
+    assert.ok(
+      lines.some((line) => line.includes(laneLine(lane))),
+      laneLine(lane),
+    );
+  }
+});
+
+it("the omitted line reuses the house sentence", () => {
+  const withOmitted = make(() => snapshot({ rows: [row({ id: "child:r1" })], omitted: 5 }));
+  assert.ok(withOmitted.render(60).some((line) => line.includes("5 older runs not shown.")));
+
+  const without = make(() => snapshot({ rows: [row({ id: "child:r1" })], omitted: 0 }));
+  assert.ok(!without.render(60).some((line) => line.includes("older runs not shown.")));
+});
+
+it("pending gates are listed oldest first", () => {
+  const current = snapshot({
+    rows: [row({ id: "child:r1" })],
+    gates: [
+      gate({ gate: "later", idleMs: 1_000 }),
+      gate({ gate: "oldest", idleMs: 3_000 }),
+      gate({ gate: "middle", idleMs: 2_000 }),
+    ],
+  });
+  const overlay = make(() => current);
+  const lines = overlay.render(80);
+  const order = ["oldest", "middle", "later"].map((name) =>
+    lines.findIndex((line) => line.includes(`gate ${name}`)),
+  );
+  assert.ok(order[0]! >= 0 && order[0]! < order[1]! && order[1]! < order[2]!, lines.join("\n"));
+});
+
+it("the overlay bounds itself and scrolls to the cursor", () => {
+  const rows = Array.from({ length: 40 }, (_, index) =>
+    row({ id: `row ${index}`, label: `row ${index}` }),
+  );
+  const overlay = make(() => snapshot({ rows }));
+  overlay.handleInput("\x1b[A");
+  for (let index = 0; index < 39; index += 1) overlay.handleInput("\x1b[B");
+  const lines = overlay.render(80);
+  assert.ok(lines.some((line) => line.includes("row 39")));
+  assert.ok(!lines.some((line) => line.includes("row 0")), lines.join("\n"));
+  assert.strictEqual(lines.filter((line) => line.includes("row ")).length, 12);
+});
+
+it("the footer is the pinned key line", () => {
+  const overlay = make(() => snapshot({ rows: [row({ id: "child:r1" })] }));
+  assert.strictEqual(overlay.render(80).at(-2)?.includes(OVERLAY_FOOTER), true);
+});
+
+it("the overlay renders inside the house box with its label", () => {
+  const overlay = make(() => snapshot({ rows: [row({ id: "child:r1" })] }));
+  const lines = overlay.render(80);
+  assert.ok(lines[0]?.includes("Delegates"));
+  for (const line of lines) assert.ok(visibleWidth(line) <= 80, `${visibleWidth(line)}: ${line}`);
+});
+
+it("the status line renders above the footer when present", () => {
+  const overlay = make(() => snapshot({ rows: [row({ id: "child:r1" })] }), {
+    statusLine: () => "stopped run run:one",
+  });
+  const lines = overlay.render(80);
+  const status = lines.findIndex((line) => line.includes("stopped run run:one"));
+  const footer = lines.findIndex((line) => line.includes(OVERLAY_FOOTER));
+  assert.ok(status >= 0 && status < footer, lines.join("\n"));
+});
+
+it("i expands the selected row into its detail block", () => {
+  const current = snapshot({
+    rows: [
+      row({
+        id: "child:r1",
+        label: "deployer",
+        lane: "coding",
+        status: "waiting",
+        conversationId: 7,
+        gates: ["deploy"],
+        diagnostic: null,
+        idleMs: 4_000,
+      }),
+    ],
+  });
+  const overlay = make(() => current);
+  overlay.handleInput("i");
+  const lines = overlay.render(80).join("\n");
+  assert.match(lines, /definition deployer · lane coding · status waiting/);
+  assert.match(lines, /conversation 7 · gates deploy/);
+  assert.match(lines, /diagnostic none · age 4s/);
+});
+
+it("i again collapses it", () => {
+  const current = snapshot({ rows: [row({ id: "child:r1" })] });
+  const overlay = make(() => current);
+  overlay.handleInput("i");
+  assert.match(overlay.render(80).join("\n"), /definition/);
+  overlay.handleInput("i");
+  assert.ok(!overlay.render(80).join("\n").includes("definition "));
+  assert.strictEqual(overlay.selectedId(), "child:r1");
+});
+
+it("i expands a gate row with the gate's own fields", () => {
+  const current = snapshot({
+    rows: [row({ id: "child:r1" })],
+    gates: [gate({ gate: "deploy", lane: "coding", tool: "bash", idleMs: 40_000 })],
+  });
+  const overlay = make(() => current);
+  overlay.handleInput("\x1b[B");
+  overlay.handleInput("i");
+  assert.match(
+    overlay.render(80).join("\n"),
+    /gate deploy · run run:one · lane coding · bash · 40s/,
+  );
+});
+
+it("enter on a run row resolves its primary verb to stop", () => {
+  const current = snapshot({ rows: [row({ id: "child:r1" })] });
+  const actions: string[] = [];
+  const overlay = make(() => current, { onAction: (id, verb) => actions.push(`${id}:${verb}`) });
+  overlay.handleInput("\r");
+  assert.deepStrictEqual(actions, ["child:r1:stop"]);
+});
+
+it("enter on a gate row resolves its primary verb to approve", () => {
+  const current = snapshot({ rows: [], gates: [gate({ gate: "deploy" })] });
+  const actions: string[] = [];
+  const overlay = make(() => current, { onAction: (id, verb) => actions.push(`${id}:${verb}`) });
+  overlay.handleInput("\r");
+  assert.deepStrictEqual(actions, ["gate:run:one:deploy:approve"]);
+});
+
+it("s stops, a approves and d denies", () => {
+  const current = snapshot({
+    rows: [row({ id: "child:r1" })],
+    gates: [gate({ gate: "deploy" })],
+  });
+  const actions: string[] = [];
+  const overlay = make(() => current, { onAction: (id, verb) => actions.push(`${id}:${verb}`) });
+  overlay.handleInput("s");
+  overlay.handleInput("\x1b[B");
+  overlay.handleInput("a");
+  overlay.handleInput("d");
+  assert.deepStrictEqual(actions, [
+    "child:r1:stop",
+    "gate:run:one:deploy:approve",
+    "gate:run:one:deploy:deny",
+  ]);
+});
+
+it("the status line survives the push that settles the row", () => {
+  let current = snapshot({ rows: [row({ id: "child:r1", label: "r1", status: "running" })] });
+  const overlay = make(() => current, { statusLine: () => "stopped run r1" });
+  current = snapshot({ rows: [row({ id: "child:r1", label: "r1", status: "stopped" })] });
+  const lines = overlay.render(80).join("\n");
+  assert.match(lines, /stopped run r1/);
+  assert.match(lines, /r1 · stopped/);
+});
+
+it("one row expands at a time", () => {
+  let current = snapshot({
+    rows: [row({ id: "child:r1", label: "r1" }), row({ id: "child:r2", label: "r2" })],
+  });
+  const overlay = make(() => current);
+  overlay.handleInput("i");
+  overlay.handleInput("\x1b[B");
+  overlay.handleInput("i");
+  const lines = overlay.render(80);
+  assert.strictEqual(lines.filter((line) => line.includes("definition ")).length, 1);
+  const expanded = lines.findIndex((line) => line.includes("definition "));
+  const second = lines.findIndex((line) => line.includes("r2 · running"));
+  assert.ok(expanded > second, lines.join("\n"));
+});
+
+it("the expansion survives a snapshot replacement", () => {
+  let current = snapshot({ rows: [row({ id: "child:r1", label: "r1", tool: "bash" })] });
+  const overlay = make(() => current);
+  overlay.handleInput("i");
+  current = snapshot({
+    rows: [row({ id: "child:r1", label: "r1", tool: "read", idleMs: 9_000 })],
+  });
+  assert.match(overlay.render(80).join("\n"), /r1 · running · read/);
+  assert.match(overlay.render(80).join("\n"), /age 9s/);
+});
+
+it("the expansion closes when its row leaves the snapshot", () => {
+  let current = snapshot({
+    rows: [row({ id: "child:r1", label: "r1" }), row({ id: "child:r2", label: "r2" })],
+  });
+  const overlay = make(() => current);
+  overlay.handleInput("i");
+  current = snapshot({ rows: [row({ id: "child:r2", label: "r2" })] });
+  const lines = overlay.render(80);
+  assert.ok(!lines.some((line) => line.includes("definition ")), lines.join("\n"));
+  assert.strictEqual(overlay.selectedId(), "child:r2");
+});
