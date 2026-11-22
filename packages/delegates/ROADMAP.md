@@ -44,6 +44,13 @@ the design rejects; that work is not deferred.
 - **A bounded status read.** A session status returns the newest 50 runs and
   prints how many it left out. A paging cursor, a wider bound and concurrent
   reads wait until sessions routinely exceed 50 runs.
+- **Progress inside the parent conversation.** A delegate reports a final
+  answer or a status row, and the parent polls. Streaming partial text into the
+  parent turn needs an event path from a child conversation to the host, which
+  the durable task model does not carry today.
+- **A setup check.** `/delegates` lists runs and nothing else. No command
+  reports the resolved registry, the config diagnostics, the store path and the
+  version verdict together, though the runtime records each part.
 - **The CLI.** `pi-delegates runs|lanes|gates|reviews|spend|diagnostics` would
   open a store read-only, aggregate sessions and reject writes.
 - **Cross-session aggregation.** Every view reads one session's store. A merge
@@ -60,8 +67,11 @@ the design rejects; that work is not deferred.
   catalogue, no `skills` extension and no `skills` field on a definition. The
   package's own Pi skill is separate. The toolkit arrives with a version 2
   document.
-- **Scripted workflows.** `codemode: "runs"` and the nested `runs` namespace
-  wait for the workflow slice.
+- **Scripted workflows inside a delegate.** `codemode: "runs"` and the nested
+  `runs` namespace wait for the workflow slice. Orchestrator-side recipes need
+  no DSL: an active `delegate_*` tool is callable from a codemode block, so one
+  block can launch, poll, steer and review. Example blocks belong in the skill,
+  not in a new surface.
 - **MCP servers.** Host-connected MCP tools are not proxied. The package's own
   MCP extension is a later slice.
 - **Declarative definition files.** Definitions are exported objects passed to
@@ -79,6 +89,10 @@ the design rejects; that work is not deferred.
   A stream lifecycle replaces it only when a measured need appears.
 - **`Effect.Semaphore` admission.** The durable task count is the correct
   source across restarts; a semaphore is process-local. Do not add it.
+- **A cumulative spawn budget.** The admission caps bound live runs per lane
+  and per session, not the total. A resumed run creates a new task each time,
+  so one run can spawn without a counter. A per-run-tree cap needs a durable
+  count beside the launch index.
 - **Per-part health entries.** One `RuntimeState` covers the whole runtime. The
   log carries config diagnostics; a per-part health surface needs its own
   reader.
