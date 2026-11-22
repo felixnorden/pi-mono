@@ -19,6 +19,7 @@ import { Effect } from "effect";
 import { join } from "node:path";
 import { DurableBridge, type HarnessCalls } from "./bridge.ts";
 import { operationContext } from "./context.ts";
+import { conversationEnv } from "./execution-env.ts";
 import { readDelegatesConfig, type DelegatesConfig } from "./config.ts";
 import { createDelegatesRegistry, type DelegatesTasks } from "./extensions.ts";
 import { logReport, nullLogSink, reasonOf, type LogSink } from "./log.ts";
@@ -149,6 +150,7 @@ export async function openSessionRuntime(deps: SessionRuntimeDeps): Promise<Sess
         {
           models: deps.models,
           registry: installed.registry,
+          env: conversationEnv(deps.identity.cwd),
           now,
           setTimer: setTimerFrom(timers),
           onReport: (report) => {

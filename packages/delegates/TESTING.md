@@ -22,7 +22,11 @@ git init
 ```
 
 `git init` gives the child tools a repository to read. It is optional for the
-status checks.
+status checks. Add one file for the read check:
+
+```bash
+printf 'hello\n' > /tmp/pi-delegates-test/repo/note.txt
+```
 
 Start Pi with the checkout as the only extension:
 
@@ -82,6 +86,11 @@ Run these inside the session you started.
    the same run and its child.
 6. Run `/skill:pi-delegates`. Expect the when-to-delegate rules and the launch
    shapes.
+7. Ask the model to launch a scout that reads `note.txt`, for example
+   `{"request":{"kind":"single","agent":"scout","task":"read note.txt and reply with its only line"}}`.
+   Expect `hello`. A reply that says `No execution environment is configured`
+   means the runtime dropped its `env` option, and every read, write and bash
+   call inside a delegate would fail.
 
 ## Launch shape checks
 
