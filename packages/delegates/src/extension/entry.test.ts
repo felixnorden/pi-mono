@@ -27,6 +27,7 @@ it("the first session start throws the refusal and registers nothing", async () 
   assert.deepStrictEqual([...stub.registrations.handlers.keys()].sort(), [
     "session_shutdown",
     "session_start",
+    "session_tree",
   ]);
 });
 
@@ -51,7 +52,11 @@ it("the first session start registers the command when clear", async () => {
   createDelegatesExtension()(stub.api);
   assert.deepStrictEqual(stub.registrations.commands, []);
   await stub.fire("session_start", { type: "session_start", reason: "startup" });
-  assert.deepStrictEqual(stub.registrations.commands, ["delegates"]);
+  assert.deepStrictEqual(stub.registrations.commands, [
+    "delegates",
+    "delegates:list",
+    "delegates:overlay",
+  ]);
   await stub.fire("session_shutdown", { type: "session_shutdown" });
 });
 
@@ -62,6 +67,7 @@ it("the delegates command lists each agent's tools and gates", async () => {
     sessionId: "s-1",
     sessionDir,
     modelRegistry: new HostModelAdapter(stubHostSource()),
+    mode: "rpc",
   });
   createDelegatesExtension({
     definitions: [
@@ -145,7 +151,7 @@ it("an unverified version note is logged at session start", async () => {
 });
 
 it("the delegates command logs a viewer failure and still prints the registry", async () => {
-  const stub = makeStubPi({ settings: { packages: [] } });
+  const stub = makeStubPi({ settings: { packages: [] }, mode: "rpc" });
   const entries: { level: LogLevel; code: string }[] = [];
   const sink: LogSink = {
     write: (level, code) => {

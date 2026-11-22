@@ -8,6 +8,14 @@ import { openSessionRuntime, type SessionRuntime } from "../runtime/session.ts";
 import { DEFAULTS } from "../runtime/config.ts";
 import { registerDelegatesCommand } from "./commands.ts";
 import { coexistenceVerdict } from "./guard.ts";
+import {
+  hostFor,
+  registerInspectorOverlay,
+  restoreInspector,
+  runDelegatesCommand,
+  syncInspectorBranch,
+  teardownInspector,
+} from "./inspector-command.ts";
 import { readHostSignals } from "./host-signals.ts";
 import { registerPromptSection } from "./prompt.ts";
 import { registerDelegateTools } from "./tools.ts";
@@ -53,6 +61,12 @@ export const createDelegatesExtension =
         definitions: catalogue.all,
         runtime: () => runtime,
         log: () => runtime?.log ?? nullLogSink,
+        inspector: (ctx) =>
+          runDelegatesCommand({ runtime: () => runtime, host: (inner) => hostFor(pi, inner) }, ctx),
+      });
+      registerInspectorOverlay(pi, {
+        runtime: () => runtime,
+        host: (ctx) => hostFor(pi, ctx),
       });
       registerPromptSection(pi, { catalogue });
 
@@ -70,7 +84,7 @@ export const createDelegatesExtension =
       });
     };
 
-    pi.on("session_start", async (_event, ctx) => {
+    pi.on("session_start", async (event, ctx) => {
       register();
       const previous = runtime;
       if (previous !== undefined) {
@@ -95,9 +109,20 @@ export const createDelegatesExtension =
         log,
       });
       options.onRuntime?.(runtime);
+      await restoreInspector({ runtime: () => runtime, host: (inner) => hostFor(pi, inner) }, ctx, {
+        reason: event.reason,
+      });
+    });
+
+    pi.on("session_tree", async (_event, ctx) => {
+      await syncInspectorBranch(
+        { runtime: () => runtime, host: (inner) => hostFor(pi, inner) },
+        ctx,
+      );
     });
 
     pi.on("session_shutdown", async () => {
+      await teardownInspector({ markOff: false });
       await runtime?.close();
       runtime = undefined;
       options.onRuntime?.(undefined);
