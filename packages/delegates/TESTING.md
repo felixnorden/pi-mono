@@ -67,8 +67,8 @@ Run these inside the session you started.
 
 1. Run `/delegates`. Expect `scout`, `builder` and `reviewer`, each with
    `gates: none`, and no runs.
-2. Ask the model to call `delegate_status` with `{}`. Expect empty `runs`,
-   `lanes`, `gates` and `reviews`.
+2. Ask the model to call `delegate_status` with `{}`. Expect
+   `No delegation runs in this session.`
 3. Ask the model to call `delegate_launch` with:
 
    ```json
