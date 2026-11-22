@@ -55,6 +55,8 @@ it("the view shapes decode their values", () => {
   const child = Schema.decodeUnknownSync(ChildView)({
     child: 0,
     runId: "r-1",
+    conversationId: null,
+    taskId: null,
     agent: "scout",
     status: "answered",
     answer: "done",
@@ -69,6 +71,8 @@ it("the view shapes decode their values", () => {
     runId: "r-1",
     definition: "scout",
     lane: "default",
+    conversationId: null,
+    taskId: null,
     status: "answered",
     answer: "done",
     children: [child],

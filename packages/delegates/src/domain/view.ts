@@ -21,6 +21,10 @@ export const ChildView = Schema.Struct({
   child: Schema.Number,
   /** The child run id, so control can address one child of a fanout. */
   runId: Schema.String,
+  /** The child's own conversation, for a per-child activity watch. */
+  conversationId: Schema.NullOr(Schema.Number),
+  /** The child's task, for a task-document observation that pushes status. */
+  taskId: Schema.NullOr(Schema.Number),
   agent: Schema.String,
   status: RunStatus,
   answer: Schema.NullOr(Schema.String),
@@ -39,6 +43,10 @@ export const RunView = Schema.Struct({
   runId: Schema.String,
   definition: Schema.String,
   lane: Schema.String,
+  /** The parent's conversation; `null` for a fanout parent or a run that has not started one. */
+  conversationId: Schema.NullOr(Schema.Number),
+  /** The run's task, when it has one: the address whose document pushes status transitions. */
+  taskId: Schema.NullOr(Schema.Number),
   status: RunStatus,
   answer: Schema.NullOr(Schema.String),
   children: Schema.Array(ChildView),
@@ -118,6 +126,8 @@ export const viewOf = (input: {
   readonly definition: string;
   readonly lane: string;
   readonly requestedAgent: string;
+  readonly conversationId: number | null;
+  readonly taskId: number | null;
   readonly task: TaskRecord<unknown, unknown, unknown> | undefined;
   readonly missing: readonly string[];
   readonly children?: readonly ChildView[];
@@ -132,12 +142,16 @@ export const viewOf = (input: {
     runId: input.runId,
     definition: input.definition,
     lane: input.lane,
+    conversationId: input.conversationId,
+    taskId: input.taskId,
     status,
     answer,
     children: input.children ?? [
       {
         child: 0,
         runId: input.runId,
+        conversationId: input.conversationId,
+        taskId: input.taskId,
         agent: input.requestedAgent || input.definition,
         status,
         answer,
@@ -175,6 +189,8 @@ const childView = async (
     child: {
       child: index,
       runId,
+      conversationId: doc?.childConversationId ?? null,
+      taskId: doc?.taskId ?? null,
       agent: doc?.requestedAgent || doc?.definition || "unknown",
       status,
       answer: result?.status === "answered" ? result.answer : null,
@@ -242,6 +258,8 @@ export const viewRun = async (
       definition: doc.definition,
       lane: doc.lane,
       requestedAgent: doc.requestedAgent,
+      conversationId: doc.childConversationId,
+      taskId: doc.taskId,
       task,
       missing,
       children,
@@ -261,6 +279,8 @@ export const viewRun = async (
     definition: doc.definition,
     lane: doc.lane,
     requestedAgent: doc.requestedAgent,
+    conversationId: doc.childConversationId,
+    taskId: doc.taskId,
     task,
     missing,
     gates,
