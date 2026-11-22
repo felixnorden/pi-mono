@@ -1,0 +1,556 @@
+import { assert, it } from "@effect/vitest";
+import { MemoryStorage } from "@earendil-works/pi-durable";
+import { Context, Effect, Exit, Fiber, Layer, Scope, Stream } from "effect";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { countingRuntime } from "../../test-support/counting-runtime.ts";
+import { fakeObservations } from "../../test-support/fake-observations.ts";
+import { stubHostSource } from "../../test-support/stub-model-source.ts";
+import { createCatalogue } from "../domain/definitions.ts";
+import type { GateRecord } from "../domain/orchestration/gates.ts";
+import { launch } from "../domain/orchestration/launch.ts";
+import type { ChildView, RunStatus, RunView, SessionView } from "../domain/view.ts";
+import type { LogFields, LogLevel, LogSink } from "../runtime/log.ts";
+import { HostModelAdapter } from "../runtime/models.ts";
+import { openSessionRuntime, type SessionRuntime } from "../runtime/session.ts";
+import type { RunActivity } from "./activity.ts";
+import {
+  GATE_INDEX_ADDRESS,
+  Inspector,
+  RUN_INDEX_ADDRESS,
+  TASK_GRAPH_ADDRESS,
+  liveAddress,
+  runAddress,
+  type InspectorService,
+} from "./inspector.ts";
+import type { InspectorDeps } from "./inspector.ts";
+import type { InspectorSnapshot } from "./snapshot.ts";
+
+const host = { model: { provider: "stub", modelId: "stub-1" }, thinkingLevel: "low" } as const;
+
+const recordingLog = (): {
+  readonly sink: LogSink;
+  readonly entries: { level: LogLevel; code: string; fields: LogFields }[];
+} => {
+  const entries: { level: LogLevel; code: string; fields: LogFields }[] = [];
+  return {
+    entries,
+    sink: {
+      write: (level, code, fields = {}) => {
+        entries.push({ level, code, fields });
+      },
+    },
+  };
+};
+
+const openRuntime = async (log?: LogSink): Promise<SessionRuntime> => {
+  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-inspector-"));
+  return openSessionRuntime({
+    identity: { sessionId: "s-1", sessionDir, cwd: sessionDir, agentDir: sessionDir },
+    models: new HostModelAdapter(stubHostSource()),
+    storage: new MemoryStorage(),
+    ...(log === undefined ? {} : { log }),
+  });
+};
+
+const withRuntime = <A, E, R>(
+  use: (runtime: SessionRuntime) => Effect.Effect<A, E, R>,
+  log?: LogSink,
+): Effect.Effect<A, E, R> =>
+  Effect.acquireUseRelease(
+    Effect.promise(() => openRuntime(log)),
+    use,
+    (runtime) => Effect.promise(() => runtime.close()),
+  );
+
+const runView = (
+  input: Partial<RunView> & { readonly runId: string; readonly status: RunStatus },
+): RunView => ({
+  definition: "scout",
+  lane: "default",
+  conversationId: null,
+  taskId: null,
+  answer: null,
+  children: [],
+  missing: [],
+  gates: [],
+  diagnostic: null,
+  ...input,
+});
+
+const childView = (
+  input: Partial<ChildView> & { readonly child: number; readonly runId: string },
+): ChildView => ({
+  conversationId: null,
+  taskId: null,
+  agent: "scout",
+  status: "running",
+  answer: null,
+  ...input,
+});
+
+const gateRecord = (input: Partial<GateRecord> & { readonly gate: string }): GateRecord => ({
+  runId: "run:one",
+  status: "pending",
+  tool: "bash",
+  taskId: null,
+  taskIds: [],
+  childRunIds: [],
+  requestedAt: 1_000,
+  deadline: 0,
+  decision: null,
+  decidedBy: null,
+  reason: null,
+  ...input,
+});
+
+const view = (runs: readonly RunView[], gates: readonly GateRecord[] = []): SessionView => ({
+  runs,
+  lanes: [],
+  gates,
+  reviews: [],
+});
+
+const scriptedViews = (
+  sequence: readonly SessionView[],
+): { readonly read: () => Promise<SessionView>; readonly reads: () => number } => {
+  let reads = 0;
+  return {
+    read: () => {
+      const index = Math.min(reads, sequence.length - 1);
+      reads += 1;
+      return Promise.resolve(sequence[index] as SessionView);
+    },
+    reads: () => reads,
+  };
+};
+
+interface Built {
+  readonly inspector: InspectorService;
+  readonly scope: Scope.Closeable;
+}
+
+const build = Effect.fn("buildInspector")(function* (
+  deps: InspectorDeps,
+  scope?: Scope.Closeable,
+): Effect.fn.Return<Built, unknown> {
+  const own = scope ?? (yield* Scope.make("sequential"));
+  const context = yield* Effect.provideService(
+    Layer.build(Inspector.layer(deps)),
+    Scope.Scope,
+    own,
+  );
+  return { inspector: Context.get(context, Inspector), scope: own };
+});
+
+const close = (built: Built): Effect.Effect<void> => Scope.close(built.scope, Exit.void);
+
+/** Let real promise work run, then fail the test rather than hang. */
+const until = Effect.fn("until")(function* (
+  predicate: () => boolean,
+  label: string,
+): Effect.fn.Return<void> {
+  for (let attempt = 0; attempt < 2_000; attempt += 1) {
+    if (predicate()) return;
+    yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 1)));
+  }
+  return yield* Effect.die(new Error(`condition not reached: ${label}`));
+});
+
+const collect = Effect.fn("collectChanges")(function* (
+  inspector: InspectorService,
+): Effect.fn.Return<{ readonly seen: InspectorSnapshot[]; readonly fiber: Fiber.Fiber<void> }> {
+  const seen: InspectorSnapshot[] = [];
+  const fiber = yield* Effect.forkChild(
+    inspector.changes.pipe(Stream.runForEach((snapshot) => Effect.sync(() => seen.push(snapshot)))),
+  );
+  yield* until(() => seen.length > 0, "the change stream replayed");
+  return { seen, fiber };
+});
+
+const oneRunningView = (): SessionView =>
+  view([
+    runView({
+      runId: "run:a",
+      status: "running",
+      conversationId: 10,
+      children: [childView({ child: 0, runId: "run:a", conversationId: 10 })],
+    }),
+  ]);
+
+it.effect("building the owner publishes revision 1 with the session's rows", () => {
+  const log = recordingLog();
+  return withRuntime(
+    (runtime) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() =>
+          launch(
+            { kind: "single", agent: "scout", task: "look" },
+            { runtime, catalogue: createCatalogue(), host, waitMs: 10_000 },
+          ),
+        );
+        const counted = countingRuntime(runtime);
+        const fake = fakeObservations();
+        const built = yield* build({ runtime: counted.runtime, observe: fake });
+        const snapshot = yield* built.inspector.snapshot;
+        assert.strictEqual(snapshot.revision, 1);
+        assert.strictEqual(snapshot.rows.length, 1);
+        assert.strictEqual(counted.count("delegates.run-index"), 1);
+        yield* close(built);
+      }),
+    log.sink,
+  );
+});
+
+it.effect("one push folds once and publishes one revision", () => {
+  const views = scriptedViews([
+    oneRunningView(),
+    view([
+      runView({
+        runId: "run:a",
+        status: "answered",
+        conversationId: 10,
+        children: [childView({ child: 0, runId: "run:a", conversationId: 10, status: "answered" })],
+      }),
+    ]),
+  ]);
+  const fake = fakeObservations();
+  return withRuntime((runtime) =>
+    Effect.gen(function* () {
+      const built = yield* build({ runtime, observe: fake, view: views.read });
+      const first = yield* built.inspector.snapshot;
+      const { seen, fiber } = yield* collect(built.inspector);
+      const before = views.reads();
+      fake.push(RUN_INDEX_ADDRESS);
+      yield* until(() => seen.length >= 2, "the pushed change published");
+      assert.deepStrictEqual(
+        seen.map((snapshot) => snapshot.revision),
+        [1, 2],
+      );
+      assert.notStrictEqual(seen[1], first);
+      assert.strictEqual(views.reads(), before + 1);
+      yield* Fiber.interrupt(fiber);
+      yield* close(built);
+    }),
+  );
+});
+
+it.effect("an activity arrival publishes from memory without a read", () => {
+  const views = scriptedViews([oneRunningView()]);
+  const fake = fakeObservations();
+  return withRuntime((runtime) =>
+    Effect.gen(function* () {
+      const built = yield* build({
+        runtime,
+        observe: fake,
+        view: views.read,
+        now: () => 4_000,
+      });
+      const { seen, fiber } = yield* collect(built.inspector);
+      const before = views.reads();
+      fake.pushActivity(liveAddress(10), { tool: "bash", slot: "running", turns: 2, at: 1_000 });
+      yield* until(() => seen.length >= 2, "the activity published");
+      const latest = seen.at(-1);
+      assert.strictEqual(latest?.revision, 2);
+      assert.strictEqual(latest?.rows[0]?.tool, "bash");
+      assert.strictEqual(latest?.rows[0]?.slot, "running");
+      assert.strictEqual(latest?.rows[0]?.idleMs, 3_000);
+      assert.strictEqual(views.reads(), before);
+      yield* Fiber.interrupt(fiber);
+      yield* close(built);
+    }),
+  );
+});
+
+it.effect("an unchanged projection publishes nothing and keeps the revision", () => {
+  const views = scriptedViews([oneRunningView(), oneRunningView()]);
+  const fake = fakeObservations();
+  return withRuntime((runtime) =>
+    Effect.gen(function* () {
+      const built = yield* build({ runtime, observe: fake, view: views.read });
+      const before = yield* built.inspector.snapshot;
+      const readsBefore = views.reads();
+      fake.push(RUN_INDEX_ADDRESS);
+      yield* until(() => views.reads() > readsBefore, "the pushed change read");
+      const after = yield* built.inspector.snapshot;
+      assert.strictEqual(after, before);
+      assert.strictEqual(after.revision, 1);
+      assert.strictEqual(views.reads(), readsBefore + 1);
+      yield* close(built);
+    }),
+  );
+});
+
+it.effect("one observation per address the projection names", () => {
+  const current = view(
+    [
+      runView({
+        runId: "run:single",
+        status: "running",
+        conversationId: 100,
+        children: [
+          childView({ child: 0, runId: "run:single", status: "running", conversationId: 100 }),
+        ],
+      }),
+      runView({
+        runId: "run:parent",
+        status: "running",
+        children: [
+          childView({ child: 0, runId: "run:child1", status: "running", conversationId: 101 }),
+          childView({ child: 1, runId: "run:child2", status: "running", conversationId: 102 }),
+        ],
+      }),
+      runView({
+        runId: "run:queued",
+        status: "queued",
+        children: [childView({ child: 0, runId: "run:queued", status: "queued" })],
+      }),
+    ],
+    [gateRecord({ runId: "run:single", gate: "deploy" })],
+  );
+  const fake = fakeObservations();
+  return withRuntime((runtime) =>
+    Effect.gen(function* () {
+      const built = yield* build({ runtime, observe: fake, view: async () => current });
+      assert.deepStrictEqual(
+        [...fake.attaches].sort(),
+        [
+          GATE_INDEX_ADDRESS,
+          TASK_GRAPH_ADDRESS,
+          RUN_INDEX_ADDRESS,
+          liveAddress(100),
+          liveAddress(101),
+          liveAddress(102),
+          runAddress("run:child1"),
+          runAddress("run:child2"),
+          runAddress("run:queued"),
+          runAddress("run:single"),
+          "gate:run:single:deploy",
+        ].sort(),
+      );
+      yield* close(built);
+    }),
+  );
+});
+
+it.effect("a row that turns terminal loses its run address and keeps its row", () => {
+  const both = (aStatus: RunStatus, withA: boolean): SessionView =>
+    view([
+      ...(withA
+        ? [
+            runView({
+              runId: "run:a",
+              status: aStatus,
+              conversationId: 10,
+              children: [
+                childView({ child: 0, runId: "run:a", conversationId: 10, status: aStatus }),
+              ],
+            }),
+          ]
+        : []),
+      runView({
+        runId: "run:b",
+        status: "running",
+        conversationId: 11,
+        children: [childView({ child: 0, runId: "run:b", conversationId: 11, status: "running" })],
+      }),
+    ]);
+  const views = scriptedViews([
+    both("running", true),
+    both("answered", true),
+    both("answered", false),
+  ]);
+  const fake = fakeObservations();
+  return withRuntime((runtime) =>
+    Effect.gen(function* () {
+      const built = yield* build({ runtime, observe: fake, view: views.read });
+      fake.push(RUN_INDEX_ADDRESS);
+      yield* until(() => views.reads() >= 2, "the first fold read");
+      const afterFirst = yield* built.inspector.snapshot;
+      assert.deepStrictEqual(afterFirst.rows.map((row) => row.id).sort(), [
+        "child:run:a",
+        "child:run:b",
+      ]);
+      assert.ok(fake.detaches.includes(runAddress("run:a")));
+      assert.ok(fake.detaches.includes(liveAddress(10)));
+      assert.ok(!fake.detaches.includes(TASK_GRAPH_ADDRESS));
+
+      fake.push(RUN_INDEX_ADDRESS);
+      yield* until(() => views.reads() >= 3, "the second fold read");
+      const afterSecond = yield* built.inspector.snapshot;
+      assert.deepStrictEqual(
+        afterSecond.rows.map((row) => row.id),
+        ["child:run:b"],
+      );
+      assert.ok(!fake.detaches.includes(TASK_GRAPH_ADDRESS));
+      yield* close(built);
+    }),
+  );
+});
+
+it.effect("an observation end is one more push", () => {
+  const log = recordingLog();
+  const views = scriptedViews([oneRunningView(), oneRunningView()]);
+  const fake = fakeObservations();
+  return withRuntime(
+    (runtime) =>
+      Effect.gen(function* () {
+        const built = yield* build({ runtime, observe: fake, view: views.read });
+        const readsBefore = views.reads();
+        fake.end(runAddress("run:a"), "ended");
+        yield* until(() => views.reads() > readsBefore, "the end pushed a read");
+        assert.ok(fake.detaches.includes(runAddress("run:a")));
+        const ends = log.entries.filter((entry) => entry.code === "inspector.observe_ended");
+        assert.strictEqual(ends.length, 1);
+        assert.strictEqual(ends[0]?.fields.address, runAddress("run:a"));
+        // The consumer still runs: another push folds.
+        const afterEnd = views.reads();
+        fake.push(RUN_INDEX_ADDRESS);
+        yield* until(() => views.reads() > afterEnd, "the consumer survived the end");
+        yield* close(built);
+      }),
+    log.sink,
+  );
+});
+
+it.effect("an absent address is retried on the next fold", () => {
+  const withGate = view(
+    [runView({ runId: "run:one", status: "waiting" })],
+    [gateRecord({ runId: "run:one", gate: "deploy" })],
+  );
+  const views = scriptedViews([withGate, withGate]);
+  const fake = fakeObservations();
+  fake.refuseOnce("gate:run:one:deploy");
+  return withRuntime((runtime) =>
+    Effect.gen(function* () {
+      const built = yield* build({ runtime, observe: fake, view: views.read });
+      assert.deepStrictEqual(fake.refusals, ["gate:run:one:deploy"]);
+      assert.ok(!fake.attached().includes("gate:run:one:deploy"));
+      fake.push(GATE_INDEX_ADDRESS);
+      yield* until(
+        () => fake.attached().includes("gate:run:one:deploy"),
+        "the absent address was retried",
+      );
+      yield* close(built);
+    }),
+  );
+});
+
+it.effect("a failed attach does not fail the layer", () => {
+  const log = recordingLog();
+  const withGate = view(
+    [runView({ runId: "run:one", status: "waiting" })],
+    [gateRecord({ runId: "run:one", gate: "deploy" })],
+  );
+  const fake = fakeObservations();
+  fake.failOnce("gate:run:one:deploy", new Error("attach refused"));
+  return withRuntime(
+    (runtime) =>
+      Effect.gen(function* () {
+        const built = yield* build({ runtime, observe: fake, view: async () => withGate });
+        const snapshot = yield* built.inspector.snapshot;
+        assert.strictEqual(snapshot.revision, 1);
+        assert.strictEqual(fake.failures.length, 1);
+        assert.ok(fake.attached().includes(RUN_INDEX_ADDRESS));
+        assert.ok(fake.attached().includes(TASK_GRAPH_ADDRESS));
+        const entries = log.entries.filter(
+          (entry) =>
+            entry.code === "inspector.observe_failed" &&
+            entry.fields.address === "gate:run:one:deploy",
+        );
+        assert.strictEqual(entries.length, 1);
+        yield* close(built);
+      }),
+    log.sink,
+  );
+});
+
+it.effect("closing the layer's scope shuts the queue and detaches every observation once", () => {
+  const views = scriptedViews([oneRunningView()]);
+  const fake = fakeObservations();
+  return withRuntime((runtime) =>
+    Effect.gen(function* () {
+      const built = yield* build({ runtime, observe: fake, view: views.read });
+      const addresses = [...fake.attached()];
+      const reads = views.reads();
+      yield* close(built);
+      assert.deepStrictEqual([...fake.detaches].sort(), [...addresses].sort());
+      assert.strictEqual(new Set(fake.detaches).size, fake.detaches.length);
+      assert.deepStrictEqual(fake.attached(), []);
+
+      // A refresh requested after the close is a no-op: the queue is shut.
+      yield* built.inspector.refresh;
+      assert.strictEqual(views.reads(), reads);
+    }),
+  );
+});
+
+it.effect("a second layer build starts at revision 1 with its own observations", () => {
+  const views = scriptedViews([oneRunningView(), oneRunningView()]);
+  const fake = fakeObservations();
+  return withRuntime((runtime) =>
+    Effect.gen(function* () {
+      const deps = { runtime, observe: fake, view: views.read };
+      const first = yield* build(deps);
+      const addressCount = fake.attaches.length;
+      yield* close(first);
+      const firstDetaches = [...fake.detaches];
+
+      const second = yield* build(deps);
+      const snapshot = yield* second.inspector.snapshot;
+      assert.strictEqual(snapshot.revision, 1);
+      assert.strictEqual(fake.attaches.length, addressCount * 2);
+      yield* close(second);
+      assert.deepStrictEqual(fake.detaches.slice(0, addressCount), firstDetaches);
+      assert.strictEqual(fake.detaches.length, addressCount * 2);
+    }),
+  );
+});
+
+it.effect("a burst of document pushes costs one pending read", () => {
+  const first = oneRunningView();
+  let reads = 0;
+  const pending: Array<(value: SessionView) => void> = [];
+  const read = (): Promise<SessionView> => {
+    reads += 1;
+    if (reads === 1) return Promise.resolve(first);
+    return new Promise<SessionView>((resolve) => pending.push(resolve));
+  };
+  const fake = fakeObservations();
+  return withRuntime((runtime) =>
+    Effect.gen(function* () {
+      const built = yield* build({ runtime, observe: fake, view: read });
+      fake.push(RUN_INDEX_ADDRESS);
+      yield* until(() => reads === 2, "the first pushed read started");
+      fake.push(RUN_INDEX_ADDRESS);
+      fake.push(RUN_INDEX_ADDRESS);
+      pending.shift()?.(first);
+      yield* until(() => reads === 3, "the coalesced signal read once more");
+      pending.shift()?.(first);
+      assert.strictEqual(reads, 3);
+      yield* close(built);
+    }),
+  );
+});
+
+it.effect("an activity burst reads nothing and publishes once", () => {
+  const views = scriptedViews([oneRunningView()]);
+  const fake = fakeObservations();
+  return withRuntime((runtime) =>
+    Effect.gen(function* () {
+      const built = yield* build({ runtime, observe: fake, view: views.read, now: () => 4_000 });
+      const before = views.reads();
+      const activity: RunActivity = { tool: "bash", slot: "running", turns: 1, at: 3_000 };
+      fake.pushActivity(liveAddress(10), activity);
+      fake.pushActivity(liveAddress(10), activity);
+      fake.pushActivity(liveAddress(10), activity);
+      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 30)));
+      assert.strictEqual(views.reads(), before);
+      const snapshot = yield* built.inspector.snapshot;
+      assert.strictEqual(snapshot.revision, 2);
+      assert.strictEqual(snapshot.rows[0]?.tool, "bash");
+      yield* close(built);
+    }),
+  );
+});

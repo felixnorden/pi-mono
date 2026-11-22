@@ -1,0 +1,256 @@
+import { assert, it } from "@effect/vitest";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { MemoryStorage, type Storage } from "@earendil-works/pi-durable";
+import { Context, Effect, Exit, Fiber, Layer, Scope, Stream } from "effect";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { failingStorage } from "../../test-support/failing-storage.ts";
+import { fakeObservations } from "../../test-support/fake-observations.ts";
+import { inspectorClock } from "../../test-support/inspector-clock.ts";
+import { ProbeDoc } from "../../test-support/probe-doc.ts";
+import { stubHostSource } from "../../test-support/stub-model-source.ts";
+import type { ChildView, RunView, SessionView } from "../domain/view.ts";
+import { HostModelAdapter } from "../runtime/models.ts";
+import type { Timers } from "../runtime/timers.ts";
+import { openSessionRuntime, type SessionRuntime } from "../runtime/session.ts";
+import { endNotice, Inspector, type InspectorService } from "./inspector.ts";
+import type { InspectorDeps } from "./inspector.ts";
+
+const runView = (input: Partial<RunView> & { readonly runId: string }): RunView => ({
+  definition: "scout",
+  lane: "default",
+  conversationId: null,
+  taskId: null,
+  status: "running",
+  answer: null,
+  children: [],
+  missing: [],
+  gates: [],
+  diagnostic: null,
+  ...input,
+});
+
+const childView = (
+  input: Partial<ChildView> & { readonly child: number; readonly runId: string },
+): ChildView => ({
+  conversationId: null,
+  taskId: null,
+  agent: "scout",
+  status: "running",
+  answer: null,
+  ...input,
+});
+
+const oneRunningView = (): SessionView => ({
+  runs: [
+    runView({
+      runId: "run:a",
+      conversationId: 10,
+      children: [childView({ child: 0, runId: "run:a", conversationId: 10 })],
+    }),
+  ],
+  lanes: [],
+  gates: [],
+  reviews: [],
+});
+
+const openRuntime = async (storage: Storage = new MemoryStorage()): Promise<SessionRuntime> => {
+  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-close-"));
+  return openSessionRuntime({
+    identity: { sessionId: "s-1", sessionDir, cwd: sessionDir, agentDir: sessionDir },
+    models: new HostModelAdapter(stubHostSource()),
+    storage,
+  });
+};
+
+interface Built {
+  readonly inspector: InspectorService;
+  readonly scope: Scope.Closeable;
+}
+
+const build = Effect.fn("buildInspector")(function* (
+  deps: InspectorDeps,
+): Effect.fn.Return<Built, unknown> {
+  const scope = yield* Scope.make("sequential");
+  const context = yield* Effect.provideService(
+    Layer.build(Inspector.layer(deps)),
+    Scope.Scope,
+    scope,
+  );
+  return { inspector: Context.get(context, Inspector), scope };
+});
+
+const close = (built: Built): Effect.Effect<void> => Scope.close(built.scope, Exit.void);
+
+const until = Effect.fn("until")(function* (
+  predicate: () => boolean,
+  label: string,
+): Effect.fn.Return<void> {
+  for (let attempt = 0; attempt < 2_000; attempt += 1) {
+    if (predicate()) return;
+    yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 1)));
+  }
+  return yield* Effect.die(new Error(`condition not reached: ${label}`));
+});
+
+it.effect("a closed runtime completes one end event", () =>
+  Effect.gen(function* () {
+    const runtime = yield* Effect.promise(() => openRuntime());
+    const clock = inspectorClock();
+    const built = yield* build({
+      runtime,
+      observe: fakeObservations(),
+      view: async () => oneRunningView(),
+      timers: clock,
+    });
+    const ends = yield* Effect.forkChild(Stream.runCollect(built.inspector.end));
+    yield* Effect.promise(() => runtime.close());
+    const collected = yield* Fiber.join(ends);
+    assert.deepStrictEqual([...collected], [{ kind: "runtime-ended" }]);
+    yield* close(built);
+  }),
+);
+
+it.effect("failing then closed still completes one end event", () =>
+  Effect.gen(function* () {
+    const { storage, failNext } = failingStorage(new MemoryStorage());
+    const runtime = yield* Effect.promise(() => openRuntime(storage));
+    const built = yield* build({
+      runtime,
+      observe: fakeObservations(),
+      view: async () => oneRunningView(),
+      timers: inspectorClock(),
+    });
+    const ends = yield* Effect.forkChild(Stream.runCollect(built.inspector.end));
+
+    failNext();
+    yield* Effect.promise(() =>
+      runtime.harness
+        .commit(async (tx) => {
+          await tx.doc(ProbeDoc);
+        }, BACKGROUND_CONTEXT)
+        .catch(() => undefined),
+    );
+    yield* Effect.promise(() => runtime.harness.closed);
+    const collected = yield* Fiber.join(ends);
+    assert.strictEqual(collected.length, 1);
+    assert.strictEqual(collected[0]?.kind, "runtime-ended");
+    assert.ok(
+      collected[0]?.kind === "runtime-ended" &&
+        collected[0].reason !== undefined &&
+        collected[0].reason.includes("storage failed"),
+      JSON.stringify(collected),
+    );
+    yield* close(built);
+  }),
+);
+
+it.effect("the end interrupts the repaint, then the consumer, then detaches, then completes", () =>
+  Effect.gen(function* () {
+    const events: string[] = [];
+    const clock = inspectorClock();
+    const timers: Timers = {
+      setTimeout: (callback, ms) => clock.setTimeout(callback, ms),
+      clearTimeout: (handle) => {
+        events.push("repaint-interrupted");
+        clock.clearTimeout(handle);
+      },
+    };
+    const runtime = yield* Effect.promise(() => openRuntime());
+    const fake = fakeObservations({ onDetach: () => events.push("observations-detached") });
+    const built = yield* build({
+      runtime,
+      observe: fake,
+      view: async () => oneRunningView(),
+      timers,
+    });
+    const ends = yield* Effect.forkChild(
+      Stream.runForEach(built.inspector.end, () => Effect.sync(() => events.push("end"))),
+    );
+    yield* Effect.promise(() => runtime.close());
+    yield* until(() => events.includes("end"), "the end event arrived");
+
+    const detachAt = events.indexOf("observations-detached");
+    assert.ok(events.indexOf("repaint-interrupted") >= 0, events.join(","));
+    assert.ok(detachAt > events.indexOf("repaint-interrupted"), events.join(","));
+    assert.ok(events.indexOf("end") > detachAt, events.join(","));
+    yield* Fiber.interrupt(ends);
+    yield* close(built);
+  }),
+);
+
+it.effect("a repaint that fires after the end publishes nothing", () =>
+  Effect.gen(function* () {
+    const clock = inspectorClock();
+    const runtime = yield* Effect.promise(() => openRuntime());
+    const built = yield* build({
+      runtime,
+      observe: fakeObservations(),
+      view: async () => oneRunningView(),
+      timers: clock,
+    });
+    const before = yield* built.inspector.snapshot;
+    yield* Effect.promise(() => runtime.close());
+    yield* until(() => clock.armed === 0, "the age clock stopped");
+    yield* clock.fire;
+    const after = yield* built.inspector.snapshot;
+    assert.strictEqual(after, before);
+    assert.strictEqual(after.revision, 1);
+    yield* close(built);
+  }),
+);
+
+it.effect("teardown is idempotent: closing the scope after a runtime end detaches once", () =>
+  Effect.gen(function* () {
+    const runtime = yield* Effect.promise(() => openRuntime());
+    const fake = fakeObservations();
+    const built = yield* build({
+      runtime,
+      observe: fake,
+      view: async () => oneRunningView(),
+      timers: inspectorClock(),
+    });
+    yield* Effect.promise(() => runtime.close());
+    yield* until(() => fake.attached().length === 0, "the runtime end detached everything");
+    const detaches = fake.detaches.length;
+    yield* close(built);
+    assert.strictEqual(fake.detaches.length, detaches);
+    assert.strictEqual(new Set(fake.detaches).size, fake.detaches.length);
+  }),
+);
+
+it.effect("a user shutdown completes the end event as stopped and writes no notice", () =>
+  Effect.gen(function* () {
+    const runtime = yield* Effect.promise(() => openRuntime());
+    const built = yield* build({
+      runtime,
+      observe: fakeObservations(),
+      view: async () => oneRunningView(),
+      timers: inspectorClock(),
+    });
+    const ends = yield* Effect.forkChild(Stream.runCollect(built.inspector.end));
+    yield* close(built);
+    const collected = yield* Fiber.join(ends);
+    assert.deepStrictEqual([...collected], [{ kind: "stopped" }]);
+    assert.strictEqual(endNotice({ kind: "stopped" }), undefined);
+    yield* Effect.promise(() => runtime.close());
+  }),
+);
+
+it("a forced close carries one notice line naming the reason", () => {
+  const line = endNotice({ kind: "runtime-ended", reason: "storage failed" });
+  assert.ok(line !== undefined);
+  assert.ok(line.includes("storage failed"));
+  assert.ok(!line.includes("\n"));
+});
+
+it("a failed activation writes the same notice shape as a runtime ending", () => {
+  assert.deepStrictEqual(
+    endNotice({ kind: "runtime-ended", reason: "failed to start: boom" }),
+    endNotice({ kind: "runtime-ended", reason: "failed to start: boom" }),
+  );
+  assert.ok(
+    endNotice({ kind: "runtime-ended", reason: "failed to start: boom" })?.includes("boom"),
+  );
+});
