@@ -1,11 +1,30 @@
 import { assert, it } from "@effect/vitest";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { AgentDefinition } from "../domain/definitions.ts";
 import { defineAgent, presets } from "../domain/definitions.ts";
 import { presetListArbitrary } from "../../test-support/arbitraries.ts";
+import { stubHostSource } from "../../test-support/stub-model-source.ts";
+import { HostModelAdapter } from "../runtime/models.ts";
 import { makeStubPi } from "../../test-support/stub-pi.ts";
 import { createDelegatesExtension } from "./entry.ts";
 import { DELEGATES_SECTION, renderDelegatesSection, SECTION_BUDGET_CHARS } from "./prompt.ts";
+
+/** Surfaces register at the first session start, so every test starts one. */
+const started = async (definitions?: readonly AgentDefinition[]) => {
+  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-prompt-"));
+  const stub = makeStubPi({
+    settings: { packages: [] },
+    sessionId: "s-1",
+    sessionDir,
+    modelRegistry: new HostModelAdapter(stubHostSource()),
+  });
+  createDelegatesExtension({ definitions })(stub.api);
+  await stub.fire("session_start", { type: "session_start", reason: "startup" });
+  return stub;
+};
 
 const beforeAgentStart = (selectedTools: string[]) => ({
   type: "before_agent_start" as const,
@@ -22,8 +41,7 @@ const sectionAfter = async (stub: ReturnType<typeof makeStubPi>, selectedTools: 
 };
 
 it("the section lists presets with role and tools", async () => {
-  const stub = makeStubPi({ settings: { packages: [] } });
-  createDelegatesExtension()(stub.api);
+  const stub = await started();
   const sections = await sectionAfter(stub, ["read", "delegate_launch"]);
   const section = sections[DELEGATES_SECTION];
   assert.ok(section !== undefined);
@@ -37,8 +55,7 @@ it("the section lists presets with role and tools", async () => {
 });
 
 it("the section is absent when the launch tool is inactive", async () => {
-  const stub = makeStubPi({ settings: { packages: [] } });
-  createDelegatesExtension()(stub.api);
+  const stub = await started();
   const sections = await sectionAfter(stub, ["read"]);
   assert.strictEqual(sections[DELEGATES_SECTION], undefined);
 });
@@ -70,7 +87,6 @@ it.prop(
 );
 
 it("the command lists the full registry", async () => {
-  const stub = makeStubPi({ settings: { packages: [] } });
   const auditor = defineAgent({
     name: "auditor",
     role: "Security audit",
@@ -79,7 +95,7 @@ it("the command lists the full registry", async () => {
     extensions: [],
     approval: { gates: [] },
   });
-  createDelegatesExtension({ definitions: [auditor] })(stub.api);
+  const stub = await started([auditor]);
   const handler = stub.registrations.commandHandlers.get("delegates");
   assert.ok(handler !== undefined);
   await handler("", stub.context);

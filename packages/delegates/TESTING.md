@@ -48,6 +48,19 @@ pi -ne --session-dir /tmp/pi-delegates-test/sessions \
   --skill <checkout>/packages/delegates/skills/pi-delegates
 ```
 
+The coexistence guard reads the merged settings on the first session start, so
+a globally installed `pi-subagents` blocks every test session. Remove it for
+the run and install it again afterwards:
+
+```bash
+pi remove npm:pi-subagents
+# after the checks
+pi install npm:pi-subagents
+```
+
+The [guard check](#guard-checks) installs it locally, in the scratch project,
+so you do not need the global install to test the refusal.
+
 ## New-session checks
 
 Run these inside the session you started.
@@ -288,8 +301,11 @@ has a stable `code` and a `detail` a person reads. Nothing parses `detail`.
   `@earendil-works/pi-ai` version than pi-durable pins. Expect a load failure
   that names both versions. Do not change the checkout to force this.
 - **pi-subagents.** In a throwaway project with `--local`, install
-  `npm:pi-subagents`, then start Pi with the checkout. Expect the refusal
-  message that names `pi remove npm:pi-subagents`.
+  `npm:pi-subagents`, then start Pi with the checkout. Expect a startup
+  extension error that names `pi remove npm:pi-subagents`, and no delegation
+  tool. Remove it with `pi remove npm:pi-subagents --local`.
+- **Coexistence timing.** The refusal arrives on the first session start, not
+  while the module loads. The version guard still refuses at load.
 
 ## Automated-only checks
 

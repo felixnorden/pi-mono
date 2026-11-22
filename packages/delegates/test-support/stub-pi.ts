@@ -36,6 +36,8 @@ export interface StubPi {
   readonly notices: Array<{ message: string; severity?: string }>;
   readonly activeTools: string[];
   readonly context: unknown;
+  /** Ends the loading phase, as Pi does after the factory returns. */
+  activate(): void;
   fire(event: string, payload?: unknown, ctx?: unknown): Promise<unknown[]>;
 }
 
@@ -51,6 +53,14 @@ export const makeStubPi = (options: StubPiOptions = {}): StubPi => {
   const activeTools = [...(options.activeTools ?? [])];
   const toolInfos = options.tools ?? [];
   const commandInfos = options.commands ?? [];
+
+  // Pi rejects host reads until the extension factory returns. Model that here,
+  // so a load-time action call fails a test instead of a manual run.
+  let loading = true;
+  const afterLoad = <T>(read: () => T): T => {
+    if (loading) throw new Error("Action methods cannot be called during extension loading.");
+    return read();
+  };
 
   const sessionManager = {
     getSessionId: () => options.sessionId ?? "stub-session",
@@ -97,30 +107,38 @@ export const makeStubPi = (options: StubPiOptions = {}): StubPi => {
     registerMessageRenderer: (customType: string) => {
       renderers.push(customType);
     },
-    getActiveTools: () => [...activeTools],
+    getActiveTools: () => afterLoad(() => [...activeTools]),
     setActiveTools: (names: string[]) => {
-      activeTools.splice(0, activeTools.length, ...names);
+      afterLoad(() => activeTools.splice(0, activeTools.length, ...names));
     },
     getAllTools: () =>
-      toolInfos.map((tool) => ({
-        name: tool.name,
-        description: "",
-        parameters: {},
-        sourceInfo: { path: tool.name, source: tool.source, scope: "user", origin: "package" },
-      })),
+      afterLoad(() =>
+        toolInfos.map((tool) => ({
+          name: tool.name,
+          description: "",
+          parameters: {},
+          sourceInfo: { path: tool.name, source: tool.source, scope: "user", origin: "package" },
+        })),
+      ),
     getCommands: () =>
-      commandInfos.map((command) => ({
-        name: command.name,
-        source: command.source,
-        sourceInfo: {
-          path: command.name,
+      afterLoad(() =>
+        commandInfos.map((command) => ({
+          name: command.name,
           source: command.source,
-          scope: "user",
-          origin: "package",
-        },
-      })),
-    getSettings: () => ({ ...options.settings }),
+          sourceInfo: {
+            path: command.name,
+            source: command.source,
+            scope: "user",
+            origin: "package",
+          },
+        })),
+      ),
+    getSettings: () => afterLoad(() => ({ ...options.settings })),
   } as unknown as ExtensionAPI;
+
+  const activate = (): void => {
+    loading = false;
+  };
 
   return {
     api,
@@ -128,7 +146,9 @@ export const makeStubPi = (options: StubPiOptions = {}): StubPi => {
     notices,
     activeTools,
     context,
+    activate,
     fire: async (event: string, payload: unknown = {}, ctx: unknown = context) => {
+      activate();
       const list = handlers.get(event) ?? [];
       const results: unknown[] = [];
       for (const handler of list) results.push(await handler(payload, ctx));

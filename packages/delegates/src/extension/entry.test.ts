@@ -13,24 +13,46 @@ import { registerDelegatesCommand } from "./commands.ts";
 import { createDelegatesExtension } from "./entry.ts";
 import { defineAgent } from "../domain/definitions.ts";
 
-it("the factory throws the refusal and registers nothing", () => {
+it("the first session start throws the refusal and registers nothing", async () => {
   const stub = makeStubPi({ settings: { packages: ["npm:pi-subagents"] } });
-  assert.throws(
-    () => createDelegatesExtension()(stub.api),
+  assert.doesNotThrow(() => createDelegatesExtension()(stub.api));
+  await assert.rejects(
+    () => stub.fire("session_start", { type: "session_start", reason: "startup" }),
     (error: unknown) =>
       error instanceof Error && error.message.includes("pi remove npm:pi-subagents"),
   );
   assert.deepStrictEqual(stub.registrations.tools, []);
   assert.deepStrictEqual(stub.registrations.commands, []);
   assert.deepStrictEqual(stub.registrations.renderers, []);
-  assert.strictEqual(stub.registrations.handlers.size, 0);
+  assert.deepStrictEqual([...stub.registrations.handlers.keys()].sort(), [
+    "session_shutdown",
+    "session_start",
+  ]);
 });
 
-it("the factory registers the command and the start handler when clear", () => {
+it("the factory reads no host action while the extension loads", () => {
   const stub = makeStubPi({ settings: { packages: [] } });
   assert.doesNotThrow(() => createDelegatesExtension()(stub.api));
+  assert.throws(
+    () => stub.api.getSettings(),
+    (error: unknown) =>
+      error instanceof Error && error.message.includes("during extension loading"),
+  );
+});
+
+it("the first session start registers the command when clear", async () => {
+  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-entry-"));
+  const stub = makeStubPi({
+    settings: { packages: [] },
+    sessionId: "s-1",
+    sessionDir,
+    modelRegistry: new HostModelAdapter(stubHostSource()),
+  });
+  createDelegatesExtension()(stub.api);
+  assert.deepStrictEqual(stub.registrations.commands, []);
+  await stub.fire("session_start", { type: "session_start", reason: "startup" });
   assert.deepStrictEqual(stub.registrations.commands, ["delegates"]);
-  assert.strictEqual(stub.registrations.handlers.get("session_start")?.length, 1);
+  await stub.fire("session_shutdown", { type: "session_shutdown" });
 });
 
 it("the delegates command lists each agent's tools and gates", async () => {

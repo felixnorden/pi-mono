@@ -17,8 +17,8 @@ version that pi-durable pins. When the versions differ, it refuses to load and
 prints both versions.
 
 Remove `pi-subagents` before you install this package. Both extensions provide
-delegation tools, so pi-delegates refuses to load while `pi-subagents` is
-installed:
+delegation tools, so pi-delegates refuses the session at startup while
+`pi-subagents` is installed:
 
 ```bash
 pi remove npm:pi-subagents

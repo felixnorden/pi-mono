@@ -27,41 +27,51 @@ export interface CreateDelegatesOptions {
 }
 
 /**
- * The only place that registers Pi surfaces, so both guards gate everything.
- * The runtime is composed once per session and torn down on shutdown.
+ * The only place that registers Pi surfaces. Both guards gate it: the version
+ * guard runs at load, the coexistence guard runs at the first session start.
+ * Pi rejects host reads until the factory returns, so the coexistence signals
+ * are only readable from an event handler. The runtime is composed once per
+ * session and torn down on shutdown.
  */
 export const createDelegatesExtension =
   (options: CreateDelegatesOptions = {}) =>
   (pi: ExtensionAPI): void => {
-    const coexistence = coexistenceVerdict(readHostSignals(pi));
-    if (coexistence.kind === "refused") throw new Error(coexistence.message);
-
     const version = options.version ?? versionVerdict(readVersionSignals(resolveFromPackage));
     if (version.kind === "refused") throw new Error(version.message);
 
     const catalogue = createCatalogue(options.definitions);
     let runtime: SessionRuntime | undefined;
-    registerDelegatesCommand(pi, {
-      definitions: catalogue.all,
-      runtime: () => runtime,
-      log: () => runtime?.log ?? nullLogSink,
-    });
-    registerPromptSection(pi, { catalogue });
+    let registered = false;
 
-    registerDelegateTools(pi, {
-      runtime: () => {
-        if (runtime === undefined) {
-          throw new Error("The delegation runtime is not ready; start a session first.");
-        }
-        return runtime;
-      },
-      catalogue,
-      host: { model: { provider: "", modelId: "" }, thinkingLevel: "low" },
-      launchWaitMs: () => runtime?.config.launchWaitMs ?? DEFAULTS.launchWaitMs,
-      log: () => runtime?.log ?? nullLogSink,
-    });
+    const register = (): void => {
+      if (registered) return;
+      const coexistence = coexistenceVerdict(readHostSignals(pi));
+      if (coexistence.kind === "refused") throw new Error(coexistence.message);
+      registered = true;
+
+      registerDelegatesCommand(pi, {
+        definitions: catalogue.all,
+        runtime: () => runtime,
+        log: () => runtime?.log ?? nullLogSink,
+      });
+      registerPromptSection(pi, { catalogue });
+
+      registerDelegateTools(pi, {
+        runtime: () => {
+          if (runtime === undefined) {
+            throw new Error("The delegation runtime is not ready; start a session first.");
+          }
+          return runtime;
+        },
+        catalogue,
+        host: { model: { provider: "", modelId: "" }, thinkingLevel: "low" },
+        launchWaitMs: () => runtime?.config.launchWaitMs ?? DEFAULTS.launchWaitMs,
+        log: () => runtime?.log ?? nullLogSink,
+      });
+    };
 
     pi.on("session_start", async (_event, ctx) => {
+      register();
       const previous = runtime;
       if (previous !== undefined) {
         runtime = undefined;
