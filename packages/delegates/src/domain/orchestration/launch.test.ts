@@ -130,7 +130,7 @@ it("a timeout and a gate are logged with the run id, and settled is not", async 
     );
     await control(
       { action: "approve", run: parked.view.runId, gate: "deploy" },
-      { runtime: gatedRuntime, waitMs: 10_000 },
+      { runtime: gatedRuntime, wait: { policy: "settle", waitMs: 10_000 } },
     );
   } finally {
     await gatedRuntime.close();

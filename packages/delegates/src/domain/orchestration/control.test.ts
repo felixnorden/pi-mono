@@ -73,7 +73,7 @@ it("steering a running child delivers the message", async () => {
       { action: "steer", run: result.view.runId, message: "use pnpm" },
       {
         runtime,
-        waitMs: 10_000,
+        wait: { policy: "settle", waitMs: 10_000 },
       },
     );
     hold.release();
@@ -112,7 +112,10 @@ it("a steer without a message is refused and the session still reads", async () 
       { ...deps(runtime), waitMs: 10_000 },
     );
     await assert.rejects(
-      control({ action: "steer", run: result.view.runId } as never, { runtime, waitMs: 1_000 }),
+      control({ action: "steer", run: result.view.runId } as never, {
+        runtime,
+        wait: { policy: "settle", waitMs: 1_000 },
+      }),
       (error: unknown) =>
         error instanceof InvalidControlRequest &&
         error.message.includes("steer") &&
@@ -140,17 +143,17 @@ it("stopping ends the run as stopped and keeps its record", async () => {
       { action: "stop", run: result.view.runId },
       {
         runtime,
-        waitMs: 10_000,
+        wait: { policy: "settle", waitMs: 10_000 },
       },
     );
-    assert.strictEqual(stopped.view.status, "stopped");
+    assert.strictEqual(stopped.view!.status, "stopped");
     assert.ok((await runtime.snapshot(RunDoc, result.view.runId)) !== undefined);
     await assert.rejects(
       control(
         { action: "steer", run: result.view.runId, message: "go on" },
         {
           runtime,
-          waitMs: 1_000,
+          wait: { policy: "settle", waitMs: 1_000 },
         },
       ),
       (error: unknown) => error instanceof Error && error.message.includes("stopped"),
@@ -170,7 +173,10 @@ it("a stopped run is not restarted by reopen", async () => {
     { kind: "single", agent: "scout", task: "look around" },
     { ...deps(first), waitMs: 50 },
   );
-  await control({ action: "stop", run: result.view.runId }, { runtime: first, waitMs: 10_000 });
+  await control(
+    { action: "stop", run: result.view.runId },
+    { runtime: first, wait: { policy: "settle", waitMs: 10_000 } },
+  );
   await first.close();
 
   const second = await openSessionRuntime({
@@ -207,17 +213,20 @@ it("resume restarts a stopped fanout and signals every child", async () => {
       { ...deps(runtime), waitMs: 50 },
     );
     assert.strictEqual(result.view.children.length, 2);
-    await control({ action: "stop", run: result.view.runId }, { runtime, waitMs: 10_000 });
+    await control(
+      { action: "stop", run: result.view.runId },
+      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    );
     hold.release();
 
     const resumed = await control(
       { action: "resume", run: result.view.runId },
-      { runtime, waitMs: 20_000 },
+      { runtime, wait: { policy: "settle", waitMs: 20_000 } },
     );
-    assert.strictEqual(resumed.view.status, "answered");
-    assert.strictEqual(resumed.view.children.length, 2);
+    assert.strictEqual(resumed.view!.status, "answered");
+    assert.strictEqual(resumed.view!.children.length, 2);
     assert.deepStrictEqual(
-      resumed.view.children.map((child) => child.status),
+      resumed.view!.children.map((child) => child.status),
       ["answered", "answered"],
     );
   } finally {
@@ -254,21 +263,24 @@ it("resume keeps answered fanout children and restarts the rest", async () => {
       if (view.children.filter((child) => child.status === "answered").length >= 2) break;
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
-    await control({ action: "stop", run: result.view.runId }, { runtime, waitMs: 10_000 });
+    await control(
+      { action: "stop", run: result.view.runId },
+      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    );
     hold.release();
 
     const callsBefore = source.calls.length;
     const resumed = await control(
       { action: "resume", run: result.view.runId },
-      { runtime, waitMs: 20_000 },
+      { runtime, wait: { policy: "settle", waitMs: 20_000 } },
     );
     assert.strictEqual(source.calls.length, callsBefore + 1);
     assert.deepStrictEqual(
-      resumed.view.children.map((child) => child.status),
+      resumed.view!.children.map((child) => child.status),
       ["answered", "answered", "answered"],
     );
     assert.deepStrictEqual(
-      resumed.view.children.map((child) => child.answer),
+      resumed.view!.children.map((child) => child.answer),
       ["one", "two", "again"],
     );
   } finally {
@@ -294,15 +306,18 @@ it("resume restarts a stopped review and rebuilds its dispositions", async () =>
       },
       { ...deps(runtime), waitMs: 50 },
     );
-    await control({ action: "stop", run: result.view.runId }, { runtime, waitMs: 10_000 });
+    await control(
+      { action: "stop", run: result.view.runId },
+      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    );
     hold.release();
 
     const resumed = await control(
       { action: "resume", run: result.view.runId },
-      { runtime, waitMs: 20_000 },
+      { runtime, wait: { policy: "settle", waitMs: 20_000 } },
     );
-    assert.strictEqual(resumed.view.status, "answered");
-    assert.strictEqual(resumed.view.answer, "accepted");
+    assert.strictEqual(resumed.view!.status, "answered");
+    assert.strictEqual(resumed.view!.answer, "accepted");
     const record = await runtime.snapshot(ReviewDoc, result.view.runId);
     assert.deepStrictEqual(
       record?.reviewers.map((reviewer) => reviewer.disposition),
@@ -354,16 +369,19 @@ it("resume continues a run stopped in this session", async () => {
     );
     const doc = await runtime.snapshot(RunDoc, result.view.runId);
     const childId = doc!.childConversationId;
-    await control({ action: "stop", run: result.view.runId }, { runtime, waitMs: 10_000 });
+    await control(
+      { action: "stop", run: result.view.runId },
+      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    );
     hold.release();
     const resumed = await control(
       { action: "resume", run: result.view.runId },
       {
         runtime,
-        waitMs: 10_000,
+        wait: { policy: "settle", waitMs: 10_000 },
       },
     );
-    assert.strictEqual(resumed.view.status, "answered");
+    assert.strictEqual(resumed.view!.status, "answered");
     const after = await runtime.snapshot(RunDoc, result.view.runId);
     assert.strictEqual(after?.childConversationId, childId);
   } finally {
@@ -387,7 +405,10 @@ it("resume refuses a live run without waiting", async () => {
     assert.strictEqual(result.view.status, "running");
     entries.length = 0;
     await assert.rejects(
-      control({ action: "resume", run: result.view.runId }, { runtime, waitMs: 10_000 }),
+      control(
+        { action: "resume", run: result.view.runId },
+        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      ),
       (error: unknown) => error instanceof RunNotResumable && error.message.includes("running"),
     );
     assert.deepStrictEqual(
@@ -413,7 +434,10 @@ it("resume refuses a finished run naming its status", async () => {
       { ...deps(runtime), waitMs: 10_000 },
     );
     await assert.rejects(
-      control({ action: "resume", run: result.view.runId }, { runtime, waitMs: 1_000 }),
+      control(
+        { action: "resume", run: result.view.runId },
+        { runtime, wait: { policy: "settle", waitMs: 1_000 } },
+      ),
       (error: unknown) => error instanceof Error && error.message.includes("answered"),
     );
   } finally {
@@ -445,7 +469,7 @@ it("steering one fanout child uses its child run id", async () => {
 
     await control(
       { action: "steer", run: childRunId, message: "use pnpm" },
-      { runtime, waitMs: 10_000 },
+      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
     );
     hold.release();
     await waitForStatus(runtime, result.view.runId, "answered");
@@ -489,7 +513,7 @@ it("steering a run with a missing toolkit name names the alternatives", async ()
     await assert.rejects(
       control(
         { action: "steer", run: result.view.runId, message: "go on" },
-        { runtime, waitMs: 1_000 },
+        { runtime, wait: { policy: "settle", waitMs: 1_000 } },
       ),
       (error: unknown) =>
         error instanceof Error &&
@@ -518,7 +542,10 @@ it("a refused resume records the names that no longer resolve", async () => {
       { kind: "single", agent: "scout", task: "look around" },
       { ...deps(runtime), waitMs: 50 },
     );
-    await control({ action: "stop", run: result.view.runId }, { runtime, waitMs: 10_000 });
+    await control(
+      { action: "stop", run: result.view.runId },
+      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    );
 
     const doc = await runtime.snapshot(RunDoc, result.view.runId);
     await runtime.harness.commit(async (tx) => {
@@ -528,7 +555,10 @@ it("a refused resume records the names that no longer resolve", async () => {
 
     const refuse = () =>
       assert.rejects(
-        control({ action: "resume", run: result.view.runId }, { runtime, waitMs: 1_000 }),
+        control(
+          { action: "resume", run: result.view.runId },
+          { runtime, wait: { policy: "settle", waitMs: 1_000 } },
+        ),
         (error: unknown) => error instanceof RunNotResumable && error.message.includes("gone-tool"),
       );
     await refuse();
@@ -571,7 +601,7 @@ it("control missing check reads no child runs", async () => {
     const counted = countingRuntime(runtime);
     await control(
       { action: "steer", run: first, message: "focus" },
-      { runtime: counted.runtime, waitMs: 10_000 },
+      { runtime: counted.runtime, wait: { policy: "settle", waitMs: 10_000 } },
     );
     assert.strictEqual(counted.count("delegates.run", second), 0);
 
@@ -615,14 +645,20 @@ it("a control wait timeout is logged and a settled wait is not", async () => {
     const runId = result.view.runId;
     entries.length = 0;
 
-    await control({ action: "stop", run: runId }, { runtime, waitMs: 10_000 });
+    await control(
+      { action: "stop", run: runId },
+      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    );
     assert.deepStrictEqual(
       entries.filter((entry) => entry.code.startsWith("wait.")),
       [],
     );
 
-    const resumed = await control({ action: "resume", run: runId }, { runtime, waitMs: 1 });
-    assert.strictEqual(resumed.view.status, "running");
+    const resumed = await control(
+      { action: "resume", run: runId },
+      { runtime, wait: { policy: "settle", waitMs: 1 } },
+    );
+    assert.strictEqual(resumed.view!.status, "running");
     assert.deepStrictEqual(
       entries
         .filter((entry) => entry.code.startsWith("wait."))

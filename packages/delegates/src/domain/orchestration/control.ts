@@ -69,9 +69,17 @@ const decodeControl = (input: unknown): ControlRequest => {
   });
 };
 
+/**
+ * `settle`: wait for the run to settle, as the tools do.
+ * `commit`: return at the write — no settlement race, no settlement log, no post-write view read.
+ */
+export type ControlWait =
+  | { readonly policy: "settle"; readonly waitMs: number }
+  | { readonly policy: "commit" };
+
 export interface ControlDeps {
   readonly runtime: SessionRuntime;
-  readonly waitMs: number;
+  readonly wait: ControlWait;
   readonly signal?: AbortSignal;
 }
 
@@ -83,7 +91,8 @@ export interface GateOutcome {
 }
 
 export interface ControlResult {
-  readonly view: RunView;
+  /** Absent under the `commit` policy, which performs no post-write read. */
+  readonly view?: RunView;
   readonly gate?: GateOutcome;
 }
 
@@ -100,17 +109,30 @@ const load = async (request: ControlRequest, runtime: SessionRuntime) => {
 };
 
 const awaitSettled = async (runId: string, taskId: number, deps: ControlDeps): Promise<void> => {
+  if (deps.wait.policy !== "settle") return;
   const outcome = await waitForTask(
     { runtime: deps.runtime, timers: deps.runtime.timers },
     {
       taskId,
-      waitMs: deps.waitMs,
+      waitMs: deps.wait.waitMs,
       ...(deps.signal === undefined ? {} : { signal: deps.signal }),
     },
   );
   if (outcome !== "settled") {
     deps.runtime.log.write("info", `wait.${outcome}`, { runId });
   }
+};
+
+/** The settle policy's view; the commit policy performs no post-write read. */
+const resultOf = async (
+  runId: string,
+  deps: ControlDeps,
+  gate?: GateOutcome,
+): Promise<ControlResult> => {
+  const result: { view?: RunView; gate?: GateOutcome } = {};
+  if (deps.wait.policy === "settle") result.view = await viewRun(runId, deps.runtime);
+  if (gate !== undefined) result.gate = gate;
+  return result;
 };
 
 const missingFor = async (
@@ -189,7 +211,7 @@ export const control = async (input: unknown, deps: ControlDeps): Promise<Contro
     await runtime.run((context) =>
       conversation.submit({ type: "input", content: request.message, whenBusy: "steer" }, context),
     );
-    return { view: await viewRun(request.run, runtime) };
+    return resultOf(request.run, deps);
   }
 
   if (request.action === "stop") {
@@ -197,7 +219,7 @@ export const control = async (input: unknown, deps: ControlDeps): Promise<Contro
       await runtime.run((context) => runtime.harness.abortTask(doc.taskId as never, context));
       await awaitSettled(request.run, doc.taskId, deps);
     }
-    return { view: await viewRun(request.run, runtime) };
+    return resultOf(request.run, deps);
   }
 
   if (request.action === "approve" || request.action === "deny") {
@@ -213,15 +235,12 @@ export const control = async (input: unknown, deps: ControlDeps): Promise<Contro
     if (doc.taskId !== null) {
       await awaitSettled(request.run, doc.taskId, deps);
     }
-    return {
-      view: await viewRun(request.run, runtime),
-      gate: {
-        gate: request.gate,
-        decision: request.action,
-        deliveredTaskIds: decided.deliveredTaskIds,
-        endedTaskIds: decided.endedTaskIds,
-      },
-    };
+    return resultOf(request.run, deps, {
+      gate: request.gate,
+      decision: request.action,
+      deliveredTaskIds: decided.deliveredTaskIds,
+      endedTaskIds: decided.endedTaskIds,
+    });
   }
 
   if (status !== "failed" && status !== "stopped") {
@@ -296,5 +315,5 @@ export const control = async (input: unknown, deps: ControlDeps): Promise<Contro
   }
 
   await awaitSettled(request.run, resumedTaskId, deps);
-  return { view: await viewRun(request.run, runtime) };
+  return resultOf(request.run, deps);
 };
