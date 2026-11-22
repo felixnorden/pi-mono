@@ -1,7 +1,7 @@
 import { AgentDoc, type TaskRecord } from "@earendil-works/pi-durable";
 import { Schema } from "effect";
 import { answerText, resolverFor, RunDoc, RunIndexDoc, type RunResult } from "./run-records.ts";
-import { resolveStoredToolkit, type ToolkitResolver } from "./toolkit.ts";
+import { resolveStoredToolkit, ToolkitDoc, type ToolkitResolver } from "./toolkit.ts";
 import { GateDecision, GateRecord, pendingGates } from "./orchestration/gates.ts";
 import { ReviewDoc, ReviewRecord } from "./orchestration/review.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
@@ -149,6 +149,18 @@ export const viewOf = (input: {
   };
 };
 
+/** The declared skill names of a child's toolkit document. */
+export const declaredSkills = async (
+  runtime: SessionRuntime,
+  conversationId: number | null | undefined,
+): Promise<readonly string[]> => {
+  if (conversationId === null || conversationId === undefined) return [];
+  const toolkit = await runtime.run((context) =>
+    runtime.harness.snapshot(ToolkitDoc, conversationId as never, context),
+  );
+  return toolkit?.skills ?? [];
+};
+
 const childView = async (
   runtime: SessionRuntime,
   runId: string,
@@ -167,7 +179,11 @@ const childView = async (
       : await runtime.run((context) =>
           runtime.harness.snapshot(AgentDoc, doc.childConversationId as never, context),
         );
-  const missing = resolveStoredToolkit(agent, resolver).missing;
+  const missing = resolveStoredToolkit(
+    agent,
+    resolver,
+    await declaredSkills(runtime, doc?.childConversationId),
+  ).missing;
   const recorded = statusOf(task);
   const status: RunStatus = gateNames.length > 0 && recorded === "running" ? "waiting" : recorded;
   const result = resultOf(task);
@@ -219,7 +235,7 @@ export const viewRun = async (
   const gateRunId = doc.gateRunId === undefined || doc.gateRunId === "" ? runId : doc.gateRunId;
   const sharedData: ViewShared = shared ?? {
     gateNamesByRun: gateNamesFor(await pendingGates(runtime, gateRunId)),
-    resolver: resolverFor(runtime.registry.snapshot()),
+    resolver: resolverFor({ registry: runtime.registry.snapshot(), skills: runtime.skills }),
   };
   const gates = sharedData.gateNamesByRun.get(gateRunId) ?? [];
 
@@ -255,7 +271,11 @@ export const viewRun = async (
       : await runtime.run((context) =>
           runtime.harness.snapshot(AgentDoc, doc.childConversationId as never, context),
         );
-  const missing = resolveStoredToolkit(agent, sharedData.resolver).missing;
+  const missing = resolveStoredToolkit(
+    agent,
+    sharedData.resolver,
+    await declaredSkills(runtime, doc.childConversationId),
+  ).missing;
   return viewOf({
     runId,
     definition: doc.definition,
@@ -294,7 +314,7 @@ export const viewSession = async (runtime: SessionRuntime): Promise<SessionView>
   const omitted = runIds.length - selected.length;
   // The view resolver is one `registry.snapshot()`; `run-records.ts` keeps the live
   // registry for launch-time binding only, where a task needs the phase's own view.
-  const resolver = resolverFor(runtime.registry.snapshot());
+  const resolver = resolverFor({ registry: runtime.registry.snapshot(), skills: runtime.skills });
   const pending = await pendingGates(runtime);
   const shared: ViewShared = { gateNamesByRun: gateNamesFor(pending), resolver };
   const runs: RunView[] = [];

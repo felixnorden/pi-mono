@@ -23,6 +23,13 @@ import { conversationEnv } from "./execution-env.ts";
 import { readDelegatesConfig, type DelegatesConfig } from "./config.ts";
 import { createDelegatesRegistry, type DelegatesTasks } from "./extensions.ts";
 import { logReport, nullLogSink, reasonOf, type LogSink } from "./log.ts";
+import {
+  emptySkills,
+  SkillsCatalogue,
+  skillsFrom,
+  type SkillRoots,
+  type SkillsService,
+} from "../domain/skills.ts";
 import { systemTimers, type Timers } from "./timers.ts";
 import type { AdmissionHost } from "../domain/orchestration/admission.ts";
 
@@ -52,6 +59,8 @@ export interface SessionRuntimeDeps {
   readonly now?: () => number;
   /** The one timer source; default `systemTimers`. */
   readonly timers?: Timers;
+  /** Overrides the Pi skill roots in tests. */
+  readonly skills?: SkillRoots;
 }
 
 export interface SessionRuntime {
@@ -70,6 +79,8 @@ export interface SessionRuntime {
   readonly log: LogSink;
   readonly registry: Registry;
   readonly tasks: DelegatesTasks;
+  /** The session's skill catalogue; one scan when the runtime opens. */
+  readonly skills: SkillsService;
   /** The clock the domain reads, shared with the harness. */
   readonly now: () => number;
   /** The timer source the domain reads, shared with the harness. */
@@ -118,6 +129,15 @@ export async function openSessionRuntime(deps: SessionRuntimeDeps): Promise<Sess
   const storage = deps.storage ?? (await openNodeSqliteStorage(storePath));
   const now = deps.now ?? (() => Date.now());
   const timers = deps.timers ?? systemTimers;
+  const roots = deps.skills ?? {
+    cwd: deps.identity.cwd,
+    agentDir: deps.identity.agentDir,
+    skillPaths: [],
+  };
+  const skills = skillsFrom(SkillsCatalogue.layer(roots));
+  for (const diagnostic of skills.diagnostics()) {
+    log.write("warn", diagnostic.code, { detail: diagnostic.detail });
+  }
 
   let state: RuntimeState = { kind: "opening" };
   const listeners = new Set<(state: RuntimeState) => void>();
@@ -140,7 +160,7 @@ export async function openSessionRuntime(deps: SessionRuntimeDeps): Promise<Sess
     caps: () => ({ laneCap: config.laneCap, sessionCeiling: config.sessionCeiling }),
     pollMs: 1000,
   };
-  const installed = createDelegatesRegistry({ admission });
+  const installed = createDelegatesRegistry({ admission, skills });
   registryRef.current = installed;
   const openHarness = async () => {
     let harness: Harness | undefined;
@@ -225,6 +245,7 @@ export async function openSessionRuntime(deps: SessionRuntimeDeps): Promise<Sess
     log,
     registry: installed.registry,
     tasks: installed.tasks,
+    skills,
     now,
     timers,
     get state() {
@@ -253,17 +274,19 @@ export async function openReadOnlyRuntime(options: {
   readonly models: Models;
 }): Promise<ReadOnlyRuntime> {
   const storage = await openNodeSqliteStorage(options.storePath);
+  const registry = createDelegatesRegistry({
+    admission: {
+      inspect: () => Promise.reject(new Error("a read-only viewer runs no task")),
+      caps: () => ({ laneCap: 0, sessionCeiling: 0 }),
+      pollMs: 1000,
+    },
+    skills: emptySkills(),
+  }).registry;
   const harness = await Harness.open(
     storage,
     {
       models: options.models,
-      registry: createDelegatesRegistry({
-        admission: {
-          inspect: () => Promise.reject(new Error("a read-only viewer runs no task")),
-          caps: () => ({ laneCap: 0, sessionCeiling: 0 }),
-          pollMs: 1000,
-        },
-      }).registry,
+      registry,
       readOnly: true,
     },
     BACKGROUND_CONTEXT,

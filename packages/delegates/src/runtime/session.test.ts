@@ -249,3 +249,43 @@ it("the caller signal reaches the harness call", async () => {
     await runtime.close();
   }
 });
+
+it("a skill scan problem reaches the log at open", async () => {
+  const identity = await identityFor("s-1");
+  const { sink, entries } = recordingSink();
+  const runtime = await openSessionRuntime({
+    identity,
+    models: models(),
+    log: sink,
+    skills: {
+      cwd: identity.cwd,
+      agentDir: identity.agentDir,
+      skillPaths: [join(identity.sessionDir, "absent-skills")],
+    },
+  });
+  try {
+    assert.ok(
+      entries.some(
+        (entry) =>
+          entry.code === "skill.warning" && JSON.stringify(entry.fields).includes("absent-skills"),
+      ),
+      JSON.stringify(entries),
+    );
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("a viewer reads a store written by a runtime", async () => {
+  const identity = await identityFor("s-1");
+  const writer = await openSessionRuntime({ identity, models: models() });
+  await commitProbe(writer.harness, 1);
+  await writer.close();
+
+  const viewer = await openReadOnlyRuntime({ storePath: storePathFor(identity), models: models() });
+  try {
+    assert.deepStrictEqual(await viewer.snapshot(ProbeDoc), { counter: 1 });
+  } finally {
+    await viewer.close();
+  }
+});

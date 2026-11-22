@@ -9,7 +9,7 @@ import {
   presets,
   type AgentDefinition,
 } from "./definitions.ts";
-import { CODING_EXTENSION } from "../domain/names.ts";
+import { CODING_EXTENSION, SKILLS_EXTENSION } from "../domain/names.ts";
 import { bindToolkit, resolveStoredToolkit, ToolkitUnresolved } from "./toolkit.ts";
 import { planLaunch, type HostDefaults } from "./orchestration/launch.ts";
 
@@ -28,8 +28,10 @@ const resolver = (
 ): Parameters<typeof bindToolkit>[1] => ({
   availableExtensions: extensions,
   availableTools: tools,
+  availableSkills: [],
   extension: (name) => (extensions.includes(name) ? fakeExtension(name) : undefined),
   tool: (name) => (tools.includes(name) ? fakeTool(name) : undefined),
+  skill: () => undefined,
 });
 
 const toolsOf = (change: AgentChange): readonly string[] =>
@@ -173,6 +175,23 @@ it("an inline definition that adds a registered tool is refused", async () => {
   assert.ok(failure instanceof DefinitionWidened);
   assert.ok(failure.message.includes("bash"), failure.message);
 });
+
+it.effect("a definition that selects skills and declares them names the extension once", () =>
+  Effect.gen(function* () {
+    const definition: AgentDefinition = {
+      ...scout,
+      extensions: [CODING_EXTENSION, SKILLS_EXTENSION],
+      skills: ["alpha"],
+    };
+    const bound = yield* bindToolkit(definition, {
+      ...resolver([CODING_EXTENSION, SKILLS_EXTENSION], ["read"]),
+      availableSkills: ["alpha"],
+      skill: (name) => (name === "alpha" ? ({} as never) : undefined),
+    });
+    assert.deepStrictEqual(bound.names.extensions, [CODING_EXTENSION, SKILLS_EXTENSION]);
+    assert.deepStrictEqual(bound.names.skills, ["alpha"]);
+  }),
+);
 
 it("a stored name that no longer resolves is reported as missing", () => {
   const missing = resolveStoredToolkit(

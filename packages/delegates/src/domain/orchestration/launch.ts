@@ -55,7 +55,12 @@ export class HostModelMissing extends Schema.TaggedError<HostModelMissing>()("Ho
 const EMPTY_APPROVAL = { gates: [] } as const;
 
 const validateToolkit = (definition: AgentDefinition, deps: LaunchDeps): Promise<unknown> =>
-  Effect.runPromise(bindToolkit(definition, resolverFor(deps.runtime.registry.snapshot())));
+  Effect.runPromise(
+    bindToolkit(
+      definition,
+      resolverFor({ registry: deps.runtime.registry.snapshot(), skills: deps.runtime.skills }),
+    ),
+  );
 
 /** Plans one single request and records a missing host model before it can claim a run. */
 const planFor = async (request: SingleRequest, deps: LaunchDeps): Promise<RunPlan> => {

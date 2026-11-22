@@ -18,6 +18,7 @@ export const registerDelegatesCommand = (pi: ExtensionAPI, deps: CommandDeps): v
       const lines = deps.definitions.map(
         (definition) =>
           `${definition.name} — ${definition.role} — tools: ${definition.tools.join(", ")}` +
+          ` — skills: ${(definition.skills ?? []).join(", ") || "none"}` +
           ` — gates: ${definition.approval.gates.map((gate) => gate.name).join(", ") || "none"}`,
       );
       const runtime = deps.runtime?.();
@@ -38,6 +39,9 @@ export const registerDelegatesCommand = (pi: ExtensionAPI, deps: CommandDeps): v
           }
           for (const gate of session.gates) {
             lines.push(`gate ${gate.gate} pending for ${gate.runId}`);
+          }
+          for (const diagnostic of runtime.skills.diagnostics()) {
+            lines.push(`${diagnostic.code}: ${diagnostic.detail}`);
           }
         } catch (error) {
           deps.log().write("warn", "command.viewer_failed", errorFields(error));

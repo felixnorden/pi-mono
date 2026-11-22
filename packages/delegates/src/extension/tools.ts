@@ -347,7 +347,10 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
           const gateList = await gateRecords(runtime, gateRunId);
           const run = await viewRun(params.run, runtime, {
             gateNamesByRun: gateNamesFor(gateList.filter((gate) => gate.status === "pending")),
-            resolver: resolverFor(runtime.registry.snapshot()),
+            resolver: resolverFor({
+              registry: runtime.registry.snapshot(),
+              skills: runtime.skills,
+            }),
           });
           const review = await runtime.snapshot(ReviewDoc, params.run);
           const view: SessionView = {

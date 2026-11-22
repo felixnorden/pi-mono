@@ -12,7 +12,8 @@ import {
   type Tx,
 } from "@earendil-works/pi-durable";
 import { Effect, Schema } from "effect";
-import { GATE_GUARD_EXTENSION } from "./names.ts";
+import type { Skill } from "@earendil-works/pi-coding-agent";
+import { GATE_GUARD_EXTENSION, SKILLS_EXTENSION } from "./names.ts";
 import type { AgentDefinition } from "./definitions.ts";
 
 export const ApprovalRule = Schema.Struct({
@@ -30,16 +31,35 @@ export const ToolkitRecord = Schema.Struct({
   /** The child run whose conversation owns this toolkit. */
   childRunId: Schema.String,
   approval: Schema.Struct({ gates: Schema.Array(ApprovalRule) }),
+  /** The registered definition's declared skills, which the prompt section renders. */
+  skills: Schema.Array(Schema.String),
 });
 export type ToolkitRecord = Schema.Schema.Type<typeof ToolkitRecord>;
 
+const VERSION_WITH_SKILLS = 2;
+
+/** The one migration: version 1 predates skills, so it opens with none. */
+export const migrateToolkit = (
+  value: JsonObject,
+  fromVersion: number,
+): ToolkitRecord & JsonObject =>
+  (fromVersion < VERSION_WITH_SKILLS ? { ...value, skills: [] } : value) as ToolkitRecord &
+    JsonObject;
+
 export const ToolkitDoc = defineDoc<ToolkitRecord & JsonObject>({
   kind: "delegates.toolkit",
-  version: 1,
+  version: VERSION_WITH_SKILLS,
   scope: "conversation",
   history: "latest",
   fork: "current",
-  initial: () => ({ definition: "", runId: "", childRunId: "", approval: { gates: [] } }),
+  initial: () => ({
+    definition: "",
+    runId: "",
+    childRunId: "",
+    approval: { gates: [] },
+    skills: [],
+  }),
+  migrate: migrateToolkit,
   checkpointWhen: () => true,
 });
 
@@ -51,8 +71,10 @@ export class ToolkitUnresolved extends Schema.TaggedError<ToolkitUnresolved>()(
 export interface ToolkitResolver {
   readonly availableExtensions: readonly string[];
   readonly availableTools: readonly string[];
+  readonly availableSkills: readonly string[];
   readonly extension: (name: string) => Extension | undefined;
   readonly tool: (name: string) => ToolRegistration | undefined;
+  readonly skill: (name: string) => Skill | undefined;
 }
 
 export interface BoundToolkit {
@@ -62,46 +84,66 @@ export interface BoundToolkit {
   readonly names: {
     readonly extensions: readonly string[];
     readonly tools: readonly string[];
+    readonly skills: readonly string[];
   };
   readonly approval: { readonly gates: readonly ApprovalRule[] };
 }
 
 const GATE_GUARD = GATE_GUARD_EXTENSION;
 
+/** One sentence of a refusal message; an empty unresolved list is omitted. */
+const sentence = (label: string, names: readonly string[]): string =>
+  names.length === 0 ? "" : `${label}: ${names.join(", ")}.`;
+
+/** One sentence of a refusal message; an empty available list still says `(none)`. */
+const available = (label: string, names: readonly string[]): string =>
+  `${label}: ${names.join(", ") || "(none)"}.`;
+
 /**
  * Resolves names to registry objects; the names go into `pi.agent` and
- * `ToolkitDoc`. Extensions are the definition's selection plus `gate-guard`
- * when its rules are non-empty.
+ * `ToolkitDoc`. Extensions are the definition's selection plus `skills` when it
+ * declares skills and `gate-guard` when its rules are non-empty.
  */
 export const bindToolkit = (
   definition: AgentDefinition,
   resolver: ToolkitResolver,
 ): Effect.Effect<BoundToolkit, ToolkitUnresolved> => {
+  const skills = definition.skills ?? [];
   const extensionNames = [
     ...definition.extensions,
+    ...(skills.length > 0 && !definition.extensions.includes(SKILLS_EXTENSION)
+      ? [SKILLS_EXTENSION]
+      : []),
     ...(definition.approval.gates.length > 0 ? [GATE_GUARD] : []),
   ];
-  const missing: string[] = [];
+  const missingExtensions: string[] = [];
   const extensions: Extension[] = [];
   for (const name of extensionNames) {
     const extension = resolver.extension(name);
-    if (extension === undefined) missing.push(name);
+    if (extension === undefined) missingExtensions.push(name);
     else extensions.push(extension);
   }
+  const missingTools: string[] = [];
   const tools: ToolRegistration[] = [];
   for (const name of definition.tools) {
     const tool = resolver.tool(name);
-    if (tool === undefined) missing.push(name);
+    if (tool === undefined) missingTools.push(name);
     else tools.push(tool);
   }
-
-  if (missing.length > 0) {
+  const missingSkills = skills.filter((name) => resolver.skill(name) === undefined);
+  if (missingExtensions.length > 0 || missingTools.length > 0 || missingSkills.length > 0) {
     return Effect.fail(
       new ToolkitUnresolved({
-        message:
-          `Unresolved toolkit names: ${missing.join(", ")}. ` +
-          `Available extensions: ${resolver.availableExtensions.join(", ") || "(none)"}. ` +
-          `Available tools: ${resolver.availableTools.join(", ") || "(none)"}.`,
+        message: [
+          sentence("Unresolved extensions", missingExtensions),
+          sentence("Unresolved tools", missingTools),
+          sentence("Unresolved skills", missingSkills),
+          available("Available extensions", resolver.availableExtensions),
+          available("Available tools", resolver.availableTools),
+          available("Available skills", resolver.availableSkills),
+        ]
+          .filter((part) => part.length > 0)
+          .join(" "),
       }),
     );
   }
@@ -117,7 +159,7 @@ export const bindToolkit = (
       instructions: instructionsFor(definition),
       ...(definition.cwd === undefined ? {} : { cwd: definition.cwd }),
     },
-    names: { extensions: extensionNames, tools: definition.tools },
+    names: { extensions: extensionNames, tools: definition.tools, skills },
     approval: definition.approval,
   });
 };
@@ -144,13 +186,15 @@ export const createBoundChild = async (
   doc.runId = runId;
   doc.childRunId = childRunId;
   doc.approval = bound.approval as unknown as typeof doc.approval;
+  doc.skills = [...bound.names.skills];
   return record;
 };
 
-/** The names a stored agent records that the current registry cannot resolve. */
+/** The names a stored agent records that the current registry and catalogue cannot resolve. */
 export const resolveStoredToolkit = (
   state: AgentState | undefined,
   resolver: ToolkitResolver,
+  skills: readonly string[] = [],
 ): {
   readonly missing: readonly string[];
   readonly available: { readonly extensions: readonly string[]; readonly tools: readonly string[] };
@@ -165,6 +209,9 @@ export const resolveStoredToolkit = (
     for (const name of state.tools) {
       if (resolver.tool(name) === undefined) missing.push(name);
     }
+  }
+  for (const name of skills) {
+    if (resolver.skill(name) === undefined) missing.push(name);
   }
   return {
     missing,

@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { mkdtemp } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
@@ -12,6 +12,9 @@ import { makeStubPi } from "../../test-support/stub-pi.ts";
 import { registerDelegatesCommand } from "./commands.ts";
 import { createDelegatesExtension } from "./entry.ts";
 import { defineAgent } from "../domain/definitions.ts";
+
+/** A scratch agent directory, so a session start never scans the developer's `~/.pi/agent`. */
+const tempAgentDir = (): Promise<string> => mkdtemp(join(tmpdir(), "delegates-agent-"));
 
 it("the first session start throws the refusal and registers nothing", async () => {
   const stub = makeStubPi({ settings: { packages: ["npm:pi-subagents"] } });
@@ -48,7 +51,7 @@ it("the first session start registers the command when clear", async () => {
     sessionDir,
     modelRegistry: new HostModelAdapter(stubHostSource()),
   });
-  createDelegatesExtension()(stub.api);
+  createDelegatesExtension({ agentDir: await tempAgentDir() })(stub.api);
   assert.deepStrictEqual(stub.registrations.commands, []);
   await stub.fire("session_start", { type: "session_start", reason: "startup" });
   assert.deepStrictEqual(stub.registrations.commands, ["delegates"]);
@@ -64,6 +67,7 @@ it("the delegates command lists each agent's tools and gates", async () => {
     modelRegistry: new HostModelAdapter(stubHostSource()),
   });
   createDelegatesExtension({
+    agentDir: await tempAgentDir(),
     definitions: [
       defineAgent({
         name: "deployer",
@@ -95,6 +99,7 @@ it("a reload closes the previous runtime before opening the next", async () => {
   });
   const runtimes: SessionRuntime[] = [];
   createDelegatesExtension({
+    agentDir: await tempAgentDir(),
     onRuntime: (current) => {
       if (current !== undefined) runtimes.push(current);
     },
@@ -115,7 +120,7 @@ it("a session registers exactly the three delegation tools", async () => {
     sessionDir,
     modelRegistry: new HostModelAdapter(stubHostSource()),
   });
-  createDelegatesExtension()(stub.api);
+  createDelegatesExtension({ agentDir: await tempAgentDir() })(stub.api);
   await stub.fire("session_start", { type: "session_start", reason: "startup" });
   assert.deepStrictEqual([...stub.registrations.tools].sort(), [
     "delegate_control",
@@ -133,7 +138,10 @@ it("an unverified version note is logged at session start", async () => {
     sessionDir,
     modelRegistry: new HostModelAdapter(stubHostSource()),
   });
-  createDelegatesExtension({ version: { kind: "clear", note: "unverified" } })(stub.api);
+  createDelegatesExtension({
+    agentDir: await tempAgentDir(),
+    version: { kind: "clear", note: "unverified" },
+  })(stub.api);
   await stub.fire("session_start", { type: "session_start", reason: "startup" });
 
   const lines = readFileSync(join(sessionDir, "delegates.log"), "utf8").trim().split("\n");
@@ -176,4 +184,36 @@ it("the delegates command logs a viewer failure and still prints the registry", 
   const notice = stub.notices.at(-1)?.message ?? "";
   assert.ok(notice.includes("deployer — Deploy agent"), notice);
   assert.deepStrictEqual(entries, [{ level: "warn", code: "command.viewer_failed" }]);
+});
+
+it("the catalogue loads Pi's configured skill paths", async () => {
+  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-entry-"));
+  const agentDir = await tempAgentDir();
+  const extraDir = await mkdtemp(join(tmpdir(), "delegates-skills-"));
+  await mkdir(join(extraDir, "gamma"), { recursive: true });
+  await writeFile(
+    join(extraDir, "gamma", "SKILL.md"),
+    "---\nname: gamma\ndescription: The gamma skill\n---\n\nGAMMA_BODY\n",
+  );
+  const stub = makeStubPi({
+    settings: { packages: [], skills: [extraDir] },
+    sessionId: "s-1",
+    sessionDir,
+    modelRegistry: new HostModelAdapter(stubHostSource()),
+  });
+  const runtimes: SessionRuntime[] = [];
+  createDelegatesExtension({
+    agentDir,
+    onRuntime: (current) => {
+      if (current !== undefined) runtimes.push(current);
+    },
+  })(stub.api);
+  await stub.fire("session_start", { type: "session_start", reason: "startup" });
+  try {
+    const names = runtimes[0]?.skills.all().map((skill) => skill.name) ?? [];
+    assert.ok(names.includes("gamma"), names.join(", "));
+    assert.ok(names.length === 1, names.join(", "));
+  } finally {
+    await stub.fire("session_shutdown", { type: "session_shutdown" });
+  }
 });

@@ -11,7 +11,10 @@ export interface StubCommandInfo {
 }
 
 export interface StubPiOptions {
-  readonly settings?: { readonly packages?: readonly (string | { readonly source: string })[] };
+  readonly settings?: {
+    readonly packages?: readonly (string | { readonly source: string })[];
+    readonly skills?: readonly string[];
+  };
   readonly tools?: readonly StubToolInfo[];
   readonly commands?: readonly StubCommandInfo[];
   readonly activeTools?: readonly string[];

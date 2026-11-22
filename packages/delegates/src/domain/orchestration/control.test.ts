@@ -1,14 +1,16 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { AgentDoc } from "@earendil-works/pi-durable";
 import assert from "node:assert/strict";
-import { mkdtemp } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "vitest";
+import { Effect } from "effect";
 import { stubHostSource } from "../../../test-support/stub-model-source.ts";
-import { createCatalogue } from "../definitions.ts";
+import { createCatalogue, defineAgent } from "../definitions.ts";
 import { launch, type HostDefaults } from "./launch.ts";
-import { control, InvalidControlRequest, RunNotResumable } from "./control.ts";
+import { CODING_EXTENSION } from "../names.ts";
+import { control, InvalidControlRequest, RunNotResumable, RunNotRunning } from "./control.ts";
 import { RunDoc } from "../run-records.ts";
 import { ReviewDoc } from "./review.ts";
 import { viewRun, type RunStatus } from "../view.ts";
@@ -634,3 +636,45 @@ it("a control wait timeout is logged and a settled wait is not", async () => {
     await runtime.close();
   }
 }, 20_000);
+
+it("a steer refuses a run whose declared skill was deleted", async () => {
+  const root = await mkdtemp(join(tmpdir(), "delegates-control-skills-"));
+  await mkdir(join(root, "alpha"), { recursive: true });
+  await writeFile(
+    join(root, "alpha", "SKILL.md"),
+    "---\nname: alpha\ndescription: The alpha skill\n---\n\nALPHA_BODY\n",
+  );
+  const identity = await identityFor("s-1");
+  const runtime = await openSessionRuntime({
+    identity,
+    models: new HostModelAdapter(stubHostSource({ text: "done" })),
+    skills: { cwd: identity.cwd, agentDir: identity.agentDir, skillPaths: [root] },
+  });
+  try {
+    const definition = defineAgent({
+      name: "tester",
+      role: "Test agent",
+      prompt: { role: "You test." },
+      tools: ["read"],
+      extensions: [CODING_EXTENSION],
+      approval: { gates: [] },
+      skills: ["alpha"],
+    });
+    const result = await launch(
+      { kind: "single", agent: "tester", task: "look" },
+      { ...deps(runtime), catalogue: createCatalogue([definition]), waitMs: 10_000 },
+    );
+    await rm(join(root, "alpha", "SKILL.md"));
+    await Effect.runPromise(runtime.skills.reload);
+
+    await assert.rejects(
+      control(
+        { action: "steer", run: result.view.runId, message: "again" },
+        { runtime, waitMs: 1_000 },
+      ),
+      (error: unknown) => error instanceof RunNotRunning && error.message.includes("alpha"),
+    );
+  } finally {
+    await runtime.close();
+  }
+});

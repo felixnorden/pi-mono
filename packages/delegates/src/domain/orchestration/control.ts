@@ -2,7 +2,7 @@ import { Result, Schema } from "effect";
 import type { SessionRuntime } from "../../runtime/session.ts";
 import { RunDoc, type RunInput } from "../run-records.ts";
 import type { FanoutInput } from "./fanout.ts";
-import { statusOf, viewRun, type RunView } from "../view.ts";
+import { statusOf, viewRun, declaredSkills, type RunView } from "../view.ts";
 import { resolverFor } from "../run-records.ts";
 import { resolveStoredToolkit } from "../toolkit.ts";
 import { AgentDoc } from "@earendil-works/pi-durable";
@@ -124,7 +124,11 @@ const missingFor = async (
       : await runtime.run((context) =>
           runtime.harness.snapshot(AgentDoc, doc.childConversationId as never, context),
         );
-  const resolved = resolveStoredToolkit(agent, resolverFor(runtime.registry.snapshot()));
+  const resolved = resolveStoredToolkit(
+    agent,
+    resolverFor({ registry: runtime.registry.snapshot(), skills: runtime.skills }),
+    await declaredSkills(runtime, doc?.childConversationId),
+  );
   return {
     missing: resolved.missing,
     available:
