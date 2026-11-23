@@ -53,6 +53,7 @@
   "dependencies": {
     "@earendil-works/chord": "catalog:pi",
     "@earendil-works/pi-ai": "catalog:pi",
+    "@earendil-works/pi-codemode": "catalog:pi",
     "@earendil-works/pi-durable": "1.6.0",
     "@earendil-works/pi-schema": "catalog:pi",
     "effect": "catalog:effect"

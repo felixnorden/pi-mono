@@ -33,6 +33,8 @@ export const AgentDefinition = Schema.Struct({
    * to load a body with it.
    */
   skills: Schema.optional(Schema.Array(Schema.String)),
+  /** Set to `runs` to let a workflow launch run a script in this definition's conversation. */
+  codemode: Schema.optional(Schema.Literal("runs")),
 });
 export type AgentDefinition = Schema.Schema.Type<typeof AgentDefinition>;
 
@@ -51,7 +53,7 @@ export class DefinitionFieldNotAllowed extends Schema.TaggedError<DefinitionFiel
   { field: Schema.String, message: Schema.String },
 ) {}
 
-const OWNER_ONLY_FIELDS = ["extensions", "approval", "skills"] as const;
+const OWNER_ONLY_FIELDS = ["extensions", "approval", "skills", "codemode"] as const;
 
 /** Pre-decode guard: only a registered definition owns these fields. */
 export const assertInlineDefinition = (input: unknown): void => {

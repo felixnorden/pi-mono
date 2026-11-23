@@ -22,6 +22,10 @@ import { operationContext } from "./context.ts";
 import { conversationEnv } from "./execution-env.ts";
 import { readDelegatesConfig, type DelegatesConfig } from "./config.ts";
 import { createDelegatesRegistry, type DelegatesTasks } from "./extensions.ts";
+import { createCatalogue, type DefinitionCatalogue } from "../domain/definitions.ts";
+import type { HostDefaults } from "../domain/orchestration/launch.ts";
+import { refusingSandbox } from "../domain/orchestration/workflow.ts";
+import type { CodemodeSandboxBase } from "@earendil-works/pi-codemode/portable";
 import { logReport, nullLogSink, reasonOf, type LogSink } from "./log.ts";
 import {
   emptySkills,
@@ -61,6 +65,12 @@ export interface SessionRuntimeDeps {
   readonly timers?: Timers;
   /** Overrides the Pi skill roots in tests. */
   readonly skills?: SkillRoots;
+  /** The registered definitions a scripted child resolves; default none. */
+  readonly catalogue?: DefinitionCatalogue;
+  /** The host model a scripted child fills in, read at each launch; default empty. */
+  readonly host?: () => HostDefaults;
+  /** Overrides the code mode sandbox in tests. */
+  readonly sandbox?: CodemodeSandboxBase;
 }
 
 export interface SessionRuntime {
@@ -79,6 +89,12 @@ export interface SessionRuntime {
   readonly log: LogSink;
   readonly registry: Registry;
   readonly tasks: DelegatesTasks;
+  /** The registered definitions a workflow resolves at launch. */
+  readonly catalogue: DefinitionCatalogue;
+  /** The host model a scripted child fills in, read at each launch. */
+  readonly host: () => HostDefaults;
+  /** The one code mode sandbox; it closes after the harness. */
+  readonly sandbox: CodemodeSandboxBase;
   /** The session's skill catalogue; one scan when the runtime opens. */
   readonly skills: SkillsService;
   /** The clock the domain reads, shared with the harness. */
@@ -150,6 +166,10 @@ export async function openSessionRuntime(deps: SessionRuntimeDeps): Promise<Sess
     current?: { readonly registry: Registry; readonly tasks: DelegatesTasks };
   } = {};
   const harnessRef: { current?: Harness } = {};
+  const runtimeRef: { current?: SessionRuntime } = {};
+  const catalogue = deps.catalogue ?? createCatalogue([]);
+  const host =
+    deps.host ?? (() => ({ model: { provider: "", modelId: "" }, thinkingLevel: "low" }));
   const admission: AdmissionHost = {
     inspect: () => {
       if (harnessRef.current === undefined) {
@@ -160,7 +180,17 @@ export async function openSessionRuntime(deps: SessionRuntimeDeps): Promise<Sess
     caps: () => ({ laneCap: config.laneCap, sessionCeiling: config.sessionCeiling }),
     pollMs: 1000,
   };
-  const installed = createDelegatesRegistry({ admission, skills });
+  const installed = createDelegatesRegistry({
+    admission,
+    skills,
+    ...(deps.sandbox === undefined ? {} : { sandbox: deps.sandbox }),
+    runtime: () => {
+      if (runtimeRef.current === undefined) {
+        throw new Error("The delegation runtime is not open.");
+      }
+      return runtimeRef.current;
+    },
+  });
   registryRef.current = installed;
   const openHarness = async () => {
     let harness: Harness | undefined;
@@ -234,7 +264,7 @@ export async function openSessionRuntime(deps: SessionRuntimeDeps): Promise<Sess
       ? run((context) => harness.snapshot(token as SessionDocToken<T>, context))
       : run((context) => harness.snapshot(token as SessionDocFamilyToken<T, I>, key, context));
 
-  return {
+  const runtime: SessionRuntime = {
     storePath,
     sessionId: deps.identity.sessionId,
     harness,
@@ -245,6 +275,9 @@ export async function openSessionRuntime(deps: SessionRuntimeDeps): Promise<Sess
     log,
     registry: installed.registry,
     tasks: installed.tasks,
+    catalogue,
+    host,
+    sandbox: installed.sandbox,
     skills,
     now,
     timers,
@@ -260,33 +293,41 @@ export async function openSessionRuntime(deps: SessionRuntimeDeps): Promise<Sess
     snapshot,
     close: async () => {
       await harness.close(BACKGROUND_CONTEXT);
+      await installed.sandbox.close();
     },
   };
+  runtimeRef.current = runtime;
+  return runtime;
 }
 
 /**
  * The read-only viewer path the CLI and panel plans use: it opens an existing
- * store, exposes only reads and runs no task. No shipped command calls it yet;
- * `session.test.ts` proves reads succeed and writes are refused.
+ * store, exposes only reads and runs no task. The registry gets no session
+ * runtime, so it installs no run tools: a viewer can read runs and cannot start
+ * or control one. No shipped command calls it yet; `session.test.ts` proves
+ * reads succeed and writes are refused.
  */
 export async function openReadOnlyRuntime(options: {
   readonly storePath: string;
   readonly models: Models;
+  /** Overrides the refusing sandbox in tests. */
+  readonly sandbox?: CodemodeSandboxBase;
 }): Promise<ReadOnlyRuntime> {
   const storage = await openNodeSqliteStorage(options.storePath);
-  const registry = createDelegatesRegistry({
+  const installed = createDelegatesRegistry({
     admission: {
       inspect: () => Promise.reject(new Error("a read-only viewer runs no task")),
       caps: () => ({ laneCap: 0, sessionCeiling: 0 }),
       pollMs: 1000,
     },
     skills: emptySkills(),
-  }).registry;
+    sandbox: options.sandbox ?? refusingSandbox(),
+  });
   const harness = await Harness.open(
     storage,
     {
       models: options.models,
-      registry,
+      registry: installed.registry,
       readOnly: true,
     },
     BACKGROUND_CONTEXT,
@@ -296,6 +337,7 @@ export async function openReadOnlyRuntime(options: {
     snapshot: (token) => harness.snapshot(token, BACKGROUND_CONTEXT),
     close: async () => {
       await harness.close(BACKGROUND_CONTEXT);
+      await installed.sandbox.close();
     },
   };
 }

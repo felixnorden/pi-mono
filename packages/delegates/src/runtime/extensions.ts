@@ -6,8 +6,17 @@ import {
   type Task,
 } from "@earendil-works/pi-durable";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
-import { GATE_GUARD_EXTENSION, RUN_TASK_EXTENSION, SKILLS_EXTENSION } from "../domain/names.ts";
+import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
+import { CodemodeSandbox } from "@earendil-works/pi-codemode";
+import type { CodemodeSandboxBase } from "@earendil-works/pi-codemode/portable";
+import {
+  CODEMODE_EXTENSION,
+  GATE_GUARD_EXTENSION,
+  RUN_TASK_EXTENSION,
+  SKILLS_EXTENSION,
+} from "../domain/names.ts";
 import { gatedTool } from "../domain/orchestration/gates.ts";
+import { createRunsExtension, diagnosticSandbox } from "../domain/orchestration/workflow.ts";
 import { ToolkitDoc } from "../domain/toolkit.ts";
 import type { SkillsService } from "../domain/skills.ts";
 import {
@@ -23,6 +32,7 @@ import {
   type FanoutState,
 } from "../domain/orchestration/fanout.ts";
 import type { AdmissionHost } from "../domain/orchestration/admission.ts";
+import type { SessionRuntime } from "./session.ts";
 
 export interface RegistryDeps {
   readonly admission: AdmissionHost;
@@ -30,11 +40,24 @@ export interface RegistryDeps {
   readonly gates?: readonly unknown[];
   /** The one catalogue the run task binds skill names against. */
   readonly skills: SkillsService;
+  /**
+   * The session runtime, resolved lazily: the registry is built before the
+   * harness opens. Omitted by the read-only runtime, whose tools fail loudly.
+   */
+  readonly runtime?: () => SessionRuntime;
+  /** Overrides the sandbox in tests; default one worker sandbox per runtime. */
+  readonly sandbox?: CodemodeSandboxBase;
 }
 
 export interface DelegatesTasks {
   readonly run: Task<RunInput, RunState, RunResult, Record<never, never>>;
   readonly fanout: Task<FanoutInput, FanoutState, RunResult, FanoutHooks>;
+}
+
+export interface DelegatesInstallation {
+  readonly registry: Registry;
+  readonly tasks: DelegatesTasks;
+  readonly sandbox: CodemodeSandboxBase;
 }
 
 /** The one skills renderer: it reads the committed document, never a live copy. */
@@ -49,12 +72,14 @@ const skillsSection = (skills: SkillsService) =>
     return text === "" ? undefined : text;
   });
 
-/** The durable extension set: `coding`, `skills`, the gate guard and the run tasks. */
-export const createDelegatesRegistry = (
-  deps: RegistryDeps,
-): { readonly registry: Registry; readonly tasks: DelegatesTasks } => {
+/** The durable extension set: `coding`, `skills`, the gate guard, code mode, the
+ * run tools and the run tasks. Install order is a contract: code mode comes
+ * before the run tools, which it exposes to scripts.
+ */
+export const createDelegatesRegistry = (deps: RegistryDeps): DelegatesInstallation => {
   const run = createRunTask(deps.admission, deps.skills);
   const fanout = createFanoutTask(deps.admission, run);
+  const sandbox = diagnosticSandbox(deps.sandbox ?? new CodemodeSandbox());
   const registry = createRegistry();
   registry.install(CodingTools);
   registry.install(
@@ -66,6 +91,13 @@ export const createDelegatesRegistry = (
       tools: (CodingTools.tools ?? []).map((tool) => gatedTool(tool as never)),
     }),
   );
+  registry.install(
+    defineExtension({
+      ...createCodemodeExtension({ sandbox, models: false }),
+      name: CODEMODE_EXTENSION,
+    }),
+  );
+  registry.install(createRunsExtension(deps.runtime));
   registry.install(defineExtension({ name: RUN_TASK_EXTENSION, tasks: [run, fanout] }));
-  return { registry, tasks: { run, fanout } };
+  return { registry, tasks: { run, fanout }, sandbox };
 };

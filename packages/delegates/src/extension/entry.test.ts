@@ -28,9 +28,52 @@ it("the first session start throws the refusal and registers nothing", async () 
   assert.deepStrictEqual(stub.registrations.commands, []);
   assert.deepStrictEqual(stub.registrations.renderers, []);
   assert.deepStrictEqual([...stub.registrations.handlers.keys()].sort(), [
+    "model_select",
     "session_shutdown",
     "session_start",
+    "thinking_level_select",
   ]);
+});
+
+it("a model or thinking-level switch updates the host", async () => {
+  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-entry-"));
+  const stub = makeStubPi({
+    settings: { packages: [] },
+    sessionId: "s-1",
+    sessionDir,
+    modelRegistry: new HostModelAdapter(stubHostSource()),
+  });
+  let current: SessionRuntime | undefined;
+  createDelegatesExtension({
+    agentDir: await tempAgentDir(),
+    onRuntime: (runtime) => {
+      current = runtime;
+    },
+  })(stub.api);
+  await stub.fire("session_start", { type: "session_start", reason: "startup" });
+  try {
+    const base = stub.context as Record<string, unknown>;
+    const model = { provider: "stub", id: "stub-2" };
+    const switched = { ...base, model, thinkingLevel: "high" };
+    await stub.fire(
+      "model_select",
+      { type: "model_select", model, previousModel: undefined, source: "user" },
+      switched,
+    );
+    assert.deepStrictEqual(current?.host(), {
+      model: { provider: "stub", modelId: "stub-2" },
+      thinkingLevel: "high",
+    });
+
+    await stub.fire(
+      "thinking_level_select",
+      { type: "thinking_level_select", level: "low", previousLevel: "high" },
+      { ...switched, thinkingLevel: "low" },
+    );
+    assert.strictEqual(current?.host().thinkingLevel, "low");
+  } finally {
+    await stub.fire("session_shutdown", { type: "session_shutdown" });
+  }
 });
 
 it("the factory reads no host action while the extension loads", () => {

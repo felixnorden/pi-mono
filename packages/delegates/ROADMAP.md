@@ -67,11 +67,12 @@ the design rejects; that work is not deferred.
   catalogue, no `skills` extension and no `skills` field on a definition. The
   package's own Pi skill is separate. The toolkit arrives with a version 2
   document.
-- **Scripted workflows inside a delegate.** `codemode: "runs"` and the nested
-  `runs` namespace wait for the workflow slice. Orchestrator-side recipes need
-  no DSL: an active `delegate_*` tool is callable from a codemode block, so one
-  block can launch, poll, steer and review. Example blocks belong in the skill,
-  not in a new surface.
+- **Scripted workflows inside a delegate.** A registered definition with
+  `codemode: "runs"` runs a workflow launch: the child's model passes the
+  script to durable's `codemode` tool, and a script gate parks the workflow on
+  `script:<name>`. What remains: a workflow language of the package's own,
+  nested workflows (code mode is model-only), retry policies for a failed
+  script, and a UI for script progress beyond `pi.live.nestedTools`.
 - **MCP servers.** Host-connected MCP tools are not proxied. The package's own
   MCP extension is a later slice.
 - **Declarative definition files.** Definitions are exported objects passed to

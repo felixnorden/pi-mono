@@ -1,5 +1,6 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
+import type { ConversationId, Task, TaskOptions, Tx } from "@earendil-works/pi-durable";
 import { Effect, Schema } from "effect";
 import type { SessionRuntime } from "../../runtime/session.ts";
 import { requestId } from "../../runtime/bridge.ts";
@@ -12,7 +13,16 @@ import {
   InlineDefinition,
   type DefinitionCatalogue,
 } from "../definitions.ts";
-import { claimLaunch, resolverFor, RunDoc, RunIndexDoc, type RunInput } from "../run-records.ts";
+import {
+  claimLaunch,
+  resolverFor,
+  RunDoc,
+  RunIndexDoc,
+  type RunInput,
+  type RunMode,
+  type RunResult,
+  type RunState,
+} from "../run-records.ts";
 import { bindToolkit } from "../toolkit.ts";
 import type { FanoutChild, FanoutInput, FanoutPolicy, FanoutRequest } from "./fanout.ts";
 import { REVIEW_INSTRUCTION } from "./review.ts";
@@ -36,7 +46,18 @@ export const ReviewRequest = Schema.Struct({
 });
 export type ReviewRequest = Schema.Schema.Type<typeof ReviewRequest>;
 
-export type LaunchRequest = SingleRequest | FanoutRequest | ReviewRequest;
+export const WorkflowRequest = Schema.Struct({
+  kind: Schema.Literal("workflow"),
+  agent: Schema.String,
+  script: Schema.String,
+  lane: Schema.optional(Schema.String),
+});
+export type WorkflowRequest = Schema.Schema.Type<typeof WorkflowRequest>;
+
+/** The largest script a workflow launch accepts, in UTF-8 bytes. */
+export const MAX_SCRIPT_BYTES = 65_536;
+
+export type LaunchRequest = SingleRequest | FanoutRequest | ReviewRequest | WorkflowRequest;
 
 export interface HostDefaults {
   readonly model: { readonly provider: string; readonly modelId: string };
@@ -49,6 +70,19 @@ export interface RunPlan {
 }
 
 export class HostModelMissing extends Schema.TaggedError<HostModelMissing>()("HostModelMissing", {
+  message: Schema.String,
+}) {}
+
+export class WorkflowNotEnabled extends Schema.TaggedError<WorkflowNotEnabled>()(
+  "WorkflowNotEnabled",
+  { message: Schema.String },
+) {}
+
+export class WorkflowOnly extends Schema.TaggedError<WorkflowOnly>()("WorkflowOnly", {
+  message: Schema.String,
+}) {}
+
+export class WorkflowTooLarge extends Schema.TaggedError<WorkflowTooLarge>()("WorkflowTooLarge", {
   message: Schema.String,
 }) {}
 
@@ -185,7 +219,7 @@ export interface LaunchResult {
 const textFor = (view: RunView): string => {
   switch (view.status) {
     case "answered":
-      return view.definition === "fanout" || view.definition === "review"
+      return view.mode === "fanout" || view.mode === "review"
         ? `Run ${view.runId}: ${view.answer ?? ""}`
         : (view.answer ?? "");
     case "waiting":
@@ -229,59 +263,175 @@ const finish = async (
   return { view, text: textFor(view) };
 };
 
+/** A codemode definition accepts workflow launches only. */
+const assertWorkflowOnly = (agent: string, definition: AgentDefinition): void => {
+  if (definition.codemode === "runs") {
+    throw new WorkflowOnly({
+      message: `Definition "${agent}" runs workflows only; launch it with kind: "workflow".`,
+    });
+  }
+};
+
+/** A workflow needs the definition's `codemode: "runs"`; without it, no run is claimed. */
+const assertWorkflowEnabled = (agent: string, definition: AgentDefinition): void => {
+  if (definition.codemode !== "runs") {
+    throw new WorkflowNotEnabled({
+      message:
+        `Definition "${agent}" does not enable code mode; a workflow launch needs ` +
+        `codemode: "runs" on the registered definition.`,
+    });
+  }
+};
+
+const assertScriptSize = (script: string): void => {
+  const bytes = Buffer.byteLength(script, "utf8");
+  if (bytes > MAX_SCRIPT_BYTES) {
+    throw new WorkflowTooLarge({
+      message: `The script is ${bytes} bytes; a workflow script may be at most ${MAX_SCRIPT_BYTES} bytes.`,
+    });
+  }
+};
+
 /** Launches one agent, waits under the soft deadline and returns its view. */
 export const launch = async (request: LaunchRequest, deps: LaunchDeps): Promise<LaunchResult> => {
   if (request.kind === "fanout") return launchFanout(request, deps);
   if (request.kind === "review") return launchReview(request, deps);
+  if (request.kind === "workflow") {
+    return launchSingle({ kind: "single", agent: request.agent, task: request.script }, deps, {
+      lane: request.lane ?? "workflow",
+      mode: "workflow",
+    });
+  }
+  return launchSingle(request, deps, { lane: "default", mode: "single" });
+};
 
+export interface SingleClaimRequest {
+  readonly runTask: Task<RunInput, RunState, RunResult, Record<never, never>>;
+  /** The run input without the fields the claim decides: run id, gate run, attempt, submission key. */
+  readonly input: Omit<RunInput, "runId" | "gateRunId" | "attempt" | "submissionKey">;
+  readonly requestedAgent: string;
+  /** The conversation that owns the created task: the root, or the workflow run's owner. */
+  readonly conversationId: ConversationId;
+  readonly ownership: TaskOptions["ownership"];
+  readonly mode: RunMode;
+  /** The workflow run whose child this is: recorded as `parentRunId` and appended to its list. */
+  readonly parent?: {
+    readonly runId: string;
+    readonly definition: string;
+    readonly lane: string;
+    readonly mode: RunMode;
+  };
+  /** Whether the run index records this run; a scripted child is listed for `status`. */
+  readonly index: boolean;
+}
+
+export interface SingleClaim {
+  readonly runId: string;
+  readonly attempt: number;
+  readonly taskId: number;
+}
+
+/** One commit claims the run, creates its task and writes the run document. */
+export type ClaimCommit = <T>(change: (tx: Tx) => T | Promise<T>) => Promise<T>;
+
+/**
+ * The one single-run write set: `launch()` and the script's `launch` tool both
+ * call it, so neither duplicates the claim, the task, the document or the index.
+ */
+export const claimSingle = async (
+  commit: ClaimCommit,
+  request: SingleClaimRequest,
+): Promise<SingleClaim> =>
+  commit(async (tx) => {
+    const seed = {
+      definition: request.input.definition.name,
+      lane: request.input.lane,
+      mode: request.mode,
+      ...(request.parent === undefined ? {} : { parentRunId: request.parent.runId }),
+    };
+    const claimed = await claimLaunch(tx, {
+      requestId: request.input.requestId,
+      definition: request.input.definition.name,
+      lane: request.input.lane,
+      seed,
+    });
+    if (claimed.reuseTaskId !== undefined) {
+      return { runId: claimed.runId, attempt: claimed.attempt, taskId: claimed.reuseTaskId };
+    }
+
+    const gateRunId = request.parent?.runId ?? claimed.runId;
+    const input: RunInput = {
+      ...request.input,
+      runId: claimed.runId,
+      gateRunId,
+      attempt: claimed.attempt,
+      submissionKey: `${claimed.runId}:task`,
+    };
+    const taskId = await tx.createTask(request.runTask, input, {
+      ownership: request.ownership,
+      conversationId: request.conversationId,
+    });
+    const doc = await tx.doc(RunDoc, claimed.runId, seed);
+    doc.requestedAgent = request.requestedAgent;
+    doc.task = input.task;
+    doc.requestId = input.requestId;
+    doc.attempt = claimed.attempt;
+    doc.taskId = taskId as unknown as number;
+    doc.gateRunId = gateRunId;
+    if (request.parent !== undefined) {
+      doc.parentRunId = request.parent.runId;
+      const parentDoc = await tx.doc(RunDoc, request.parent.runId, {
+        definition: request.parent.definition,
+        lane: request.parent.lane,
+        mode: request.parent.mode,
+      });
+      if (!parentDoc.childRunIds.includes(claimed.runId)) parentDoc.childRunIds.push(claimed.runId);
+    }
+    if (request.index) {
+      const index = await tx.doc(RunIndexDoc);
+      if (!index.runIds.includes(claimed.runId)) index.runIds.push(claimed.runId);
+    }
+    return { runId: claimed.runId, attempt: claimed.attempt, taskId: taskId as unknown as number };
+  });
+
+const launchSingle = async (
+  request: SingleRequest,
+  deps: LaunchDeps,
+  options: { readonly lane: string; readonly mode: RunMode },
+): Promise<LaunchResult> => {
   // Strip unknown fields and name the owner-only ones before planning or hashing the request.
   const resolved: SingleRequest =
     request.definition === undefined
       ? request
       : { ...request, definition: decodeInlineDefinition(request.definition) };
   const plan = await planFor(resolved, deps);
+  if (options.mode === "workflow") {
+    assertWorkflowEnabled(request.agent, plan.definition);
+    assertScriptSize(request.task);
+  } else {
+    assertWorkflowOnly(request.agent, plan.definition);
+  }
   await validateToolkit(plan.definition, deps);
   const identity = requestId(deps.runtime.sessionId, resolved);
-  const lane = "default";
+  const lane = options.lane;
 
   const claim = await deps.runtime.run((context) =>
-    deps.runtime.harness.commit(async (tx) => {
-      const seed = { definition: plan.definition.name, lane };
-      const claimed = await claimLaunch(tx, {
+    claimSingle((change) => deps.runtime.harness.commit(change, deps.context ?? context), {
+      runTask: deps.runtime.tasks.run,
+      input: {
         requestId: identity,
-        definition: plan.definition.name,
-        lane,
-        seed,
-      });
-      if (claimed.reuseTaskId !== undefined) return claimed;
-
-      const input: RunInput = {
-        runId: claimed.runId,
-        gateRunId: claimed.runId,
-        requestId: identity,
-        attempt: claimed.attempt,
         definition: plan.definition,
         task: request.task,
         host: deps.host,
         lane,
         maxTurns: deps.runtime.config.maxTurns,
-        submissionKey: `${claimed.runId}:task`,
-      };
-      const taskId = await tx.createTask(deps.runtime.tasks.run, input, {
-        ownership: { kind: "conversation" },
-        conversationId: deps.runtime.root.id,
-      });
-      const doc = await tx.doc(RunDoc, claimed.runId, seed);
-      doc.requestedAgent = request.agent;
-      doc.task = request.task;
-      doc.requestId = identity;
-      doc.attempt = claimed.attempt;
-      doc.taskId = taskId as unknown as number;
-      doc.gateRunId = claimed.runId;
-      const index = await tx.doc(RunIndexDoc);
-      if (!index.runIds.includes(claimed.runId)) index.runIds.push(claimed.runId);
-      return claimed;
-    }, deps.context ?? context),
+      },
+      requestedAgent: request.agent,
+      conversationId: deps.runtime.root.id,
+      ownership: { kind: "conversation" },
+      mode: options.mode,
+      index: true,
+    }),
   );
 
   return finish(claim.runId, deps.runtime, deps.waitMs, deps.signal);
@@ -293,6 +443,7 @@ const startGroup = async (
   group: {
     readonly lane: string;
     readonly definition: string;
+    readonly mode: RunMode;
     readonly children: readonly FanoutChild[];
     readonly policy: FanoutPolicy;
     readonly review: boolean;
@@ -300,7 +451,7 @@ const startGroup = async (
   },
 ): Promise<LaunchResult> => {
   const identity = requestId(deps.runtime.sessionId, request);
-  const seed = { definition: group.definition, lane: group.lane };
+  const seed = { definition: group.definition, lane: group.lane, mode: group.mode };
 
   const claim = await deps.runtime.run((context) =>
     deps.runtime.harness.commit(async (tx) => {
@@ -345,12 +496,14 @@ const launchFanout = async (request: FanoutRequest, deps: LaunchDeps): Promise<L
   const children: FanoutChild[] = [];
   for (const entry of request.agents) {
     const plan = await planFor({ kind: "single", agent: entry.agent, task: entry.task }, deps);
+    assertWorkflowOnly(entry.agent, plan.definition);
     await validateToolkit(plan.definition, deps);
     children.push({ agent: entry.agent, task: entry.task, definition: plan.definition });
   }
   return startGroup(request, deps, {
     lane: request.lane,
     definition: "fanout",
+    mode: "fanout",
     children,
     policy: request.policy ?? "allSettled",
     review: false,
@@ -362,6 +515,7 @@ const launchReview = async (request: ReviewRequest, deps: LaunchDeps): Promise<L
   const children: FanoutChild[] = [];
   for (const reviewer of request.reviewers) {
     const plan = await planFor({ kind: "single", agent: reviewer.agent, task: request.task }, deps);
+    assertWorkflowOnly(reviewer.agent, plan.definition);
     await validateToolkit(plan.definition, deps);
     children.push({
       agent: reviewer.agent,
@@ -378,6 +532,7 @@ const launchReview = async (request: ReviewRequest, deps: LaunchDeps): Promise<L
   return startGroup(request, deps, {
     lane: request.lane ?? "review",
     definition: "review",
+    mode: "review",
     children,
     policy: "allSettled",
     review: true,

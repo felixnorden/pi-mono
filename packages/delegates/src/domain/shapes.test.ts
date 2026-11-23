@@ -68,6 +68,7 @@ it("the view shapes decode their values", () => {
   const run = Schema.decodeUnknownSync(RunView)({
     runId: "r-1",
     definition: "scout",
+    mode: "single",
     lane: "default",
     status: "answered",
     answer: "done",

@@ -216,6 +216,7 @@ it("status text shows gates, missing names, children and reviews", () => {
   const run: RunView = {
     runId: "run-1",
     definition: "fanout",
+    mode: "fanout",
     lane: "review",
     status: "waiting",
     answer: null,
@@ -402,6 +403,7 @@ it("the session status returns the newest 50 runs and counts the rest", async ()
 const viewRow = (runId: string, status: RunStatus): RunView => ({
   runId,
   definition: "scout",
+  mode: "single",
   lane: "default",
   status,
   answer: null,

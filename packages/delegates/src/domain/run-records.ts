@@ -27,8 +27,12 @@ import { reasonOf } from "../runtime/log.ts";
 import type { SkillsService } from "./skills.ts";
 import { GateDoc, GateIndexDoc, type GateRecord } from "./orchestration/gates.ts";
 
+export const RunMode = Schema.Literals(["single", "fanout", "review", "workflow"]);
+export type RunMode = Schema.Schema.Type<typeof RunMode>;
+
 export const RunMetadata = Schema.Struct({
   definition: Schema.String,
+  mode: RunMode,
   lane: Schema.String,
   requestedAgent: Schema.String,
   task: Schema.String,
@@ -37,6 +41,8 @@ export const RunMetadata = Schema.Struct({
   childConversationId: Schema.NullOr(Schema.Number),
   taskId: Schema.NullOr(Schema.Number),
   gateRunId: Schema.String,
+  /** The run that launched this one: a fanout group or a workflow. `null` for a root run. */
+  parentRunId: Schema.NullOr(Schema.String),
   childRunIds: Schema.Array(Schema.String),
   diagnostics: Schema.Array(Schema.String),
 });
@@ -44,7 +50,11 @@ export type RunMetadata = Schema.Schema.Type<typeof RunMetadata>;
 
 export interface RunDocSeed {
   readonly definition: string;
+  /** Absent: `single`. */
+  readonly mode?: RunMode;
   readonly lane: string;
+  /** Absent: a root run. */
+  readonly parentRunId?: string;
 }
 
 export const RunDoc = defineDocFamily<RunMetadata & JsonObject, RunDocSeed & JsonObject>({
@@ -54,6 +64,7 @@ export const RunDoc = defineDocFamily<RunMetadata & JsonObject, RunDocSeed & Jso
   family: true,
   initial: (seed) => ({
     definition: seed.definition,
+    mode: seed.mode ?? "single",
     lane: seed.lane,
     requestedAgent: "",
     task: "",
@@ -62,6 +73,7 @@ export const RunDoc = defineDocFamily<RunMetadata & JsonObject, RunDocSeed & Jso
     childConversationId: null,
     taskId: null,
     gateRunId: "",
+    parentRunId: seed.parentRunId ?? null,
     childRunIds: [],
     diagnostics: [],
   }),

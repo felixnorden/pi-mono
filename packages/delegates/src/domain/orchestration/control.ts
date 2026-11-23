@@ -228,6 +228,14 @@ export const control = async (input: unknown, deps: ControlDeps): Promise<Contro
     };
   }
 
+  if (doc.mode === "workflow") {
+    throw new RunNotResumable({
+      message:
+        `Run ${request.run} is a workflow; a script cannot resume. ` +
+        `Launch a new workflow to run it again.`,
+    });
+  }
+
   if (status !== "failed" && status !== "stopped") {
     throw new RunNotResumable({
       message: `Run ${request.run} is ${status}; only a failed or stopped run can resume.`,

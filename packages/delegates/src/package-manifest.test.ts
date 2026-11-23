@@ -39,6 +39,7 @@ it("the manifest points Pi at paths that exist", async () => {
   assert.strictEqual(manifest.name, "pi-delegates");
   assert.strictEqual(manifest.publishConfig?.access, "public");
   assert.strictEqual(manifest.dependencies?.["@earendil-works/pi-durable"], "1.6.0");
+  assert.strictEqual(manifest.dependencies?.["@earendil-works/pi-codemode"], "catalog:pi");
   assert.strictEqual(manifest.peerDependencies?.["@earendil-works/pi-coding-agent"], "1.6.0");
   assert.strictEqual(
     manifest.scripts?.["check:identity"],

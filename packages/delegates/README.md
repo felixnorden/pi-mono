@@ -66,6 +66,71 @@ Presets use the host session's model and thinking level at launch. They carry
 no approval rules. Gates are opt-in and belong to the user who registers the
 definition. See [Register an agent with a gate](#register-an-agent-with-a-gate).
 
+## Workflows
+
+A registered definition may set `codemode: "runs"`. Such a definition runs
+workflows only: a `single`, `fanout` or `review` launch of it fails with
+`WorkflowOnly`, and a workflow launch of a definition without the field fails
+with `WorkflowNotEnabled`, both before a run exists. The model-authored inline
+definition cannot set the field.
+
+```ts
+const composer = defineAgent({
+  name: "composer",
+  role: "Workflow composer",
+  prompt: { role: "You compose workflows from delegated runs." },
+  tools: ["read"],
+  extensions: ["coding-tools"],
+  approval: { gates: [] },
+  codemode: "runs",
+});
+```
+
+Launch it with `kind: "workflow"`. The `script` is JavaScript that the child's
+model passes verbatim to durable's `codemode` tool:
+
+```json
+{
+  "kind": "workflow",
+  "agent": "composer",
+  "script": "const a = await tools.launch({ agent: 'scout', task: 'a' }); return a.answer"
+}
+```
+
+A script may be at most 65536 UTF-8 bytes; a larger one fails with
+`WorkflowTooLarge` before a run is claimed. The run records mode `workflow`, and
+its lane defaults to `workflow`. The child conversation selects `codemode` and
+`runs` beside the definition's own tools and extensions, so the model sees
+`codemode` and none of the run tools.
+
+The script reaches eight tools under the `runs` namespace:
+
+| Tool          | Purpose                                                                               |
+| ------------- | ------------------------------------------------------------------------------------- |
+| `launch`      | Start one child in the workflow's lane, wait for it, return `{ run, answer, status }` |
+| `launch_many` | Start a group in one lane, wait for all, return one outcome per child                 |
+| `lane`        | Read `{ name, running, queued, answered }` for one lane                               |
+| `status`      | Read every run of the session as `{ run, definition, lane, status }`                  |
+| `ref`         | Read `{ run, conversationId, gateRunId }` for one run                                 |
+| `steer`       | Send a message to a child                                                             |
+| `stop`        | Stop a child                                                                          |
+| `gate`        | Ask a person to approve or deny `script:<name>`, then return the decision             |
+
+A child run is owned by the workflow run task, inherits the workflow's lane, and
+records `parentRunId`, so it appears nested under the workflow. A `launch_many`
+child records the workflow as its parent and gate run too, so its approval gate
+is listed under the workflow, not under the group. A script cannot stop or steer
+its own run; that call returns an error result naming the run. A refused control
+call returns an error result that names the reason; the script catches it to
+branch. An unknown agent or a missing host model fails the call, so the script
+raises.
+
+A restart resumes the script from durable's journal: each nested call reattaches
+by key, so an answered child is not started again. `delegate_control resume`
+refuses a workflow run; reopen the session instead. `tools.gate` parks the
+workflow on `script:<name>` until `delegate_control approve` or `deny` releases
+it.
+
 ## `/delegates`
 
 `/delegates` lists the registered agents, the session's runs, the lane counts

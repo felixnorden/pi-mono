@@ -7,9 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "vitest";
 import { countingRuntime } from "../../test-support/counting-runtime.ts";
-import { stubHostSource } from "../../test-support/stub-model-source.ts";
+import { stubHostSource, type StubModelSource } from "../../test-support/stub-model-source.ts";
 import { makeStubPi } from "../../test-support/stub-pi.ts";
-import { createCatalogue, defineAgent } from "../domain/definitions.ts";
+import { createCatalogue, defineAgent, type DefinitionCatalogue } from "../domain/definitions.ts";
 import { registerDelegateTools } from "./tools.ts";
 import { launch, type HostDefaults } from "../domain/orchestration/launch.ts";
 import { RunDoc, RunIndexDoc } from "../domain/run-records.ts";
@@ -41,18 +41,22 @@ const open = async (
     readonly hang?: boolean;
     readonly text?: string;
     readonly failAt?: readonly number[];
+    readonly catalogue?: DefinitionCatalogue;
+    readonly source?: StubModelSource;
   } = {},
 ): Promise<SessionRuntime> =>
   openSessionRuntime({
     identity: options.identity ?? (await identityFor("s-1")),
     models: new HostModelAdapter(
-      stubHostSource({
-        ...(options.hang === undefined ? {} : { hang: options.hang }),
-        ...(options.text === undefined ? {} : { text: options.text }),
-        ...(options.failAt === undefined ? {} : { failAt: options.failAt }),
-      }),
+      options.source ??
+        stubHostSource({
+          ...(options.hang === undefined ? {} : { hang: options.hang }),
+          ...(options.text === undefined ? {} : { text: options.text }),
+          ...(options.failAt === undefined ? {} : { failAt: options.failAt }),
+        }),
     ),
     ...(options.storage === undefined ? {} : { storage: options.storage }),
+    ...(options.catalogue === undefined ? {} : { catalogue: options.catalogue }),
   });
 
 const depsFor = (runtime: SessionRuntime, waitMs = 5_000) => ({
@@ -65,17 +69,65 @@ const depsFor = (runtime: SessionRuntime, waitMs = 5_000) => ({
 const childAgent = (harness: Harness, childId: number) =>
   harness.snapshot(AgentDoc, childId as never, BACKGROUND_CONTEXT);
 
-const registeredTools = (runtime: SessionRuntime) => {
+const registeredTools = (runtime: SessionRuntime, definitions = createCatalogue()) => {
   const stub = makeStubPi({ settings: { packages: [] } });
   registerDelegateTools(stub.api, {
     runtime: () => runtime,
-    catalogue: createCatalogue(),
+    catalogue: definitions,
     host,
     launchWaitMs: () => 5_000,
     log: () => nullLogSink,
   });
   return stub;
 };
+
+it("delegate_launch accepts a workflow request", async () => {
+  const composer = defineAgent({
+    name: "composer",
+    role: "Workflow composer",
+    prompt: { role: "You compose workflows." },
+    tools: ["read"],
+    extensions: [CODING_EXTENSION],
+    approval: { gates: [] },
+    codemode: "runs",
+  });
+  const source = stubHostSource({
+    respond: ({ systemPrompt, messages }) => {
+      if (!systemPrompt.includes("verbatim")) return { text: "child" };
+      const answered = messages.some((message) => message.role === "toolResult");
+      return answered
+        ? { text: "42" }
+        : { toolCall: { name: "codemode", arguments: { code: "return 6 * 7" } } };
+    },
+  });
+  const runtime = await open({ source, catalogue: createCatalogue([composer]) });
+  try {
+    const stub = registeredTools(runtime, createCatalogue([composer]));
+    const tool = stub.registrations.toolDefinitions.get("delegate_launch") as {
+      parameters: object;
+      execute: (
+        id: string,
+        params: unknown,
+        signal: undefined,
+        onUpdate: undefined,
+        ctx: unknown,
+      ) => Promise<{
+        content: readonly { readonly text: string }[];
+        details?: { readonly run?: { readonly mode: string } };
+      }>;
+    };
+    const validator = compile(tool.parameters);
+    const request = {
+      request: { kind: "workflow", agent: "composer", script: "return 6 * 7" },
+    };
+    assert.strictEqual(validator.check(request), true);
+    const result = await tool.execute("", request, undefined, undefined, stub.context);
+    assert.strictEqual(result.content[0]?.text, "42");
+    assert.strictEqual(result.details?.run?.mode, "workflow");
+  } finally {
+    await runtime.close();
+  }
+}, 30_000);
 
 it("the control parameters require the field of each action", async () => {
   const runtime = await open();

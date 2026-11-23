@@ -32,6 +32,14 @@ export interface FanoutInput {
   readonly policy: FanoutPolicy;
   /** A review parses each child's answer into one disposition row. */
   readonly review: boolean;
+  /**
+   * The workflow run that nests this group: each child records it as `parentRunId`,
+   * parks its approval gates under it, and is appended to its `childRunIds`.
+   * Absent for a session-level group.
+   */
+  readonly parentRunId?: string;
+  /** The workflow definition name; seeds the parent document only if it is missing. */
+  readonly parentDefinition?: string;
   /** A resumed fanout uses fresh child submission keys while keeping the conversations. */
   readonly submissionKeyPrefix?: string;
   /** A resumed fanout keeps these children's committed answers instead of replaying them. */
@@ -197,12 +205,19 @@ export const createFanoutTask = (
         await runtime.commit(async (tx) => {
           const childTaskIds = [...state.childTaskIds];
           const childRunIds = [...state.childRunIds];
+          const parentDoc =
+            input.parentRunId === undefined
+              ? undefined
+              : await tx.doc(RunDoc, input.parentRunId, {
+                  definition: input.parentDefinition ?? "workflow",
+                  lane: input.lane,
+                });
           for (const index of toCreate) {
             const child = input.children[index]!;
             const runId = `${input.runId}:child:${index}`;
             const childInput: RunInput = {
               runId,
-              gateRunId: input.runId,
+              gateRunId: input.parentRunId ?? input.runId,
               requestId: runId,
               attempt: 1,
               definition: child.definition,
@@ -219,13 +234,17 @@ export const createFanoutTask = (
             const doc = await tx.doc(RunDoc, runId, {
               definition: child.definition.name,
               lane: input.lane,
+              ...(input.parentRunId === undefined ? {} : { parentRunId: input.parentRunId }),
             });
             doc.requestedAgent = child.agent;
             doc.task = child.task;
             doc.requestId = runId;
             doc.attempt = 1;
             doc.taskId = taskId as unknown as number;
-            doc.gateRunId = input.runId;
+            doc.gateRunId = input.parentRunId ?? input.runId;
+            if (parentDoc !== undefined && !parentDoc.childRunIds.includes(runId)) {
+              parentDoc.childRunIds.push(runId);
+            }
             childTaskIds[index] = taskId as unknown as number;
             childRunIds[index] = runId;
           }
@@ -233,7 +252,7 @@ export const createFanoutTask = (
             definition: input.children[0]?.definition.name ?? "fanout",
             lane: input.lane,
           });
-          doc.gateRunId = input.runId;
+          doc.gateRunId = input.parentRunId ?? input.runId;
           doc.childRunIds = childRunIds.filter((runId) => runId.length > 0);
           return {
             status: "waiting",

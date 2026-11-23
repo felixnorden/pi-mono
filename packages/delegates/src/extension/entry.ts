@@ -10,7 +10,8 @@ import { registerDelegatesCommand } from "./commands.ts";
 import { coexistenceVerdict } from "./guard.ts";
 import { readHostSignals } from "./host-signals.ts";
 import { registerPromptSection } from "./prompt.ts";
-import { registerDelegateTools } from "./tools.ts";
+import { registerDelegateTools, hostFrom } from "./tools.ts";
+import type { HostDefaults } from "../domain/orchestration/launch.ts";
 import {
   readVersionSignals,
   resolveFromPackage,
@@ -42,6 +43,11 @@ export const createDelegatesExtension =
     if (version.kind === "refused") throw new Error(version.message);
 
     const catalogue = createCatalogue(options.definitions);
+    const fallbackHost: HostDefaults = {
+      model: { provider: "", modelId: "" },
+      thinkingLevel: "low",
+    };
+    let currentHost: HostDefaults = fallbackHost;
     let runtime: SessionRuntime | undefined;
     let registered = false;
 
@@ -72,8 +78,17 @@ export const createDelegatesExtension =
       });
     };
 
+    pi.on("model_select", (_event, ctx) => {
+      currentHost = hostFrom(ctx, currentHost);
+    });
+
+    pi.on("thinking_level_select", (_event, ctx) => {
+      currentHost = hostFrom(ctx, currentHost);
+    });
+
     pi.on("session_start", async (_event, ctx) => {
       register();
+      currentHost = hostFrom(ctx, fallbackHost);
       const previous = runtime;
       if (previous !== undefined) {
         runtime = undefined;
@@ -94,6 +109,8 @@ export const createDelegatesExtension =
           agentDir: options.agentDir ?? getAgentDir(),
         },
         models: new HostModelAdapter(ctx.modelRegistry),
+        catalogue,
+        host: () => currentHost,
         log,
         skills: {
           cwd: ctx.cwd,

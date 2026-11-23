@@ -113,8 +113,20 @@ const reviewRequestSchema = obj({
   lane: opt(str({ description: "The lane; default review." })),
 });
 
+const workflowRequestSchema = obj({
+  kind: lit("workflow"),
+  agent: str({ description: 'Registered agent with codemode: "runs".' }),
+  script: str({ description: "JavaScript for durable's codemode tool." }),
+  lane: opt(str({ description: "The lane; default workflow." })),
+});
+
 const launchParameters = obj({
-  request: union([singleRequestSchema, fanoutRequestSchema, reviewRequestSchema]),
+  request: union([
+    singleRequestSchema,
+    fanoutRequestSchema,
+    reviewRequestSchema,
+    workflowRequestSchema,
+  ]),
 });
 
 const statusParameters = obj({

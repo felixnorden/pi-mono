@@ -113,6 +113,59 @@ const blockedResult = (text: string): ToolExecutionResult => ({
   isError: true,
 });
 
+export interface GateRequest {
+  readonly key: string;
+  readonly runId: string;
+  readonly gate: string;
+  /** The tool that asked, for the status display. */
+  readonly tool: string;
+  readonly until: number;
+  /** The child run whose conversation reached the gate, when a gated tool is the caller. */
+  readonly childRunId?: string;
+}
+
+/** One commit writes the pending gate, its parked task and its index key. */
+export const requestGate = async (
+  api: ToolExecutionApi,
+  request: GateRequest,
+  context: Context,
+): Promise<void> => {
+  await api.commit(async (tx) => {
+    const doc = await tx.doc(GateDoc, request.key, {
+      runId: request.runId,
+      gate: request.gate,
+    });
+    if (doc.status !== "pending") return;
+    const taskId = api.taskId as unknown as number;
+    if (doc.taskId === null) {
+      doc.tool = request.tool;
+      doc.taskId = taskId;
+      doc.requestedAt = api.now();
+      doc.deadline = request.until;
+    }
+    const taskIds = doc.taskIds ?? [];
+    if (!taskIds.includes(taskId)) taskIds.push(taskId);
+    doc.taskIds = taskIds;
+    const childRunId = request.childRunId ?? "";
+    const childRunIds = doc.childRunIds ?? [];
+    if (childRunId.length > 0 && !childRunIds.includes(childRunId)) {
+      childRunIds.push(childRunId);
+    }
+    doc.childRunIds = childRunIds;
+    const index = await tx.doc(GateIndexDoc);
+    if (!index.keys.includes(request.key)) index.keys.push(request.key);
+  }, context);
+};
+
+/** The decision a decided record carries; a missing or pending record reads as expired. */
+export const decisionOf = (
+  record: Pick<GateRecord, "status"> | undefined,
+): "approved" | "denied" | "expired" => {
+  if (record?.status === "approved") return "approved";
+  if (record?.status === "denied") return "denied";
+  return "expired";
+};
+
 /**
  * A same-name override: it commits `GateDoc`, then parks on `GateDecision`.
  * Only a tool can commit and park; a wrapper and a hook each have one power.
@@ -149,28 +202,18 @@ export const gatedTool = (base: ToolRegistration): ToolRegistration =>
         return blockedResult(`Gate ${rule.name} expired; ${base.name} did not run.`);
       }
 
-      await api.commit(async (tx) => {
-        const doc = await tx.doc(GateDoc, key, { runId: toolkit!.runId, gate: rule.name });
-        if (doc.status !== "pending") return;
-        const taskId = api.taskId as unknown as number;
-        if (doc.taskId === null) {
-          doc.tool = base.name;
-          doc.taskId = taskId;
-          doc.requestedAt = api.now();
-          doc.deadline = until;
-        }
-        const taskIds = doc.taskIds ?? [];
-        if (!taskIds.includes(taskId)) taskIds.push(taskId);
-        doc.taskIds = taskIds;
-        const childRunId = toolkit!.childRunId;
-        const childRunIds = doc.childRunIds ?? [];
-        if (childRunId.length > 0 && !childRunIds.includes(childRunId)) {
-          childRunIds.push(childRunId);
-        }
-        doc.childRunIds = childRunIds;
-        const index = await tx.doc(GateIndexDoc);
-        if (!index.keys.includes(key)) index.keys.push(key);
-      }, context);
+      await requestGate(
+        api,
+        {
+          key,
+          runId: toolkit!.runId,
+          gate: rule.name,
+          tool: base.name,
+          until,
+          childRunId: toolkit!.childRunId,
+        },
+        context,
+      );
 
       return {
         sleep: { checkpoint: { args: args as never }, signals: [GateDecision.key(key)], until },

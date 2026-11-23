@@ -12,8 +12,15 @@ import {
   type Tx,
 } from "@earendil-works/pi-durable";
 import { Effect, Schema } from "effect";
+import { CODEMODE_TOOL_NAME } from "@earendil-works/pi-durable/codemode";
 import type { Skill } from "@earendil-works/pi-coding-agent";
-import { GATE_GUARD_EXTENSION, SKILLS_EXTENSION } from "./names.ts";
+import {
+  CODEMODE_EXTENSION,
+  GATE_GUARD_EXTENSION,
+  RUNS_EXTENSION,
+  RUN_TOOL_NAMES,
+  SKILLS_EXTENSION,
+} from "./names.ts";
 import type { AgentDefinition } from "./definitions.ts";
 
 export const ApprovalRule = Schema.Struct({
@@ -28,6 +35,8 @@ export const ToolkitRecord = Schema.Struct({
   definition: Schema.String,
   /** The launch run that owns gates: this run or a fanout parent. */
   runId: Schema.String,
+  /** The run task that owns this run's children: the task a scripted child is owned by. */
+  runTaskId: Schema.Number,
   /** The child run whose conversation owns this toolkit. */
   childRunId: Schema.String,
   approval: Schema.Struct({ gates: Schema.Array(ApprovalRule) }),
@@ -37,24 +46,29 @@ export const ToolkitRecord = Schema.Struct({
 export type ToolkitRecord = Schema.Schema.Type<typeof ToolkitRecord>;
 
 const VERSION_WITH_SKILLS = 2;
+const VERSION_WITH_RUN_TASK = 3;
 
-/** The one migration: version 1 predates skills, so it opens with none. */
+/** Two migrations: version 1 predates skills, versions below 3 predate the run task id. */
 export const migrateToolkit = (
   value: JsonObject,
   fromVersion: number,
 ): ToolkitRecord & JsonObject =>
-  (fromVersion < VERSION_WITH_SKILLS ? { ...value, skills: [] } : value) as ToolkitRecord &
-    JsonObject;
+  ({
+    ...value,
+    ...(fromVersion < VERSION_WITH_SKILLS ? { skills: [] } : {}),
+    ...(fromVersion < VERSION_WITH_RUN_TASK ? { runTaskId: 0 } : {}),
+  }) as unknown as ToolkitRecord & JsonObject;
 
 export const ToolkitDoc = defineDoc<ToolkitRecord & JsonObject>({
   kind: "delegates.toolkit",
-  version: VERSION_WITH_SKILLS,
+  version: VERSION_WITH_RUN_TASK,
   scope: "conversation",
   history: "latest",
   fork: "current",
   initial: () => ({
     definition: "",
     runId: "",
+    runTaskId: 0,
     childRunId: "",
     approval: { gates: [] },
     skills: [],
@@ -109,11 +123,23 @@ export const bindToolkit = (
   resolver: ToolkitResolver,
 ): Effect.Effect<BoundToolkit, ToolkitUnresolved> => {
   const skills = definition.skills ?? [];
+  const codemode = definition.codemode === "runs";
+  const reserved = definition.extensions.filter(
+    (name) => name === CODEMODE_EXTENSION || name === RUNS_EXTENSION,
+  );
+  if (reserved.length > 0) {
+    return Effect.fail(
+      new ToolkitUnresolved({
+        message: `Extension "${reserved[0]}" is reserved; set codemode: "runs" on the definition instead.`,
+      }),
+    );
+  }
   const extensionNames = [
     ...definition.extensions,
     ...(skills.length > 0 && !definition.extensions.includes(SKILLS_EXTENSION)
       ? [SKILLS_EXTENSION]
       : []),
+    ...(codemode ? [CODEMODE_EXTENSION, RUNS_EXTENSION] : []),
     ...(definition.approval.gates.length > 0 ? [GATE_GUARD] : []),
   ];
   const missingExtensions: string[] = [];
@@ -125,7 +151,11 @@ export const bindToolkit = (
   }
   const missingTools: string[] = [];
   const tools: ToolRegistration[] = [];
-  for (const name of definition.tools) {
+  const enabled = [
+    ...definition.tools,
+    ...(codemode ? [CODEMODE_TOOL_NAME, ...RUN_TOOL_NAMES] : []),
+  ];
+  for (const name of enabled) {
     const tool = resolver.tool(name);
     if (tool === undefined) missingTools.push(name);
     else tools.push(tool);
@@ -159,7 +189,7 @@ export const bindToolkit = (
       instructions: instructionsFor(definition),
       ...(definition.cwd === undefined ? {} : { cwd: definition.cwd }),
     },
-    names: { extensions: extensionNames, tools: definition.tools, skills },
+    names: { extensions: extensionNames, tools: enabled, skills },
     approval: definition.approval,
   });
 };
@@ -184,6 +214,7 @@ export const createBoundChild = async (
   const doc = await tx.doc(ToolkitDoc, record.id);
   doc.definition = definition.name;
   doc.runId = runId;
+  doc.runTaskId = taskId as unknown as number;
   doc.childRunId = childRunId;
   doc.approval = bound.approval as unknown as typeof doc.approval;
   doc.skills = [...bound.names.skills];

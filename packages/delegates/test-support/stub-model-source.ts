@@ -5,6 +5,7 @@ import {
   type AssistantMessageEventStream,
   type ClassifierResult,
   type Context,
+  type Message,
   type Model,
   type ModelsSimpleStreamOptions,
   type Provider,
@@ -48,6 +49,11 @@ export interface StubModelSource extends HostModelSource {
   readonly requests: Array<{ readonly systemPrompt: string }>;
 }
 
+export interface StubStep {
+  readonly text?: string;
+  readonly toolCall?: { readonly name: string; readonly arguments: Record<string, unknown> };
+}
+
 export interface StubHostOptions {
   readonly text?: string;
   /** One text per generation, in call order; falls back to `text`. */
@@ -66,6 +72,15 @@ export interface StubHostOptions {
   readonly toolCall?: { readonly name: string; readonly arguments: Record<string, unknown> };
   /** 1-based generations that call the tool; omitted: only the first. */
   readonly toolCallAt?: readonly number[];
+  /**
+   * One step per generation; the return value wins over toolCall/toolCallAt/texts.
+   * `callNumber` counts generations across all conversations.
+   */
+  readonly respond?: (input: {
+    readonly callNumber: number;
+    readonly systemPrompt: string;
+    readonly messages: readonly Message[];
+  }) => StubStep | undefined;
   readonly models?: readonly Model<"openai-completions">[];
   readonly available?: readonly Model<never>[];
 }
@@ -209,13 +224,18 @@ export const stubHostSource = (options: StubHostOptions = {}): StubModelSource =
   const available = options.available ?? models;
   const calls: Array<{ provider: string; modelId: string }> = [];
   const requests: Array<{ systemPrompt: string }> = [];
-  const begin = (model: Model<"openai-completions">) => {
+  const begin = (
+    model: Model<"openai-completions">,
+    systemPrompt: string,
+    messages: readonly Message[],
+  ) => {
     calls.push({ provider: model.provider, modelId: model.id });
     source.active += 1;
     source.maxConcurrent = Math.max(source.maxConcurrent, source.active);
+    const step = options.respond?.({ callNumber: calls.length, systemPrompt, messages });
     return {
       hang,
-      text: options.texts?.[calls.length - 1] ?? text,
+      text: step === undefined ? (options.texts?.[calls.length - 1] ?? text) : (step.text ?? text),
       signal: undefined as AbortSignal | undefined,
       delayMs: options.delayAt?.[calls.length] ?? options.delayMs,
       fails: failAt.includes(calls.length),
@@ -225,12 +245,14 @@ export const stubHostSource = (options: StubHostOptions = {}): StubModelSource =
           ? options.hold
           : undefined,
       toolCall:
-        options.toolCall !== undefined &&
-        (options.toolCallAt === undefined
-          ? calls.length === 1
-          : options.toolCallAt.includes(calls.length))
-          ? options.toolCall
-          : undefined,
+        step === undefined
+          ? options.toolCall !== undefined &&
+            (options.toolCallAt === undefined
+              ? calls.length === 1
+              : options.toolCallAt.includes(calls.length))
+            ? options.toolCall
+            : undefined
+          : step.toolCall,
       callNumber: calls.length,
       onEnd: () => {
         source.active -= 1;
@@ -275,8 +297,9 @@ export const stubHostSource = (options: StubHostOptions = {}): StubModelSource =
       options?: ModelsSimpleStreamOptions,
     ) => {
       source.streamCalls += 1;
-      requests.push({ systemPrompt: getCurrentSystemPrompt(context.messages) });
-      const generation = begin(model);
+      const systemPrompt = getCurrentSystemPrompt(context.messages);
+      requests.push({ systemPrompt });
+      const generation = begin(model, systemPrompt, context.messages);
       return scriptedStream(generation.text ?? text, model, {
         ...generation,
         signal: options?.signal,
@@ -288,15 +311,16 @@ export const stubHostSource = (options: StubHostOptions = {}): StubModelSource =
       options?: ModelsSimpleStreamOptions,
     ) => {
       source.streamSimpleCalls += 1;
-      requests.push({ systemPrompt: getCurrentSystemPrompt(context.messages) });
-      const generation = begin(model);
+      const systemPrompt = getCurrentSystemPrompt(context.messages);
+      requests.push({ systemPrompt });
+      const generation = begin(model, systemPrompt, context.messages);
       return scriptedStream(generation.text ?? text, model, {
         ...generation,
         signal: options?.signal,
       });
     },
     complete: async (model: Model<"openai-completions">) => {
-      begin(model);
+      begin(model, "", []);
       source.active -= 1;
       return answerMessage(text, model);
     },

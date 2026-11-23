@@ -1,6 +1,13 @@
 import { AgentDoc, type TaskRecord } from "@earendil-works/pi-durable";
 import { Schema } from "effect";
-import { answerText, resolverFor, RunDoc, RunIndexDoc, type RunResult } from "./run-records.ts";
+import {
+  answerText,
+  resolverFor,
+  RunMode,
+  RunDoc,
+  RunIndexDoc,
+  type RunResult,
+} from "./run-records.ts";
 import { resolveStoredToolkit, ToolkitDoc, type ToolkitResolver } from "./toolkit.ts";
 import { GateDecision, GateRecord, pendingGates } from "./orchestration/gates.ts";
 import { ReviewDoc, ReviewRecord } from "./orchestration/review.ts";
@@ -38,6 +45,7 @@ export type LaneView = Schema.Schema.Type<typeof LaneView>;
 export const RunView = Schema.Struct({
   runId: Schema.String,
   definition: Schema.String,
+  mode: RunMode,
   lane: Schema.String,
   status: RunStatus,
   answer: Schema.NullOr(Schema.String),
@@ -116,6 +124,7 @@ const diagnosticOf = (task: TaskRecord<unknown, unknown, unknown> | undefined): 
 export const viewOf = (input: {
   readonly runId: string;
   readonly definition: string;
+  readonly mode: RunMode;
   readonly lane: string;
   readonly requestedAgent: string;
   readonly task: TaskRecord<unknown, unknown, unknown> | undefined;
@@ -131,6 +140,7 @@ export const viewOf = (input: {
   return {
     runId: input.runId,
     definition: input.definition,
+    mode: input.mode,
     lane: input.lane,
     status,
     answer,
@@ -256,6 +266,7 @@ export const viewRun = async (
     return viewOf({
       runId,
       definition: doc.definition,
+      mode: doc.mode,
       lane: doc.lane,
       requestedAgent: doc.requestedAgent,
       task,
@@ -279,6 +290,7 @@ export const viewRun = async (
   return viewOf({
     runId,
     definition: doc.definition,
+    mode: doc.mode,
     lane: doc.lane,
     requestedAgent: doc.requestedAgent,
     task,
@@ -320,6 +332,10 @@ export const viewSession = async (runtime: SessionRuntime): Promise<SessionView>
   const runs: RunView[] = [];
   const reviews: ReviewRecord[] = [];
   for (const runId of selected) {
+    // A scripted child or a scripted group is nested under its parent run, not listed beside it.
+    // A run document written before `parentRunId` existed has no field, so check both absent values.
+    const doc = await runtime.snapshot(RunDoc, runId);
+    if (doc === undefined || (doc.parentRunId !== null && doc.parentRunId !== undefined)) continue;
     runs.push(await viewRun(runId, runtime, shared));
     const review = await runtime.snapshot(ReviewDoc, runId);
     if (review !== undefined) reviews.push(review);
