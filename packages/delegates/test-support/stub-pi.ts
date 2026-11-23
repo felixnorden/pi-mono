@@ -8,6 +8,7 @@ export interface StubToolInfo {
 export interface StubCommandInfo {
   readonly name: string;
   readonly source: string;
+  readonly kind?: "extension" | "prompt" | "skill";
 }
 
 export interface StubPiOptions {
@@ -56,6 +57,7 @@ export interface StubPi {
     readonly shortcuts: Map<string, StubShortcut>;
   };
   readonly notices: Array<{ message: string; severity?: string }>;
+  readonly messages: Array<{ message: unknown; options: unknown }>;
   readonly widgetCalls: StubWidgetCall[];
   readonly customCalls: StubCustomCall[];
   readonly entries: SessionEntry[];
@@ -76,6 +78,7 @@ export const makeStubPi = (options: StubPiOptions = {}): StubPi => {
   const toolDefinitions = new Map<string, unknown>();
   const shortcuts = new Map<string, StubShortcut>();
   const notices: Array<{ message: string; severity?: string }> = [];
+  const messages: Array<{ message: unknown; options: unknown }> = [];
   const widgetCalls: StubWidgetCall[] = [];
   const customCalls: StubCustomCall[] = [];
   const entries: SessionEntry[] = [];
@@ -176,6 +179,9 @@ export const makeStubPi = (options: StubPiOptions = {}): StubPi => {
     appendEntry: (customType: string, data?: unknown) => {
       entries.push({ type: "custom", customType, data } as SessionEntry);
     },
+    sendMessage: (message: unknown, options?: unknown) => {
+      messages.push({ message, options });
+    },
     getActiveTools: () => afterLoad(() => [...activeTools]),
     setActiveTools: (names: string[]) => {
       afterLoad(() => activeTools.splice(0, activeTools.length, ...names));
@@ -193,7 +199,7 @@ export const makeStubPi = (options: StubPiOptions = {}): StubPi => {
       afterLoad(() =>
         commandInfos.map((command) => ({
           name: command.name,
-          source: command.source,
+          source: command.kind ?? "extension",
           sourceInfo: {
             path: command.name,
             source: command.source,
@@ -221,6 +227,7 @@ export const makeStubPi = (options: StubPiOptions = {}): StubPi => {
       shortcuts,
     },
     notices,
+    messages,
     widgetCalls,
     customCalls,
     entries,

@@ -1,5 +1,4 @@
 export type HostInstallSignals = {
-  readonly packages: readonly (string | { readonly source: string })[];
   readonly tools: readonly { readonly name: string; readonly source: string }[];
   readonly commands: readonly { readonly name: string; readonly source: string }[];
 };
@@ -14,13 +13,9 @@ const CONFLICT = "pi-subagents";
 const namesPiSubagents = (source: string): boolean =>
   source.replace(/^npm:/, "").split("@")[0] === CONFLICT || source.includes(`/${CONFLICT}`);
 
-const sourceOf = (entry: string | { readonly source: string }): string =>
-  typeof entry === "string" ? entry : entry.source;
-
-/** One pure decision over the host install signals. */
+/** One pure decision over the loaded host signals. */
 export const coexistenceVerdict = (signals: HostInstallSignals): CoexistenceVerdict => {
   const visible =
-    signals.packages.some((entry) => namesPiSubagents(sourceOf(entry))) ||
     signals.tools.some((tool) => namesPiSubagents(tool.source)) ||
     signals.commands.some((command) => namesPiSubagents(command.source));
 
@@ -29,7 +24,8 @@ export const coexistenceVerdict = (signals: HostInstallSignals): CoexistenceVerd
     kind: "refused",
     conflict: CONFLICT,
     message:
-      `pi-delegates cannot load while ${CONFLICT} is installed: both packages claim the same ` +
-      `delegation surface. Remove it with pi remove npm:${CONFLICT}, then restart Pi.`,
+      `pi-delegates cannot load while ${CONFLICT} is enabled: both packages claim the same ` +
+      `delegation surface. Disable it for this run, or remove it with pi remove npm:${CONFLICT}, ` +
+      `then restart Pi.`,
   };
 };
