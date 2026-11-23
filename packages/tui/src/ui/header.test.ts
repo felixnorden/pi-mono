@@ -158,9 +158,7 @@ const renderHeader = (width: number) =>
     Effect.gen(function* () {
       const svc = yield* HeaderRenderService;
       return yield* svc.render(width);
-    })
-      .pipe(Effect.provide(HeaderRenderService.make(pi, ctx)))
-      .pipe(Random.withSeed(TIPS_SEED)),
+    }).pipe(Effect.provide(HeaderRenderService.make(pi, ctx)), Random.withSeed(TIPS_SEED)),
   );
 
 for (const width of Object.keys(EXPECTED)) {
@@ -192,9 +190,7 @@ it("header tips are fixed at service build while live inputs are re-read per run
       Effect.gen(function* () {
         const svc = yield* HeaderRenderService;
         return yield* svc.render(width);
-      })
-        .pipe(Effect.provide(layer))
-        .pipe(Random.withSeed(TIPS_SEED)),
+      }).pipe(Effect.provide(layer), Random.withSeed(TIPS_SEED)),
     );
 
   const first = render(60);

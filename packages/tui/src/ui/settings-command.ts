@@ -489,7 +489,9 @@ export const makeSettingsUi = (
     if (selectedIndex >= 0) {
       selectList.setSelectedIndex(selectedIndex);
     }
-    selectedItemByTab[tab] = selectList.getSelectedItem()?.value;
+    const selectedValue = selectList.getSelectedItem()?.value;
+    if (selectedValue === undefined) delete selectedItemByTab[tab];
+    else selectedItemByTab[tab] = selectedValue;
     selectList.onSelectionChange = (item) => {
       selectedItemByTab[tab] = item.value;
     };

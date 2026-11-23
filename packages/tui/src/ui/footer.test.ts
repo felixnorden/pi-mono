@@ -497,9 +497,7 @@ it("the split yields before the total on narrow widths", () => {
     },
   };
   const packSvc = Effect.runSync(
-    Effect.gen(function* () {
-      return yield* FooterRenderService;
-    }).pipe(
+    Effect.service(FooterRenderService).pipe(
       Effect.provide(
         FooterRenderService.make(
           svcCtx as never,

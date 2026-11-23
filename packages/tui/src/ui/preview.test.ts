@@ -626,7 +626,6 @@ it("tool execute returns the exact failure stub and error details when the read 
     path: "missing.md",
     kind: "text",
     content: "",
-    lang: undefined,
     truncated: false,
     error: expectedMessage,
   });
@@ -1044,7 +1043,11 @@ it("the entry renderer draws image entries as caption box + spacer + bare kitty 
     );
     assert.strictEqual(
       lines.some(
-        (l: string) => l.includes("│ \x1b_G") || l.includes("╭ \x1b_G") || /[╭─╰╯]\x1b_G/.test(l),
+        (l: string) =>
+          l.includes("│ \x1b_G") ||
+          l.includes("╭ \x1b_G") ||
+          // eslint-disable-next-line no-control-regex -- asserts an OSC introducer
+          /[╭─╰╯]\x1b_G/.test(l),
       ),
       false,
     );

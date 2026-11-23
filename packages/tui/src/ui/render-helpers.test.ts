@@ -32,7 +32,10 @@ const barBody = (rendered: string): string => rendered.slice(1, -1);
 /** Cells of `rendered` that equal the glyph the bar fills with at 100 %. */
 const filledCells = (rendered: string, barWidth: number, ascii: boolean): number => {
   const filledGlyph = barBody(renderBar(theme, 100, barWidth, ascii))[0];
-  return [...barBody(rendered)].filter((cell) => cell === filledGlyph).length;
+  // `.split("")` iterates UTF-16 units, which is what these BMP bar glyphs need.
+  return barBody(rendered)
+    .split("")
+    .filter((cell) => cell === filledGlyph).length;
 };
 
 it.prop(
@@ -43,7 +46,7 @@ it.prop(
     assert.strictEqual(body.length, bar.barWidth);
     const filledGlyph = barBody(renderBar(theme, 100, bar.barWidth, bar.ascii))[0];
     const emptyGlyph = barBody(renderBar(theme, 0, bar.barWidth, bar.ascii))[0];
-    const filled = [...body].filter((cell) => cell === filledGlyph).length;
+    const filled = body.split("").filter((cell) => cell === filledGlyph).length;
     assert.strictEqual(
       body,
       filledGlyph!.repeat(filled) + emptyGlyph!.repeat(bar.barWidth - filled),

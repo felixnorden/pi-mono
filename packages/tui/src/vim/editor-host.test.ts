@@ -10,6 +10,7 @@ import {
   KeybindingsManager as TuiKeybindingsManager,
   setKeybindings,
   TUI_KEYBINDINGS,
+  type Color,
   type EditorTheme,
   type TUI,
 } from "@earendil-works/pi-tui";
@@ -183,6 +184,23 @@ it("degrades softly when the cancel method has been reshaped", () => {
 // Editor border color (generic tint source + vim registration)
 // ---------------------------------------------------------------------------
 
+/**
+ * Render a tint color as a stable token. Theme colors are strings and pass
+ * through; a concrete `Color` is an object, so printing it directly would
+ * yield `[object Object]` — name its kind and channels instead.
+ */
+const tintLabel = (color: ThemeColor | Color): string => {
+  if (typeof color === "string") return color;
+  switch (color.kind) {
+    case "indexed":
+      return `indexed(${color.index})`;
+    case "rgb":
+      return `rgb(${color.r},${color.g},${color.b})`;
+    case "oklch":
+      return `oklch(${color.l},${color.c},${color.h})`;
+  }
+};
+
 const makeBorderEditor = (
   tint: (() => ThemeColor | undefined) | undefined,
   extra: TuiEditorOptions = {},
@@ -193,8 +211,8 @@ const makeBorderEditor = (
   // `borderColor` is identity in the fake theme, so a tint shows up as a
   // literal `<color>:` prefix on the border tokens we assert on.
   return new TuiEditor(tui, fakeEditorTheme, kb, {
-    tintPaint: (color, s) => `${color}:${s}`,
-    getBorderTint: tint,
+    tintPaint: (color, s) => `${tintLabel(color)}:${s}`,
+    ...(tint === undefined ? {} : { getBorderTint: tint }),
     ...extra,
   });
 };
@@ -249,7 +267,7 @@ const makeVimTintEditor = (
   setKeybindings(kb);
   const editor = new TuiEditor(tui, fakeEditorTheme, kb, {
     getVimEnabled,
-    tintPaint: (color, s) => `${color}:${s}`,
+    tintPaint: (color, s) => `${tintLabel(color)}:${s}`,
     getBorderTint: () => tint.getTint(),
   });
   tint.configure((current) =>

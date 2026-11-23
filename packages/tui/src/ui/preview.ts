@@ -231,7 +231,10 @@ export type PreviewData = TextPreview | ImagePreview;
 export type PreviewDataError = TextPreview & { readonly error: string };
 
 /** A file read failed; carries the path and the underlying platform message. */
-export class PreviewReadError extends Schema.TaggedError<PreviewReadError>()("PreviewReadError", {
+export class PreviewReadError extends Schema.TaggedError<
+  PreviewReadError,
+  { readonly brand: unique symbol }
+>()("PreviewReadError", {
   path: Schema.String,
   message: Schema.String,
 }) {}
@@ -335,7 +338,7 @@ export class PreviewService extends Context.Service<
               path: absPath,
               mimeType: mime,
               base64,
-              dimensions,
+              ...(dimensions === undefined ? {} : { dimensions }),
               truncated: false,
             };
           }
@@ -348,11 +351,12 @@ export class PreviewService extends Context.Service<
               ),
             );
           const { content, truncated } = capContent(raw, maxBytes, maxLines);
+          const lang = getLanguageFromPath(absPath);
           return {
             kind: "text",
             path: absPath,
             content,
-            lang: getLanguageFromPath(absPath),
+            ...(lang === undefined ? {} : { lang }),
             truncated,
           };
         });
@@ -518,7 +522,6 @@ export function registerPreview(
                   kind: "text",
                   path,
                   content: "",
-                  lang: undefined,
                   truncated: false,
                   error: message,
                 } satisfies PreviewDataError,

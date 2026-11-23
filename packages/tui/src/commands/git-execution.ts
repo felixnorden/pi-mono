@@ -19,13 +19,19 @@ export interface CommandResult {
 }
 
 /** A git invocation failed at the platform level (spawn, working directory, ...). */
-export class GitSpawnError extends Schema.TaggedError<GitSpawnError>()("GitSpawnError", {
+export class GitSpawnError extends Schema.TaggedError<
+  GitSpawnError,
+  { readonly brand: unique symbol }
+>()("GitSpawnError", {
   command: Schema.String,
   message: Schema.String,
 }) {}
 
 /** A git invocation exceeded the execution cap; the hung child is interrupted. */
-export class GitTimeoutError extends Schema.TaggedError<GitTimeoutError>()("GitTimeoutError", {
+export class GitTimeoutError extends Schema.TaggedError<
+  GitTimeoutError,
+  { readonly brand: unique symbol }
+>()("GitTimeoutError", {
   command: Schema.String,
   durationMillis: Schema.Finite,
 }) {}
@@ -39,12 +45,11 @@ const withCap = <E extends GitExecutionError>(
   command: string,
   effect: Effect.Effect<CommandResult, E, never>,
 ): Effect.Effect<CommandResult, GitExecutionError, never> =>
-  effect.pipe(
-    Effect.timeout(cap),
-    Effect.catchTag("TimeoutError", () =>
+  Effect.timeoutOrElse(effect, {
+    duration: cap,
+    orElse: () =>
       Effect.fail(new GitTimeoutError({ command, durationMillis: Duration.toMillis(cap) })),
-    ),
-  );
+  });
 
 /**
  * Executes one command in a working directory and returns its stdout and exit
@@ -193,7 +198,15 @@ export const makeStubLayer = (
         return { stdout: entry.stdout, exitCode: entry.exitCode };
       });
       return GitExecutionService.of({
-        run: (command, args, cwd) => withCap(cap, command, run(command, args, cwd)),
+        // Untraced: the stub's inner `run` already carries the span, and a
+        // span per stubbed spawn would only duplicate it in test traces.
+        run: Effect.fnUntraced(function* (
+          command: string,
+          args: ReadonlyArray<string>,
+          cwd: string,
+        ): Effect.fn.Return<CommandResult, GitExecutionError> {
+          return yield* withCap(cap, command, run(command, args, cwd));
+        }),
       });
     }),
   );

@@ -65,9 +65,8 @@ export const makeBorderedBox = (
   const computeLines = (width: number): string[] => {
     const label = typeof options.label === "function" ? options.label(theme) : options.label;
     const frame = buildBoxFrame(width, {
-      label,
-      labelWidth: label === undefined ? undefined : visibleWidth(label),
-      labelSuffix: options.labelSuffix,
+      ...(label === undefined ? {} : { label, labelWidth: visibleWidth(label) }),
+      ...(options.labelSuffix === undefined ? {} : { labelSuffix: options.labelSuffix }),
       paddingX: options.paddingX ?? 1,
     });
     if (!frame) return [];
@@ -76,11 +75,16 @@ export const makeBorderedBox = (
     // `theme.style()` call. Body content styles itself, so it only needs the
     // background wrapper; the wrapper also covers the embedded label, which
     // `composeBorderLine` passes through raw (already pre-themed by callers).
-    const paint = (s: string) => theme.style(s, { fg: options.color ?? "accent", bg: options.bg });
+    const background = options.bg;
+    const paint = (s: string) =>
+      theme.style(s, {
+        fg: options.color ?? "accent",
+        ...(background === undefined ? {} : { bg: background }),
+      });
     const bg =
-      options.bg === undefined
+      background === undefined
         ? (s: string) => s
-        : (s: string) => theme.style(s, { bg: options.bg });
+        : (s: string) => theme.style(s, { bg: background });
     const pad = frame.padLeft;
 
     const top = bg(composeBorderLine(frame, "top", paint));

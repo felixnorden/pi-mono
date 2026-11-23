@@ -1,10 +1,20 @@
 import { isAbsolute, relative, resolve, sep } from "node:path";
-import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import type { Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { Effect, Random } from "effect";
 
 export { truncateToWidth, visibleWidth };
+
+// These patterns match ESC/BEL by design: stripping ANSI and control characters
+// means matching the codes themselves. Each disable is scoped to its pattern.
+// eslint-disable-next-line no-control-regex
+const SGR_PATTERN = /\x1b\[[0-9;]*m/g;
+// eslint-disable-next-line no-control-regex
+const OSC_PATTERN = /\x1b\][^\x07]*(?:\x07|\x1b\\)/g;
+// eslint-disable-next-line no-control-regex
+const UNDERSCORE_OSC_PATTERN = /\x1b_[^\x07]*\x07/g;
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARS_PATTERN = /[\u0000-\u001f\u007f-\u009f]/g;
 
 /**
  * Strip ANSI escape sequences (SGR color/style, OSC, and underscore-OSC
@@ -12,10 +22,7 @@ export { truncateToWidth, visibleWidth };
  * measuring content without styling noise.
  */
 export function stripAnsi(text: string): string {
-  return text
-    .replace(/\x1b\[[0-9;]*m/g, "")
-    .replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, "")
-    .replace(/\x1b_[^\x07]*\x07/g, "");
+  return text.replace(SGR_PATTERN, "").replace(OSC_PATTERN, "").replace(UNDERSCORE_OSC_PATTERN, "");
 }
 
 /**
@@ -242,10 +249,10 @@ export function providerColor(provider: string): ThemeColor {
 }
 
 /**
- * Color token for a thinking-effort label; unknown levels fall back to
- * `thinkingMedium`.
+ * Color token for a thinking-effort label. The level is a plain string because
+ * config may carry any value; unknown levels fall back to `thinkingMedium`.
  */
-export function effortColor(level: ThinkingLevel | string | undefined): ThemeColor {
+export function effortColor(level: string | undefined): ThemeColor {
   switch (level) {
     case "minimal":
       return "thinkingMinimal";
@@ -309,10 +316,7 @@ export function center(text: string, width: number): string {
  * control characters, collapse whitespace runs, trim.
  */
 export function sanitizeStatus(text: string): string {
-  return stripAnsi(text)
-    .replace(/[\u0000-\u001f\u007f-\u009f]/g, " ")
-    .replace(/ +/g, " ")
-    .trim();
+  return stripAnsi(text).replace(CONTROL_CHARS_PATTERN, " ").replace(/ +/g, " ").trim();
 }
 
 /**

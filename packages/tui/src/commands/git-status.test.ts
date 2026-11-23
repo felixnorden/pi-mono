@@ -13,6 +13,8 @@ import {
   parseBranchLine,
   parseFileLines,
   parseStashCount,
+  withCounts,
+  withStatus,
 } from "./git-status.ts";
 
 const PRIMARY_ARGS = ["status", "--porcelain=v1", "--branch", "--show-stash"];
@@ -97,28 +99,28 @@ it("parseBranchLine detects detached HEAD", () => {
 it("parseFileLines counts worktree-modified lines", () => {
   assert.deepStrictEqual(
     parseFileLines([" M a.txt", "MM b.txt"]),
-    FileCounts.make({ ...FileCounts.empty(), modified: 2, staged: 1 }),
+    withCounts(FileCounts.empty(), { modified: 2, staged: 1 }),
   );
 });
 
 it("parseFileLines counts staged additions and staged deletions", () => {
   assert.deepStrictEqual(
     parseFileLines(["A  s.txt", "D  e.txt"]),
-    FileCounts.make({ ...FileCounts.empty(), staged: 1, deleted: 1 }),
+    withCounts(FileCounts.empty(), { staged: 1, deleted: 1 }),
   );
 });
 
 it("parseFileLines counts untracked and renamed files", () => {
   assert.deepStrictEqual(
     parseFileLines(["?? u.txt", "R  d.txt -> renamed.txt"]),
-    FileCounts.make({ ...FileCounts.empty(), untracked: 1, renamed: 1 }),
+    withCounts(FileCounts.empty(), { untracked: 1, renamed: 1 }),
   );
 });
 
 it("parseFileLines counts conflicted files (UU)", () => {
   assert.deepStrictEqual(
     parseFileLines(["UU c.txt"]),
-    FileCounts.make({ ...FileCounts.empty(), conflicted: 1 }),
+    withCounts(FileCounts.empty(), { conflicted: 1 }),
   );
 });
 
@@ -133,8 +135,7 @@ it("parseFileLines counts the full captured matrix", () => {
       "UU c.txt",
       "?? d.txt",
     ]),
-    FileCounts.make({
-      ...FileCounts.empty(),
+    withCounts(FileCounts.empty(), {
       modified: 2,
       staged: 2,
       deleted: 1,
@@ -148,7 +149,7 @@ it("parseFileLines counts the full captured matrix", () => {
 it("parseFileLines counts a worktree deletion as deleted, not modified", () => {
   assert.deepStrictEqual(
     parseFileLines([" D d.txt"]),
-    FileCounts.make({ ...FileCounts.empty(), deleted: 1 }),
+    withCounts(FileCounts.empty(), { deleted: 1 }),
   );
 });
 
@@ -169,7 +170,7 @@ it.effect("read returns a full status for a clean repository", () =>
       { command: "git", args: PRIMARY_ARGS, stdout: "## main\n", exitCode: 0 },
       { command: "git", args: ["stash", "list"], stdout: "", exitCode: 0 },
     ]);
-    assert.deepStrictEqual(result, GitStatus.make({ ...GitStatus.empty(), branch: "main" }));
+    assert.deepStrictEqual(result, withStatus(GitStatus.empty(), { branch: "main" }));
   }),
 );
 

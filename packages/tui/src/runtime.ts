@@ -49,7 +49,7 @@ const RUNTIMES: readonly RuntimeDef[] = [
   {
     name: "java",
     files: ["pom.xml", "build.gradle", "build.gradle.kts", ".java-version"],
-    versionCommand: { cmd: "java", args: ["-version"], pattern: /version\s+"(\d+\.\d+[\.\d]*)"/ },
+    versionCommand: { cmd: "java", args: ["-version"], pattern: /version\s+"(\d+\.\d+[\d.]*)"/ },
   },
   {
     name: "swift",
@@ -242,7 +242,7 @@ async function resolveRuntime(cwd: string, def: RuntimeDef): Promise<RuntimeInfo
   if (cached && cached.fingerprint === fp) return cached.runtime;
 
   const version = await fetchVersion(def, cwd);
-  const info: RuntimeInfo = { name: def.name, version };
+  const info: RuntimeInfo = { name: def.name, ...(version === undefined ? {} : { version }) };
   cache.set(cacheKey, { fingerprint: fp, runtime: info });
   while (cache.size > CACHE_MAX) {
     const oldest = cache.keys().next().value;

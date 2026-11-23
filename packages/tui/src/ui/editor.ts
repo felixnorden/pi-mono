@@ -73,9 +73,7 @@ function roundedBorder(
   }
   const label = joinLabel(modeGlyph, scrollLabel);
   const frame = buildBoxFrame(width, {
-    label,
-    labelWidth: label === undefined ? undefined : visibleWidth(label),
-    labelSuffix: label === undefined ? undefined : " ",
+    ...(label === undefined ? {} : { label, labelWidth: visibleWidth(label), labelSuffix: " " }),
     minLabelWidth: 3,
     paddingX: 0,
   });
@@ -116,11 +114,11 @@ export class TuiEditor extends CustomEditor {
   // mode / thinking-level recoloring and any registered border tint like the
   // input frame does.
   private readonly boxTheme: Theme;
-  private readonly onAutocompleteMismatch?: (detail: string) => void;
+  private readonly onAutocompleteMismatch: ((detail: string) => void) | undefined;
   private readonly paintSelection: (s: string) => string;
-  private readonly getBorderTint?: () => ThemeColor | Color | undefined;
-  private readonly tintPaint?: (color: ThemeColor | Color, s: string) => string;
-  private readonly getModeIndicator?: () => string | undefined;
+  private readonly getBorderTint: (() => ThemeColor | Color | undefined) | undefined;
+  private readonly tintPaint: ((color: ThemeColor | Color, s: string) => string) | undefined;
+  private readonly getModeIndicator: (() => string | undefined) | undefined;
   /**
    * The status indicator pi embeds in the top border. pi only calls
    * `setWorkingStatusIndicator()` when `embedWorkingStatus` is true, so we

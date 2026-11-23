@@ -13,7 +13,9 @@ import {
  * Detached-HEAD commit information: the full oid, the detached flag, and the
  * exact-matching tag when one exists (each degraded to `null` on read failure).
  */
-export class GitCommitInfo extends Schema.Class<GitCommitInfo>("tui/git/GitCommitInfo")({
+export class GitCommitInfo extends Schema.Class<GitCommitInfo, { readonly brand: unique symbol }>(
+  "tui/git/GitCommitInfo",
+)({
   oid: Schema.NullOr(Schema.String),
   detached: Schema.Boolean,
   tag: Schema.NullOr(Schema.String),
@@ -23,7 +25,9 @@ export class GitCommitInfo extends Schema.Class<GitCommitInfo>("tui/git/GitCommi
  * The git status record the footer consumes: branch, ahead/behind counts,
  * working-tree counts, stash count, and detached-HEAD commit info.
  */
-export class GitStatus extends Schema.Class<GitStatus>("tui/git/GitStatus")({
+export class GitStatus extends Schema.Class<GitStatus, { readonly brand: unique symbol }>(
+  "tui/git/GitStatus",
+)({
   branch: Schema.optional(Schema.String),
   ahead: Schema.Finite,
   behind: Schema.Finite,
@@ -55,7 +59,9 @@ export class GitStatus extends Schema.Class<GitStatus>("tui/git/GitStatus")({
 }
 
 /** A parsed `## ...` branch header from porcelain v1 output. */
-export class ParsedBranch extends Schema.Class<ParsedBranch>("tui/git/ParsedBranch")({
+export class ParsedBranch extends Schema.Class<ParsedBranch, { readonly brand: unique symbol }>(
+  "tui/git/ParsedBranch",
+)({
   detached: Schema.Boolean,
   name: Schema.optional(Schema.String), // undefined when detached
   ahead: Schema.Finite,
@@ -93,7 +99,9 @@ export function parseBranchLine(line: string): ParsedBranch {
  * Porcelain v1 file-status counters with the footer's counting semantics:
  * each status line increments one or two of the six buckets.
  */
-export class FileCounts extends Schema.Class<FileCounts>("tui/git/FileCounts")({
+export class FileCounts extends Schema.Class<FileCounts, { readonly brand: unique symbol }>(
+  "tui/git/FileCounts",
+)({
   modified: Schema.mutableKey(Schema.Finite),
   untracked: Schema.mutableKey(Schema.Finite),
   staged: Schema.mutableKey(Schema.Finite),
@@ -114,10 +122,50 @@ export class FileCounts extends Schema.Class<FileCounts>("tui/git/FileCounts")({
   }
 }
 
+/** The `FileCounts` buckets a caller may replace. */
+export type CountsChange = Partial<
+  Pick<FileCounts, "modified" | "untracked" | "staged" | "conflicted" | "renamed" | "deleted">
+>;
+
 /**
- * Counts porcelain v1 file-status lines into per-field totals, skipping the
- * `##` branch header and empty lines.
+ * A copy of `counts` with the given buckets replaced. Fields are named
+ * explicitly: spreading the `Schema.Class` instance would drop its prototype.
+ * Exported for callers that assemble counts outside `parseFileLines`.
  */
+export const withCounts = (counts: FileCounts, change: CountsChange): FileCounts =>
+  FileCounts.make({
+    modified: change.modified ?? counts.modified,
+    untracked: change.untracked ?? counts.untracked,
+    staged: change.staged ?? counts.staged,
+    conflicted: change.conflicted ?? counts.conflicted,
+    renamed: change.renamed ?? counts.renamed,
+    deleted: change.deleted ?? counts.deleted,
+  });
+
+/** The `GitStatus` fields a caller may replace. */
+export type StatusChange = CountsChange &
+  Partial<Pick<GitStatus, "branch" | "ahead" | "behind" | "stashed" | "commit">>;
+
+/**
+ * A copy of `status` with the given fields replaced. Fields are named
+ * explicitly: spreading the `Schema.Class` instance would drop its prototype.
+ * An `undefined` change value keeps the current field, so no field is cleared.
+ */
+export const withStatus = (status: GitStatus, change: StatusChange): GitStatus =>
+  GitStatus.make({
+    branch: change.branch ?? status.branch,
+    ahead: change.ahead ?? status.ahead,
+    behind: change.behind ?? status.behind,
+    modified: change.modified ?? status.modified,
+    untracked: change.untracked ?? status.untracked,
+    staged: change.staged ?? status.staged,
+    stashed: change.stashed ?? status.stashed,
+    conflicted: change.conflicted ?? status.conflicted,
+    renamed: change.renamed ?? status.renamed,
+    deleted: change.deleted ?? status.deleted,
+    commit: change.commit ?? status.commit,
+  });
+
 export function parseFileLines(lines: ReadonlyArray<string>): FileCounts {
   const counts = FileCounts.empty();
   for (const line of lines) {
@@ -154,7 +202,10 @@ export function parseStashCount(output: string): number {
  * output. (A non-zero exit with empty stdout is the silent not-a-repository
  * case and returns the empty status instead of this error.)
  */
-export class GitStatusError extends Schema.TaggedError<GitStatusError>()("GitStatusError", {
+export class GitStatusError extends Schema.TaggedError<
+  GitStatusError,
+  { readonly brand: unique symbol }
+>()("GitStatusError", {
   cwd: Schema.String,
   command: Schema.String,
   exitCode: Schema.Int,
@@ -243,13 +294,11 @@ export class GitStatusService extends Context.Service<
         if (branchLine) {
           const parsed = parseBranchLine(branchLine);
           if (parsed.detached) {
-            status = GitStatus.make({
-              ...status,
+            status = withStatus(status, {
               commit: GitCommitInfo.make({ oid: null, detached: true, tag: null }),
             });
           } else {
-            status = GitStatus.make({
-              ...status,
+            status = withStatus(status, {
               branch: parsed.name,
               ahead: parsed.ahead,
               behind: parsed.behind,
@@ -258,9 +307,13 @@ export class GitStatusService extends Context.Service<
         }
         const counts = parseFileLines(lines);
         return ContinueOutcome.make({
-          status: GitStatus.make({
-            ...status,
-            ...counts,
+          status: withStatus(status, {
+            modified: counts.modified,
+            untracked: counts.untracked,
+            staged: counts.staged,
+            conflicted: counts.conflicted,
+            renamed: counts.renamed,
+            deleted: counts.deleted,
           }),
         });
       });
@@ -295,19 +348,17 @@ export class GitStatusService extends Context.Service<
         const outcome = yield* interpretPrimary(primary, cwd);
         return yield* Match.value(outcome).pipe(
           Match.tags({
-            Continue: () =>
-              Effect.gen(function* () {
-                const stashed = yield* readStash(cwd);
-                const base = GitStatus.make({ ...outcome.status, stashed });
-                if (!base.commit?.detached) return base;
+            Continue: Effect.fnUntraced(function* () {
+              const stashed = yield* readStash(cwd);
+              const base = withStatus(outcome.status, { stashed });
+              if (!base.commit?.detached) return base;
 
-                const oid = yield* readCommitOid(cwd);
-                const tag = options.readTag === true ? yield* readCommitTag(cwd) : null;
-                return GitStatus.make({
-                  ...base,
-                  commit: GitCommitInfo.make({ oid, detached: true, tag }),
-                });
-              }),
+              const oid = yield* readCommitOid(cwd);
+              const tag = options.readTag === true ? yield* readCommitTag(cwd) : null;
+              return withStatus(base, {
+                commit: GitCommitInfo.make({ oid, detached: true, tag }),
+              });
+            }),
             Terminal: () => Effect.succeed(outcome.status),
           }),
           Match.exhaustive,

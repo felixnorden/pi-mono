@@ -15,10 +15,14 @@ import type { Range } from "./text-model.ts";
 /** Length of the escape sequence starting at `i`, or 0 when not an escape. */
 function escapeLength(line: string, i: number): number {
   const rest = line.slice(i);
+  // The escape patterns below match ESC/BEL by design.
+  // eslint-disable-next-line no-control-regex
   const csi = rest.match(/^\x1b\[[0-9;?]*[A-Za-z]/);
   if (csi) return csi[0].length;
+  // eslint-disable-next-line no-control-regex
   const osc = rest.match(/^\x1b\][^\x07]*(?:\x07|\x1b\\)/);
   if (osc) return osc[0].length;
+  // eslint-disable-next-line no-control-regex
   const oscu = rest.match(/^\x1b_[^\x07]*(?:\x07|\x1b\\)/);
   if (oscu) return oscu[0].length;
   return 0;

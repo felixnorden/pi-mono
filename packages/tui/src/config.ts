@@ -40,9 +40,9 @@ export const TuiConfig = Schema.Struct({
   smartCompaction: Schema.Struct({
     enabled: Schema.Boolean,
     classifier: Schema.NullOr(Schema.String),
-    needsContextProbabilityThreshold: Schema.Number,
-    minAnswerConfidence: Schema.Number,
-    maxCandidates: Schema.Number,
+    needsContextProbabilityThreshold: Schema.Finite,
+    minAnswerConfidence: Schema.Finite,
+    maxCandidates: Schema.Finite,
   }),
 });
 
@@ -252,17 +252,26 @@ export function applyDefaults(partial: TuiConfigFile): TuiConfig {
   };
 }
 
-export class ConfigReadError extends Schema.TaggedError<ConfigReadError>()("ConfigReadError", {
+export class ConfigReadError extends Schema.TaggedError<
+  ConfigReadError,
+  { readonly brand: unique symbol }
+>()("ConfigReadError", {
   path: Schema.String,
   message: Schema.String,
 }) {}
 
-export class ConfigParseError extends Schema.TaggedError<ConfigParseError>()("ConfigParseError", {
+export class ConfigParseError extends Schema.TaggedError<
+  ConfigParseError,
+  { readonly brand: unique symbol }
+>()("ConfigParseError", {
   path: Schema.String,
   message: Schema.String,
 }) {}
 
-export class ConfigWriteError extends Schema.TaggedError<ConfigWriteError>()("ConfigWriteError", {
+export class ConfigWriteError extends Schema.TaggedError<
+  ConfigWriteError,
+  { readonly brand: unique symbol }
+>()("ConfigWriteError", {
   path: Schema.String,
   message: Schema.String,
 }) {}
