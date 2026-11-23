@@ -12,6 +12,7 @@ the 11 slices of `.qrspi/plans/delegates-introspection.md`, verified by the repo
 - Plan Slices 1–11: done.
 - Conventional commits for the feature (8 commits, `460c8f6`..`e68c2f8`): done.
 - Automated checks for delegates, tui, tracker, inquiry, qrspi, root build/lint/fmt: done, all green except the two pre-existing tracker eval failures.
+- Integration: `feat/agent-delegates` (`f52f594`, skills on definitions) is merged into this branch; the delegates suite is now 38 files and 367 tests.
 - Code review against the plan: done. Result: 3 major and 18 minor findings.
 - Follow-up review after the fixes: 2 major and 3 minor findings; all fixed.
 - Second follow-up review: 3 major and 3 minor findings. Five are fixed (group expansion, session-level gate alerts, group identity, notification logging, duplicate manual step). Major finding M3, the unrun interactive gates, remains open.
@@ -44,7 +45,7 @@ Observed in this worktree after the nested overlay and gate-alert follow-up. Run
 
 | Command | Observed result |
 | --- | --- |
-| `cd packages/delegates && bun run test` | 36 files, 347 tests passed |
+| `cd packages/delegates && bun run test` | 38 files, 367 tests passed |
 | `cd packages/delegates && bun run typecheck` | exit 0 (pre-existing effect suggestions only) |
 | `cd packages/delegates && bun run lint` | exit 0 |
 | `cd packages/delegates && bun run fmt:check` | `All matched files use the correct format.` |
