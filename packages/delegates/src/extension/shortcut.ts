@@ -1,0 +1,103 @@
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { DEFAULT_INSPECT_SHORTCUT } from "../presentation/shortcut.ts";
+
+/** A per-user override; the CLI environment is the least surprising place for a one-off run. */
+export const INSPECT_SHORTCUT_ENV = "PI_DELEGATES_INSPECTOR_SHORTCUT";
+
+/** The extension's own settings file; Pi's `keybindings.json` only names built-in actions. */
+export const INSPECT_SHORTCUT_FILE = "delegates.json";
+
+const SYMBOLS = [
+  "`",
+  "-",
+  "=",
+  "[",
+  "]",
+  "\\",
+  ";",
+  "'",
+  ",",
+  ".",
+  "/",
+  "!",
+  "@",
+  "#",
+  "$",
+  "%",
+  "^",
+  "&",
+  "*",
+  "(",
+  ")",
+  "_",
+  "+",
+  "|",
+  "~",
+  "{",
+  "}",
+  ":",
+  "<",
+  ">",
+  "?",
+];
+
+const NAMED_KEYS = new Set([
+  ..."abcdefghijklmnopqrstuvwxyz",
+  ..."0123456789",
+  ...SYMBOLS,
+  "escape",
+  "esc",
+  "enter",
+  "return",
+  "tab",
+  "space",
+  "backspace",
+  "delete",
+  "insert",
+  "clear",
+  "home",
+  "end",
+  "pageup",
+  "pagedown",
+  "up",
+  "down",
+  "left",
+  "right",
+]);
+
+const MODIFIERS = new Set(["ctrl", "shift", "alt", "super"]);
+
+/** `ctrl+space`, `ctrl+alt+i`, `f2`, or any key Pi's `KeyId` accepts. */
+export const isValidInspectShortcut = (value: string): boolean => {
+  const parts = value.trim().toLowerCase().split("+");
+  const key = parts.pop();
+  if (key === undefined || key.length === 0) return false;
+  if (parts.some((modifier) => !MODIFIERS.has(modifier))) return false;
+  if (new Set(parts).size !== parts.length) return false;
+  return NAMED_KEYS.has(key) || /^f(?:[1-9]|1[0-2])$/.test(key);
+};
+
+const accepted = (value: unknown): string | undefined =>
+  typeof value === "string" && isValidInspectShortcut(value) ? value.trim() : undefined;
+
+const fromFile = (agentDir: string): string | undefined => {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(join(agentDir, INSPECT_SHORTCUT_FILE), "utf8"));
+    if (typeof parsed !== "object" || parsed === null) return undefined;
+    return accepted((parsed as { readonly inspectorShortcut?: unknown }).inspectorShortcut);
+  } catch {
+    return undefined;
+  }
+};
+
+/** Option beats environment, environment beats the user file, then the default. */
+export const resolveInspectShortcut = (
+  configured: string | undefined,
+  agentDir: string = getAgentDir(),
+): string =>
+  accepted(configured) ??
+  accepted(process.env[INSPECT_SHORTCUT_ENV]) ??
+  fromFile(agentDir) ??
+  DEFAULT_INSPECT_SHORTCUT;
