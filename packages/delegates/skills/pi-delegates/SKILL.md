@@ -1,6 +1,6 @@
 ---
 name: pi-delegates
-description: Runs delegated tasks in durable child conversations and controls the resulting runs. Use when work should run in a separate agent context, when independent tasks can run in parallel, when a delegated run waits on an approval gate, or when checking, stopping or resuming delegated runs.
+description: Runs delegated tasks in durable child conversations and controls the resulting runs. Use when work should run in a separate agent context, when independent tasks can run in parallel, when a delegated run waits on an approval gate, when checking, stopping or resuming delegated runs, or when registering an agent definition with a gate.
 ---
 
 # Delegated agents
@@ -29,10 +29,20 @@ The prompt section lists the presets. Registered names come from the user. If a
 name is unknown, the launch error lists the available names. Presets have no
 gates. A registered definition may carry gates.
 
+`scout` and `reviewer` have only `read`. They cannot list a directory or run a
+command. Name the files to read. Use `builder` only when the child may change
+files; it also has `write` and `edit`.
+
 ## Launch
 
 ```json
-{ "request": { "kind": "single", "agent": "scout", "task": "List the top-level directories." } }
+{
+  "request": {
+    "kind": "single",
+    "agent": "scout",
+    "task": "Read src/index.ts and list its exports."
+  }
+}
 ```
 
 Three request kinds:
@@ -57,15 +67,19 @@ stopped, denied or failed result also names the run id. An answered single
 result is the answer. An answered fanout or review result names the run id and
 the group summary.
 
-| Status     | Action                                                       |
-| ---------- | ------------------------------------------------------------ |
-| `answered` | Use the answer. Relay it with its evidence.                  |
-| `waiting`  | Ask the user about the gate. See Gates.                      |
-| `running`  | Keep the run id, do other work, then poll `delegate_status`. |
-| `queued`   | Wait for a slot. Keep the run id and poll `delegate_status`. |
-| `failed`   | Read the diagnostic. Resume or report. Do not retry blindly. |
-| `stopped`  | Resume when the work still matters.                          |
-| `denied`   | Report the denial. Do not retry the same call.               |
+| Status     | Action                                                                   |
+| ---------- | ------------------------------------------------------------------------ |
+| `answered` | Use the answer. Relay it with its evidence.                              |
+| `waiting`  | Ask the user about the gate, unless they asked you to decide. See Gates. |
+| `running`  | Keep the run id, do other work, then poll `delegate_status`.             |
+| `queued`   | Wait for a slot. Keep the run id and poll `delegate_status`.             |
+| `failed`   | Read the diagnostic. Resume or report. Do not retry blindly.             |
+| `stopped`  | Resume when the work still matters.                                      |
+| `denied`   | Report the denial. Do not retry the same call.                           |
+
+A resume starts a new attempt. If it returns `stopped` again, read the
+per-child cause with `delegate_status` or relaunch a narrower task. Do not
+resume in a loop.
 
 A launch waits up to 10 minutes, then returns `running` or `queued`. The run
 keeps working after the tool call returns. A fanout result is a count. A review
@@ -86,19 +100,38 @@ Exact arguments, resume rules and error recovery are in
 
 ## Gates
 
-A gate parks a tool call until a person decides. Gates belong to the agent
+A gate parks a tool call until a decision. Gates belong to the agent
 definition. You cannot add or remove one at launch.
+
+The mechanism has no human check: any session that can call `delegate_control`
+can decide. The default policy is to ask the user. Do not decide on the user's
+behalf unless the user asked for that policy.
 
 1. Read the run id from the launch text, or from the run line in
    `delegate_status`. A waiting run names its gate on the same line.
 2. Tell the user what the run wants to do and why it parked.
-3. Ask for `approve` or `deny`. Do not decide for the user.
+3. Ask for `approve` or `deny`. Do not decide for the user unless they asked
+   you to.
 4. Call `delegate_control` with the run id, gate name and an optional note.
 5. If it returns `GateAlreadyDecided`, call `delegate_status` and report the
    run status. Do not send the same decision again.
 
 One gate can hold several children of a fanout. One decision releases all of
-them. Use the run id on the run line, not a child run id.
+them. Use the run id on the run line, not a child run id. An approval unlocks
+every later call that matches the same rule in that run; it is not a per-call
+decision.
+
+`match` gates `bash` only. A rule with `match` on `read` never parks. To gate
+`read`, omit `match`, which parks every read in that child. Rule fields, scope
+and automation routes are in [references/gates.md](references/gates.md).
+
+## Definitions
+
+A registered definition owns the tools, extensions and gate rules of the
+child. The declarative fields, presets and task-shaping rules are in
+[references/definitions.md](references/definitions.md). If the user asks to add
+a gated agent, follow that reference. The package README has the published
+package recipe.
 
 ## Limits
 
