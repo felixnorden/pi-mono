@@ -19,6 +19,8 @@ const vimRouter = (enabled: boolean): VimRouter["Service"] =>
 
 const row = (input: Partial<InspectorRow> & { readonly id: string }): InspectorRow => ({
   runId: input.id,
+  parentId: null,
+  childCount: 0,
   label: input.id,
   lane: "default",
   status: "running",
@@ -28,6 +30,7 @@ const row = (input: Partial<InspectorRow> & { readonly id: string }): InspectorR
   tool: null,
   slot: null,
   idleMs: null,
+  durationMs: null,
   diagnostic: null,
   ...input,
 });
@@ -37,6 +40,7 @@ const gate = (input: Partial<GateRow> & { readonly gate: string }): GateRow => (
   runId: "run:one",
   lane: "default",
   tool: "bash",
+  childRunIds: [],
   idleMs: 40_000,
   ...input,
 });
@@ -106,6 +110,83 @@ it("arrows move the cursor across run and gate rows", () => {
   assert.strictEqual(overlay.selectedId(), "child:r2");
 });
 
+it("a group row hides its children until enter opens it", () => {
+  const parent = row({
+    id: "run:parent",
+    runId: "parent-run",
+    label: "fanout",
+    status: "waiting",
+    childCount: 1,
+    gates: ["deploy"],
+  });
+  const child = row({
+    id: "child:c1",
+    parentId: "run:parent",
+    runId: "child-run",
+    label: "scout",
+    status: "waiting",
+    gates: ["deploy"],
+  });
+  const overlay = make(() => snapshot({ rows: [parent, child] }));
+
+  const collapsed = overlay.render(80);
+  assert.ok(
+    collapsed.some((line) => line.includes("fanout")),
+    collapsed.join("\n"),
+  );
+  assert.ok(!collapsed.some((line) => line.includes("scout")), collapsed.join("\n"));
+
+  overlay.handleInput("\r");
+  const open = overlay.render(80);
+  assert.ok(
+    open.some((line) => line.includes("scout")),
+    open.join("\n"),
+  );
+  assert.strictEqual(overlay.selectedId(), "run:parent");
+
+  overlay.handleInput("\x1b[B");
+  assert.strictEqual(overlay.selectedId(), "child:c1");
+  overlay.handleInput("\r");
+  assert.ok(
+    overlay.render(80).some((line) => line.includes("definition scout")),
+    overlay.render(80).join("\n"),
+  );
+
+  overlay.handleInput("\x1b[A");
+  overlay.handleInput("\r");
+  const closed = overlay.render(80);
+  assert.ok(!closed.some((line) => line.includes("scout")), closed.join("\n"));
+});
+
+it("a group row at the bottom opens its children inside the overlay window", () => {
+  const rows = Array.from({ length: 12 }, (_, index) =>
+    row({ id: `child:${index}`, label: `row ${index}` }),
+  );
+  rows.push(
+    row({ id: "run:parent", runId: "parent", label: "fanout", childCount: 2 }),
+    row({ id: "child:c0", parentId: "run:parent", runId: "c0", label: "scout" }),
+    row({ id: "child:c1", parentId: "run:parent", runId: "c1", label: "reviewer" }),
+  );
+  const overlay = make(() => snapshot({ rows }));
+  for (let index = 0; index < 12; index += 1) overlay.handleInput("\x1b[B");
+  assert.strictEqual(overlay.selectedId(), "run:parent");
+
+  overlay.handleInput("\r");
+  const open = overlay.render(80);
+  assert.ok(
+    open.some((line) => line.includes("fanout")),
+    open.join("\n"),
+  );
+  assert.ok(
+    open.some((line) => line.includes("scout")),
+    open.join("\n"),
+  );
+  assert.ok(
+    open.some((line) => line.includes("reviewer")),
+    open.join("\n"),
+  );
+});
+
 it("vim keys move only when the shared toggle is on", () => {
   const current = snapshot({
     rows: [row({ id: "child:r1" }), row({ id: "child:r2" }), row({ id: "child:r3" })],
@@ -120,6 +201,18 @@ it("vim keys move only when the shared toggle is on", () => {
   disabled.handleInput("\x1b[B");
   assert.strictEqual(enabled.selectedId(), "child:r3");
   assert.strictEqual(disabled.selectedId(), "child:r2");
+});
+
+it("a gate row names the children that wait on it", () => {
+  const current = snapshot({
+    rows: [row({ id: "child:r1" })],
+    gates: [gate({ gate: "deploy", childRunIds: ["run:child:0", "run:child:1"] })],
+  });
+  const overlay = make(() => current);
+  assert.ok(
+    overlay.render(80).some((line) => line.includes("2 children")),
+    overlay.render(80).join("\n"),
+  );
 });
 
 it("escape closes once and returns to the chat", () => {
@@ -254,10 +347,33 @@ it("i expands the selected row into its detail block", () => {
   });
   const overlay = make(() => current);
   overlay.handleInput("i");
-  const lines = overlay.render(80).join("\n");
+  const rendered = overlay.render(80);
+  const lines = rendered.join("\n");
   assert.match(lines, /definition deployer · lane coding · status waiting/);
   assert.match(lines, /conversation 7 · gates deploy/);
   assert.match(lines, /diagnostic none · age 4s/);
+  assert.ok(rendered.some((line) => line.includes("  ├ definition deployer")));
+  assert.ok(rendered.some((line) => line.includes("  └ diagnostic none")));
+  assert.ok(!rendered.some((line) => line.includes("→ definition")));
+});
+
+it("a finished detail block names took instead of an age", () => {
+  const current = snapshot({
+    rows: [
+      row({
+        id: "child:r1",
+        label: "deployer",
+        status: "stopped",
+        durationMs: 12_000,
+        idleMs: 60_000,
+      }),
+    ],
+  });
+  const overlay = make(() => current);
+  overlay.handleInput("i");
+  const lines = overlay.render(80).join("\n");
+  assert.match(lines, /took 12s/);
+  assert.ok(!lines.includes("age 1m"), lines);
 });
 
 it("i again collapses it", () => {
@@ -284,20 +400,48 @@ it("i expands a gate row with the gate's own fields", () => {
   );
 });
 
-it("enter on a run row resolves its primary verb to stop", () => {
-  const current = snapshot({ rows: [row({ id: "child:r1" })] });
+it("enter expands the selected run row and dispatches no action", () => {
+  const current = snapshot({ rows: [row({ id: "child:r1", label: "deployer" })] });
   const actions: string[] = [];
   const overlay = make(() => current, { onAction: (id, verb) => actions.push(`${id}:${verb}`) });
   overlay.handleInput("\r");
-  assert.deepStrictEqual(actions, ["child:r1:stop"]);
+  assert.match(overlay.render(80).join("\n"), /definition deployer/);
+  assert.deepStrictEqual(actions, []);
 });
 
-it("enter on a gate row resolves its primary verb to approve", () => {
-  const current = snapshot({ rows: [], gates: [gate({ gate: "deploy" })] });
+it("enter expands a gate row and dispatches no action", () => {
+  const current = snapshot({
+    rows: [],
+    gates: [gate({ gate: "deploy", lane: "coding", tool: "bash", idleMs: 40_000 })],
+  });
   const actions: string[] = [];
   const overlay = make(() => current, { onAction: (id, verb) => actions.push(`${id}:${verb}`) });
   overlay.handleInput("\r");
-  assert.deepStrictEqual(actions, ["gate:run:one:deploy:approve"]);
+  assert.match(
+    overlay.render(80).join("\n"),
+    /gate deploy · run run:one · lane coding · bash · 40s/,
+  );
+  assert.deepStrictEqual(actions, []);
+});
+
+it("a finished row names took with a fixed duration, not an age", () => {
+  const current = snapshot({
+    rows: [
+      row({ id: "child:r1", label: "deployer", status: "stopped", durationMs: 12_000 }),
+      row({ id: "child:r2", label: "scout", status: "answered", durationMs: 72_000 }),
+    ],
+  });
+  const overlay = make(() => current);
+  const lines = overlay.render(80);
+  assert.ok(
+    lines.some((line) => line.includes("deployer · stopped · took 12s")),
+    lines.join("\n"),
+  );
+  assert.ok(
+    lines.some((line) => line.includes("scout · answered · took 1m 12s")),
+    lines.join("\n"),
+  );
+  assert.ok(!lines.some((line) => line.includes("ago")), lines.join("\n"));
 });
 
 it("s stops, a approves and d denies", () => {

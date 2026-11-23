@@ -48,6 +48,14 @@ it("renders one line per row in order with the house cursor on the selected row"
   assert.ok(calls.some((call) => call.options?.bg === "selectedBg"));
 });
 
+it("a multi-line row keeps the cursor on its first line and rules its detail span", () => {
+  const list = makeRowList({
+    rows: () => [{ id: "r1", lines: ["r1", "detail one", "detail two"] }],
+    theme: plainTheme,
+  });
+  assert.deepStrictEqual(list.render(40), ["→ r1", "  ├ detail one", "  └ detail two"]);
+});
+
 it("arrow keys always move and stop at the ends", () => {
   const list = makeRowList({ rows: () => rows(["r1", "r2", "r3"]), theme: plainTheme });
   assert.strictEqual(list.selectedId(), "r1");
@@ -157,6 +165,22 @@ it("the footer line renders below the rows", () => {
   assert.strictEqual(lines.at(-1), "esc close");
 });
 
+it("an indented row keeps its text under its parent and the cursor at the left edge", () => {
+  const list = makeRowList({
+    rows: () => [
+      { id: "parent", lines: ["parent"] },
+      { id: "child", indent: 1, lines: ["child"] },
+      { id: "grandchild", indent: 2, lines: ["grandchild"] },
+    ],
+    theme: plainTheme,
+  });
+  assert.deepStrictEqual(list.render(40), ["→ parent", "    child", "      grandchild"]);
+  list.select("child");
+  assert.deepStrictEqual(list.render(40), ["  parent", "→   child", "      grandchild"]);
+  list.select("grandchild");
+  assert.deepStrictEqual(list.render(40), ["  parent", "    child", "→     grandchild"]);
+});
+
 it("a content change under stable identities renders fresh without invalidate", () => {
   let content = "first";
   const list = makeRowList({
@@ -167,6 +191,34 @@ it("a content change under stable identities renders fresh without invalidate", 
   content = "second";
   const lines = list.render(40);
   assert.ok(lines[0]?.includes("second"), lines[0]);
+});
+
+it("a group span keeps its children inside the window when the parent sits at the bottom", () => {
+  const rows: SelectableRow[] = Array.from({ length: 10 }, (_, index) => ({
+    id: `filler ${index}`,
+    lines: [`filler ${index}`],
+  }));
+  rows.push(
+    { id: "parent", lines: ["parent"] },
+    { id: "child 0", follows: "parent", indent: 1, lines: ["child 0"] },
+    { id: "child 1", follows: "parent", indent: 1, lines: ["child 1"] },
+  );
+  const list = makeRowList({ rows: () => rows, theme: plainTheme, maxLines: 4 });
+  list.select("parent");
+  const lines = list.render(40);
+  assert.strictEqual(lines.length, 4);
+  assert.ok(
+    lines.some((line) => line.includes("→ parent")),
+    lines.join("\n"),
+  );
+  assert.ok(
+    lines.some((line) => line.includes("child 0")),
+    lines.join("\n"),
+  );
+  assert.ok(
+    lines.some((line) => line.includes("child 1")),
+    lines.join("\n"),
+  );
 });
 
 it("the cursor stays inside maxLines and the list scrolls", () => {
@@ -182,6 +234,40 @@ it("the cursor stays inside maxLines and the list scrolls", () => {
   assert.ok(!lines[0]?.includes("row 0"), lines.join("\n"));
 });
 
+it("the window keeps an expanded row's detail span visible", () => {
+  const all = Array.from({ length: 8 }, (_, index) =>
+    index === 7
+      ? { id: `r${index}`, lines: [`r${index}`, "detail one", "detail two", "detail three"] }
+      : { id: `r${index}`, lines: [`r${index}`] },
+  );
+  const list = makeRowList({ rows: () => all, theme: plainTheme, maxLines: 4 });
+  list.select("r7");
+  const lines = list.render(40);
+  assert.strictEqual(lines.length, 4);
+  assert.ok(lines.some((line) => line.includes("→ r7")));
+  assert.ok(lines.some((line) => line.includes("detail three")));
+});
+
+it("a distant parent does not push the selected child out of the window", () => {
+  const rows: SelectableRow[] = [{ id: "parent", lines: ["parent"] }];
+  for (let index = 0; index < 20; index += 1) {
+    rows.push({
+      id: `child ${index}`,
+      follows: "parent",
+      indent: 1,
+      lines: [`child ${index}`],
+    });
+  }
+  const list = makeRowList({ rows: () => rows, theme: plainTheme, maxLines: 5 });
+  list.select("child 19");
+  const lines = list.render(40);
+  assert.strictEqual(lines.length, 5);
+  assert.ok(
+    lines.some((line) => line.includes("→   child 19")),
+    lines.join("\n"),
+  );
+});
+
 it("cached lines carry no theme colors; styling happens on every render", () => {
   const { theme, calls } = recordingTheme();
   const list = makeRowList({ rows: () => rows(["r1", "r2"]), theme });
@@ -195,18 +281,22 @@ it("cached lines carry no theme colors; styling happens on every render", () => 
 });
 
 it("an unchanged width and row set serves the cached render", () => {
-  let reads = 0;
-  const list = makeRowList({
-    rows: () => {
-      reads += 1;
-      return rows(["r1", "r2"]);
+  let lineReads = 0;
+  const row: SelectableRow = {
+    id: "r1",
+    get lines() {
+      lineReads += 1;
+      return ["r1"];
     },
-    theme: plainTheme,
-  });
+  };
+  const list = makeRowList({ rows: () => [row], theme: plainTheme });
   const first = list.render(40);
+  const afterFirst = lineReads;
   const second = list.render(40);
   assert.deepStrictEqual(second, first);
-  assert.ok(reads >= 2);
+  // The signature reads the lines once; a cache miss would read them again.
+  assert.strictEqual(afterFirst, 2);
+  assert.strictEqual(lineReads, 3);
 });
 
 it("nothing renders wider than the width", () => {

@@ -12,6 +12,10 @@ export interface SelectableRow {
   readonly id: string;
   /** Rendered above the row when it differs from the previous row's header. */
   readonly header?: string;
+  /** Extra two-space levels before the row text; selection stays at the left edge. */
+  readonly indent?: number;
+  /** The row whose expansion owns this row; a group span stays visible with its owner. */
+  readonly follows?: string;
   readonly lines: readonly string[];
 }
 
@@ -41,7 +45,14 @@ interface Entry {
   readonly header: boolean;
   readonly id?: string;
   readonly text: string;
+  readonly indent: number;
+  /** The row whose expansion owns this row; `undefined` for a top-level row. */
+  readonly follows: string | undefined;
   readonly selected: boolean;
+  /** A detail line under a multi-line row: indented and closed by a rule, never a cursor. */
+  readonly continuation: boolean;
+  readonly first: boolean;
+  readonly last: boolean;
 }
 
 const buildEntries = (rows: readonly SelectableRow[], selectedId: string | undefined): Entry[] => {
@@ -49,22 +60,57 @@ const buildEntries = (rows: readonly SelectableRow[], selectedId: string | undef
   let previousHeader: string | undefined;
   for (const row of rows) {
     if (row.header !== undefined && row.header !== previousHeader) {
-      entries.push({ header: true, text: row.header, selected: false });
+      entries.push({
+        header: true,
+        text: row.header,
+        indent: 0,
+        follows: undefined,
+        selected: false,
+        continuation: false,
+        first: false,
+        last: false,
+      });
     }
     previousHeader = row.header;
-    for (const line of row.lines) {
-      entries.push({ header: false, id: row.id, text: line, selected: row.id === selectedId });
+    const lines = row.lines;
+    for (const [index, line] of lines.entries()) {
+      entries.push({
+        header: false,
+        id: row.id,
+        text: line,
+        indent: row.indent ?? 0,
+        follows: row.follows,
+        selected: row.id === selectedId && index === 0,
+        continuation: index > 0,
+        first: index === 1,
+        last: index === lines.length - 1,
+      });
     }
   }
   return entries;
 };
 
-/** The window that keeps the selected row inside `maxLines`. */
+/** The window that keeps the selected row, its detail span and its open group inside `maxLines`. */
 const windowOf = (entries: readonly Entry[], maxLines: number | undefined): readonly Entry[] => {
   if (maxLines === undefined || entries.length <= maxLines) return entries;
   const selectedIndex = entries.findIndex((entry) => entry.selected);
-  const anchor = selectedIndex === -1 ? 0 : selectedIndex;
-  const start = Math.max(0, Math.min(entries.length - maxLines, anchor - maxLines + 1));
+  const selectedLine = selectedIndex === -1 ? 0 : selectedIndex;
+  const selectedEntry = entries[selectedLine];
+  let first = selectedLine;
+  let anchor = selectedLine;
+  while (entries[anchor + 1]?.continuation === true) anchor += 1;
+  if (selectedEntry !== undefined) {
+    while (entries[anchor + 1]?.follows === selectedEntry.id) anchor += 1;
+  }
+  if (selectedEntry?.follows !== undefined) {
+    const owner = entries.findIndex((entry) => entry.id === selectedEntry.follows);
+    // A distant owner must never push the selected child out of the window.
+    if (owner !== -1 && anchor - owner + 1 <= maxLines) first = Math.min(first, owner);
+  }
+  const start = Math.max(
+    0,
+    Math.min(entries.length - maxLines, Math.min(first, anchor - maxLines + 1)),
+  );
   return entries.slice(start, start + maxLines);
 };
 
@@ -128,8 +174,18 @@ export const makeRowList = (options: RowListOptions): RowList => {
     if (entry.header) {
       return theme.style(truncateToWidth(entry.text, width), { fg: "muted", bold: true });
     }
-    if (!entry.selected) return truncateToWidth(`  ${entry.text}`, width);
-    const plain = truncateToWidth(`${SELECTION_MARKER}${entry.text}`, width);
+    if (entry.continuation) {
+      const gutter = "  ".repeat(entry.indent + 1);
+      const prefix = entry.last ? `${gutter}└ ` : entry.first ? `${gutter}├ ` : `${gutter}│ `;
+      return theme.fg("dim", truncateToWidth(`${prefix}${entry.text}`, width));
+    }
+    if (!entry.selected) {
+      return truncateToWidth(`${"  ".repeat(entry.indent + 1)}${entry.text}`, width);
+    }
+    const plain = truncateToWidth(
+      `${SELECTION_MARKER}${"  ".repeat(entry.indent)}${entry.text}`,
+      width,
+    );
     const marked = plain.startsWith(SELECTION_MARKER)
       ? `${theme.fg("accent", SELECTION_MARKER)}${plain.slice(SELECTION_MARKER.length)}`
       : plain;
@@ -147,7 +203,10 @@ export const makeRowList = (options: RowListOptions): RowList => {
       selected ?? "",
       footer ?? "",
       String(options.maxLines ?? ""),
-      ...rows.map((row) => `${row.id}\u0001${row.header ?? ""}\u0001${row.lines.join("\u0000")}`),
+      ...rows.map(
+        (row) =>
+          `${row.id}\u0001${String(row.indent ?? 0)}\u0001${row.follows ?? ""}\u0001${row.header ?? ""}\u0001${row.lines.join("\u0000")}`,
+      ),
     ].join("\u0002");
     if (signature !== cachedSignature) {
       cachedWindow = windowOf(buildEntries(rows, selected), options.maxLines);

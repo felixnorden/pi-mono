@@ -23,23 +23,16 @@ export const targetLabel = (target: ActionTarget): string =>
   target.gate === undefined ? `run ${target.runId}` : `gate ${target.gate} on run ${target.runId}`;
 
 /**
- * The one map from an activation to one existing write. `primary` is the
- * row's own verb: `stop` for a run row, `approve` for a gate row. `inspect`
- * is not a write.
+ * The one map from an activation to one existing write: `stop` on a run row,
+ * `approve` or `deny` on a gate row.
  */
 export const requestFor = (target: ActionTarget, verb: OverlayVerb): ControlRequest | undefined => {
-  if (verb === "inspect") return undefined;
   if (verb === "stop") {
     return target.gate === undefined ? { action: "stop", run: target.runId } : undefined;
   }
-  if (verb === "approve" || verb === "deny") {
-    return target.gate === undefined
-      ? undefined
-      : { action: verb, run: target.runId, gate: target.gate };
-  }
   return target.gate === undefined
-    ? { action: "stop", run: target.runId }
-    : { action: "approve", run: target.runId, gate: target.gate };
+    ? undefined
+    : { action: verb, run: target.runId, gate: target.gate };
 };
 
 export interface ActionResult {

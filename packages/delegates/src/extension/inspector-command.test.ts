@@ -18,9 +18,11 @@ import { registerDelegatesCommand } from "./commands.ts";
 import { createCatalogue, defineAgent } from "../domain/definitions.ts";
 import { CODING_EXTENSION } from "../domain/names.ts";
 import { launch, type HostDefaults } from "../domain/orchestration/launch.ts";
-import { GateDoc, GateIndexDoc } from "../domain/orchestration/gates.ts";
+import { GateDoc, GateIndexDoc, type GateRecord } from "../domain/orchestration/gates.ts";
 import { RunDoc, RunIndexDoc } from "../domain/run-records.ts";
 import type { ChildView, RunStatus, RunView, SessionView } from "../domain/view.ts";
+import type { LogFields, LogLevel, LogSink } from "../runtime/log.ts";
+import type { ActionResult } from "../presentation/actions.ts";
 import {
   isLiveStatus,
   liveAddress,
@@ -33,17 +35,16 @@ import { HostModelAdapter } from "../runtime/models.ts";
 import { openSessionRuntime, type SessionRuntime } from "../runtime/session.ts";
 import {
   ACTIVATION_ENTRY,
+  ensureInspector,
   hostFor,
-  INSPECT_SHORTCUT,
   readActivation,
   registerInspectorOverlay,
-  restoreInspector,
   runDelegatesCommand,
-  syncInspectorBranch,
   teardownInspector,
   type InspectorCommandDeps,
 } from "./inspector-command.ts";
 import { OVERLAY_OPTIONS } from "../presentation/overlay.ts";
+import { DEFAULT_INSPECT_SHORTCUT } from "../presentation/shortcut.ts";
 
 const plainTheme = {
   fg: (_color: string, text: string): string => text,
@@ -68,13 +69,29 @@ const deployer = defineAgent({
 
 const gatedCatalogue = createCatalogue([deployer]);
 
-const openRuntime = async (): Promise<SessionRuntime> => {
+const openRuntime = async (log?: LogSink): Promise<SessionRuntime> => {
   const sessionDir = await mkdtemp(join(tmpdir(), "delegates-inspector-command-"));
   return openSessionRuntime({
     identity: { sessionId: "s-1", sessionDir, cwd: sessionDir, agentDir: sessionDir },
     models: new HostModelAdapter(stubHostSource()),
     storage: new MemoryStorage(),
+    ...(log === undefined ? {} : { log }),
   });
+};
+
+const recordingLog = (): {
+  readonly sink: LogSink;
+  readonly entries: { level: LogLevel; code: string; fields: LogFields }[];
+} => {
+  const entries: { level: LogLevel; code: string; fields: LogFields }[] = [];
+  return {
+    entries,
+    sink: {
+      write: (level, code, fields = {}) => {
+        entries.push({ level, code, fields });
+      },
+    },
+  };
 };
 
 const runView = (
@@ -85,6 +102,7 @@ const runView = (
   conversationId: null,
   taskId: null,
   answer: null,
+  durationMs: null,
   children: [],
   missing: [],
   gates: [],
@@ -100,6 +118,7 @@ const childView = (
   agent: "scout",
   status: "running",
   answer: null,
+  durationMs: null,
   ...input,
 });
 
@@ -110,6 +129,21 @@ const view = (runs: readonly RunView[], gates: SessionView["gates"] = []): Sessi
   reviews: [],
 });
 
+const gateOf = (input: Partial<GateRecord> & { readonly gate: string }): GateRecord => ({
+  runId: "run:r1",
+  status: "pending",
+  tool: "bash",
+  taskId: null,
+  taskIds: [],
+  childRunIds: [],
+  requestedAt: 1_000,
+  deadline: 0,
+  decision: null,
+  decidedBy: null,
+  reason: null,
+  ...input,
+});
+
 const liveView = (label = "deployer", status: RunStatus = "running"): SessionView =>
   view([
     runView({
@@ -117,7 +151,9 @@ const liveView = (label = "deployer", status: RunStatus = "running"): SessionVie
       status,
       conversationId: 10,
       definition: "fanout",
-      children: [childView({ child: 0, runId: "run:a", conversationId: 10, agent: label, status })],
+      children: [
+        childView({ child: 0, runId: "run:a:child:0", conversationId: 10, agent: label, status }),
+      ],
     }),
   ]);
 
@@ -152,10 +188,12 @@ const depsOf = (
   options: {
     readonly observe?: ReturnType<typeof fakeObservations>;
     readonly view?: () => Promise<SessionView>;
+    readonly shortcut?: string;
   } = {},
 ): InspectorCommandDeps => ({
   runtime: () => runtime,
   host: (ctx) => hostFor(stub.api, ctx),
+  ...(options.shortcut === undefined ? {} : { shortcut: options.shortcut }),
   inspector: {
     ...(options.observe === undefined ? {} : { observe: options.observe }),
     ...(options.view === undefined ? {} : { view: options.view }),
@@ -175,6 +213,9 @@ const widgetFactory = (
 
 const markerEntries = (stub: StubPi): SessionEntry[] =>
   stub.entries.filter((entry) => entry.type === "custom" && entry.customType === ACTIVATION_ENTRY);
+
+const activationMarker = (active: boolean): SessionEntry =>
+  ({ type: "custom", customType: ACTIVATION_ENTRY, data: { active } }) as SessionEntry;
 
 const seedListing = async (runtime: SessionRuntime): Promise<void> => {
   await runtime.harness.commit(async (tx) => {
@@ -324,6 +365,53 @@ it("a second press deactivates everything once", async () => {
   }
 });
 
+it("two presses before the first activation settles build one layer and end off", async () => {
+  const stub = makeStubPi({ mode: "tui" });
+  const runtime = await openRuntime();
+  const fake = fakeObservations();
+  const views = sequence([liveView()]);
+  try {
+    const deps = depsOf(stub, runtime, { observe: fake, view: views.read });
+    await Promise.all([
+      runDelegatesCommand(deps, ctxOf(stub)),
+      runDelegatesCommand(deps, ctxOf(stub)),
+    ]);
+
+    assert.ok(fake.attaches.length > 0);
+    assert.strictEqual(fake.detaches.length, fake.attaches.length);
+    assert.deepStrictEqual(fake.attached(), []);
+    assert.strictEqual(stub.widgetCalls.filter((call) => call.content !== undefined).length, 1);
+    assert.deepStrictEqual(
+      markerEntries(stub).map((entry) => (entry as { data?: { active?: boolean } }).data),
+      [{ active: true }, { active: false }],
+    );
+  } finally {
+    await reset();
+    await runtime.close();
+  }
+});
+
+it("a teardown waits for an activation that is still building", async () => {
+  const stub = makeStubPi({ mode: "tui" });
+  const runtime = await openRuntime();
+  const fake = fakeObservations();
+  const views = sequence([liveView()]);
+  try {
+    const deps = depsOf(stub, runtime, { observe: fake, view: views.read });
+    const starting = runDelegatesCommand(deps, ctxOf(stub));
+    await teardownInspector({ markOff: false });
+    await starting;
+
+    assert.ok(fake.attaches.length > 0);
+    assert.strictEqual(fake.detaches.length, fake.attaches.length);
+    assert.deepStrictEqual(fake.attached(), []);
+    assert.strictEqual(stub.widgetCalls.at(-1)?.content, undefined);
+  } finally {
+    await reset();
+    await runtime.close();
+  }
+});
+
 it("a third press reactivates at revision 1", async () => {
   const stub = makeStubPi({ mode: "tui" });
   const runtime = await openRuntime();
@@ -442,6 +530,71 @@ it("readActivation takes the last entry, and a false marker turns it off", () =>
   assert.strictEqual(readActivation([{ type: "label" } as SessionEntry]), false);
 });
 
+it("ensureInspector activates a session with no marker, once", async () => {
+  const stub = makeStubPi({ mode: "tui" });
+  const runtime = await openRuntime();
+  const fake = fakeObservations();
+  const views = sequence([liveView()]);
+  try {
+    await ensureInspector(depsOf(stub, runtime, { observe: fake, view: views.read }), ctxOf(stub));
+    assert.deepStrictEqual(
+      markerEntries(stub).map((entry) => (entry as { data?: { active?: boolean } }).data),
+      [{ active: true }],
+    );
+    assert.strictEqual(stub.widgetCalls.length, 1);
+
+    await ensureInspector(depsOf(stub, runtime, { observe: fake, view: views.read }), ctxOf(stub));
+    assert.strictEqual(markerEntries(stub).length, 1);
+    assert.strictEqual(stub.widgetCalls.length, 1);
+  } finally {
+    await reset();
+    await runtime.close();
+  }
+});
+
+it("ensureInspector leaves an explicit off marker alone", async () => {
+  const stub = makeStubPi({ mode: "tui" });
+  stub.entries.push(activationMarker(false));
+  const runtime = await openRuntime();
+  try {
+    await ensureInspector(depsOf(stub, runtime), ctxOf(stub));
+    assert.deepStrictEqual(stub.widgetCalls, []);
+    assert.strictEqual(markerEntries(stub).length, 1);
+  } finally {
+    await reset();
+    await runtime.close();
+  }
+});
+
+it("ensureInspector activates an active marker without appending", async () => {
+  const stub = makeStubPi({ mode: "tui" });
+  stub.entries.push(activationMarker(true));
+  const runtime = await openRuntime();
+  const fake = fakeObservations();
+  const views = sequence([liveView()]);
+  try {
+    await ensureInspector(depsOf(stub, runtime, { observe: fake, view: views.read }), ctxOf(stub));
+    assert.strictEqual(markerEntries(stub).length, 1);
+    assert.strictEqual(stub.widgetCalls.length, 1);
+  } finally {
+    await reset();
+    await runtime.close();
+  }
+});
+
+it("ensureInspector does nothing outside tui", async () => {
+  const stub = makeStubPi({ mode: "rpc" });
+  const runtime = await openRuntime();
+  try {
+    await ensureInspector(depsOf(stub, runtime), ctxOf(stub));
+    assert.deepStrictEqual(stub.entries, []);
+    assert.deepStrictEqual(stub.widgetCalls, []);
+  } finally {
+    await reset();
+    await runtime.close();
+  }
+});
+
 it("a live row is one that can still change", () => {
   for (const status of ["queued", "running", "waiting"] as const) {
     assert.strictEqual(isLiveStatus(status), true);
@@ -483,10 +636,10 @@ const registerOverlay = (stub: StubPi, deps: InspectorCommandDeps): void => {
   registerInspectorOverlay(stub.api, deps);
 };
 
-const fireShortcut = (stub: StubPi): void => {
-  const shortcut = stub.registrations.shortcuts.get(INSPECT_SHORTCUT);
-  assert.ok(shortcut !== undefined);
-  void shortcut.handler(ctxOf(stub));
+const fireShortcut = (stub: StubPi, shortcut = DEFAULT_INSPECT_SHORTCUT): void => {
+  const registered = stub.registrations.shortcuts.get(shortcut);
+  assert.ok(registered !== undefined);
+  void registered.handler(ctxOf(stub));
 };
 
 const fireOverlayCommand = (stub: StubPi): void => {
@@ -536,6 +689,33 @@ it("the shortcut mounts one overlay per press", async () => {
     assert.deepStrictEqual(overlayOptions?.(), OVERLAY_OPTIONS);
     const mounted = mountOverlay(stub);
     assert.ok(mounted.component.render(80)[0]?.includes("Delegates"));
+  } finally {
+    await reset();
+    await runtime.close();
+  }
+});
+
+it("a configured shortcut registers that key and the strip names it", async () => {
+  const stub = makeStubPi({ mode: "tui" });
+  const runtime = await openRuntime();
+  const fake = fakeObservations();
+  const views = sequence([liveView()]);
+  try {
+    const deps = depsOf(stub, runtime, {
+      observe: fake,
+      view: views.read,
+      shortcut: "ctrl+alt+i",
+    });
+    registerOverlay(stub, deps);
+    await runDelegatesCommand(deps, ctxOf(stub));
+
+    assert.ok(stub.registrations.shortcuts.has("ctrl+alt+i"));
+    assert.strictEqual(stub.registrations.shortcuts.has(DEFAULT_INSPECT_SHORTCUT), false);
+    const lines = widgetFactory(stub)(makeStubTui(), plainTheme).render(80);
+    assert.ok(lines[1]?.includes("ctrl+alt+i"), lines.join("\n"));
+
+    fireShortcut(stub, "ctrl+alt+i");
+    await waitFor(() => stub.customCalls.length === 1, "the configured shortcut mounted");
   } finally {
     await reset();
     await runtime.close();
@@ -654,9 +834,15 @@ it("a publication repaints the open overlay", async () => {
     const { tui, component } = mountOverlay(stub);
     component.render(80);
     assert.strictEqual(tui.renders, 0);
+    component.handleInput("\r");
 
+    const rendersBeforePush = tui.renders;
     fake.push(RUN_INDEX_ADDRESS);
-    await waitFor(() => tui.renders === 1, "the publication repainted the overlay", 2_000);
+    await waitFor(
+      () => tui.renders === rendersBeforePush + 1,
+      "the publication repainted the overlay",
+      2_000,
+    );
     assert.ok(component.render(80).some((line) => line.includes("second")));
   } finally {
     await reset();
@@ -723,6 +909,176 @@ it("the action status line survives the push that settles the row", async () => 
   }
 });
 
+it("a gate on a waiting child is approved through the parent run", async () => {
+  const stub = makeStubPi({ mode: "tui" });
+  const runtime = await openRuntime();
+  const childRun = "run:fan:child:0";
+  const current = view(
+    [
+      runView({
+        runId: "run:fan",
+        definition: "fanout",
+        status: "waiting",
+        gates: ["deploy"],
+        children: [childView({ child: 0, runId: childRun, agent: "deployer", status: "waiting" })],
+      }),
+    ],
+    [gateOf({ runId: "run:fan", gate: "deploy", childRunIds: [childRun] })],
+  );
+  const targets: unknown[] = [];
+  try {
+    const deps: InspectorCommandDeps = {
+      ...depsOf(stub, runtime, { view: async () => current }),
+      action: (input) => {
+        targets.push(input.target);
+        return Promise.resolve({ ok: true, message: "approved gate deploy" });
+      },
+    };
+    registerOverlay(stub, deps);
+    await runDelegatesCommand(deps, ctxOf(stub));
+    fireShortcut(stub);
+    await waitFor(() => stub.customCalls.length === 1, "the overlay mounted");
+    const { component } = mountOverlay(stub);
+
+    component.handleInput("\r");
+    component.handleInput("\x1b[B");
+    assert.strictEqual(
+      component.render(80).some((line) => line.includes("deployer")),
+      true,
+    );
+    component.handleInput("a");
+
+    assert.deepStrictEqual(targets, [
+      { rowId: `child:${childRun}`, runId: "run:fan", gate: "deploy" },
+    ]);
+  } finally {
+    await reset();
+    await runtime.close();
+  }
+});
+
+it("a late action result writes no status line after the overlay closes", async () => {
+  const stub = makeStubPi({ mode: "tui" });
+  const runtime = await openRuntime();
+  const fake = fakeObservations();
+  const views = sequence([liveView()]);
+  let settle: ((result: ActionResult) => void) | undefined;
+  try {
+    const deps: InspectorCommandDeps = {
+      ...depsOf(stub, runtime, { observe: fake, view: views.read }),
+      action: () =>
+        new Promise<ActionResult>((resolve) => {
+          settle = resolve;
+        }),
+    };
+    registerOverlay(stub, deps);
+    await runDelegatesCommand(deps, ctxOf(stub));
+    fireShortcut(stub);
+    await waitFor(() => stub.customCalls.length === 1, "the overlay mounted");
+    const first = mountOverlay(stub);
+    first.component.handleInput("s");
+    first.component.handleInput("\x1b");
+    assert.strictEqual(first.call.doneCalls, 1);
+
+    settle?.({ ok: true, message: "stopped run run:a" });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    fireShortcut(stub);
+    await waitFor(() => stub.customCalls.length === 2, "the overlay reopened");
+    const lines = mountOverlay(stub).component.render(80);
+    assert.ok(!lines.some((line) => line.includes("stopped run run:a")), lines.join("\n"));
+  } finally {
+    await reset();
+    await runtime.close();
+  }
+});
+
+it("a rejected action is logged and leaves no status line", async () => {
+  const stub = makeStubPi({ mode: "tui" });
+  const log = recordingLog();
+  const runtime = await openRuntime(log.sink);
+  const fake = fakeObservations();
+  const views = sequence([liveView()]);
+  try {
+    const deps: InspectorCommandDeps = {
+      ...depsOf(stub, runtime, { observe: fake, view: views.read }),
+      action: () => Promise.reject(new Error("boom")),
+    };
+    registerOverlay(stub, deps);
+    await runDelegatesCommand(deps, ctxOf(stub));
+    fireShortcut(stub);
+    await waitFor(() => stub.customCalls.length === 1, "the overlay mounted");
+    const { component } = mountOverlay(stub);
+    component.handleInput("s");
+
+    await waitFor(
+      () => log.entries.filter((entry) => entry.code === "inspector.action_failed").length > 0,
+      "the rejected action was logged",
+    );
+    const failures = log.entries.filter((entry) => entry.code === "inspector.action_failed");
+    assert.strictEqual(failures.length, 1);
+    assert.ok(String(failures[0]?.fields.detail).includes("boom"), JSON.stringify(failures));
+    assert.ok(!component.render(80).some((line) => line.includes("stopped run")));
+  } finally {
+    await reset();
+    await runtime.close();
+  }
+});
+
+it("a second verb while one is in flight is dispatched and the last result wins", async () => {
+  const stub = makeStubPi({ mode: "tui" });
+  const runtime = await openRuntime();
+  const fake = fakeObservations();
+  const gated = view(
+    [],
+    [gateOf({ gate: "deploy", requestedAt: 1_000 }), gateOf({ gate: "smoke", requestedAt: 2_000 })],
+  );
+  const views = sequence([gated]);
+  const pending: ((result: ActionResult) => void)[] = [];
+  const targets: string[] = [];
+  try {
+    const deps: InspectorCommandDeps = {
+      ...depsOf(stub, runtime, { observe: fake, view: views.read }),
+      action: (input) => {
+        targets.push(input.target.gate ?? input.target.runId);
+        return new Promise<ActionResult>((resolve) => {
+          pending.push(resolve);
+        });
+      },
+    };
+    registerOverlay(stub, deps);
+    await runDelegatesCommand(deps, ctxOf(stub));
+    fireShortcut(stub);
+    await waitFor(() => stub.customCalls.length === 1, "the overlay mounted");
+    const { component } = mountOverlay(stub);
+
+    component.handleInput("a");
+    component.handleInput("\x1b[B");
+    component.handleInput("a");
+    assert.deepStrictEqual(targets, ["deploy", "smoke"]);
+    assert.strictEqual(pending.length, 2);
+
+    // The second gate resolves first; the first must not overwrite it.
+    pending[1]?.({ ok: true, message: "approved gate smoke on run run:r1" });
+    await Promise.resolve();
+    await Promise.resolve();
+    pending[0]?.({ ok: true, message: "approved gate deploy on run run:r1" });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const lines = component.render(80);
+    assert.ok(
+      lines.some((line) => line.includes("approved gate smoke")),
+      lines.join("\n"),
+    );
+    assert.ok(!lines.some((line) => line.includes("approved gate deploy")), lines.join("\n"));
+  } finally {
+    await reset();
+    await runtime.close();
+  }
+});
+
 it("three toggles append three markers", async () => {
   const stub = makeStubPi({ mode: "tui" });
   const runtime = await openRuntime();
@@ -737,161 +1093,6 @@ it("three toggles append three markers", async () => {
       markerEntries(stub).map((entry) => (entry as { data?: { active?: boolean } }).data),
       [{ active: true }, { active: false }, { active: true }],
     );
-  } finally {
-    await reset();
-    await runtime.close();
-  }
-});
-
-it("a reload disposes the old layer and restores the strip from the marker", async () => {
-  const stub = makeStubPi({ mode: "tui" });
-  const runtime = await openRuntime();
-  const fake = fakeObservations();
-  const views = sequence([liveView("first"), liveView("second")]);
-  try {
-    const deps = depsOf(stub, runtime, { observe: fake, view: views.read });
-    await runDelegatesCommand(deps, ctxOf(stub));
-    const attaches = fake.attaches.length;
-    await teardownInspector({ markOff: false });
-    assert.strictEqual(fake.detaches.length, attaches);
-    assert.strictEqual(stub.notices.length, 0);
-
-    await restoreInspector(deps, ctxOf(stub), { reason: "reload" });
-    assert.strictEqual(typeof stub.widgetCalls.at(-1)?.content, "function");
-    assert.strictEqual(fake.attaches.length, attaches * 2);
-    const component = widgetFactory(stub)(makeStubTui(), plainTheme);
-    assert.ok(component.render(80).some((line) => line.includes("second")));
-    assert.strictEqual(stub.notices.length, 0);
-  } finally {
-    await reset();
-    await runtime.close();
-  }
-});
-
-it("a resume restores the strip", async () => {
-  const stub = makeStubPi({ mode: "tui" });
-  const runtime = await openRuntime();
-  const fake = fakeObservations();
-  const views = sequence([liveView("first"), liveView("second")]);
-  try {
-    const deps = depsOf(stub, runtime, { observe: fake, view: views.read });
-    await runDelegatesCommand(deps, ctxOf(stub));
-    await teardownInspector({ markOff: false });
-    const widgetCalls = stub.widgetCalls.length;
-    await restoreInspector(deps, ctxOf(stub), { reason: "resume" });
-    assert.strictEqual(stub.widgetCalls.length, widgetCalls + 1);
-    assert.strictEqual(typeof stub.widgetCalls.at(-1)?.content, "function");
-    assert.strictEqual(stub.notices.length, 0);
-  } finally {
-    await reset();
-    await runtime.close();
-  }
-});
-
-it("a new session starts with no surfaces", async () => {
-  const stub = makeStubPi({ mode: "tui" });
-  stub.entries.push({
-    type: "custom",
-    customType: ACTIVATION_ENTRY,
-    data: { active: true },
-  } as SessionEntry);
-  const runtime = await openRuntime();
-  const fake = fakeObservations();
-  try {
-    const deps = depsOf(stub, runtime, { observe: fake, view: async () => liveView() });
-    await restoreInspector(deps, ctxOf(stub), { reason: "new" });
-    assert.strictEqual(stub.widgetCalls.length, 0);
-    assert.strictEqual(stub.customCalls.length, 0);
-    assert.strictEqual(fake.attaches.length, 0);
-    assert.strictEqual(markerEntries(stub).length, 1);
-  } finally {
-    await reset();
-    await runtime.close();
-  }
-});
-
-it("a forked session starts with no surfaces and normalises the marker", async () => {
-  const stub = makeStubPi({ mode: "tui" });
-  stub.entries.push({
-    type: "custom",
-    customType: ACTIVATION_ENTRY,
-    data: { active: true },
-  } as SessionEntry);
-  const runtime = await openRuntime();
-  const fake = fakeObservations();
-  try {
-    const deps = depsOf(stub, runtime, { observe: fake, view: async () => liveView() });
-    await restoreInspector(deps, ctxOf(stub), { reason: "fork" });
-    assert.strictEqual(stub.widgetCalls.length, 0);
-    assert.strictEqual(fake.attaches.length, 0);
-    assert.deepStrictEqual(
-      markerEntries(stub).map((entry) => (entry as { data?: { active?: boolean } }).data),
-      [{ active: true }, { active: false }],
-    );
-
-    await restoreInspector(deps, ctxOf(stub), { reason: "reload" });
-    assert.strictEqual(stub.widgetCalls.length, 0);
-    assert.strictEqual(fake.attaches.length, 0);
-    assert.strictEqual(markerEntries(stub).length, 2);
-  } finally {
-    await reset();
-    await runtime.close();
-  }
-});
-
-it("a branch switch with an active marker and no activation provisions", async () => {
-  const stub = makeStubPi({ mode: "tui" });
-  stub.entries.push({
-    type: "custom",
-    customType: ACTIVATION_ENTRY,
-    data: { active: true },
-  } as SessionEntry);
-  const runtime = await openRuntime();
-  const fake = fakeObservations();
-  try {
-    const deps = depsOf(stub, runtime, { observe: fake, view: async () => liveView() });
-    await syncInspectorBranch(deps, ctxOf(stub));
-    assert.strictEqual(stub.widgetCalls.length, 1);
-    assert.ok(fake.attaches.length > 0);
-    assert.strictEqual(markerEntries(stub).length, 1);
-  } finally {
-    await reset();
-    await runtime.close();
-  }
-});
-
-it("a branch switch re-reads the marker", async () => {
-  const stub = makeStubPi({ mode: "tui" });
-  const runtime = await openRuntime();
-  const fake = fakeObservations();
-  const views = sequence([liveView("first"), liveView("second")]);
-  try {
-    const deps = depsOf(stub, runtime, { observe: fake, view: views.read });
-    await runDelegatesCommand(deps, ctxOf(stub));
-    const attaches = fake.attaches.length;
-
-    // The new branch's marker is off.
-    stub.entries.push({
-      type: "custom",
-      customType: ACTIVATION_ENTRY,
-      data: { active: false },
-    } as SessionEntry);
-    await syncInspectorBranch(deps, ctxOf(stub));
-    assert.strictEqual(stub.widgetCalls.at(-1)?.content, undefined);
-    assert.strictEqual(fake.detaches.length, attaches);
-
-    // An active branch while the owner is live changes nothing.
-    stub.entries.push({
-      type: "custom",
-      customType: ACTIVATION_ENTRY,
-      data: { active: true },
-    } as SessionEntry);
-    await restoreInspector(deps, ctxOf(stub), { reason: "reload" });
-    assert.strictEqual(fake.attaches.length, attaches * 2);
-    const widgetCalls = stub.widgetCalls.length;
-    await syncInspectorBranch(deps, ctxOf(stub));
-    assert.strictEqual(stub.widgetCalls.length, widgetCalls);
-    assert.strictEqual(fake.attaches.length, attaches * 2);
   } finally {
     await reset();
     await runtime.close();
@@ -922,29 +1123,6 @@ it("a forced close writes exactly one notice", async () => {
     assert.deepStrictEqual(fake.attached(), []);
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.strictEqual(stub.notices.length, 1);
-  } finally {
-    await reset();
-    await runtime.close();
-  }
-});
-
-it("session shutdown removes the strip, writes no notice, and disposes the layer once", async () => {
-  const stub = makeStubPi({ mode: "tui" });
-  const runtime = await openRuntime();
-  const fake = fakeObservations();
-  const views = sequence([liveView()]);
-  try {
-    await runDelegatesCommand(
-      depsOf(stub, runtime, { observe: fake, view: views.read }),
-      ctxOf(stub),
-    );
-    const entries = markerEntries(stub).length;
-    await teardownInspector({ markOff: false });
-    assert.strictEqual(stub.widgetCalls.at(-1)?.content, undefined);
-    assert.strictEqual(stub.notices.length, 0);
-    assert.strictEqual(new Set(fake.detaches).size, fake.detaches.length);
-    assert.deepStrictEqual(fake.attached(), []);
-    assert.strictEqual(markerEntries(stub).length, entries);
   } finally {
     await reset();
     await runtime.close();

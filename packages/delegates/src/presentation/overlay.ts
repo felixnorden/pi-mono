@@ -7,6 +7,7 @@ import {
   type SelectableRow,
   type VimRouter,
 } from "@ftrdotdev/pi-tui";
+import { isTerminalStatus } from "../domain/view.ts";
 import type { InspectorRow, InspectorSnapshot } from "./snapshot.ts";
 import {
   GATES_HEADER,
@@ -32,7 +33,7 @@ export const OVERLAY_OPTIONS = {
 /** Row lines the overlay may paint; the list scrolls to keep the cursor inside. */
 export const OVERLAY_MAX_LINES = 12;
 
-export type OverlayVerb = "primary" | "inspect" | "stop" | "approve" | "deny";
+export type OverlayVerb = "stop" | "approve" | "deny";
 
 export interface DelegatesOverlayOptions {
   readonly getSnapshot: () => InspectorSnapshot;
@@ -40,7 +41,7 @@ export interface DelegatesOverlayOptions {
   /** Optional; the router self-gates on the shared vim toggle. */
   readonly router?: VimRouter["Service"];
   readonly requestRender: () => void;
-  /** Slice 9 fills this in; Slice 8 proves the keymap and the close path. */
+  /** Called by the host when a row verb is dispatched; the write lives in `actions.ts`. */
   readonly onAction?: (rowId: string, verb: OverlayVerb) => void;
   readonly onClose: () => void;
   /** Registered with the activation so teardown can close the overlay without the host's help. */
@@ -56,18 +57,28 @@ export interface DelegatesOverlayOptions {
 export const detailLines = (row: InspectorRow): string[] => [
   `definition ${row.label} · lane ${row.lane} · status ${row.status}`,
   `conversation ${row.conversationId ?? "none"} · gates ${row.gates.join(", ") || "none"}`,
-  `diagnostic ${row.diagnostic ?? "none"} · age ${row.idleMs === null ? "none" : formatElapsed(row.idleMs)}`,
+  `diagnostic ${row.diagnostic ?? "none"} · ${
+    row.durationMs !== null
+      ? `took ${formatElapsed(row.durationMs)}`
+      : isTerminalStatus(row.status)
+        ? "took unknown"
+        : `age ${row.idleMs === null ? "none" : formatElapsed(row.idleMs)}`
+  }`,
 ];
 
 export const rowsOf = (
   snapshot: InspectorSnapshot,
   expandedId?: string,
+  openParents: ReadonlySet<string> = new Set(),
 ): readonly SelectableRow[] => [
-  ...snapshot.rows.map((row) => ({
-    id: row.id,
-    header: RUNS_HEADER,
-    lines: [rowLine(row), ...(row.id === expandedId ? detailLines(row) : [])],
-  })),
+  ...snapshot.rows
+    .filter((row) => row.parentId === null || openParents.has(row.parentId))
+    .map((row) => ({
+      id: row.id,
+      header: RUNS_HEADER,
+      lines: [rowLine(row), ...(row.id === expandedId ? detailLines(row) : [])],
+      ...(row.parentId === null ? {} : { indent: 1, follows: row.parentId }),
+    })),
   ...[...snapshot.gates]
     .sort((left, right) => right.idleMs - left.idleMs)
     .map((gate) => ({
@@ -93,19 +104,16 @@ export const makeDelegatesOverlay = (
   let unregisterClose: (() => void) | undefined;
   let closed = false;
   let expandedId: string | undefined;
+  const openParents = new Set<string>();
   const snapshot = (): InspectorSnapshot => options.getSnapshot();
 
   const list: RowList = makeRowList({
-    rows: () => rowsOf(snapshot(), expandedId),
+    rows: () => rowsOf(snapshot(), expandedId, openParents),
     theme: options.theme,
     ...(options.router === undefined ? {} : { router: options.router }),
     maxLines: OVERLAY_MAX_LINES,
     requestRender: options.requestRender,
-    onActivate: (id) => {
-      const current = snapshot();
-      const verb: OverlayVerb = current.gates.some((gate) => gate.id === id) ? "approve" : "stop";
-      options.onAction?.(id, verb);
-    },
+    onActivate: (id) => toggleExpanded(id),
   });
 
   const close = (): void => {
@@ -127,6 +135,12 @@ export const makeDelegatesOverlay = (
       ) {
         expandedId = undefined;
         list.invalidate();
+      }
+      for (const id of openParents) {
+        if (!current.rows.some((row) => row.id === id && row.childCount > 0)) {
+          openParents.delete(id);
+          list.invalidate();
+        }
       }
       const lines = [...list.render(width)];
       for (const lane of current.lanes) lines.push(truncateToWidth(laneLine(lane), width));
@@ -150,9 +164,15 @@ export const makeDelegatesOverlay = (
     if (id !== undefined) options.onAction?.(id, verb);
   };
 
-  const toggleExpanded = (): void => {
-    const id = list.selectedId();
-    if (id === undefined) return;
+  const toggleExpanded = (id: string): void => {
+    const row = snapshot().rows.find((candidate) => candidate.id === id);
+    if (row !== undefined && row.childCount > 0) {
+      if (openParents.has(id)) openParents.delete(id);
+      else openParents.add(id);
+      list.invalidate();
+      options.requestRender();
+      return;
+    }
     expandedId = expandedId === id ? undefined : id;
     list.invalidate();
     options.requestRender();
@@ -173,7 +193,8 @@ export const makeDelegatesOverlay = (
       return;
     }
     if (matchesKey(data, "i")) {
-      toggleExpanded();
+      const id = list.selectedId();
+      if (id !== undefined) toggleExpanded(id);
       return;
     }
     if (matchesKey(data, "s")) {

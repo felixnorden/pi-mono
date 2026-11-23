@@ -37,6 +37,8 @@ export interface ToolDeps {
   readonly launchWaitMs: () => number;
   /** The session sink; a no-op sink before the runtime exists. */
   readonly log: () => LogSink;
+  /** After a successful launch; the inspector auto-activates here. */
+  readonly onRunCreated?: (ctx: ExtensionContext) => void | Promise<void>;
 }
 
 /**
@@ -257,6 +259,13 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
           waitMs: deps.launchWaitMs(),
           ...(signal === undefined ? {} : { signal }),
         });
+        if (deps.onRunCreated !== undefined) {
+          try {
+            await deps.onRunCreated(ctx);
+          } catch {
+            // The run is committed; the inspector is a view and must not fail the launch.
+          }
+        }
         return {
           content: [{ type: "text", text: result.text }],
           details: { run: result.view },
