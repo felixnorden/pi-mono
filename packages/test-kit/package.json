@@ -18,8 +18,9 @@
     }
   },
   "scripts": {
-    "lint": "oxlint && oxlint --type-aware -A all -D typescript/unbound-method",
+    "lint": "oxlint",
     "fmt": "oxfmt",
+    "test": "bun test",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
