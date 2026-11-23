@@ -26,10 +26,12 @@
     "index.ts",
     "agents.ts",
     "src",
+    "examples",
     "skills/pi-delegates",
     "ROADMAP.md",
     "README.md",
     "TESTING.md",
+    "OPERATIONS.md",
     "LICENSE"
   ],
   "type": "module",

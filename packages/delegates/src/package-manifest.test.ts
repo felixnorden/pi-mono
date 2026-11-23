@@ -13,6 +13,7 @@ interface Manifest {
   readonly version?: string;
   readonly publishConfig?: { readonly access?: string };
   readonly exports?: Readonly<Record<string, string>>;
+  readonly files?: readonly string[];
   readonly dependencies?: Readonly<Record<string, string>>;
   readonly devDependencies?: Readonly<Record<string, string>>;
   readonly peerDependencies?: Readonly<Record<string, string>>;
@@ -38,6 +39,11 @@ it("the manifest points Pi at paths that exist", async () => {
 
   assert.strictEqual(manifest.name, "pi-delegates");
   assert.strictEqual(manifest.publishConfig?.access, "public");
+  assert.ok(manifest.files?.includes("examples"), "the package publishes examples");
+  assert.ok(
+    manifest.files?.includes("OPERATIONS.md"),
+    "the package publishes the operations guide",
+  );
   assert.strictEqual(manifest.dependencies?.["@earendil-works/pi-durable"], "1.6.0");
   assert.strictEqual(manifest.peerDependencies?.["@earendil-works/pi-coding-agent"], "1.6.0");
   assert.strictEqual(
@@ -123,7 +129,7 @@ it("the workspace pins one effect version", async () => {
   }
 });
 
-it("the package ships one changeset and a grouped roadmap", async () => {
+it("the package ships at least one changeset and a grouped roadmap", async () => {
   const changesetDir = join(WORKSPACE_ROOT, ".changeset");
   const entries = await readdir(changesetDir);
   const fixed = ["@ftrdotdev/pi-tui", "@ftrdotdev/pi-tracker", "@ftrdotdev/pi-inquiry"];

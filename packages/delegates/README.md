@@ -10,26 +10,59 @@ gate decisions and dispositions are still there.
 
 - Pi `1.6.0`, declared as a peer dependency.
 - Node `22.19.0` or newer. The store uses `node:sqlite`.
-- `@earendil-works/pi-durable` `1.6.0` is installed with the package.
 
 On load, the package checks that Pi resolved the same `@earendil-works/pi-ai`
 version that pi-durable pins. When the versions differ, it refuses to load and
 prints both versions.
 
-Remove `pi-subagents` before you install this package. Both extensions provide
-delegation tools, so pi-delegates refuses the session at startup while
-`pi-subagents` is installed:
+`pi-subagents` and `pi-delegates` both provide delegation tools, so
+`pi-delegates` refuses to start while the `pi-subagents` extension is loaded.
+Disable it for the run, or remove it:
 
 ```bash
 pi remove npm:pi-subagents
 pi install npm:pi-delegates
 ```
 
+## Inspector shortcut
+
+`ctrl+space` opens the inspector overlay while the inspector is active. Change
+it in `~/.pi/agent/delegates.json`:
+
+```json
+{ "inspectorShortcut": "ctrl+alt+i" }
+```
+
+Or set `PI_DELEGATES_INSPECTOR_SHORTCUT=ctrl+alt+i` for one run. `ctrl+i` is
+not used: legacy terminals send it as Tab. `ctrl+shift+...` bindings need a
+terminal with Kitty keyboard protocol support. If the OS reserves
+`ctrl+space` (macOS input switching, for example), use `ctrl+alt+i` or `f2`.
+Run `/reload` after editing the file.
+
+In the overlay, `enter` or `i` expands the selected row. On a `fanout` or
+review parent it shows the child rows; the Gates section stays visible below the
+tree. `enter` or `i` on a child shows its details. `s` stops a run, `a`
+approves a gate, `d` denies one, and `escape` closes. A waiting child with one
+gate also accepts `a` or `d`: the write goes to the parent run that owns the
+gate. Finished rows show `took <duration>`; live rows show their current
+activity or age. An expanded row keeps its details indented beneath it.
+`ctrl+space` only opens the overlay; it never acts on a row.
+
+When a gate becomes pending, one warning notice names the gate and any waiting
+child, and one message enters the parent session. The message tells the agent to
+ask you for the decision; it does not approve or deny the gate. These alerts run
+with the session, not with the inspector: turning `/delegates` off does not
+silence them. An alert is not repeated after an inspector toggle or a reload.
+
+`/delegates` toggles the inspector. The first delegate launch in a TUI session
+turns it on automatically. An explicit off stays off for later launches, and
+reload, resume and branch switch restore an active inspector.
+
 ## Agent skill
 
 The package ships a skill for agents. It covers when to delegate, launch
-shapes, run status, control and gates. Pi loads it when a task matches, or run
-`/skill:pi-delegates`.
+shapes, definition fields, run status, control, gates and gate automation. Pi
+loads it when a task matches, or run `/skill:pi-delegates`.
 
 ## Tools
 
@@ -68,14 +101,16 @@ definition. See [Register an agent with a gate](#register-an-agent-with-a-gate).
 
 ## `/delegates`
 
-`/delegates` lists the registered agents, the session's runs, the lane counts
-and the pending gates. Each agent line names its tools and gates. The command
-only reads. The three tools are the only writers.
+`/delegates` toggles the live inspector in a TUI session. `/delegates:list`
+prints the registered agents, the session's runs, the lane counts and the
+pending gates. Each agent line names its tools and gates. The command only
+reads. The three tools are the only writers.
 
 ## Register an agent with a gate
 
 Presets carry no gates. To gate a tool, register your own definition from a Pi
-extension.
+extension. From a checkout, [examples/gated.ts](./examples/gated.ts) is a
+one-file version of this recipe; see [examples/README.md](./examples/README.md).
 
 Create a local package with a manifest at
 `./pi-delegates-local/package.json`:
@@ -138,6 +173,11 @@ Call `delegate_launch`:
 { "request": { "kind": "single", "agent": "deployer", "task": "deploy the service" } }
 ```
 
+`match` is a case-sensitive substring of the raw `bash` command and applies to
+`bash` only. A rule with `match` on `read` never parks; omit `match` to park
+every call of a listed tool. The gate name is scoped to the run, so one
+decision covers every child that parks on that name.
+
 A matching `bash` command parks the run. Decide the run with the run id that
 the launch returned. Call `delegate_control`:
 
@@ -145,7 +185,7 @@ the launch returned. Call `delegate_control`:
 { "action": "approve", "run": "<run id>", "gate": "deploy" }
 ```
 
-`coding-tools` is the durable built-in coding extension. The package adds the
+`coding-tools` is the built-in coding extension. The package adds the
 `gate-guard` extension when the definition has rules. A gate belongs to the
 registered definition. An inline definition of the same name can narrow the
 tools, but it cannot remove the rule.
@@ -165,39 +205,20 @@ diagnostic.
 
 ## Failure log
 
-The package writes `<sessionDir>/delegates.log`, one JSON object per line. The
-file records every harness report, every config diagnostic, an unverified
-version note, a swallowed tool or command error, a launch with no host model,
-a control refusal for a toolkit name that no longer resolves, and every wait
-outcome other than `settled`. Nothing rotates the file; a session writes short
-lines, so it stays small.
+The package writes `<sessionDir>/delegates.log`, one JSON object per line. It
+records harness reports, config diagnostics, version notes, swallowed errors and
+wait outcomes that are not `settled`. It never holds the request, the task text,
+an answer, a prompt or a command. A broken log path never fails a call.
 
-Each entry has `ts`, `level`, `code` and primitive fields. `code` is stable:
-`report.<kind>`, `config.<problem>`, `version.unverified`,
-`command.viewer_failed`, `tool.not_ready`, `launch.host_model_missing`,
-`control.missing_names` or `wait.<outcome>`. `detail` holds the error message,
-truncated to 200 characters. `detail` is for a person to read; no code path
-parses it or classifies state from it. An entry never holds the request, the
-task text, an answer, a prompt or a command.
+See [OPERATIONS.md](./OPERATIONS.md) for the fields and stable codes.
 
-A broken log path never fails a call: the write is dropped.
+## Session store
 
-## One writer
+The Pi process that owns a session is its only writer. Do not open its SQLite
+store yourself. See [OPERATIONS.md](./OPERATIONS.md) for the path and read-only
+rules.
 
-The session store is at `<sessionDir>/delegates-<sessionId>.sqlite`. The Pi
-process that owns the session is the only writer. No shipped command opens the
-store. `openReadOnlyRuntime` in `src/runtime/session.ts` opens a store
-read-only and runs no task. There is no cross-process locking and no store
-takeover.
+## Development
 
-## Test a local build
-
-See [TESTING.md](./TESTING.md) to run the extension from a checkout without
-publishing. It covers a new session, a restart, the gate fixture and cleanup.
-
-## Roadmap
-
-See [ROADMAP.md](./ROADMAP.md). It lists the deferred work: the delegated-agent
-skills toolkit, scripted workflows, MCP, late revocation, the CLI and the panel.
-It also records the wider failure log and the bounded reads that wait for a
-second reader.
+See [TESTING.md](./TESTING.md) to run the extension from a checkout, and
+[ROADMAP.md](./ROADMAP.md) for deferred work.
