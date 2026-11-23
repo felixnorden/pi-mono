@@ -16,7 +16,7 @@ import {
 import { GateDoc, gateKey, GateIndexDoc } from "../domain/orchestration/gates.ts";
 import { RunDoc, RunIndexDoc } from "../domain/run-records.ts";
 import { viewSession, type SessionView } from "../domain/view.ts";
-import { errorFields } from "../runtime/log.ts";
+import { errorFields, type LogFields } from "../runtime/log.ts";
 import {
   observeFamilyDoc,
   observeSessionDoc,
@@ -71,6 +71,15 @@ export class InspectorReadFailed extends Schema.TaggedError<
   InspectorReadFailed,
   { readonly brand: unique symbol }
 >()("InspectorReadFailed", { cause: Schema.Defect() }) {}
+
+/**
+ * One field set per cause. A tagged failure keeps its text in the cause, and
+ * `errorFields` reads only the message, so unwrap it before logging.
+ */
+const describeFailure = (cause: Cause.Cause<unknown>): LogFields => {
+  const failure = Cause.squash(cause);
+  return errorFields(failure instanceof InspectorReadFailed ? failure.cause : failure);
+};
 
 export interface InspectorDeps {
   readonly runtime: SessionRuntime;
@@ -254,7 +263,7 @@ export class Inspector extends Context.Service<Inspector, InspectorService>()(
             }
             deps.runtime.log.write("warn", "inspector.observe_failed", {
               address,
-              ...errorFields(Cause.squash(exit.cause)),
+              ...describeFailure(exit.cause),
             });
           }
         });
@@ -311,12 +320,7 @@ export class Inspector extends Context.Service<Inspector, InspectorService>()(
 
         const logRefreshFailure = (cause: Cause.Cause<unknown>): Effect.Effect<void> =>
           Effect.sync(() => {
-            const failure = Cause.squash(cause);
-            deps.runtime.log.write(
-              "warn",
-              "inspector.refresh_failed",
-              errorFields(failure instanceof InspectorReadFailed ? failure.cause : failure),
-            );
+            deps.runtime.log.write("warn", "inspector.refresh_failed", describeFailure(cause));
           });
 
         /** The member call never fails: a failed refresh is one log entry. */

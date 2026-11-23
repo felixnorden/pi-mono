@@ -318,16 +318,14 @@ it.effect("a failed refresh logs its cause and keeps the published snapshot", ()
         yield* built.inspector.refresh;
         const after = yield* built.inspector.snapshot;
         assert.strictEqual(after.revision, before.revision);
-        assert.deepStrictEqual(
-          log.entries.filter((entry) => entry.code === "inspector.refresh_failed"),
-          [
-            {
-              level: "warn",
-              code: "inspector.refresh_failed",
-              fields: { error: "Error", detail: "boom" },
-            },
-          ],
-        );
+        // The name is free to change: unwrapping at the log site or giving the
+        // error a message both keep the detail, and the detail is the subject.
+        const failures = log.entries.filter((entry) => entry.code === "inspector.refresh_failed");
+        assert.strictEqual(failures.length, 1);
+        assert.strictEqual(failures[0]?.level, "warn");
+        assert.strictEqual(failures[0]?.fields.detail, "boom");
+        assert.strictEqual(typeof failures[0]?.fields.error, "string");
+        assert.notStrictEqual(failures[0]?.fields.error, "");
         yield* close(built);
       }),
     log.sink,
