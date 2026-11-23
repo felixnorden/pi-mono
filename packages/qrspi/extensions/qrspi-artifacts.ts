@@ -143,10 +143,11 @@ export async function readGitMetadata(cwd: string): Promise<GitMetadata> {
     runGit(cwd, ["branch", "--show-current"]),
     runGit(cwd, ["remote", "get-url", "origin"]),
   ]);
+  const remote = remoteUrl === undefined ? undefined : repositoryNameFromUrl(remoteUrl);
   return {
-    commit,
-    branch: branch || undefined,
-    repository: remoteUrl ? repositoryNameFromUrl(remoteUrl) : undefined,
+    ...(commit === undefined ? {} : { commit }),
+    ...(branch === undefined || branch === "" ? {} : { branch }),
+    ...(remote === undefined ? {} : { repository: remote }),
   };
 }
 
