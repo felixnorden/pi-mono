@@ -14,7 +14,13 @@ import type { ChildView, RunView, SessionView } from "../domain/view.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
 import type { Timers } from "../runtime/timers.ts";
 import { openSessionRuntime, type SessionRuntime } from "../runtime/session.ts";
-import { endNotice, Inspector, RUN_INDEX_ADDRESS, type InspectorService } from "./inspector.ts";
+import {
+  endNotice,
+  Inspector,
+  RUN_INDEX_ADDRESS,
+  type InspectorReadFailed,
+  type InspectorService,
+} from "./inspector.ts";
 import type { InspectorDeps } from "./inspector.ts";
 
 const runView = (input: Partial<RunView> & { readonly runId: string }): RunView => ({
@@ -73,7 +79,7 @@ interface Built {
 
 const build = Effect.fn("buildInspector")(function* (
   deps: InspectorDeps,
-): Effect.fn.Return<Built, unknown> {
+): Effect.fn.Return<Built, InspectorReadFailed> {
   const scope = yield* Scope.make("sequential");
   const context = yield* Effect.provideService(
     Layer.build(Inspector.layer(deps)),

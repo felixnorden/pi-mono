@@ -22,6 +22,7 @@ import {
   TASK_GRAPH_ADDRESS,
   liveAddress,
   runAddress,
+  type InspectorReadFailed,
   type InspectorService,
 } from "./inspector.ts";
 import type { InspectorDeps } from "./inspector.ts";
@@ -136,7 +137,7 @@ interface Built {
 const build = Effect.fn("buildInspector")(function* (
   deps: InspectorDeps,
   scope?: Scope.Closeable,
-): Effect.fn.Return<Built, unknown> {
+): Effect.fn.Return<Built, InspectorReadFailed> {
   const own = scope ?? (yield* Scope.make("sequential"));
   const context = yield* Effect.provideService(
     Layer.build(Inspector.layer(deps)),

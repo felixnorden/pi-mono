@@ -57,7 +57,7 @@ export const ToolkitRecord = Schema.Struct({
   /** The launch run that owns gates: this run or a fanout parent. */
   runId: Schema.String,
   /** The run task that owns this run's children: the task a scripted child is owned by. */
-  runTaskId: Schema.Number,
+  runTaskId: Schema.Finite,
   /** The child run whose conversation owns this toolkit. */
   childRunId: Schema.String,
   approval: Schema.Struct({ gates: Schema.Array(ApprovalRule) }),
@@ -98,10 +98,10 @@ export const ToolkitDoc = defineDoc<ToolkitRecord & JsonObject>({
   checkpointWhen: () => true,
 });
 
-export class ToolkitUnresolved extends Schema.TaggedError<ToolkitUnresolved>()(
-  "ToolkitUnresolved",
-  { message: Schema.String },
-) {}
+export class ToolkitUnresolved extends Schema.TaggedError<
+  ToolkitUnresolved,
+  { readonly brand: unique symbol }
+>()("ToolkitUnresolved", { message: Schema.String }) {}
 
 export interface ToolkitResolver {
   readonly availableExtensions: readonly string[];

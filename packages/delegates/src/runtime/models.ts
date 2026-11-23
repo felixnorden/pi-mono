@@ -75,10 +75,10 @@ export const UnsupportedCapability = Schema.Union([
 ]);
 export type UnsupportedCapability = Schema.Schema.Type<typeof UnsupportedCapability>;
 
-export class UnsupportedModelCapability extends Schema.TaggedError<UnsupportedModelCapability>()(
-  "UnsupportedModelCapability",
-  { capability: UnsupportedCapability, message: Schema.String },
-) {}
+export class UnsupportedModelCapability extends Schema.TaggedError<
+  UnsupportedModelCapability,
+  { readonly brand: unique symbol }
+>()("UnsupportedModelCapability", { capability: UnsupportedCapability, message: Schema.String }) {}
 
 const unsupported = (
   capability: UnsupportedCapability,

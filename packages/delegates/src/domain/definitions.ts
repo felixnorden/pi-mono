@@ -57,20 +57,20 @@ export const AgentDefinition = Schema.Struct({
 });
 export type AgentDefinition = Schema.Schema.Type<typeof AgentDefinition>;
 
-export class DefinitionNotFound extends Schema.TaggedError<DefinitionNotFound>()(
-  "DefinitionNotFound",
-  { message: Schema.String },
-) {}
+export class DefinitionNotFound extends Schema.TaggedError<
+  DefinitionNotFound,
+  { readonly brand: unique symbol }
+>()("DefinitionNotFound", { message: Schema.String }) {}
 
-export class DefinitionWidened extends Schema.TaggedError<DefinitionWidened>()(
-  "DefinitionWidened",
-  { message: Schema.String },
-) {}
+export class DefinitionWidened extends Schema.TaggedError<
+  DefinitionWidened,
+  { readonly brand: unique symbol }
+>()("DefinitionWidened", { message: Schema.String }) {}
 
-export class DefinitionFieldNotAllowed extends Schema.TaggedError<DefinitionFieldNotAllowed>()(
-  "DefinitionFieldNotAllowed",
-  { field: Schema.String, message: Schema.String },
-) {}
+export class DefinitionFieldNotAllowed extends Schema.TaggedError<
+  DefinitionFieldNotAllowed,
+  { readonly brand: unique symbol }
+>()("DefinitionFieldNotAllowed", { field: Schema.String, message: Schema.String }) {}
 
 const OWNER_ONLY_FIELDS = ["extensions", "approval", "skills", "codemode"] as const;
 

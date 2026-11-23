@@ -46,7 +46,7 @@ export const StatusProjection = Schema.Struct({ runs: Schema.Array(StatusEntry) 
 
 export const RunRef = Schema.Struct({
   run: Schema.String,
-  conversationId: Schema.NullOr(Schema.Number),
+  conversationId: Schema.NullOr(Schema.Finite),
   gateRunId: Schema.String,
 });
 
@@ -80,7 +80,10 @@ const SteerArgs = Schema.Struct({ run: Schema.String, message: Schema.String });
 const StopArgs = Schema.Struct({ run: Schema.String });
 const GateArgs = Schema.Struct({ name: Schema.String, note: Schema.optional(Schema.String) });
 
-export class WorkflowRefused extends Schema.TaggedError<WorkflowRefused>()("WorkflowRefused", {
+export class WorkflowRefused extends Schema.TaggedError<
+  WorkflowRefused,
+  { readonly brand: unique symbol }
+>()("WorkflowRefused", {
   reason: Schema.Literals(["own-run", "not-running", "unknown-gate", "duplicate-gate"]),
   message: Schema.String,
 }) {}
@@ -459,17 +462,16 @@ const gateOfWorkflow = async (
 
 const workflowMethods = (deps: WorkflowDeps): WorkflowServiceShape => ({
   launch: (args, api, context) => step(() => launchChild(deps, args, api, context)),
-  launchMany: (args, api, context) =>
-    Effect.gen(function* () {
-      const started = yield* step(() => launchGroup(deps, args, api, context));
-      const runtime = deps.runtime();
-      const runs = yield* Effect.forEach(
-        started.childRunIds,
-        (runId) => step(() => childOutcome(runtime, runId)),
-        { concurrency: "unbounded" },
-      );
-      return { runs };
-    }),
+  launchMany: Effect.fnUntraced(function* (args, api, context) {
+    const started = yield* step(() => launchGroup(deps, args, api, context));
+    const runtime = deps.runtime();
+    const runs = yield* Effect.forEach(
+      started.childRunIds,
+      (runId) => step(() => childOutcome(runtime, runId)),
+      { concurrency: "unbounded" },
+    );
+    return { runs };
+  }),
   lane: (args) => step(() => laneView(deps.runtime(), args.name)),
   status: (args) => step(() => statusProjection(deps.runtime(), args.run)),
   ref: (args) => step(() => runRef(deps.runtime(), args.run)),

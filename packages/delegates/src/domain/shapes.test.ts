@@ -12,7 +12,7 @@ import { ChildView, LaneView, RunView, SessionView } from "./view.ts";
 
 it("the request shapes decode their wire values", () => {
   assert.deepStrictEqual(
-    Schema.decodeUnknownSync(SingleRequest)({ kind: "single", agent: "scout", task: "look" }),
+    Schema.decodeSync(SingleRequest)({ kind: "single", agent: "scout", task: "look" }),
     {
       kind: "single",
       agent: "scout",
@@ -20,7 +20,7 @@ it("the request shapes decode their wire values", () => {
     },
   );
   assert.deepStrictEqual(
-    Schema.decodeUnknownSync(FanoutRequest)({
+    Schema.decodeSync(FanoutRequest)({
       kind: "fanout",
       lane: "review",
       agents: [{ agent: "scout", task: "look" }],
@@ -34,7 +34,7 @@ it("the request shapes decode their wire values", () => {
     },
   );
   assert.deepStrictEqual(
-    Schema.decodeUnknownSync(ReviewRequest)({
+    Schema.decodeSync(ReviewRequest)({
       kind: "review",
       task: "review",
       reviewers: [{ agent: "reviewer" }],
@@ -42,17 +42,17 @@ it("the request shapes decode their wire values", () => {
     { kind: "review", task: "review", reviewers: [{ agent: "reviewer" }] },
   );
   assert.deepStrictEqual(
-    Schema.decodeUnknownSync(ControlRequest)({ action: "steer", run: "r-1", message: "go on" }),
+    Schema.decodeSync(ControlRequest)({ action: "steer", run: "r-1", message: "go on" }),
     { action: "steer", run: "r-1", message: "go on" },
   );
   assert.deepStrictEqual(
-    Schema.decodeUnknownSync(ControlRequest)({ action: "approve", run: "r-1", gate: "deploy" }),
+    Schema.decodeSync(ControlRequest)({ action: "approve", run: "r-1", gate: "deploy" }),
     { action: "approve", run: "r-1", gate: "deploy" },
   );
 });
 
 it("the view shapes decode their values", () => {
-  const child = Schema.decodeUnknownSync(ChildView)({
+  const child = Schema.decodeSync(ChildView)({
     child: 0,
     runId: "r-1",
     conversationId: null,
@@ -62,13 +62,13 @@ it("the view shapes decode their values", () => {
     answer: "done",
     durationMs: 3_000,
   });
-  const lane = Schema.decodeUnknownSync(LaneView)({
+  const lane = Schema.decodeSync(LaneView)({
     name: "default",
     running: 0,
     queued: 0,
     answered: 1,
   });
-  const run = Schema.decodeUnknownSync(RunView)({
+  const run = Schema.decodeSync(RunView)({
     runId: "r-1",
     definition: "scout",
     mode: "single",
@@ -84,7 +84,7 @@ it("the view shapes decode their values", () => {
     diagnostic: null,
   });
   assert.deepStrictEqual(
-    Schema.decodeUnknownSync(SessionView)({ runs: [run], lanes: [lane], gates: [], reviews: [] }),
+    Schema.decodeSync(SessionView)({ runs: [run], lanes: [lane], gates: [], reviews: [] }),
     { runs: [run], lanes: [lane], gates: [], reviews: [] },
   );
 });
@@ -97,7 +97,7 @@ it("an inline definition decodes as part of a single request", () => {
     tools: ["read"],
   });
   assert.deepStrictEqual(
-    Schema.decodeUnknownSync(SingleRequest)({
+    Schema.decodeSync(SingleRequest)({
       kind: "single",
       agent: "custom",
       task: "look",
@@ -141,7 +141,7 @@ it("an inline definition strips other unknown keys", () => {
 });
 
 it("a valid inline definition carries no extensions or approval", () => {
-  const decoded = Schema.decodeUnknownSync(InlineDefinition)({
+  const decoded = Schema.decodeSync(InlineDefinition)({
     ...inlineValue,
     model: { provider: "stub", modelId: "stub-1" },
     thinkingLevel: "low",

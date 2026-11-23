@@ -15,13 +15,16 @@ import { Schema } from "effect";
 import type { SessionRuntime } from "../../runtime/session.ts";
 import { ToolkitDoc, type ApprovalRule } from "../toolkit.ts";
 
-export class GateNotFound extends Schema.TaggedError<GateNotFound>()("GateNotFound", {
+export class GateNotFound extends Schema.TaggedError<
+  GateNotFound,
+  { readonly brand: unique symbol }
+>()("GateNotFound", {
   message: Schema.String,
 }) {}
-export class GateAlreadyDecided extends Schema.TaggedError<GateAlreadyDecided>()(
-  "GateAlreadyDecided",
-  { message: Schema.String },
-) {}
+export class GateAlreadyDecided extends Schema.TaggedError<
+  GateAlreadyDecided,
+  { readonly brand: unique symbol }
+>()("GateAlreadyDecided", { message: Schema.String }) {}
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -41,13 +44,13 @@ export const GateRecord = Schema.Struct({
   status: Schema.Literals(["pending", "approved", "denied", "expired"]),
   tool: Schema.NullOr(Schema.String),
   /** The first parked task; kept for compatibility and status displays. */
-  taskId: Schema.NullOr(Schema.Number),
+  taskId: Schema.NullOr(Schema.Finite),
   /** Every task parked on this gate. */
-  taskIds: Schema.Array(Schema.Number),
+  taskIds: Schema.Array(Schema.Finite),
   /** Every child run whose conversation reached this gate. */
   childRunIds: Schema.Array(Schema.String),
-  requestedAt: Schema.Number,
-  deadline: Schema.Number,
+  requestedAt: Schema.Finite,
+  deadline: Schema.Finite,
   decision: Schema.NullOr(Schema.String),
   decidedBy: Schema.NullOr(Schema.Struct({ sessionId: Schema.String })),
   reason: Schema.NullOr(Schema.String),

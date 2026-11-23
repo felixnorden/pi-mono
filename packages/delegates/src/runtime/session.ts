@@ -237,11 +237,7 @@ export async function openSessionRuntime(deps: SessionRuntimeDeps): Promise<Sess
       return operation(operationContext(signal));
     },
   };
-  const bridge = Effect.runSync(
-    Effect.gen(function* () {
-      return yield* DurableBridge;
-    }).pipe(Effect.provide(DurableBridge.layer(calls))),
-  );
+  const bridge = Effect.runSync(DurableBridge.pipe(Effect.provide(DurableBridge.layer(calls))));
 
   const run = <A>(operation: (context: Context) => Promise<A>, signal?: AbortSignal): Promise<A> =>
     Effect.runPromise(bridge.call(operation), signal === undefined ? undefined : { signal });

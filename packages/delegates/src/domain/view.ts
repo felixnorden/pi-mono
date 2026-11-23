@@ -25,26 +25,26 @@ export const RunStatus = Schema.Literals([
 export type RunStatus = Schema.Schema.Type<typeof RunStatus>;
 
 export const ChildView = Schema.Struct({
-  child: Schema.Number,
+  child: Schema.Finite,
   /** The child run id, so control can address one child of a fanout. */
   runId: Schema.String,
   /** The child's own conversation, for a per-child activity watch. */
-  conversationId: Schema.NullOr(Schema.Number),
+  conversationId: Schema.NullOr(Schema.Finite),
   /** The child's task, for a task-document observation that pushes status. */
-  taskId: Schema.NullOr(Schema.Number),
+  taskId: Schema.NullOr(Schema.Finite),
   agent: Schema.String,
   status: RunStatus,
   answer: Schema.NullOr(Schema.String),
   /** `endedAt - startedAt` once terminal; null while live or without timestamps. */
-  durationMs: Schema.NullOr(Schema.Number),
+  durationMs: Schema.NullOr(Schema.Finite),
 });
 export type ChildView = Schema.Schema.Type<typeof ChildView>;
 
 export const LaneView = Schema.Struct({
   name: Schema.String,
-  running: Schema.Number,
-  queued: Schema.Number,
-  answered: Schema.Number,
+  running: Schema.Finite,
+  queued: Schema.Finite,
+  answered: Schema.Finite,
 });
 export type LaneView = Schema.Schema.Type<typeof LaneView>;
 
@@ -54,13 +54,13 @@ export const RunView = Schema.Struct({
   mode: RunMode,
   lane: Schema.String,
   /** The parent's conversation; `null` for a fanout parent or a run that has not started one. */
-  conversationId: Schema.NullOr(Schema.Number),
+  conversationId: Schema.NullOr(Schema.Finite),
   /** The run's task, when it has one: the address whose document pushes status transitions. */
-  taskId: Schema.NullOr(Schema.Number),
+  taskId: Schema.NullOr(Schema.Finite),
   status: RunStatus,
   answer: Schema.NullOr(Schema.String),
   /** `endedAt - startedAt` once terminal; null while live or without timestamps. */
-  durationMs: Schema.NullOr(Schema.Number),
+  durationMs: Schema.NullOr(Schema.Finite),
   children: Schema.Array(ChildView),
   missing: Schema.Array(Schema.String),
   /** Gate names the run waits on; empty unless `status` is `waiting`. */
@@ -75,7 +75,7 @@ export const SessionView = Schema.Struct({
   gates: Schema.Array(GateRecord),
   reviews: Schema.Array(ReviewRecord),
   /** Runs a session view left out; absent means none. */
-  omitted: Schema.optional(Schema.Number),
+  omitted: Schema.optional(Schema.Finite),
 });
 export type SessionView = Schema.Schema.Type<typeof SessionView>;
 

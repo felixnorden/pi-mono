@@ -273,11 +273,7 @@ const activate = async (
   let service: InspectorService;
   let snapshot: InspectorSnapshot;
   try {
-    service = await layer.runPromise(
-      Effect.gen(function* () {
-        return yield* Inspector;
-      }),
-    );
+    service = await layer.runPromise(Inspector);
     snapshot = await layer.runPromise(service.snapshot);
   } catch (error) {
     await layer.dispose().catch(() => undefined);

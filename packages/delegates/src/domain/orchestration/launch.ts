@@ -69,20 +69,29 @@ export interface RunPlan {
   readonly inline: boolean;
 }
 
-export class HostModelMissing extends Schema.TaggedError<HostModelMissing>()("HostModelMissing", {
+export class HostModelMissing extends Schema.TaggedError<
+  HostModelMissing,
+  { readonly brand: unique symbol }
+>()("HostModelMissing", {
   message: Schema.String,
 }) {}
 
-export class WorkflowNotEnabled extends Schema.TaggedError<WorkflowNotEnabled>()(
-  "WorkflowNotEnabled",
-  { message: Schema.String },
-) {}
+export class WorkflowNotEnabled extends Schema.TaggedError<
+  WorkflowNotEnabled,
+  { readonly brand: unique symbol }
+>()("WorkflowNotEnabled", { message: Schema.String }) {}
 
-export class WorkflowOnly extends Schema.TaggedError<WorkflowOnly>()("WorkflowOnly", {
+export class WorkflowOnly extends Schema.TaggedError<
+  WorkflowOnly,
+  { readonly brand: unique symbol }
+>()("WorkflowOnly", {
   message: Schema.String,
 }) {}
 
-export class WorkflowTooLarge extends Schema.TaggedError<WorkflowTooLarge>()("WorkflowTooLarge", {
+export class WorkflowTooLarge extends Schema.TaggedError<
+  WorkflowTooLarge,
+  { readonly brand: unique symbol }
+>()("WorkflowTooLarge", {
   message: Schema.String,
 }) {}
 

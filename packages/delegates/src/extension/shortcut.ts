@@ -44,8 +44,9 @@ const SYMBOLS = [
 ];
 
 const NAMED_KEYS = new Set([
-  ..."abcdefghijklmnopqrstuvwxyz",
-  ..."0123456789",
+  // ASCII ranges only: splitting into code units is exact here.
+  ..."abcdefghijklmnopqrstuvwxyz".split(""),
+  ..."0123456789".split(""),
   ...SYMBOLS,
   "escape",
   "esc",

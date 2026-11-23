@@ -18,7 +18,7 @@ export const DispositionAnswer = Schema.Struct({
 });
 
 export const ReviewEntry = Schema.Struct({
-  child: Schema.Number,
+  child: Schema.Finite,
   runId: Schema.String,
   disposition: Disposition,
   note: Schema.NullOr(Schema.String),

@@ -26,7 +26,7 @@ export interface StubPiOptions {
   readonly mode?: ExtensionContext["mode"];
 }
 
-export type StubHandler = (event: unknown, ctx: unknown) => Promise<unknown> | unknown;
+export type StubHandler = (event: unknown, ctx: unknown) => unknown;
 
 export interface StubWidgetCall {
   readonly key: string;

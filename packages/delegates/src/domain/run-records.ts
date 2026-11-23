@@ -37,9 +37,9 @@ export const RunMetadata = Schema.Struct({
   requestedAgent: Schema.String,
   task: Schema.String,
   requestId: Schema.String,
-  attempt: Schema.Number,
-  childConversationId: Schema.NullOr(Schema.Number),
-  taskId: Schema.NullOr(Schema.Number),
+  attempt: Schema.Finite,
+  childConversationId: Schema.NullOr(Schema.Finite),
+  taskId: Schema.NullOr(Schema.Finite),
   gateRunId: Schema.String,
   /** The run that launched this one: a fanout group or a workflow. `null` for a root run. */
   parentRunId: Schema.NullOr(Schema.String),

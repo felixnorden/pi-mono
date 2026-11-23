@@ -59,7 +59,7 @@ it("simple completion is served from the streamed result", async () => {
 
 const unsupportedMembers: ReadonlyArray<{
   readonly capability: UnsupportedCapability;
-  readonly call: (adapter: HostModelAdapter) => Promise<unknown> | unknown;
+  readonly call: (adapter: HostModelAdapter) => unknown;
 }> = [
   { capability: "providerEnumeration", call: (adapter) => adapter.getProviders() },
   { capability: "providerSignIn", call: (adapter) => adapter.login() },

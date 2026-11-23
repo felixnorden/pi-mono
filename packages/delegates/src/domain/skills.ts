@@ -107,11 +107,7 @@ export class SkillsCatalogue extends Context.Service<SkillsCatalogue, SkillsServ
 
 /** The one service instance of a catalogue layer, for a runtime that keeps it off Effect. */
 export const skillsFrom = (layer: Layer.Layer<SkillsCatalogue>): SkillsService =>
-  Effect.runSync(
-    Effect.gen(function* () {
-      return yield* SkillsCatalogue;
-    }).pipe(Effect.provide(layer)),
-  );
+  Effect.runSync(SkillsCatalogue.pipe(Effect.provide(layer)));
 
 /** A catalogue over no roots: viewers and tests that never resolve a skill. */
 export const emptySkills = (): SkillsService => skillsFrom(SkillsCatalogue.empty);

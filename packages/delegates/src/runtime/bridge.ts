@@ -12,12 +12,18 @@ export type HarnessCalls = {
   readonly report?: (error: unknown) => void;
 };
 
-export class HarnessClosed extends Schema.TaggedError<HarnessClosed>()("HarnessClosed", {
+export class HarnessClosed extends Schema.TaggedError<
+  HarnessClosed,
+  { readonly brand: unique symbol }
+>()("HarnessClosed", {
   reason: Schema.String,
 }) {}
 
 /** A rejection that leaves the harness usable: the call failed, the bridge did not close. */
-export class HarnessFailure extends Schema.TaggedError<HarnessFailure>()("HarnessFailure", {
+export class HarnessFailure extends Schema.TaggedError<
+  HarnessFailure,
+  { readonly brand: unique symbol }
+>()("HarnessFailure", {
   reason: Schema.String,
   cause: Schema.Unknown,
 }) {}
@@ -62,38 +68,38 @@ export class DurableBridge extends EffectContext.Service<
         const call = <A>(
           operation: (context: Context) => Promise<A>,
         ): Effect.Effect<A, HarnessClosed | HarnessFailure> =>
-          Effect.gen(function* () {
-            const alreadyClosed = yield* Ref.get(closedRef);
-            if (alreadyClosed !== undefined) return yield* Effect.fail(alreadyClosed);
+          Effect.scoped(
+            Effect.gen(function* () {
+              const alreadyClosed = yield* Ref.get(closedRef);
+              if (alreadyClosed !== undefined) return yield* alreadyClosed;
 
-            // A per-call controller, aborted on interrupt: the only correct cancellation shape.
-            const controller = new AbortController();
+              // The enclosing scope owns the controller: it aborts when the call settles or interrupts.
+              const signal = yield* Effect.abortSignal;
 
-            const attempt: Effect.Effect<A, HarnessClosed | HarnessFailure> = Effect.tryPromise({
-              try: () => calls.call(operation, controller.signal),
-              catch: (error): HarnessClosed | HarnessFailure =>
-                isFatal(error)
-                  ? new HarnessClosed({ reason: fatalReason(error) })
-                  : new HarnessFailure({ reason: fatalReason(error), cause: error }),
-            }).pipe(
-              Effect.matchEffect({
-                onFailure: (failure): Effect.Effect<never, HarnessClosed | HarnessFailure> =>
-                  failure instanceof HarnessClosed
-                    ? Effect.gen(function* () {
-                        const current = yield* Ref.modify(closedRef, (value) =>
-                          value === undefined ? [failure, failure] : [value, value],
-                        );
-                        if (current === failure) calls.report?.(failure);
-                        return yield* Effect.fail(current);
-                      })
-                    : Effect.fail(failure),
-                onSuccess: (value) => Effect.succeed(value),
-              }),
-              Effect.onInterrupt(() => Effect.sync(() => controller.abort())),
-              Effect.ensuring(Effect.sync(() => controller.abort())),
-            );
-            return yield* attempt;
-          });
+              const attempt: Effect.Effect<A, HarnessClosed | HarnessFailure> = Effect.tryPromise({
+                try: () => calls.call(operation, signal),
+                catch: (error): HarnessClosed | HarnessFailure =>
+                  isFatal(error)
+                    ? new HarnessClosed({ reason: fatalReason(error) })
+                    : new HarnessFailure({ reason: fatalReason(error), cause: error }),
+              }).pipe(
+                Effect.matchEffect({
+                  onFailure: (failure): Effect.Effect<never, HarnessClosed | HarnessFailure> =>
+                    failure instanceof HarnessClosed
+                      ? Effect.gen(function* () {
+                          const current = yield* Ref.modify(closedRef, (value) =>
+                            value === undefined ? [failure, failure] : [value, value],
+                          );
+                          if (current === failure) calls.report?.(failure);
+                          return yield* current;
+                        })
+                      : Effect.fail(failure),
+                  onSuccess: (value) => Effect.succeed(value),
+                }),
+              );
+              return yield* attempt;
+            }),
+          );
 
         const closed: Effect.Effect<HarnessClosed | undefined> = Ref.get(closedRef);
 

@@ -299,8 +299,10 @@ it("a partial wake reports the ended task and wakes the rest", async () => {
     assert.strictEqual(approved.gate?.endedTaskIds.length, 1);
     assert.strictEqual(approved.gate?.deliveredTaskIds.length, 1);
     assert.deepStrictEqual(
-      [...approved.gate!.deliveredTaskIds, ...approved.gate!.endedTaskIds].sort(),
-      [...pending.taskIds].sort(),
+      [...approved.gate!.deliveredTaskIds, ...approved.gate!.endedTaskIds].sort(
+        (left, right) => left - right,
+      ),
+      [...pending.taskIds].sort((left, right) => left - right),
     );
 
     const record = await runtime.snapshot(GateDoc, key);

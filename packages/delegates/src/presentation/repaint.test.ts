@@ -16,6 +16,7 @@ import {
   liveAddress,
   REPAINT_INTERVAL_MS,
   type InspectorDeps,
+  type InspectorReadFailed,
   type InspectorService,
 } from "./inspector.ts";
 
@@ -106,19 +107,12 @@ interface Built {
 
 const build = Effect.fn("buildInspector")(function* (
   deps: InspectorDeps,
-): Effect.fn.Return<Built, unknown> {
+): Effect.fn.Return<Built, InspectorReadFailed> {
   const scope = yield* Scope.make("sequential");
-  try {
-    const context = yield* Effect.provideService(
-      Layer.build(Inspector.layer(deps)),
-      Scope.Scope,
-      scope,
-    );
-    return { inspector: Context.get(context, Inspector), scope };
-  } catch (error) {
-    yield* Scope.close(scope, Exit.fail(error));
-    throw error;
-  }
+  return yield* Effect.provideService(Layer.build(Inspector.layer(deps)), Scope.Scope, scope).pipe(
+    Effect.map((context) => ({ inspector: Context.get(context, Inspector), scope })),
+    Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
+  );
 });
 
 const close = (built: Built): Effect.Effect<void> => Scope.close(built.scope, Exit.void);

@@ -9,19 +9,28 @@ import { AgentDoc } from "@earendil-works/pi-durable";
 import { decideGate } from "./gates.ts";
 import { waitForTask } from "./run-wait.ts";
 
-export class RunNotFound extends Schema.TaggedError<RunNotFound>()("RunNotFound", {
+export class RunNotFound extends Schema.TaggedError<
+  RunNotFound,
+  { readonly brand: unique symbol }
+>()("RunNotFound", {
   message: Schema.String,
 }) {}
-export class RunNotRunning extends Schema.TaggedError<RunNotRunning>()("RunNotRunning", {
+export class RunNotRunning extends Schema.TaggedError<
+  RunNotRunning,
+  { readonly brand: unique symbol }
+>()("RunNotRunning", {
   message: Schema.String,
 }) {}
-export class RunNotResumable extends Schema.TaggedError<RunNotResumable>()("RunNotResumable", {
+export class RunNotResumable extends Schema.TaggedError<
+  RunNotResumable,
+  { readonly brand: unique symbol }
+>()("RunNotResumable", {
   message: Schema.String,
 }) {}
-export class InvalidControlRequest extends Schema.TaggedError<InvalidControlRequest>()(
-  "InvalidControlRequest",
-  { message: Schema.String },
-) {}
+export class InvalidControlRequest extends Schema.TaggedError<
+  InvalidControlRequest,
+  { readonly brand: unique symbol }
+>()("InvalidControlRequest", { message: Schema.String }) {}
 
 export const ControlRequest = Schema.Union([
   Schema.Struct({

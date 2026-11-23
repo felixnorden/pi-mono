@@ -9,6 +9,7 @@ import {
   Layer,
   Queue,
   Ref,
+  Schema,
   Stream,
   SubscriptionRef,
 } from "effect";
@@ -64,6 +65,12 @@ export const isLiveStatus = (status: InspectorSnapshot["rows"][number]["status"]
 type Signal =
   | { readonly kind: "doc" }
   | { readonly kind: "activity"; readonly runId: string; readonly activity: RunActivity };
+
+/** A committed read failed; the layer refuses to build rather than observe a stale view. */
+export class InspectorReadFailed extends Schema.TaggedError<
+  InspectorReadFailed,
+  { readonly brand: unique symbol }
+>()("InspectorReadFailed", { cause: Schema.Defect() }) {}
 
 export interface InspectorDeps {
   readonly runtime: SessionRuntime;
@@ -128,7 +135,7 @@ const sleepFor = (timers: Timers, ms: number): Effect.Effect<void> =>
 export class Inspector extends Context.Service<Inspector, InspectorService>()(
   "delegates/Inspector",
 ) {
-  static readonly layer = (deps: InspectorDeps): Layer.Layer<Inspector, unknown> =>
+  static readonly layer = (deps: InspectorDeps): Layer.Layer<Inspector, InspectorReadFailed> =>
     Layer.effect(
       Inspector,
       Effect.gen(function* () {
@@ -263,9 +270,12 @@ export class Inspector extends Context.Service<Inspector, InspectorService>()(
         });
 
         /** One committed read, one projection, one publication, one reconciliation. */
-        const readAndPublish: Effect.Effect<void, unknown> = Effect.gen(function* () {
+        const readAndPublish: Effect.Effect<void, InspectorReadFailed> = Effect.gen(function* () {
           if (yield* Ref.get(closed)) return;
-          const view = yield* Effect.tryPromise(() => readView());
+          const view = yield* Effect.tryPromise({
+            try: () => readView(),
+            catch: (cause) => new InspectorReadFailed({ cause }),
+          });
           yield* Ref.set(viewRef, view);
           const activityByRun = yield* Ref.get(activity);
           const previous = yield* SubscriptionRef.get(current);
@@ -331,7 +341,7 @@ export class Inspector extends Context.Service<Inspector, InspectorService>()(
         });
 
         const repaintFiber = yield* Effect.forkScoped(
-          Effect.forever(Effect.flatMap(sleepFor(timers, REPAINT_INTERVAL_MS), () => repaint)),
+          Effect.forever(Effect.andThen(sleepFor(timers, REPAINT_INTERVAL_MS), repaint)),
         );
         // The clock arms its first interval before the build returns, so a
         // caller that reads the snapshot can rely on the cadence existing.

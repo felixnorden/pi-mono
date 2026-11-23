@@ -20,19 +20,19 @@ export const InspectorRow = Schema.Struct({
   /** `run:<parentRunId>` for a child row; null for a top-level or single run. */
   parentId: Schema.NullOr(Schema.String),
   /** Child runs under this row; 0 for an execution row. */
-  childCount: Schema.Number,
+  childCount: Schema.Finite,
   label: Schema.String,
   lane: Schema.String,
   status: RunStatus,
-  conversationId: Schema.NullOr(Schema.Number),
+  conversationId: Schema.NullOr(Schema.Finite),
   /** Observation address only; never rendered. */
-  taskId: Schema.NullOr(Schema.Number),
+  taskId: Schema.NullOr(Schema.Finite),
   gates: Schema.Array(Schema.String),
   tool: Schema.NullOr(Schema.String),
   slot: Schema.NullOr(SlotStatus),
-  idleMs: Schema.NullOr(Schema.Number),
+  idleMs: Schema.NullOr(Schema.Finite),
   /** `endedAt - startedAt` once terminal; null while live or without timestamps. */
-  durationMs: Schema.NullOr(Schema.Number),
+  durationMs: Schema.NullOr(Schema.Finite),
   diagnostic: Schema.NullOr(Schema.String),
 });
 export type InspectorRow = Schema.Schema.Type<typeof InspectorRow>;
@@ -48,7 +48,7 @@ export const GateRow = Schema.Struct({
   /** Every child run whose conversation reached this gate. */
   childRunIds: Schema.Array(Schema.String),
   /** `now - requestedAt`: the gate age, and the expansion block's only clock reading. */
-  idleMs: Schema.Number,
+  idleMs: Schema.Finite,
 });
 export type GateRow = Schema.Schema.Type<typeof GateRow>;
 
@@ -62,16 +62,16 @@ const InspectorContent = Schema.Struct({
   gates: Schema.Array(GateRow),
   lanes: Schema.Array(LaneView),
   counts: Schema.Struct({
-    running: Schema.Number,
-    queued: Schema.Number,
-    waiting: Schema.Number,
-    gates: Schema.Number,
+    running: Schema.Finite,
+    queued: Schema.Finite,
+    waiting: Schema.Finite,
+    gates: Schema.Finite,
   }),
-  omitted: Schema.Number,
+  omitted: Schema.Finite,
 });
 
 export const InspectorSnapshot = Schema.Struct({
-  revision: Schema.Number,
+  revision: Schema.Finite,
   ...InspectorContent.fields,
 });
 export type InspectorSnapshot = Schema.Schema.Type<typeof InspectorSnapshot>;
