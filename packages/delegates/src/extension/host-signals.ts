@@ -1,11 +1,13 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { HostInstallSignals } from "./guard.ts";
 
-/** Keeps the three host reads out of the guard's signature. */
+/** Keeps the loaded host reads out of the guard's signature. */
 export const readHostSignals = (pi: ExtensionAPI): HostInstallSignals => ({
-  packages: pi.getSettings().packages ?? [],
   tools: pi.getAllTools().map((tool) => ({ name: tool.name, source: tool.sourceInfo.source })),
   commands: pi
     .getCommands()
+    // Skills and prompt templates also appear here; only an extension command
+    // can claim the same delegation surface as pi-delegates.
+    .filter((command) => command.source === "extension")
     .map((command) => ({ name: command.name, source: command.sourceInfo.source })),
 });

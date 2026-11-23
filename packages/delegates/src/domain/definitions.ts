@@ -4,28 +4,47 @@ import { ApprovalRule } from "./toolkit.ts";
 
 export type { ApprovalRule } from "./toolkit.ts";
 
-/** An inline definition on the wire: it owns no extensions and no approval rules. */
+/**
+ * A one-off definition sent with a single launch. It narrows a registered
+ * agent, or defines an unknown name with the coding toolkit. It owns no
+ * extensions and no approval rules.
+ */
 export const InlineDefinition = Schema.Struct({
+  /** The registered or preset name to narrow, or a new one-off name. */
   name: Schema.String,
+  /** Short label shown in status and in the prompt section. */
   role: Schema.String,
   /** Rendered into `pi.agent.instructions`, shared part first. */
   prompt: Schema.Struct({ shared: Schema.optional(Schema.String), role: Schema.String }),
-  /** Omitted: the host session's current model at launch. */
+  /** Omitted: the registered agent's model, then the host session's model at launch. */
   model: Schema.optional(Schema.Struct({ provider: Schema.String, modelId: Schema.String })),
-  /** Omitted: the host session's current thinking level at launch. */
+  /** Omitted: the registered agent's level, then the host session's level at launch. */
   thinkingLevel: Schema.optional(
     Schema.Literals(["off", "minimal", "low", "medium", "high", "xhigh", "max"]),
   ),
+  /**
+   * Tool names the child may call. Each must resolve at launch. When the name
+   * is registered, this list must be a subset of the registered tools.
+   */
   tools: Schema.Array(Schema.String),
+  /** Omitted: the host session's working directory at launch. */
   cwd: Schema.optional(Schema.String),
 });
 export type InlineDefinition = Schema.Schema.Type<typeof InlineDefinition>;
 
+/**
+ * A definition registered by an extension and passed to
+ * `createDelegatesExtension({ definitions })`. It adds the owner-only fields to
+ * the inline shape. A registered name overrides the preset of the same name.
+ */
 export const AgentDefinition = Schema.Struct({
   ...InlineDefinition.fields,
-  /** A registered definition's selection. */
+  /**
+   * Installed durable extension names. `coding-tools` is the built-in coding
+   * extension. `gate-guard` is added when `approval.gates` is non-empty.
+   */
   extensions: Schema.Array(Schema.String),
-  /** A registered definition's rules. */
+  /** Rules committed with the run's toolkit at launch. Empty: no gate. */
   approval: Schema.Struct({ gates: Schema.Array(ApprovalRule) }),
   /**
    * Optional on the wire; the binder reads `skills ?? []`. A definition that
@@ -110,6 +129,10 @@ export const presets: readonly AgentDefinition[] = [
   ),
 ];
 
+/**
+ * Types a definition without validating it. The launch resolves every tool and
+ * extension name; a missing name fails with `Unresolved toolkit names`.
+ */
 export const defineAgent = (definition: AgentDefinition): AgentDefinition => definition;
 
 export interface DefinitionCatalogue {

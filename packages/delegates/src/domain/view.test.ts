@@ -18,6 +18,7 @@ import { openSessionRuntime, type SessionRuntime } from "../runtime/session.ts";
 import {
   laneViews,
   statusOf,
+  viewOf,
   viewRun,
   viewSession,
   type RunStatus,
@@ -102,6 +103,43 @@ it.prop(
   { arbitrary: { runs: PROPERTY_RUNS } },
 );
 
+it("a terminal view reports the fixed task duration", () => {
+  const task = {
+    ...recordOf({ status: "terminal", signals: 0, outcome: "completed_answered" }),
+    startedAt: 1_000,
+    endedAt: 4_000,
+  };
+  const view = viewOf({
+    runId: "run:one",
+    definition: "scout",
+    lane: "default",
+    requestedAgent: "scout",
+    conversationId: null,
+    taskId: 1,
+    task,
+    missing: [],
+    gates: [],
+  });
+  assert.strictEqual(view.durationMs, 3_000);
+  assert.strictEqual(view.children[0]?.durationMs, 3_000);
+});
+
+it("a live view has no fixed duration", () => {
+  const view = viewOf({
+    runId: "run:one",
+    definition: "scout",
+    lane: "default",
+    requestedAgent: "scout",
+    conversationId: null,
+    taskId: 1,
+    task: recordOf({ status: "running", signals: 0, outcome: "none" }),
+    missing: [],
+    gates: [],
+  });
+  assert.strictEqual(view.durationMs, null);
+  assert.strictEqual(view.children[0]?.durationMs, null);
+});
+
 it("status reports one row per child and lane counts", async () => {
   const sessionDir = await mkdtemp(join(tmpdir(), "delegates-view-"));
   const runtime = await openSessionRuntime({
@@ -121,6 +159,10 @@ it("status reports one row per child and lane counts", async () => {
     assert.deepStrictEqual(
       run.children.map((child) => child.status),
       Array.from({ length: 6 }, () => "answered"),
+    );
+    assert.ok(
+      run.children.every((child) => child.durationMs !== null),
+      JSON.stringify(run.children.map((child) => child.durationMs)),
     );
     assert.deepStrictEqual(laneViews([run]), [
       { name: "review", running: 0, queued: 0, answered: 6 },
@@ -218,10 +260,22 @@ it("status text shows gates, missing names, children and reviews", () => {
     definition: "fanout",
     mode: "fanout",
     lane: "review",
+    conversationId: null,
+    taskId: null,
     status: "waiting",
     answer: null,
+    durationMs: null,
     children: [
-      { child: 0, runId: "run-1:child:0", agent: "scout", status: "waiting", answer: null },
+      {
+        child: 0,
+        runId: "run-1:child:0",
+        conversationId: null,
+        taskId: null,
+        agent: "scout",
+        status: "waiting",
+        answer: null,
+        durationMs: null,
+      },
     ],
     missing: ["coding-tools"],
     gates: ["deploy"],
@@ -405,8 +459,11 @@ const viewRow = (runId: string, status: RunStatus): RunView => ({
   definition: "scout",
   mode: "single",
   lane: "default",
+  conversationId: null,
+  taskId: null,
   status,
   answer: null,
+  durationMs: null,
   children: [],
   missing: [],
   gates: [],
@@ -453,4 +510,70 @@ it("the status text reports omitted runs", () => {
   };
   const text = renderStatusText(view);
   assert.ok(text.endsWith("3 older runs not shown."), text);
+});
+
+it("a launched run row names its child conversation", async () => {
+  const runtime = await openView();
+  try {
+    const result = await launch(
+      { kind: "single", agent: "scout", task: "look" },
+      { runtime, catalogue: createCatalogue(), host, waitMs: 10_000 },
+    );
+    const row = await viewRun(result.view.runId, runtime);
+    const doc = await runtime.snapshot(RunDoc, result.view.runId);
+    assert.strictEqual(row.conversationId, doc?.childConversationId);
+    assert.strictEqual(typeof row.conversationId, "number");
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("a fanout child row names its own child conversation", async () => {
+  const runtime = await openView();
+  try {
+    const result = await launch(
+      {
+        kind: "fanout",
+        lane: "review",
+        agents: [
+          { agent: "scout", task: "first" },
+          { agent: "scout", task: "second" },
+        ],
+      },
+      { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+    );
+    const row = await viewRun(result.view.runId, runtime);
+    assert.strictEqual(row.children.length, 2);
+    for (const child of row.children) assert.strictEqual(typeof child.conversationId, "number");
+    assert.notStrictEqual(row.children[0]?.conversationId, row.children[1]?.conversationId);
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("a run row names its task and a missing conversation stays nullable", async () => {
+  const runtime = await openView();
+  try {
+    const runId = "run:unsown#1";
+    await runtime.harness.commit(async (tx) => {
+      const doc = await tx.doc(RunDoc, runId, { definition: "scout", lane: "default" });
+      doc.requestedAgent = "scout";
+    }, BACKGROUND_CONTEXT);
+
+    const row = await viewRun(runId, runtime);
+    assert.strictEqual(row.conversationId, null);
+    assert.strictEqual(row.taskId, null);
+
+    const result = await launch(
+      { kind: "single", agent: "scout", task: "look" },
+      { runtime, catalogue: createCatalogue(), host, waitMs: 10_000 },
+    );
+    const launched = await viewRun(result.view.runId, runtime);
+    const doc = await runtime.snapshot(RunDoc, result.view.runId);
+    assert.strictEqual(launched.taskId, doc?.taskId);
+    assert.strictEqual(typeof launched.taskId, "number");
+    assert.strictEqual(launched.children[0]?.taskId, doc?.taskId);
+  } finally {
+    await runtime.close();
+  }
 });

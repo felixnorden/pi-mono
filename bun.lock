@@ -26,10 +26,12 @@
         "@earendil-works/pi-codemode": "catalog:pi",
         "@earendil-works/pi-durable": "1.6.0",
         "@earendil-works/pi-schema": "catalog:pi",
+        "@ftrdotdev/pi-tui": "^0.8.0",
         "effect": "catalog:effect",
       },
       "devDependencies": {
         "@earendil-works/pi-coding-agent": "catalog:pi",
+        "@earendil-works/pi-tui": "catalog:pi",
         "@effect/tsgo": "catalog:effect",
         "@effect/vitest": "catalog:effect",
         "@ftrdotdev/pi-test-kit": "workspace:*",
@@ -42,6 +44,7 @@
       },
       "peerDependencies": {
         "@earendil-works/pi-coding-agent": "1.6.0",
+        "@earendil-works/pi-tui": "*",
       },
     },
     "packages/inquiry": {

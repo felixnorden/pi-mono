@@ -4,10 +4,9 @@ import { coexistenceVerdict } from "./guard.ts";
 
 const REMOVAL = "pi remove npm:pi-subagents";
 
-it("the verdict refuses a string package source", () => {
+it("the verdict refuses a tool from pi-subagents", () => {
   const verdict = coexistenceVerdict({
-    packages: ["npm:pi-subagents"],
-    tools: [],
+    tools: [{ name: "subagent", source: "npm:pi-subagents" }],
     commands: [],
   });
   assert.strictEqual(verdict.kind, "refused");
@@ -15,23 +14,17 @@ it("the verdict refuses a string package source", () => {
   assert.strictEqual(verdict.conflict, "pi-subagents");
   assert.ok(verdict.message.includes("pi-delegates"), verdict.message);
   assert.ok(verdict.message.includes("pi-subagents"), verdict.message);
+  assert.ok(verdict.message.includes("enabled"), verdict.message);
   assert.ok(verdict.message.includes(REMOVAL), verdict.message);
 });
 
-it("the verdict refuses an object source, a tool source and a command source", () => {
+it("the verdict refuses a command from pi-subagents", () => {
   const verdicts = [
     coexistenceVerdict({
-      packages: [{ source: "npm:pi-subagents@^0.70.1" }],
       tools: [],
-      commands: [],
+      commands: [{ name: "subagents", source: "npm:pi-subagents@^0.70.1" }],
     }),
     coexistenceVerdict({
-      packages: [],
-      tools: [{ name: "subagent", source: "npm:pi-subagents" }],
-      commands: [],
-    }),
-    coexistenceVerdict({
-      packages: [],
       tools: [],
       commands: [{ name: "subagents", source: "/pkg/node_modules/pi-subagents" }],
     }),
@@ -43,11 +36,14 @@ it("the verdict refuses an object source, a tool source and a command source", (
   }
 });
 
-it("the verdict clears when nothing from pi-subagents is visible", () => {
+it("the verdict clears when only unrelated extensions are loaded", () => {
   const verdict = coexistenceVerdict({
-    packages: ["npm:@ftrdotdev/pi-qrspi"],
     tools: [{ name: "tracker", source: "npm:@ftrdotdev/pi-tracker" }],
     commands: [{ name: "tracker", source: "npm:@ftrdotdev/pi-tracker" }],
   });
   assert.deepStrictEqual(verdict, { kind: "clear" });
+});
+
+it("the verdict clears when no extension is loaded", () => {
+  assert.deepStrictEqual(coexistenceVerdict({ tools: [], commands: [] }), { kind: "clear" });
 });

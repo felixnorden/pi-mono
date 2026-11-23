@@ -16,7 +16,13 @@ Every call has one top-level `request` object. The `kind` field goes inside
 `request`.
 
 ```json
-{ "request": { "kind": "single", "agent": "scout", "task": "List the tests." } }
+{
+  "request": {
+    "kind": "single",
+    "agent": "scout",
+    "task": "Read package.json and quote the test script."
+  }
+}
 ```
 
 ## Single
@@ -41,7 +47,7 @@ one-off agent.
   "request": {
     "kind": "single",
     "agent": "scout",
-    "task": "List the exported functions.",
+    "task": "Read src/index.ts and list the exported functions.",
     "definition": {
       "name": "scout",
       "role": "Scout",
@@ -78,8 +84,8 @@ Fields are `lane`, `agents` and optional `policy`.
     "kind": "fanout",
     "lane": "audit",
     "agents": [
-      { "agent": "scout", "task": "List the tests." },
-      { "agent": "scout", "task": "List the build scripts." }
+      { "agent": "scout", "task": "Read src/index.ts and list the exports." },
+      { "agent": "scout", "task": "Read package.json and quote the build script." }
     ],
     "policy": "allSettled"
   }

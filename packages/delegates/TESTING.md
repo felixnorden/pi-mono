@@ -22,10 +22,12 @@ git init
 ```
 
 `git init` gives the child tools a repository to read. It is optional for the
-status checks. Add one file for the read check:
+status checks. Add files for the read checks:
 
 ```bash
 printf 'hello\n' > /tmp/pi-delegates-test/repo/note.txt
+printf 'alpha\n' > /tmp/pi-delegates-test/repo/alpha.txt
+printf 'beta\n' > /tmp/pi-delegates-test/repo/beta.txt
 ```
 
 Start Pi with the checkout as the only extension:
@@ -52,22 +54,20 @@ pi -ne --session-dir /tmp/pi-delegates-test/sessions \
   --skill <checkout>/packages/delegates/skills/pi-delegates
 ```
 
-The coexistence guard reads the merged settings on the first session start, so
-a globally installed `pi-subagents` blocks every test session. Remove it for
-the run and install it again afterwards:
-
-```bash
-pi remove npm:pi-subagents
-# after the checks
-pi install npm:pi-subagents
-```
+The coexistence guard reads the loaded tools and extension commands on the first
+session start, not the configured package list or skill/prompt commands. With
+`-ne`, `pi-subagents` is not loaded as an extension, so it does not block. An
+enabled `pi-subagents` extension blocks the session; remove it, or keep it
+installed and start with `-ne`.
 
 The [guard check](#guard-checks) installs it locally, in the scratch project,
 so you do not need the global install to test the refusal.
 
 ## New-session checks
 
-Run these inside the session you started.
+Run these inside the session you started. `scout` and `reviewer` have only
+`read`, so name every file they must read. `builder` has `bash` and the write
+tools.
 
 1. Run `/delegates`. Expect `scout`, `builder` and `reviewer`, each with
    `gates: none`, and no runs.
@@ -76,7 +76,13 @@ Run these inside the session you started.
 3. Ask the model to call `delegate_launch` with:
 
    ```json
-   { "request": { "kind": "single", "agent": "scout", "task": "list the top-level directories" } }
+   {
+     "request": {
+       "kind": "single",
+       "agent": "scout",
+       "task": "read alpha.txt and reply with its only line"
+     }
+   }
    ```
 
    Expect an answer and one run row.
@@ -104,8 +110,8 @@ Run these inside the session you started.
        "kind": "fanout",
        "lane": "audit",
        "agents": [
-         { "agent": "scout", "task": "list the top-level directories" },
-         { "agent": "scout", "task": "list the test commands" }
+         { "agent": "scout", "task": "read alpha.txt and reply with its only line" },
+         { "agent": "scout", "task": "read beta.txt and reply with its only line" }
        ]
      }
    }
@@ -151,12 +157,16 @@ the file afterwards:
 { "defaults": { "launchWaitMs": 1000 } }
 ```
 
-1. Launch a `scout` with a long task, for example "read the ten largest files
-   in this repository and summarize each". Expect `running` and a run id.
+1. Launch a `builder` with a long task, for example "run `sleep 20`, then
+   report the files in the current directory". Expect `running` and a run id.
 2. Steer it:
 
    ```json
-   { "action": "steer", "run": "<run id>", "message": "stop reading and answer with what you have" }
+   {
+     "action": "steer",
+     "run": "<run id>",
+     "message": "stop the command and answer with what you have"
+   }
    ```
 
    Expect `steer <run id>: <status>`. Poll `delegate_status` with
@@ -215,6 +225,10 @@ The file sits beside the session that owns it. `openReadOnlyRuntime` can open
 it read-only, but no shipped command does.
 
 ## Gate fixture
+
+For a one-file gated fanout without a local package, see
+[examples/README.md](./examples/README.md). The steps below use the published
+recipe.
 
 Follow "Register an agent with a gate" in `README.md`. The code below installs
 the checkout as the local package's dependency:
@@ -310,9 +324,11 @@ has a stable `code` and a `detail` a person reads. Nothing parses `detail`.
   `@earendil-works/pi-ai` version than pi-durable pins. Expect a load failure
   that names both versions. Do not change the checkout to force this.
 - **pi-subagents.** In a throwaway project with `--local`, install
-  `npm:pi-subagents`, then start Pi with the checkout. Expect a startup
-  extension error that names `pi remove npm:pi-subagents`, and no delegation
-  tool. Remove it with `pi remove npm:pi-subagents --local`.
+  `npm:pi-subagents`, then start Pi with the checkout **without `-ne`**. Expect
+  a startup extension error that names `pi remove npm:pi-subagents`, and no
+  delegation tool. Remove it with `pi remove npm:pi-subagents --local`. Then
+  start the checkout with `-ne`; expect the session to load, because the
+  installed package contributes no loaded tool or command.
 - **Coexistence timing.** The refusal arrives on the first session start, not
   while the module loads. The version guard still refuses at load.
 

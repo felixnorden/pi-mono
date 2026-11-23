@@ -23,9 +23,30 @@ import {
 } from "./names.ts";
 import type { AgentDefinition } from "./definitions.ts";
 
+/**
+ * One gate rule. A gate parks the matching tool call before it runs, until a
+ * `delegate_control` approve or deny decides it.
+ *
+ * Rules belong to a registered definition. Presets carry none, and an inline
+ * definition cannot set one.
+ */
 export const ApprovalRule = Schema.Struct({
+  /**
+   * The gate name. It is unique within a run, so one decision covers this name
+   * in every child of the run. Two definitions with the same gate name share
+   * one decision.
+   */
   name: Schema.String,
+  /**
+   * Tool names this rule watches, for example `["bash"]`. Each name must
+   * resolve at launch. A name outside this list never parks.
+   */
   tools: Schema.Array(Schema.String),
+  /**
+   * Case-sensitive substring of the raw `bash` command. It applies to `bash`
+   * only: while it is set, another listed tool never matches. Omit it to park
+   * every call of a listed tool.
+   */
   match: Schema.optional(Schema.String),
 });
 export type ApprovalRule = Schema.Schema.Type<typeof ApprovalRule>;

@@ -1,0 +1,582 @@
+import type {
+  ExtensionAPI,
+  ExtensionContext,
+  ExtensionUIContext,
+  SessionEntry,
+} from "@earendil-works/pi-coding-agent";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { VimRouter } from "@ftrdotdev/pi-tui";
+import { Effect, Fiber, ManagedRuntime, Stream } from "effect";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  endNotice,
+  Inspector,
+  type InspectorEnd,
+  type InspectorService,
+} from "../presentation/inspector.ts";
+import {
+  runInspectorAction,
+  targetLabel,
+  type ActionResult,
+  type ActionTarget,
+} from "../presentation/actions.ts";
+import {
+  makeDelegatesOverlay,
+  OVERLAY_OPTIONS,
+  type OverlayVerb,
+} from "../presentation/overlay.ts";
+import type { InspectorSnapshot } from "../presentation/snapshot.ts";
+import {
+  makeDelegatesStrip,
+  STRIP_KEY,
+  STRIP_PLACEMENT,
+  stripVisible,
+} from "../presentation/strip.ts";
+import { gateAgentMessage, gateNotice, type GateNotice } from "../presentation/wording.ts";
+import type { SessionRuntime } from "../runtime/session.ts";
+import { errorFields, nullLogSink, type LogSink } from "../runtime/log.ts";
+import { DEFAULT_INSPECT_SHORTCUT } from "../presentation/shortcut.ts";
+import type { ObservationSeam } from "../runtime/observe.ts";
+import type { Timers } from "../runtime/timers.ts";
+import type { SessionView } from "../domain/view.ts";
+import type { GateAlertHost } from "./gate-alerts.ts";
+
+/** The session-metadata key. Entries are appended, never removed, so the **last** one wins. */
+export const ACTIVATION_ENTRY = "delegates.inspector";
+
+/** One announced gate id per entry; a reload reads them back before it starts the watcher. */
+export const GATE_ALERT_ENTRY = "delegates.gate-alert";
+
+/** The shared TUI settings file, owned by `packages/tui`. */
+const TUI_CONFIG_FILE = "tui.json";
+
+export const readActivation = (entries: readonly SessionEntry[]): boolean => {
+  const last = entries
+    .filter((entry) => entry.type === "custom" && entry.customType === ACTIVATION_ENTRY)
+    .at(-1);
+  const data =
+    last?.type === "custom" ? (last.data as { active?: boolean } | undefined) : undefined;
+  return data?.active === true;
+};
+
+/** True when the session carries at least one activation marker, on or off. */
+export const hasActivationEntry = (entries: readonly SessionEntry[]): boolean => {
+  for (const entry of entries) {
+    if (entry.type === "custom" && entry.customType === ACTIVATION_ENTRY) return true;
+  }
+  return false;
+};
+
+/** Gate ids already announced through this session's metadata. */
+export const readGateAlerts = (entries: readonly SessionEntry[]): ReadonlySet<string> => {
+  const ids = new Set<string>();
+  for (const entry of entries) {
+    if (entry.type !== "custom" || entry.customType !== GATE_ALERT_ENTRY) continue;
+    const data = entry.data as { readonly gateId?: unknown } | undefined;
+    if (typeof data?.gateId === "string") ids.add(data.gateId);
+  }
+  return ids;
+};
+
+export interface InspectorHost extends GateAlertHost {
+  readonly ui: Pick<ExtensionUIContext, "setWidget" | "custom" | "notify">;
+  readonly mode: ExtensionContext["mode"];
+  readonly appendActivation: (active: boolean) => void;
+  readonly readActivation: () => boolean;
+  /** One warning toast and one parent-agent message per newly pending gate. */
+  readonly notifyGate: (gate: GateNotice, shortcut: string) => void;
+}
+
+export interface InspectorOverrides {
+  readonly observe?: ObservationSeam;
+  readonly now?: () => number;
+  readonly timers?: Timers;
+  readonly view?: () => Promise<SessionView>;
+}
+
+export interface InspectorCommandDeps {
+  readonly runtime: () => SessionRuntime | undefined;
+  readonly host: (ctx: ExtensionContext) => InspectorHost;
+  /** The resolved overlay shortcut; defaults to `ctrl+space`. */
+  readonly shortcut?: string;
+  /** Test seam: observation, clock and view overrides for the owner. */
+  readonly inspector?: InspectorOverrides;
+  /** Test seam: the write runner; defaults to `runInspectorAction`. */
+  readonly action?: (input: Parameters<typeof runInspectorAction>[0]) => Promise<ActionResult>;
+}
+
+/** One activation: one layer, one subscription, one sink registry, one cached snapshot. */
+interface Activation {
+  readonly host: InspectorHost;
+  readonly shortcut: string;
+  readonly layer: ManagedRuntime.ManagedRuntime<Inspector, unknown>;
+  readonly service: InspectorService;
+  readonly runtime: SessionRuntime;
+  readonly sinks: Map<string, () => void>;
+  latest: InspectorSnapshot;
+  /** The last action's line: persists until the next action or the overlay closes. */
+  statusLine: string | null;
+  subscription: Fiber.Fiber<void, unknown> | undefined;
+  stripMounted: boolean;
+  stripRender: (() => void) | undefined;
+  stripSink: (() => void) | undefined;
+}
+
+let activation: Activation | undefined;
+/** One lifecycle operation at a time: activation, restore, branch sync and teardown. */
+let operation: Promise<void> = Promise.resolve();
+
+const serial = <T>(run: () => Promise<T>): Promise<T> => {
+  const next = operation.then(run, run);
+  operation = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+};
+
+/** The host seam: the extension API is the only writer of the marker. */
+export const hostFor = (
+  pi: ExtensionAPI,
+  ctx: ExtensionContext,
+  log: () => LogSink = () => nullLogSink,
+): InspectorHost => ({
+  ui: ctx.ui,
+  mode: ctx.mode,
+  appendActivation: (active) => {
+    pi.appendEntry(ACTIVATION_ENTRY, { active });
+  },
+  readActivation: () => readActivation(ctx.sessionManager.getEntries()),
+  readGateAlerts: () => readGateAlerts(ctx.sessionManager.getEntries()),
+  appendGateAlert: (gateId) => {
+    pi.appendEntry(GATE_ALERT_ENTRY, { gateId });
+  },
+  notifyGate: (gate, shortcut) => {
+    try {
+      ctx.ui.notify(gateNotice(gate), "warning");
+    } catch (error) {
+      log().write("warn", "inspector.notify_failed", {
+        gateId: gate.id,
+        surface: "ui",
+        ...errorFields(error),
+      });
+    }
+    try {
+      pi.sendMessage(
+        {
+          customType: "delegates.gate",
+          content: gateAgentMessage(gate, shortcut),
+          display: true,
+          details: { runId: gate.runId, gate: gate.gate },
+        },
+        { deliverAs: "followUp", triggerTurn: true },
+      );
+    } catch (error) {
+      // The toast already landed; a host that refuses messages must not fail the view.
+      log().write("warn", "inspector.notify_failed", {
+        gateId: gate.id,
+        surface: "agent",
+        ...errorFields(error),
+      });
+    }
+  },
+});
+
+const messageOf = (error: unknown): string => {
+  if (error instanceof Error) {
+    const cause = (error as { readonly cause?: unknown }).cause;
+    if (cause instanceof Error) return cause.message;
+    if (typeof cause === "string") return cause;
+    return error.message;
+  }
+  return String(error);
+};
+
+const readVimEnabled = async (): Promise<boolean> => {
+  try {
+    const raw = await readFile(join(getAgentDir(), TUI_CONFIG_FILE), "utf8");
+    const parsed: unknown = JSON.parse(raw);
+    return (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      (parsed as { readonly vim?: unknown }).vim === true
+    );
+  } catch {
+    return false;
+  }
+};
+
+const readVimRouter = async (): Promise<VimRouter["Service"]> => {
+  const enabled = await readVimEnabled();
+  return Effect.runSync(
+    Effect.service(VimRouter).pipe(Effect.provide(VimRouter.make(() => enabled))),
+  );
+};
+
+const registerSink = (current: Activation, key: string, sink: () => void): (() => void) => {
+  current.sinks.set(key, sink);
+  return () => {
+    if (current.sinks.get(key) === sink) current.sinks.delete(key);
+  };
+};
+
+const unmountStrip = (current: Activation): void => {
+  current.host.ui.setWidget(STRIP_KEY, undefined);
+  current.stripMounted = false;
+  current.stripRender = undefined;
+  current.stripSink?.();
+  current.stripSink = undefined;
+};
+
+const mountStrip = (current: Activation): void => {
+  current.stripMounted = true;
+  current.host.ui.setWidget(
+    STRIP_KEY,
+    (tui: { requestRender: () => void }, theme) => {
+      current.stripRender = () => tui.requestRender();
+      current.stripSink = registerSink(current, "strip", () => current.stripRender?.());
+      return makeDelegatesStrip({
+        getSnapshot: () => current.latest,
+        theme,
+        shortcut: current.shortcut,
+      });
+    },
+    { placement: STRIP_PLACEMENT },
+  );
+};
+
+/** A gate is announced by the session watcher, not by an activation. */
+const publish = (current: Activation, next: InspectorSnapshot): void => {
+  current.latest = next;
+  if (stripVisible(next)) {
+    if (!current.stripMounted) mountStrip(current);
+  } else if (current.stripMounted) {
+    unmountStrip(current);
+  }
+  // A publication repaints mounted surfaces; it never runs the overlay's close handle.
+  for (const [key, sink] of current.sinks) {
+    if (key !== "overlay:close") sink();
+  }
+};
+
+const activate = async (
+  deps: InspectorCommandDeps,
+  host: InspectorHost,
+  options: { readonly writeMarker: boolean },
+): Promise<void> => {
+  if (host.mode !== "tui") return;
+  const runtime = deps.runtime();
+  if (runtime === undefined) return;
+  const alreadyMarked = host.readActivation();
+  const layer = ManagedRuntime.make(Inspector.layer({ runtime, ...deps.inspector }));
+  let service: InspectorService;
+  let snapshot: InspectorSnapshot;
+  try {
+    service = await layer.runPromise(
+      Effect.gen(function* () {
+        return yield* Inspector;
+      }),
+    );
+    snapshot = await layer.runPromise(service.snapshot);
+  } catch (error) {
+    await layer.dispose().catch(() => undefined);
+    const line = endNotice({
+      kind: "runtime-ended",
+      reason: `failed to start: ${messageOf(error)}`,
+    });
+    if (line !== undefined) host.ui.notify(line, "warning");
+    return;
+  }
+
+  const current: Activation = {
+    host,
+    shortcut: deps.shortcut ?? DEFAULT_INSPECT_SHORTCUT,
+    layer,
+    service,
+    runtime,
+    sinks: new Map(),
+    latest: snapshot,
+    statusLine: null,
+    subscription: undefined,
+    stripMounted: false,
+    stripRender: undefined,
+    stripSink: undefined,
+  };
+  activation = current;
+  if (options.writeMarker && !alreadyMarked) host.appendActivation(true);
+  if (stripVisible(snapshot)) mountStrip(current);
+  current.subscription = layer.runFork(
+    Stream.runForEach(Stream.drop(service.changes, 1), (next) =>
+      Effect.sync(() => publish(current, next)),
+    ),
+  );
+  layer.runFork(
+    Stream.runForEach(service.end, (end) => Effect.sync(() => handleEnd(current, end))),
+  );
+};
+
+/** The one forced-close notice, written once, before the layer is disposed. */
+const announceEnd = (host: InspectorHost, end: InspectorEnd): void => {
+  const line = endNotice(end);
+  if (line !== undefined) host.ui.notify(line, "warning");
+};
+
+/** A runtime end writes one notice and tears every surface down once. */
+const handleEnd = (current: Activation, end: InspectorEnd): void => {
+  if (activation !== current || end.kind !== "runtime-ended") return;
+  announceEnd(current.host, end);
+  void teardownInspector({ markOff: false });
+};
+
+/**
+ * Toggles: a live activation tears down, otherwise a fresh owner is
+ * provisioned, the marker is written and the strip is mounted.
+ */
+export const runDelegatesCommand = async (
+  deps: InspectorCommandDeps,
+  ctx: ExtensionContext,
+): Promise<void> => {
+  await serial(async () => {
+    const host = deps.host(ctx);
+    if (host.mode !== "tui") return;
+    if (activation !== undefined) {
+      await teardownActivation();
+      return;
+    }
+    await activate(deps, host, { writeMarker: true });
+  });
+};
+
+/** The row a write addresses: a gate row names gate and run, a run row names its run. */
+const targetOf = (snapshot: InspectorSnapshot, rowId: string): ActionTarget | undefined => {
+  const gate = snapshot.gates.find((candidate) => candidate.id === rowId);
+  if (gate !== undefined) return { rowId, runId: gate.runId, gate: gate.gate };
+  const row = snapshot.rows.find((candidate) => candidate.id === rowId);
+  if (row === undefined) return undefined;
+  // One gate on a waiting row is actionable there: route to the gate's owner run,
+  // which is the parent run for a fanout or review child.
+  if (row.gates.length === 1) {
+    const gateName = row.gates[0] as string;
+    const owned = snapshot.gates.find(
+      (candidate) =>
+        candidate.gate === gateName &&
+        (candidate.runId === row.runId || candidate.childRunIds.includes(row.runId)),
+    );
+    if (owned !== undefined) return { rowId, runId: owned.runId, gate: owned.gate };
+  }
+  return { rowId, runId: row.runId };
+};
+
+/** One keypress, one write; the line lands when the write returns, never before. */
+const dispatchAction = (
+  current: Activation,
+  action: (input: Parameters<typeof runInspectorAction>[0]) => Promise<ActionResult>,
+  rowId: string,
+  verb: OverlayVerb,
+  isOpen: () => boolean,
+): void => {
+  const target = targetOf(current.latest, rowId);
+  if (target === undefined) return;
+  void action({
+    runtime: current.runtime,
+    target,
+    verb,
+    refresh: () => current.layer.runPromise(current.service.refresh),
+  })
+    .then((result) => {
+      // The overlay may have closed, or the activation may have been replaced,
+      // while the write was in flight: a late line must not reappear.
+      if (!isOpen() || activation !== current) return;
+      current.statusLine = result.message;
+      current.sinks.get("overlay:render")?.();
+    })
+    .catch((error: unknown) => {
+      current.runtime.log.write("warn", "inspector.action_failed", {
+        target: targetLabel(target),
+        ...errorFields(error),
+      });
+    });
+};
+
+export type SessionStartReason = "startup" | "reload" | "new" | "resume" | "fork";
+
+/** Restoring is a reason test plus the last marker entry, nothing else. */
+export const shouldRestore = (
+  reason: SessionStartReason,
+  entries: readonly SessionEntry[],
+): boolean => reason !== "new" && reason !== "fork" && readActivation(entries);
+
+/**
+ * Restore at session start: a fork copies the marker but shows nothing, so it
+ * appends `{ active: false }`; every other allowed reason provisions a fresh
+ * owner layer when the last marker is active.
+ */
+export const restoreInspector = async (
+  deps: InspectorCommandDeps,
+  ctx: ExtensionContext,
+  event: { readonly reason: SessionStartReason },
+): Promise<void> => {
+  await serial(async () => {
+    const host = deps.host(ctx);
+    if (event.reason === "fork" && host.readActivation()) host.appendActivation(false);
+    if (!shouldRestore(event.reason, ctx.sessionManager.getEntries())) return;
+    if (activation !== undefined) return;
+    await activate(deps, host, { writeMarker: false });
+  });
+};
+
+/**
+ * Auto-activation for a delegate launch. A session with no marker turns the
+ * inspector on; an explicit off marker is left alone.
+ */
+export const ensureInspector = async (
+  deps: InspectorCommandDeps,
+  ctx: ExtensionContext,
+): Promise<void> => {
+  await serial(async () => {
+    const host = deps.host(ctx);
+    if (host.mode !== "tui" || activation !== undefined) return;
+    const entries = ctx.sessionManager.getEntries();
+    if (hasActivationEntry(entries) && !readActivation(entries)) return;
+    try {
+      await activate(deps, host, { writeMarker: true });
+    } catch (error) {
+      const line = endNotice({
+        kind: "runtime-ended",
+        reason: `failed to start: ${messageOf(error)}`,
+      });
+      if (line !== undefined) host.ui.notify(line, "warning");
+    }
+  });
+};
+
+/** A branch move can change which entries the branch carries, including the marker. */
+export const syncInspectorBranch = async (
+  deps: InspectorCommandDeps,
+  ctx: ExtensionContext,
+): Promise<void> => {
+  await serial(async () => {
+    const host = deps.host(ctx);
+    const active = host.readActivation();
+    if (active && activation === undefined) {
+      await activate(deps, host, { writeMarker: false });
+      return;
+    }
+    if (!active && activation !== undefined) await teardownActivation({ markOff: false });
+  });
+};
+
+/** Both doors to the overlay: the command refuses when off, the shortcut is inert. */
+export const openInspectorOverlay = async (
+  deps: InspectorCommandDeps,
+  ctx: ExtensionContext,
+  options: { readonly refuse: boolean },
+): Promise<void> => {
+  const host = deps.host(ctx);
+  if (host.mode !== "tui") return;
+  const current = activation;
+  if (current === undefined) {
+    if (options.refuse) {
+      host.ui.notify("inspector is off — run /delegates to turn it on", "warning");
+    }
+    return;
+  }
+  const vim = await readVimRouter();
+  await host.ui.custom<undefined>(
+    (tui, theme, _kb, done) => {
+      let closed = false;
+      let unregister: (() => void) | undefined;
+      let unregisterRepaint: (() => void) | undefined;
+      let actionSequence = 0;
+      const close = (): void => {
+        if (closed) return;
+        closed = true;
+        unregister?.();
+        unregister = undefined;
+        unregisterRepaint?.();
+        unregisterRepaint = undefined;
+        current.statusLine = null;
+        done(undefined);
+      };
+      unregister = registerSink(current, "overlay:close", close);
+      unregisterRepaint = registerSink(current, "overlay:render", () => tui.requestRender());
+      const overlay = makeDelegatesOverlay({
+        getSnapshot: () => current.latest,
+        theme,
+        router: vim,
+        requestRender: () => tui.requestRender(),
+        statusLine: () => current.statusLine,
+        onAction: (rowId, verb) => {
+          actionSequence += 1;
+          const sequence = actionSequence;
+          // A second verb may overlap the first; only the latest dispatch may
+          // write the status line, whichever result arrives first.
+          dispatchAction(
+            current,
+            deps.action ?? runInspectorAction,
+            rowId,
+            verb,
+            () => !closed && sequence === actionSequence,
+          );
+        },
+        onClose: close,
+      });
+      return {
+        render: (width: number) => overlay.render(width),
+        invalidate: () => overlay.invalidate(),
+        handleInput: (data: string) => {
+          overlay.handleInput(data);
+          tui.requestRender();
+        },
+      };
+    },
+    { overlay: true, overlayOptions: () => OVERLAY_OPTIONS },
+  );
+};
+
+/** The only two registrations for the overlay: `/delegates:overlay` and the configured shortcut. */
+export const registerInspectorOverlay = (pi: ExtensionAPI, deps: InspectorCommandDeps): void => {
+  pi.registerCommand("delegates:overlay", {
+    description: "Open the delegates inspector overlay",
+    handler: (_args, ctx) => openInspectorOverlay(deps, ctx, { refuse: true }),
+  });
+  pi.registerShortcut(
+    (deps.shortcut ?? DEFAULT_INSPECT_SHORTCUT) as Parameters<ExtensionAPI["registerShortcut"]>[0],
+    {
+      description: "Delegates: open the inspector overlay",
+      handler: (ctx) => openInspectorOverlay(deps, ctx, { refuse: false }),
+    },
+  );
+};
+
+/** Remove the overlay, the strip, the subscription, then dispose the layer. Idempotent. */
+const teardownActivation = async (
+  options: {
+    readonly markOff?: boolean;
+  } = {},
+): Promise<void> => {
+  const current = activation;
+  if (current === undefined) return;
+  activation = undefined;
+  if (options.markOff !== false) current.host.appendActivation(false);
+  const closeOverlay = current.sinks.get("overlay:close");
+  closeOverlay?.();
+  current.sinks.delete("overlay:close");
+  unmountStrip(current);
+  for (const [key, sink] of current.sinks) {
+    if (key !== "overlay:close") sink();
+  }
+  current.sinks.clear();
+  if (current.subscription !== undefined) {
+    await current.layer.runPromise(Fiber.interrupt(current.subscription)).catch(() => undefined);
+  }
+  await current.layer.dispose();
+};
+
+/** Remove the overlay, the strip, the subscription, then dispose the layer. Idempotent. */
+export const teardownInspector = (
+  options: {
+    readonly markOff?: boolean;
+  } = {},
+): Promise<void> => serial(() => teardownActivation(options));

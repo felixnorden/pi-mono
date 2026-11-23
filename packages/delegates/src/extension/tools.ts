@@ -2,6 +2,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { arr, lit, obj, oneOf, opt, str, union, type Static } from "@earendil-works/pi-schema";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { SessionRuntime } from "../runtime/session.ts";
+import { laneLine, omittedLine } from "../presentation/wording.ts";
 import { errorFields, type LogSink } from "../runtime/log.ts";
 import {
   assertInlineDefinition,
@@ -36,6 +37,8 @@ export interface ToolDeps {
   readonly launchWaitMs: () => number;
   /** The session sink; a no-op sink before the runtime exists. */
   readonly log: () => LogSink;
+  /** After a successful launch; the inspector auto-activates here. */
+  readonly onRunCreated?: (ctx: ExtensionContext) => void | Promise<void>;
 }
 
 /**
@@ -184,9 +187,6 @@ const collapsedRow = (view: RunView | undefined, expanded: boolean): string => {
   return lines.join("\n");
 };
 
-const laneLine = (lane: LaneView): string =>
-  `${lane.name}: running ${lane.running}, queued ${lane.queued}, answered ${lane.answered}`;
-
 /** Attention first: a run that waits for a person outranks one that finished. */
 export const statusRank = (status: RunStatus): number =>
   ({
@@ -239,7 +239,7 @@ export const renderStatusText = (view: SessionView, lane?: string): string => {
       );
     }
   }
-  if ((view.omitted ?? 0) > 0) lines.push(`${view.omitted} older runs not shown.`);
+  if ((view.omitted ?? 0) > 0) lines.push(omittedLine(view.omitted ?? 0));
   return lines.length === 0 ? "No delegation runs in this session." : lines.join("\n");
 };
 
@@ -271,6 +271,13 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
           waitMs: deps.launchWaitMs(),
           ...(signal === undefined ? {} : { signal }),
         });
+        if (deps.onRunCreated !== undefined) {
+          try {
+            await deps.onRunCreated(ctx);
+          } catch {
+            // The run is committed; the inspector is a view and must not fail the launch.
+          }
+        }
         return {
           content: [{ type: "text", text: result.text }],
           details: { run: result.view },
@@ -307,9 +314,12 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
         const runtime = deps.runtime();
         const result = await control(rawParams, {
           runtime,
-          waitMs: deps.launchWaitMs(),
+          wait: { policy: "settle", waitMs: deps.launchWaitMs() },
           ...(signal === undefined ? {} : { signal }),
         });
+        if (result.view === undefined) {
+          throw new Error("the settle policy returned no view");
+        }
         return {
           content: [
             { type: "text", text: `${params.action} ${params.run}: ${result.view.status}` },

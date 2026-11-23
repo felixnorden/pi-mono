@@ -17,6 +17,13 @@
 export { makeBorderedBox, type BorderedBoxOptions } from "./bordered-box.ts";
 export { defineComponent, type ComponentMethods } from "./define-component.ts";
 export {
+  makeRowList,
+  SELECTION_MARKER,
+  type SelectableRow,
+  type RowList,
+  type RowListOptions,
+} from "./row-list.ts";
+export {
   buildBoxFrame,
   composeBorderLine,
   type BoxFrame,

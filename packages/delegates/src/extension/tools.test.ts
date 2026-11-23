@@ -358,6 +358,55 @@ it("delegate_launch accepts an inline definition", async () => {
   }
 });
 
+it("delegate_launch calls the inspector hook only after a run is committed", async () => {
+  const runtime = await open({ text: "ok" });
+  try {
+    const seen: unknown[] = [];
+    const stub = makeStubPi({ settings: { packages: [] } });
+    registerDelegateTools(stub.api, {
+      runtime: () => runtime,
+      catalogue: createCatalogue(),
+      host,
+      launchWaitMs: () => 5_000,
+      log: () => nullLogSink,
+      onRunCreated: (ctx) => {
+        seen.push(ctx);
+      },
+    });
+    const tool = stub.registrations.toolDefinitions.get("delegate_launch") as {
+      execute: (
+        id: string,
+        params: unknown,
+        signal: undefined,
+        onUpdate: undefined,
+        ctx: unknown,
+      ) => Promise<{ content: readonly { readonly text: string }[] }>;
+    };
+    const result = await tool.execute(
+      "",
+      { request: { kind: "single", agent: "scout", task: "look" } },
+      undefined,
+      undefined,
+      stub.context,
+    );
+    assert.strictEqual(result.content[0]?.text, "ok");
+    assert.strictEqual(seen.length, 1);
+    assert.strictEqual(seen[0], stub.context);
+
+    const refused = await tool.execute(
+      "",
+      { request: { kind: "single", agent: "nope", task: "look" } },
+      undefined,
+      undefined,
+      stub.context,
+    );
+    assert.match(refused.content[0]?.text ?? "", /not found/);
+    assert.strictEqual(seen.length, 1);
+  } finally {
+    await runtime.close();
+  }
+});
+
 it("an inline definition tolerates unknown fields and names owner fields", async () => {
   const runtime = await open({ text: "ok" });
   try {

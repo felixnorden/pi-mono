@@ -28,9 +28,15 @@ export const ChildView = Schema.Struct({
   child: Schema.Number,
   /** The child run id, so control can address one child of a fanout. */
   runId: Schema.String,
+  /** The child's own conversation, for a per-child activity watch. */
+  conversationId: Schema.NullOr(Schema.Number),
+  /** The child's task, for a task-document observation that pushes status. */
+  taskId: Schema.NullOr(Schema.Number),
   agent: Schema.String,
   status: RunStatus,
   answer: Schema.NullOr(Schema.String),
+  /** `endedAt - startedAt` once terminal; null while live or without timestamps. */
+  durationMs: Schema.NullOr(Schema.Number),
 });
 export type ChildView = Schema.Schema.Type<typeof ChildView>;
 
@@ -47,8 +53,14 @@ export const RunView = Schema.Struct({
   definition: Schema.String,
   mode: RunMode,
   lane: Schema.String,
+  /** The parent's conversation; `null` for a fanout parent or a run that has not started one. */
+  conversationId: Schema.NullOr(Schema.Number),
+  /** The run's task, when it has one: the address whose document pushes status transitions. */
+  taskId: Schema.NullOr(Schema.Number),
   status: RunStatus,
   answer: Schema.NullOr(Schema.String),
+  /** `endedAt - startedAt` once terminal; null while live or without timestamps. */
+  durationMs: Schema.NullOr(Schema.Number),
   children: Schema.Array(ChildView),
   missing: Schema.Array(Schema.String),
   /** Gate names the run waits on; empty unless `status` is `waiting`. */
@@ -109,6 +121,17 @@ export const statusOf = (task: TaskRecord<unknown, unknown, unknown> | undefined
   }
 };
 
+export const isTerminalStatus = (status: RunStatus): boolean =>
+  status === "answered" || status === "failed" || status === "stopped" || status === "denied";
+
+/** `endedAt - startedAt` once the task is terminal; absent timestamps stay null. */
+const durationOf = (task: TaskRecord<unknown, unknown, unknown> | undefined): number | null => {
+  if (task?.state.status !== "terminal") return null;
+  const { startedAt, endedAt } = task;
+  if (typeof startedAt !== "number" || typeof endedAt !== "number") return null;
+  return Math.max(0, endedAt - startedAt);
+};
+
 const diagnosticOf = (task: TaskRecord<unknown, unknown, unknown> | undefined): string | null => {
   if (task === undefined) return null;
   const state = task.state;
@@ -127,6 +150,8 @@ export const viewOf = (input: {
   readonly mode: RunMode;
   readonly lane: string;
   readonly requestedAgent: string;
+  readonly conversationId: number | null;
+  readonly taskId: number | null;
   readonly task: TaskRecord<unknown, unknown, unknown> | undefined;
   readonly missing: readonly string[];
   readonly children?: readonly ChildView[];
@@ -142,15 +167,21 @@ export const viewOf = (input: {
     definition: input.definition,
     mode: input.mode,
     lane: input.lane,
+    conversationId: input.conversationId,
+    taskId: input.taskId,
     status,
     answer,
+    durationMs: durationOf(input.task),
     children: input.children ?? [
       {
         child: 0,
         runId: input.runId,
+        conversationId: input.conversationId,
+        taskId: input.taskId,
         agent: input.requestedAgent || input.definition,
         status,
         answer,
+        durationMs: durationOf(input.task),
       },
     ],
     missing: input.missing,
@@ -201,9 +232,12 @@ const childView = async (
     child: {
       child: index,
       runId,
+      conversationId: doc?.childConversationId ?? null,
+      taskId: doc?.taskId ?? null,
       agent: doc?.requestedAgent || doc?.definition || "unknown",
       status,
       answer: result?.status === "answered" ? result.answer : null,
+      durationMs: durationOf(task),
     },
     missing,
   };
@@ -269,6 +303,8 @@ export const viewRun = async (
       mode: doc.mode,
       lane: doc.lane,
       requestedAgent: doc.requestedAgent,
+      conversationId: doc.childConversationId,
+      taskId: doc.taskId,
       task,
       missing,
       children,
@@ -293,6 +329,8 @@ export const viewRun = async (
     mode: doc.mode,
     lane: doc.lane,
     requestedAgent: doc.requestedAgent,
+    conversationId: doc.childConversationId,
+    taskId: doc.taskId,
     task,
     missing,
     gates,

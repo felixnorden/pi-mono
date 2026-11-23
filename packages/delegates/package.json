@@ -26,10 +26,12 @@
     "index.ts",
     "agents.ts",
     "src",
+    "examples",
     "skills/pi-delegates",
     "ROADMAP.md",
     "README.md",
     "TESTING.md",
+    "OPERATIONS.md",
     "LICENSE"
   ],
   "type": "module",
@@ -56,10 +58,12 @@
     "@earendil-works/pi-codemode": "catalog:pi",
     "@earendil-works/pi-durable": "1.6.0",
     "@earendil-works/pi-schema": "catalog:pi",
+    "@ftrdotdev/pi-tui": "^0.8.0",
     "effect": "catalog:effect"
   },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "catalog:pi",
+    "@earendil-works/pi-tui": "catalog:pi",
     "@effect/tsgo": "catalog:effect",
     "@effect/vitest": "catalog:effect",
     "@ftrdotdev/pi-test-kit": "workspace:*",
@@ -71,7 +75,8 @@
     "vitest": "catalog:tooling"
   },
   "peerDependencies": {
-    "@earendil-works/pi-coding-agent": "1.6.0"
+    "@earendil-works/pi-coding-agent": "1.6.0",
+    "@earendil-works/pi-tui": "*"
   },
   "engines": {
     "node": ">=22.19.0"

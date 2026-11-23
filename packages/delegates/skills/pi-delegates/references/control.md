@@ -89,7 +89,7 @@ A gate expires 24 hours after it opens. The parked call then fails instead of
 running.
 
 Only decide a gate when the user asked for that decision. Never approve on the
-user's behalf.
+user's behalf unless the user asked you to decide.
 
 ## Errors
 
