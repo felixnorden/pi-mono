@@ -31,18 +31,18 @@ files (`git diff --name-only`). Review the split first: 18 files are staged and
 
 Run in `packages/tracker` unless noted. Results observed on 2026-10-08.
 
-| Command | Observed result |
-| --- | --- |
-| `bun run test` | 28 files, 495 tests passed |
-| `bun run typecheck` | exit 0, no output |
-| `bun run lint` | exit 0, no output |
-| `bun run eval:rules` | `frozen parity: 3327 candidates against verdicts.jsonl — exact`; `ACCEPTED_RULES: names-batch-output, no-visible-link — MATCH` |
-| `bun run eval:promote` | exit 0; `ACCEPTED_RULES is in sync.` |
-| `packages/tui`: `bun run typecheck` + `bun run test` | typecheck exit 0; 351 tests passed |
-| `packages/inquiry`: `bun run typecheck` + `bun run test` | typecheck exit 0; 220 tests passed |
-| `packages/qrspi`: `bun run typecheck` + `bun run test` | typecheck exit 0; 63 tests pass |
-| `bunx changeset status` (repo root) | minor bump pending for `@ftrdotdev/pi-tracker`, `@ftrdotdev/pi-tui`, `@ftrdotdev/pi-inquiry` |
-| `git status --short` (repo root) | 18 staged, 29 modified, 1 untracked (`.worktrees/`) |
+| Command                                                  | Observed result                                                                                                                |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `bun run test`                                           | 28 files, 495 tests passed                                                                                                     |
+| `bun run typecheck`                                      | exit 0, no output                                                                                                              |
+| `bun run lint`                                           | exit 0, no output                                                                                                              |
+| `bun run eval:rules`                                     | `frozen parity: 3327 candidates against verdicts.jsonl — exact`; `ACCEPTED_RULES: names-batch-output, no-visible-link — MATCH` |
+| `bun run eval:promote`                                   | exit 0; `ACCEPTED_RULES is in sync.`                                                                                           |
+| `packages/tui`: `bun run typecheck` + `bun run test`     | typecheck exit 0; 351 tests passed                                                                                             |
+| `packages/inquiry`: `bun run typecheck` + `bun run test` | typecheck exit 0; 220 tests passed                                                                                             |
+| `packages/qrspi`: `bun run typecheck` + `bun run test`   | typecheck exit 0; 63 tests pass                                                                                                |
+| `bunx changeset status` (repo root)                      | minor bump pending for `@ftrdotdev/pi-tracker`, `@ftrdotdev/pi-tui`, `@ftrdotdev/pi-inquiry`                                   |
+| `git status --short` (repo root)                         | 18 staged, 29 modified, 1 untracked (`.worktrees/`)                                                                            |
 
 `eval:rules` and `eval:promote` read the git-ignored corpus at
 `packages/tracker/evals/data/`. A fresh checkout needs that directory, or

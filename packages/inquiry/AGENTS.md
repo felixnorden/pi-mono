@@ -40,4 +40,4 @@ be plain objects built from closures (`makeSceneRenderer`, `defineComponent`).
 Never hand pi a class-method reference: pi-tui invokes `render`/`invalidate`
 as methods of the wrapper object it was given, so unbound methods lose `this`.
 Closure components carry no `this` and survive any hand-off. Enforced by the
-`typescript/unbound-method` lint rule (`oxlint --type-aware`).
+`typescript/unbound-method` lint rule in the shared oxlint config.

@@ -34,10 +34,16 @@ See each package README for usage.
 
 ```bash
 bun install           # install workspaces
-bun test              # run tests (in the package you're in)
-bun lint              # oxlint, including the type-aware component-seam rule
-bunx tsc --noEmit     # type check
+bun run check         # format check + typecheck + lint + test every package
+bun run test          # run every package's tests (`bun test` runs bun's runner)
+bun lint              # lint the package you're in (from the repo root: all)
+bun run typecheck     # type check the package you're in (from the root: all)
 ```
+
+The compiler options and the `@effect/language-service` plugin live in the root
+`tsconfig.json`; the root `oxlint.config.ts` extends the Effect recommended
+preset. Packages inherit both and override only what they must — `pi-qrspi`
+sets Node ESM resolution.
 
 The packages share a dev toolchain via the `catalogs` in the root
 `package.json`: `effect`, `pi`, and `tooling`.

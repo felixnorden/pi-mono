@@ -26,4 +26,4 @@ a class-method reference (`{ render: widget.render }`): pi-tui invokes
 `render`/`invalidate` as methods of the wrapper object it received, so an
 unbound method loses `this` and crashes (the resume `computeLines` bug).
 Closure components carry no `this` and survive any hand-off. Enforced by the
-`typescript/unbound-method` lint rule (`oxlint --type-aware`).
+`typescript/unbound-method` lint rule in the shared oxlint config.

@@ -36,7 +36,7 @@ hand pi a class-method reference (`{ render: widget.render }`): pi-tui
 invokes `render`/`invalidate` as methods of the wrapper object it was given,
 so an unbound method loses `this` and crashes. Closure components carry no
 `this`, so they survive any hand-off by construction. This is enforced by
-the `typescript/unbound-method` lint rule (`oxlint --type-aware`).
+the `typescript/unbound-method` lint rule in the shared oxlint config.
 
 ## Bordered view rule
 
