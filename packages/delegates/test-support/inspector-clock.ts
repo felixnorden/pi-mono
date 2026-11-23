@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Deferred, Effect, Exit } from "effect";
 import type { Timers } from "../src/runtime/timers.ts";
 
 export interface InspectorClock extends Timers {
@@ -22,6 +22,8 @@ export const inspectorClock = (): InspectorClock => {
   const timers = new Map<number, { readonly callback: () => void }>();
   let nextHandle = 1;
   let currentHandle: number | undefined;
+  // Completed by the next arm: `fire` waits on it instead of polling.
+  let nextArm = Deferred.makeUnsafe<void>();
 
   return {
     get delays() {
@@ -40,6 +42,9 @@ export const inspectorClock = (): InspectorClock => {
       delays.push(ms);
       timers.set(handle, { callback });
       currentHandle = handle;
+      const armedAgain = nextArm;
+      nextArm = Deferred.makeUnsafe<void>();
+      Deferred.doneUnsafe(armedAgain, Exit.void);
       return handle;
     },
     clearTimeout: (handle) => {
@@ -50,13 +55,13 @@ export const inspectorClock = (): InspectorClock => {
       const handle = currentHandle;
       if (handle === undefined) return;
       const entry = timers.get(handle);
-      currentHandle = undefined;
       if (entry === undefined) return;
+      // Capture the next arm before resuming: the fiber may arm it at once.
+      const rearmed = nextArm;
+      currentHandle = undefined;
       timers.delete(handle);
       entry.callback();
-      for (let attempt = 0; attempt < 1_000 && currentHandle === undefined; attempt += 1) {
-        yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 1)));
-      }
+      yield* Deferred.await(rearmed);
     }),
   };
 };

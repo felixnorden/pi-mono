@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import { MemoryStorage } from "@earendil-works/pi-durable";
-import { Context, Effect, Exit, Layer, Scope } from "effect";
+import { Context, Deferred, Effect, Exit, Fiber, Layer, Scope, Stream } from "effect";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -62,6 +62,7 @@ const runView = (
   conversationId: null,
   taskId: null,
   answer: null,
+  durationMs: null,
   children: [],
   missing: [],
   gates: [],
@@ -77,6 +78,7 @@ const childView = (
   agent: "scout",
   status: "running",
   answer: null,
+  durationMs: null,
   ...input,
 });
 
@@ -184,9 +186,23 @@ it.effect("a fired repaint publishes when an age crosses a second", () => {
         now: () => now,
         timers: clock,
       });
+      const subscribed = Deferred.makeUnsafe<void>();
+      const changes = yield* Effect.forkChild(
+        Stream.runCollect(
+          Stream.take(
+            Stream.map(built.inspector.changes, (snapshot) => {
+              Deferred.doneUnsafe(subscribed, Exit.void);
+              return snapshot;
+            }),
+            2,
+          ),
+        ),
+      );
+      yield* Deferred.await(subscribed);
       fake.pushActivity(liveAddress(10), { tool: "bash", slot: "running", turns: 1, at: 1_000 });
-      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 10)));
-      const afterActivity = yield* built.inspector.snapshot;
+      const collected = yield* Fiber.join(changes);
+      const afterActivity = [...collected].at(-1);
+      assert.ok(afterActivity !== undefined);
       assert.strictEqual(afterActivity.revision, 2);
       assert.strictEqual(afterActivity.rows[0]?.idleMs, 999);
 
@@ -265,17 +281,19 @@ it.effect("a repaint after the runtime closed publishes nothing and does not thr
           now: () => 4_000,
           timers: clock,
         });
+        const ends = yield* Effect.forkChild(Stream.runCollect(built.inspector.end));
         yield* Effect.promise(() => runtime.close());
+        const collected = yield* Fiber.join(ends);
+        assert.deepStrictEqual([...collected], [{ kind: "runtime-ended" }]);
         // Slice 10: the runtime end interrupts the age clock, so no timer
         // survives the runtime it would read.
-        for (let attempt = 0; attempt < 500 && clock.armed > 0; attempt += 1) {
-          yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 1)));
-        }
         assert.strictEqual(clock.armed, 0);
         yield* clock.fire;
         const snapshot = yield* built.inspector.snapshot;
         assert.strictEqual(snapshot.revision, 1);
-        const failures = log.entries.filter((entry) => entry.code === "inspector.refresh_failed");
+        const failures = log.entries.filter(
+          (entry) => entry.code.startsWith("inspector.") && entry.code.endsWith("_failed"),
+        );
         assert.deepStrictEqual(failures, []);
         yield* close(built);
       }),

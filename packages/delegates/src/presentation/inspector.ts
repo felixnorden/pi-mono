@@ -75,6 +75,10 @@ export interface InspectorDeps {
   readonly timers?: Timers;
   /** Defaults to the committed read; tests inject a scripted view sequence. */
   readonly view?: () => Promise<SessionView>;
+  /** Test seam: the fiber that awaits the end and runs `finish`, so a test can interrupt it mid-teardown. */
+  readonly onEndFiber?: (fiber: Fiber.Fiber<void>) => void;
+  /** Test seam: the consumer's interrupt completed inside `finish`. */
+  readonly onConsumerInterrupted?: () => void;
 }
 
 const realSeam = (runtime: SessionRuntime): ObservationSeam => ({
@@ -344,17 +348,24 @@ export class Inspector extends Context.Service<Inspector, InspectorService>()(
 
         const endSignal = yield* Deferred.make<InspectorEnd>();
 
-        /** Stop the age clock, the consumer, the queue and every observation — once. */
-        const finish = Effect.fn("Inspector.finish")(function* (end: InspectorEnd) {
+        /**
+         * Stop the age clock, the consumer, the queue and every observation —
+         * once. Uninterruptible: an interrupt queued after `closed` is set must
+         * not skip a detach.
+         */
+        const finishSteps = Effect.fn("Inspector.finish")(function* (end: InspectorEnd) {
           if (yield* Ref.getAndSet(closed, true)) return;
           yield* Fiber.interrupt(repaintFiber);
           yield* Fiber.interrupt(consumerFiber);
+          deps.onConsumerInterrupted?.();
           yield* Queue.shutdown(pending);
           const open = [...attached.values()];
           attached.clear();
           for (const detach of open) yield* Effect.sync(detach);
           yield* Deferred.succeed(endSignal, end);
         });
+        const finish = (end: InspectorEnd): Effect.Effect<void> =>
+          Effect.uninterruptible(finishSteps(end));
 
         const unsubscribe = deps.runtime.onState((state) => {
           if (state.kind === "closed" || state.kind === "failing") {
@@ -362,8 +373,11 @@ export class Inspector extends Context.Service<Inspector, InspectorService>()(
           }
         });
         yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
-        yield* Effect.addFinalizer(() => Effect.uninterruptible(finish({ kind: "stopped" })));
-        yield* Effect.forkScoped(Effect.flatMap(Deferred.await(endSignal), (end) => finish(end)));
+        yield* Effect.addFinalizer(() => finish({ kind: "stopped" }));
+        const endFiber = yield* Effect.forkScoped(
+          Effect.flatMap(Deferred.await(endSignal), (end) => finish(end)),
+        );
+        deps.onEndFiber?.(endFiber);
 
         // The first committed read is part of the build: if it fails, no
         // inspector exists to observe with.

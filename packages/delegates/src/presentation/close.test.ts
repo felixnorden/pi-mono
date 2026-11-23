@@ -1,7 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { MemoryStorage, type Storage } from "@earendil-works/pi-durable";
-import { Context, Effect, Exit, Fiber, Layer, Scope, Stream } from "effect";
+import { Context, Deferred, Effect, Exit, Fiber, Layer, Scope, Stream } from "effect";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,7 +14,7 @@ import type { ChildView, RunView, SessionView } from "../domain/view.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
 import type { Timers } from "../runtime/timers.ts";
 import { openSessionRuntime, type SessionRuntime } from "../runtime/session.ts";
-import { endNotice, Inspector, type InspectorService } from "./inspector.ts";
+import { endNotice, Inspector, RUN_INDEX_ADDRESS, type InspectorService } from "./inspector.ts";
 import type { InspectorDeps } from "./inspector.ts";
 
 const runView = (input: Partial<RunView> & { readonly runId: string }): RunView => ({
@@ -24,6 +24,7 @@ const runView = (input: Partial<RunView> & { readonly runId: string }): RunView 
   taskId: null,
   status: "running",
   answer: null,
+  durationMs: null,
   children: [],
   missing: [],
   gates: [],
@@ -39,6 +40,7 @@ const childView = (
   agent: "scout",
   status: "running",
   answer: null,
+  durationMs: null,
   ...input,
 });
 
@@ -164,6 +166,7 @@ it.effect("the end interrupts the repaint, then the consumer, then detaches, the
       observe: fake,
       view: async () => oneRunningView(),
       timers,
+      onConsumerInterrupted: () => events.push("consumer-interrupted"),
     });
     const ends = yield* Effect.forkChild(
       Stream.runForEach(built.inspector.end, () => Effect.sync(() => events.push("end"))),
@@ -171,10 +174,14 @@ it.effect("the end interrupts the repaint, then the consumer, then detaches, the
     yield* Effect.promise(() => runtime.close());
     yield* until(() => events.includes("end"), "the end event arrived");
 
+    const repaintAt = events.indexOf("repaint-interrupted");
+    const consumerAt = events.indexOf("consumer-interrupted");
     const detachAt = events.indexOf("observations-detached");
-    assert.ok(events.indexOf("repaint-interrupted") >= 0, events.join(","));
-    assert.ok(detachAt > events.indexOf("repaint-interrupted"), events.join(","));
-    assert.ok(events.indexOf("end") > detachAt, events.join(","));
+    const endAt = events.indexOf("end");
+    assert.ok(repaintAt >= 0, events.join(","));
+    assert.ok(consumerAt > repaintAt, events.join(","));
+    assert.ok(detachAt > consumerAt, events.join(","));
+    assert.ok(endAt > detachAt, events.join(","));
     yield* Fiber.interrupt(ends);
     yield* close(built);
   }),
@@ -198,6 +205,94 @@ it.effect("a repaint that fires after the end publishes nothing", () =>
     assert.strictEqual(after, before);
     assert.strictEqual(after.revision, 1);
     yield* close(built);
+  }),
+);
+
+it.effect("an interruption during the end cannot skip a detach", () =>
+  Effect.gen(function* () {
+    const runtime = yield* Effect.promise(() => openRuntime());
+    const clock = inspectorClock();
+    const midFinish = Deferred.makeUnsafe<void>();
+    let endFiber: Fiber.Fiber<void> | undefined;
+    const fake = fakeObservations();
+    const built = yield* build({
+      runtime,
+      observe: fake,
+      view: async () => oneRunningView(),
+      timers: {
+        setTimeout: (callback, ms) => clock.setTimeout(callback, ms),
+        clearTimeout: (handle) => {
+          // The end fiber is inside `finish`, between the repaint interrupt and
+          // the consumer interrupt: interrupt it exactly there.
+          endFiber?.interruptUnsafe();
+          Deferred.doneUnsafe(midFinish, Exit.void);
+          clock.clearTimeout(handle);
+        },
+      },
+      onEndFiber: (fiber) => {
+        endFiber = fiber;
+      },
+    });
+    yield* Effect.promise(() => runtime.close());
+    yield* Deferred.await(midFinish);
+    yield* close(built);
+
+    assert.strictEqual(fake.detaches.length, fake.attaches.length);
+    assert.strictEqual(new Set(fake.detaches).size, fake.detaches.length);
+    assert.deepStrictEqual(fake.attached(), []);
+    assert.strictEqual(clock.armed, 0);
+  }),
+);
+
+it.effect("an end stops the consumer before the detaches", () =>
+  Effect.gen(function* () {
+    const runtime = yield* Effect.promise(() => openRuntime());
+    const fake = fakeObservations();
+    const readStarted = Deferred.makeUnsafe<void>();
+    let reads = 0;
+    let resolveRead: ((view: SessionView) => void) | undefined;
+    const built = yield* build({
+      runtime,
+      observe: fake,
+      view: () => {
+        reads += 1;
+        if (reads === 1) return Promise.resolve(oneRunningView());
+        Deferred.doneUnsafe(readStarted, Exit.void);
+        return new Promise<SessionView>((resolve) => {
+          resolveRead = resolve;
+        });
+      },
+      timers: inspectorClock(),
+    });
+    fake.push(RUN_INDEX_ADDRESS);
+    yield* Deferred.await(readStarted);
+    yield* Effect.promise(() => runtime.close());
+    yield* close(built);
+
+    // A read still in flight at the end must never reconcile: the consumer was
+    // interrupted before the detaches, so the late row attaches nothing.
+    resolveRead?.({
+      runs: [
+        runView({
+          runId: "run:a",
+          conversationId: 10,
+          children: [childView({ child: 0, runId: "run:a", conversationId: 10 })],
+        }),
+        runView({
+          runId: "run:late",
+          conversationId: 11,
+          children: [childView({ child: 0, runId: "run:late", conversationId: 11 })],
+        }),
+      ],
+      lanes: [],
+      gates: [],
+      reviews: [],
+    });
+    yield* Effect.yieldNow;
+
+    assert.strictEqual(fake.attaches.includes("run:run:late"), false, fake.attaches.join(","));
+    assert.deepStrictEqual(fake.attached(), []);
+    assert.strictEqual(new Set(fake.detaches).size, fake.detaches.length);
   }),
 );
 
