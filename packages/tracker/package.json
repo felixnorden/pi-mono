@@ -49,7 +49,7 @@
     "eval:label": "bun evals/label.ts",
     "eval:rules": "bun evals/rules.ts",
     "eval:promote": "bun evals/promote.ts",
-    "lint": "oxlint && oxlint --type-aware -A all -D typescript/unbound-method",
+    "lint": "oxlint",
     "lint:fix": "oxlint --fix",
     "fmt": "oxfmt",
     "typecheck": "tsc --noEmit"

@@ -15,7 +15,12 @@
     "publish:tracker": "cd packages/tracker && bun publish --ignore-scripts",
     "publish:inquiry": "cd packages/inquiry && bun publish --ignore-scripts",
     "publish:qrspi": "cd packages/qrspi && bun run prepack && bun publish --ignore-scripts",
-    "publish:packages": "bun run publish:tui && bun run publish:tracker && bun run publish:inquiry && bun run publish:qrspi"
+    "publish:packages": "bun run publish:tui && bun run publish:tracker && bun run publish:inquiry && bun run publish:qrspi",
+    "lint": "bun run --filter \"./packages/*\" lint",
+    "typecheck": "bun run --filter \"./packages/*\" typecheck",
+    "test": "bun run --filter \"./packages/*\" test",
+    "check": "bun run fmt:check && bun run typecheck && bun run lint && bun run test",
+    "fmt:check": "oxfmt --check ."
   },
   "devDependencies": {
     "@changesets/cli": "^3.0.3",
@@ -30,7 +35,7 @@
     "effect": {
       "@effect/platform-node": "4.1.1",
       "@effect/platform-node-shared": "4.1.1",
-      "@effect/tsgo": "0.63.0",
+      "@effect/tsgo": "0.73.4",
       "@effect/vitest": "4.1.1",
       "effect": "4.1.1"
     },
@@ -43,8 +48,8 @@
     "tooling": {
       "@types/bun": "latest",
       "oxfmt": "^0.63.0",
-      "oxlint": "1.90.0",
-      "oxlint-tsgolint": "7.0.2005",
+      "oxlint": "1.94.0",
+      "oxlint-tsgolint": "7.0.2008",
       "typescript": "7.0.2",
       "vitest": "^5.1.0"
     }

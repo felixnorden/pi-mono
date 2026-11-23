@@ -1,28 +1,9 @@
 {
+  // Shared compiler options and Effect diagnostics live in the workspace root.
+  "extends": "../../tsconfig.json",
   "compilerOptions": {
-    // Environment setup & latest features
-    "lib": ["ESNext"],
-    "target": "ESNext",
+    // This package ships Node ESM entrypoints.
     "module": "nodenext",
-    "moduleDetection": "force",
-    "types": ["bun"],
-
-    // Bundler mode
-    "moduleResolution": "nodenext",
-    "allowImportingTsExtensions": true,
-    "verbatimModuleSyntax": true,
-    "noEmit": true,
-
-    // Best practices
-    "strict": true,
-    "skipLibCheck": true,
-    "noFallthroughCasesInSwitch": true,
-    "noUncheckedIndexedAccess": true,
-    "noImplicitOverride": true,
-
-    // Some stricter flags (disabled by default)
-    "noUnusedLocals": false,
-    "noUnusedParameters": false,
-    "noPropertyAccessFromIndexSignature": false
+    "moduleResolution": "nodenext"
   }
 }

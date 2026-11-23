@@ -45,9 +45,11 @@
   },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "catalog:pi",
+    "@effect/tsgo": "catalog:effect",
     "@types/bun": "catalog:tooling",
     "oxfmt": "catalog:tooling",
     "oxlint": "catalog:tooling",
+    "oxlint-tsgolint": "catalog:tooling",
     "typescript": "catalog:tooling"
   },
   "pi": {
