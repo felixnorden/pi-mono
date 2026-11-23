@@ -233,7 +233,7 @@ export const formatScore = (report: ScoreReport): string => {
 interface Options {
   readonly out: string;
   readonly model: string;
-  readonly evidence?: string;
+  readonly evidence?: string | undefined;
 }
 
 const usage = `score.ts --model <provider/id> [--out <dir>] [--evidence <dir>]

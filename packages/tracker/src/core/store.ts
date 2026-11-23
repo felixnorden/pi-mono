@@ -27,7 +27,10 @@ const Reason = Schema.Union([
 
 export type TrackerErrorReason = Schema.Schema.Type<typeof Reason>;
 
-export class TrackerError extends Schema.TaggedError<TrackerError>()("TrackerError", {
+export class TrackerError extends Schema.TaggedError<
+  TrackerError,
+  { readonly brand: unique symbol }
+>()("TrackerError", {
   reason: Reason,
   message: Schema.String,
   listId: Schema.optional(Schema.Int),
@@ -158,6 +161,25 @@ const withItems = (list: TodoList, items: readonly TodoItem[]): TodoList =>
     name: list.name,
     items: [...items],
     nextItemId: nextItemIdFor(items, list.nextItemId),
+  });
+
+/**
+ * A copy of the state with the given fields replaced. Every field is named
+ * explicitly: spreading a `Schema.Class` instance would drop its prototype, so
+ * a later `encode` or `instanceof` check would fail on the copy.
+ */
+const withState = (
+  s: TrackerState,
+  change: {
+    readonly lists?: readonly TodoList[];
+    readonly activeListId?: number | null;
+    readonly nextListId?: number;
+  },
+): TrackerState =>
+  new TrackerState({
+    lists: change.lists ?? s.lists,
+    activeListId: change.activeListId === undefined ? s.activeListId : change.activeListId,
+    nextListId: change.nextListId ?? s.nextListId,
   });
 
 // --------------------------------------------------------------------------
@@ -429,8 +451,7 @@ export class TrackerStore extends Context.Service<
             }
             return [
               Result.succeed(list),
-              new TrackerState({
-                ...s,
+              withState(s, {
                 lists: [...s.lists, list],
                 // The new list becomes the active list by default (the widget
                 // switches to it); pass activate: false to keep the current
@@ -459,7 +480,7 @@ export class TrackerStore extends Context.Service<
           }
           const lists = s.lists.filter((list) => list.id !== listId);
           const activeListId = s.activeListId === listId ? null : s.activeListId;
-          return [Result.succeed(undefined), new TrackerState({ ...s, lists, activeListId })];
+          return [Result.succeed(undefined), withState(s, { lists, activeListId })];
         });
       });
 
@@ -468,7 +489,7 @@ export class TrackerStore extends Context.Service<
       ) {
         return yield* mutate((s): readonly [Result.Result<void, TrackerError>, TrackerState] => {
           if (listId === null) {
-            return [Result.succeed(undefined), new TrackerState({ ...s, activeListId: null })];
+            return [Result.succeed(undefined), withState(s, { activeListId: null })];
           }
           if (!s.lists.some((list) => list.id === listId)) {
             return [
@@ -482,7 +503,7 @@ export class TrackerStore extends Context.Service<
               s,
             ];
           }
-          return [Result.succeed(undefined), new TrackerState({ ...s, activeListId: listId })];
+          return [Result.succeed(undefined), withState(s, { activeListId: listId })];
         });
       });
 
@@ -539,7 +560,7 @@ export class TrackerStore extends Context.Service<
               if (error !== null) return [Result.fail(error), s];
             }
             const lists = s.lists.map((l) => (l.id === listId ? nextList : l));
-            return [Result.succeed(added), new TrackerState({ ...s, lists })];
+            return [Result.succeed(added), withState(s, { lists })];
           },
         );
       });
@@ -609,7 +630,7 @@ export class TrackerStore extends Context.Service<
             const error = firstDependencyError(nextList, resolved.index, next.deps);
             if (error !== null) return [Result.fail(error), s];
             const lists = s.lists.map((l) => (l.id === list.id ? nextList : l));
-            return [Result.succeed(next), new TrackerState({ ...s, lists })];
+            return [Result.succeed(next), withState(s, { lists })];
           },
         );
       });
@@ -730,7 +751,7 @@ export class TrackerStore extends Context.Service<
               // Results in patch order so the caller can map them 1:1. A patch
               // that a later one overwrote reports the later state.
               Result.succeed(targets.map((index) => items[index]!)),
-              new TrackerState({ ...s, lists }),
+              withState(s, { lists }),
             ];
           },
         );
@@ -760,7 +781,7 @@ export class TrackerStore extends Context.Service<
                 )
               : l,
           );
-          return [Result.succeed(undefined), new TrackerState({ ...s, lists })];
+          return [Result.succeed(undefined), withState(s, { lists })];
         });
       });
 

@@ -54,7 +54,7 @@ it("ansi paint sends a code block as a fenced body", () => {
 });
 
 it("ansi paint with colour off emits no escape codes and still renders markup", () => {
-  const paint = ansiPaint(false, (text, options) =>
+  const paint = ansiPaint(false, (_text, options) =>
     options.colors ? "\u001b[1mrendered\u001b[0m" : "rendered",
   );
   assert.strictEqual(paint.bold("x"), "x");

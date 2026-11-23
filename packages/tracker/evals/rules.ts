@@ -652,7 +652,7 @@ interface Options {
   /** Add the checked-in synthetic fixture to the production replay. */
   readonly fixture: boolean;
   /** Also write gate.json to this directory. */
-  readonly evidence?: string;
+  readonly evidence?: string | undefined;
 }
 
 const usage = `rules.ts [--out <dir>] [--fixture] [--evidence <dir>]

@@ -42,15 +42,14 @@ layer(
       nextListId: 3,
     });
 
-  const decodeFailureOf = (snapshot: unknown) =>
-    Effect.gen(function* () {
-      const persistence = yield* TrackerPersistence;
-      const result = yield* Effect.result(persistence.restore(snapshot));
-      assert(Result.isFailure(result), `expected ${JSON.stringify(snapshot)} to fail`);
-      const failure = Option.getOrThrow(Result.getFailure(result));
-      assert.strictEqual(failure._tag, "SchemaError");
-      return failure.message;
-    });
+  const decodeFailureOf = Effect.fnUntraced(function* (snapshot: unknown) {
+    const persistence = yield* TrackerPersistence;
+    const result = yield* Effect.result(persistence.restore(snapshot));
+    assert(Result.isFailure(result), `expected ${JSON.stringify(snapshot)} to fail`);
+    const failure = Option.getOrThrow(Result.getFailure(result));
+    assert.strictEqual(failure._tag, "SchemaError");
+    return failure.message;
+  });
 
   it.effect("save writes the encoded snapshot", () =>
     Effect.gen(function* () {

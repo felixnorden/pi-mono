@@ -317,7 +317,7 @@ it.effect("gateway returns disabled when the classifier call exceeds the deadlin
   withGateway(
     Effect.gen(function* () {
       const gateway = yield* ClassifierGateway;
-      const captured: { signal?: AbortSignal } = {};
+      const captured: { signal?: AbortSignal | undefined } = {};
       const registry: ClassifierRegistry = {
         getAvailableOfType: async () => [jev],
         classify: (_model, _context, options) => {
@@ -360,7 +360,7 @@ it.effect(
     return withGateway(
       Effect.gen(function* () {
         const gateway = yield* ClassifierGateway;
-        const captured: { signal?: AbortSignal } = {};
+        const captured: { signal?: AbortSignal | undefined } = {};
         const registry: ClassifierRegistry = {
           getAvailableOfType: async () => [jev],
           classify: (_model, _context, options) => {

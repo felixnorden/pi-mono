@@ -83,7 +83,9 @@ const itemCounter = Schema.Int.pipe(
   Schema.withConstructorDefault(Effect.succeed(1)),
 );
 
-export class TodoItem extends Schema.Class<TodoItem>("tracker/TodoItem")({
+export class TodoItem extends Schema.Class<TodoItem, { readonly brand: unique symbol }>(
+  "tracker/TodoItem",
+)({
   id: itemId,
   title: Schema.String,
   description: itemDescription,
@@ -93,7 +95,9 @@ export class TodoItem extends Schema.Class<TodoItem>("tracker/TodoItem")({
   deps: itemDeps,
 }) {}
 
-export class TodoList extends Schema.Class<TodoList>("tracker/TodoList")({
+export class TodoList extends Schema.Class<TodoList, { readonly brand: unique symbol }>(
+  "tracker/TodoList",
+)({
   id: Schema.Int,
   name: Schema.String,
   // Strictly-increasing counter ⇒ stable item ids, never reused after deletes.
@@ -101,7 +105,9 @@ export class TodoList extends Schema.Class<TodoList>("tracker/TodoList")({
   items: Schema.Array(TodoItem),
 }) {}
 
-export class TrackerState extends Schema.Class<TrackerState>("tracker/TrackerState")({
+export class TrackerState extends Schema.Class<TrackerState, { readonly brand: unique symbol }>(
+  "tracker/TrackerState",
+)({
   lists: Schema.Array(TodoList),
   // null = no active list (avoids Option in the serialized snapshot)
   activeListId: Schema.NullOr(Schema.Int),

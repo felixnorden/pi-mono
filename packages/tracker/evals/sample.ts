@@ -300,7 +300,7 @@ export const formatSampleTable = (
 
 interface Options {
   readonly out: string;
-  readonly evidence?: string;
+  readonly evidence?: string | undefined;
   readonly seed: number;
   readonly target: number;
 }

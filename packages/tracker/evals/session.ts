@@ -99,7 +99,7 @@ export interface ParsedSession {
   /** The session header's `cwd`, when the log holds one. */
   readonly cwd: string | undefined;
   /** Parsed entry by line index. Undefined for an empty or unparseable line. */
-  readonly entries: readonly (unknown | undefined)[];
+  readonly entries: readonly unknown[];
 }
 
 /**
@@ -108,7 +108,7 @@ export interface ParsedSession {
  */
 export const parseSession = (text: string, onSkipped: () => void): ParsedSession => {
   const lines = text.split("\n");
-  const entries: (unknown | undefined)[] = Array.from({ length: lines.length });
+  const entries: unknown[] = Array.from({ length: lines.length });
   const snapshots: TimedSnapshot[] = [];
   const snapshotLines: number[] = [];
   const snapshotFormats: SnapshotFormat[] = [];
@@ -161,7 +161,7 @@ export interface TimedDecision {
  * A malformed entry is skipped and reported, never guessed at.
  */
 export const decisionsIn = (
-  entries: readonly (unknown | undefined)[],
+  entries: readonly unknown[],
   onSkipped: () => void,
 ): readonly TimedDecision[] => {
   const found: TimedDecision[] = [];
@@ -198,10 +198,7 @@ export interface ContextSize {
   readonly inputTokens: number;
 }
 
-export const contextAt = (
-  entries: readonly (unknown | undefined)[],
-  lineIndex: number,
-): ContextSize => {
+export const contextAt = (entries: readonly unknown[], lineIndex: number): ContextSize => {
   let count = 0;
   let messages = 0;
   let chars = 0;

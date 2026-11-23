@@ -38,10 +38,10 @@ export interface StoredCandidate {
 /** One resolved reference, as the decision record carries it. */
 export interface StoredDecisionReference {
   readonly kind: string;
-  readonly path?: string;
-  readonly symbol?: string;
-  readonly span?: string;
-  readonly topic?: string;
+  readonly path?: string | undefined;
+  readonly symbol?: string | undefined;
+  readonly span?: string | undefined;
+  readonly topic?: string | undefined;
   readonly state: string;
 }
 
@@ -159,6 +159,15 @@ export interface StoredAnswer {
   /** Keyed by question key. A question with no answer is absent. */
   readonly answers: Readonly<Record<string, StoredAnswerValue>>;
 }
+
+/**
+ * Render a parsed JSON field as text. Scalars print their value; an object,
+ * array, or `null` cannot be shown meaningfully, so the caller's fallback wins.
+ */
+export const textOf = (value: unknown, fallback: string): string =>
+  typeof value === "string" || typeof value === "number" || typeof value === "boolean"
+    ? String(value)
+    : fallback;
 
 /** Parse a JSONL file into records. A missing file yields an empty array. */
 export const readJsonl = <T>(path: string): readonly T[] => {

@@ -105,6 +105,18 @@ const requireParam = <T>(value: T | undefined, name: string): T => {
   return value;
 };
 
+/**
+ * Render one loose `title` field for the call summary. Args can come from failed
+ * validation, so a non-string title renders empty instead of `[object Object]`.
+ */
+const looseTitle = (entry: unknown): string => {
+  if (typeof entry === "object" && entry !== null) {
+    const title = (entry as { readonly title?: unknown }).title;
+    return typeof title === "string" || typeof title === "number" ? String(title) : "";
+  }
+  return typeof entry === "string" ? entry : "";
+};
+
 /** Project the tool's item objects onto the store's item specs. */
 const toItemSpecs = (items: readonly TrackerItemSpec[]): ItemSpec[] =>
   items.map((item) => ({
@@ -584,18 +596,18 @@ export default function (pi: ExtensionAPI): void {
           batch !== undefined
             ? batch.map((p) => ({
                 id: p.item_id,
-                title: p.title,
-                description: p.description,
-                done: p.done,
-                deps: p.deps,
+                ...(p.title === undefined ? {} : { title: p.title }),
+                ...(p.description === undefined ? {} : { description: p.description }),
+                ...(p.done === undefined ? {} : { done: p.done }),
+                ...(p.deps === undefined ? {} : { deps: p.deps }),
               }))
             : [
                 {
                   id: params.item_id ?? "?",
-                  title: typeof params.title === "string" ? params.title : undefined,
-                  description: params.description,
-                  done: params.done,
-                  deps: params.deps,
+                  ...(typeof params.title === "string" ? { title: params.title } : {}),
+                  ...(params.description === undefined ? {} : { description: params.description }),
+                  ...(params.done === undefined ? {} : { done: params.done }),
+                  ...(params.deps === undefined ? {} : { deps: params.deps }),
                 },
               ];
         const parts = items.map((item, i) => {
@@ -686,34 +698,19 @@ export default function (pi: ExtensionAPI): void {
     renderCall(args, theme, _context) {
       // Args can come from failed validation too, so read them loosely.
       const raw = args as unknown as Record<string, unknown>;
-      const action = String(raw.action ?? "list");
+      const action = typeof raw.action === "string" ? raw.action : "list";
       let text =
         theme.style("tracker ", { fg: "toolTitle", bold: true }) + theme.fg("muted", action);
       if (typeof raw.name === "string") text += ` ${theme.fg("dim", `"${raw.name}"`)}`;
       if (typeof raw.title === "string") {
         text += ` ${theme.fg("dim", `"${raw.title}"`)}`;
       } else if (Array.isArray(raw.title)) {
-        text += ` ${theme.fg(
-          "dim",
-          raw.title
-            .map((entry) =>
-              typeof entry === "string"
-                ? `"${entry}"`
-                : `"${String((entry as { title?: unknown }).title ?? "")}"`,
-            )
-            .join(" "),
-        )}`;
+        text += ` ${theme.fg("dim", raw.title.map((entry) => `"${looseTitle(entry)}"`).join(" "))}`;
       }
       if (Array.isArray(raw.initial_items)) {
         text += ` ${theme.fg(
           "dim",
-          raw.initial_items
-            .map((entry) =>
-              typeof entry === "string"
-                ? `"${entry}"`
-                : `"${String((entry as { title?: unknown }).title ?? "")}"`,
-            )
-            .join(" "),
+          raw.initial_items.map((entry) => `"${looseTitle(entry)}"`).join(" "),
         )}`;
       }
       if (Array.isArray(raw.items)) text += ` ${theme.fg("accent", `${raw.items.length} items`)}`;

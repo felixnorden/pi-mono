@@ -22,7 +22,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { DecisionRecord } from "../src/compaction/decision-record.ts";
 import type { DeclaredReference } from "../src/core/domain.ts";
-import type { StoredCase, StoredEvidence } from "./case-file.ts";
+import { textOf, type StoredCase, type StoredEvidence } from "./case-file.ts";
 import { deriveEvents } from "./derive.ts";
 import { buildEvidence } from "./evidence.ts";
 import { privateManifest } from "./evidence-redact.ts";
@@ -41,9 +41,9 @@ const HERE = fileURLToPath(new URL(".", import.meta.url));
 interface Options {
   readonly root: string;
   readonly out: string;
-  readonly evidence?: string;
+  readonly evidence?: string | undefined;
   readonly limit: number;
-  readonly format?: SnapshotFormat;
+  readonly format?: SnapshotFormat | undefined;
   readonly force: boolean;
 }
 
@@ -351,11 +351,11 @@ export interface HarvestRunOptions {
   readonly root: string;
   readonly out: string;
   /** Also write the manifest to `<evidence>/manifest.json`. */
-  readonly evidence?: string;
+  readonly evidence?: string | undefined;
   readonly limit: number;
-  readonly format?: SnapshotFormat;
+  readonly format?: SnapshotFormat | undefined;
   /** Rewrite a directory that holds `freeze.json`. */
-  readonly force?: boolean;
+  readonly force?: boolean | undefined;
 }
 
 /** The manifest one harvest run wrote. */
@@ -388,7 +388,7 @@ export const freezeRefusal = (out: string): string | null => {
   let frozenAt = "unknown";
   try {
     const parsed = JSON.parse(text) as Record<string, unknown>;
-    frozenAt = String(parsed.frozenAt ?? parsed.at ?? "unknown");
+    frozenAt = textOf(parsed.frozenAt ?? parsed.at, "unknown");
   } catch {
     // A malformed freeze file still freezes the directory.
   }

@@ -5,7 +5,7 @@ import { NEEDS_CONTEXT_LABEL, NEEDS_NONE_LABEL } from "./classifier.ts";
 import { ClassifierGateway, type ClassifierRegistry } from "./classifier.ts";
 import type { CompactionCandidate } from "./candidate.ts";
 import { CompletionObserver } from "./completion.ts";
-import { FootprintRecorder } from "./footprint.ts";
+import { FootprintRecorder, type ToolEvent } from "./footprint.ts";
 import {
   containsSymbol,
   emptyFootprint,
@@ -90,7 +90,10 @@ const footprintLayer = (footprint: BatchFootprint): Layer.Layer<FootprintRecorde
   Layer.succeed(
     FootprintRecorder,
     FootprintRecorder.of({
-      capture: () => Effect.void,
+      // Untraced: a test stub needs no span.
+      capture: Effect.fnUntraced(function* (_event: ToolEvent): Effect.fn.Return<void> {
+        yield* Effect.void;
+      }),
       snapshot: Effect.succeed(footprint),
       consume: Effect.succeed(footprint),
     }),
@@ -114,16 +117,26 @@ const item = (spec: {
     produces: [...(spec.produces ?? [])],
   });
 
+/** A copy of `item` with only `done` changed. Fields stay explicit so the class
+ * prototype survives; spreading the instance would drop it. */
+const withDone = (item: TodoItem, done: boolean): TodoItem =>
+  new TodoItem({
+    id: item.id,
+    title: item.title,
+    description: item.description,
+    refs: item.refs,
+    produces: item.produces,
+    deps: item.deps,
+    done,
+  });
+
 const stateOf = (first: TodoItem, candidate: TodoItem, firstDone: boolean): TrackerState =>
   new TrackerState({
     lists: [
       new TodoList({
         id: 1,
         name: "Work",
-        items: [
-          new TodoItem({ ...first, done: firstDone }),
-          new TodoItem({ ...candidate, done: false }),
-        ],
+        items: [withDone(first, firstDone), withDone(candidate, false)],
         nextItemId: 3,
       }),
     ],

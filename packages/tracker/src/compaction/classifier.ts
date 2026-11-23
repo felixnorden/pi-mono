@@ -30,7 +30,10 @@ export interface ClassifierRegistry {
       readonly state: JsonObject;
       readonly questions: Record<string, ClassifierQuestion>;
     },
-    options?: { readonly signal?: AbortSignal | undefined },
+    // Narrow (no explicit `undefined`) because the pi `ModelRegistry.classify`
+    // this is assigned from declares its own option bag that way, and
+    // `exactOptionalPropertyTypes` rejects the widened form.
+    options?: { readonly signal?: AbortSignal },
   ) => Promise<ClassifierResult>;
 }
 

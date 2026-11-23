@@ -103,7 +103,7 @@ export const auditRow = (frozen: CaseFacts, current: CaseFacts): AuditRow => {
 
 interface Options {
   readonly out: string;
-  readonly evidence?: string;
+  readonly evidence?: string | undefined;
   readonly perRow: number;
   readonly seed: number;
 }

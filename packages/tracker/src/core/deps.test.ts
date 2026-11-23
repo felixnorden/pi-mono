@@ -231,7 +231,8 @@ it.prop(
   { list: acyclicListArbitrary },
   ({ list }) => {
     const ordered = orderedItems(list);
-    assert.deepStrictEqual(idsOf(ordered).toSorted(), idsOf(list.items).toSorted());
+    const compare = (a: number, b: number): number => a - b;
+    assert.deepStrictEqual(idsOf(ordered).toSorted(compare), idsOf(list.items).toSorted(compare));
     const position = new Map(ordered.map((item, index) => [item.id, index]));
     for (const item of ordered) {
       for (const ref of item.deps ?? []) {

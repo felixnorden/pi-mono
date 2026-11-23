@@ -79,10 +79,10 @@ const batchSection = (caseEntry: StoredCase): string =>
 /** One declared or resolved reference, flattened for display. */
 interface ReferenceView {
   readonly kind: string;
-  readonly path?: string;
-  readonly symbol?: string;
-  readonly span?: string;
-  readonly topic?: string;
+  readonly path?: string | undefined;
+  readonly symbol?: string | undefined;
+  readonly span?: string | undefined;
+  readonly topic?: string | undefined;
 }
 
 /** One reference line: the kind, then the fields that kind owns. */

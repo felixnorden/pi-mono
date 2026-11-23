@@ -481,15 +481,15 @@ export function validateTrackerCall(args: unknown): TrackerCallValidation {
 /** Structured result payload attached to tool calls, consumed by the renderers. */
 export interface TrackerToolDetails {
   action: TrackerToolAction;
-  error?: string;
-  listId?: number;
+  error?: string | undefined;
+  listId?: number | undefined;
   /** `listName:id`, as shown by the list action. */
-  itemId?: string;
-  list?: TodoList;
+  itemId?: string | undefined;
+  list?: TodoList | undefined;
   /** Items affected by an add_items/update_items call, in creation/patch order. */
-  items?: TodoItem[];
+  items?: TodoItem[] | undefined;
   /** Full state snapshot, only for the `list` action (for rendering). */
-  snapshot?: EncodedState;
+  snapshot?: EncodedState | undefined;
 }
 
 /**

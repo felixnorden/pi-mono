@@ -20,12 +20,14 @@ import {
  * plain text that assertions can search. The overlay and widget only use
  * `fg`, `bold`, `strikethrough` and `style`, which this stub covers.
  */
-const identityTheme = {
+const baseTheme = {
   fg: (_color: string, text: string): string => text,
   bold: (text: string): string => text,
   strikethrough: (text: string): string => text,
   style: (text: string): string => text,
-} as unknown as Theme;
+};
+
+const identityTheme = baseTheme as unknown as Theme;
 
 /** A realistic two-list state: Work is the active list. */
 const twoListState = (): TrackerState =>
@@ -86,7 +88,11 @@ const makeOverlay = (
     onAction: async (action) => {
       actions.push(action);
       if (action.type === "setActive") {
-        current = new TrackerState({ ...current, activeListId: action.listId });
+        current = new TrackerState({
+          lists: current.lists,
+          activeListId: action.listId,
+          nextListId: current.nextListId,
+        });
       }
       return null;
     },
@@ -268,7 +274,11 @@ it("widget renders the active list's items", () => {
 });
 
 it("widget renders nothing when no list is active (bridge hides it)", () => {
-  const state = new TrackerState({ ...twoListState(), activeListId: null });
+  const state = new TrackerState({
+    lists: twoListState().lists,
+    activeListId: null,
+    nextListId: twoListState().nextListId,
+  });
   assert.deepStrictEqual(renderTrackerWidget(state, identityTheme, 40), []);
 });
 
@@ -586,7 +596,7 @@ it("paints the selected overlay row with the selection background", () => {
   // Marker theme: `style()` records the background token so the test can see
   // the selection paint without a real terminal theme.
   const markerTheme = {
-    ...identityTheme,
+    ...baseTheme,
     style: (text: string, options: { bg?: string }) =>
       options.bg === undefined ? text : `[${options.bg}]${text}[/${options.bg}]`,
   } as unknown as Theme;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { compile } from "@earendil-works/pi-schema";
-import { TodoItem, TodoList, TrackerState, emptyState } from "../core/domain.ts";
+import { TodoItem, TodoList, TrackerState } from "../core/domain.ts";
 import {
   TOOL_ACTIONS,
   TRACKER_TOOL_METADATA,
@@ -489,7 +489,6 @@ describe("blockedDoneNote (advisory done-blocked guard)", () => {
     done: readonly number[],
   ): TrackerState =>
     new TrackerState({
-      ...emptyState(),
       lists: [
         new TodoList({
           id: 1,
@@ -506,6 +505,8 @@ describe("blockedDoneNote (advisory done-blocked guard)", () => {
           ),
         }),
       ],
+      activeListId: null,
+      nextListId: 1,
     });
 
   it("notes the done dependents of a reopened item", () => {

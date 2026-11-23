@@ -265,9 +265,7 @@ export const makeFootprintRecorder = (probe: FileProbe): Effect.Effect<Footprint
 
     const snapshot = drainAll.pipe(Effect.andThen(Ref.get(facts)), Effect.map(footprintOf));
 
-    const consume = snapshot.pipe(
-      Effect.flatMap((footprint) => Ref.set(facts, emptyFacts()).pipe(Effect.as(footprint))),
-    );
+    const consume = snapshot.pipe(Effect.tap(() => Ref.set(facts, emptyFacts())));
 
     const worker = Effect.forever(
       Effect.gen(function* () {

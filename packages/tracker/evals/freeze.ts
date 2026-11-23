@@ -16,7 +16,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readJsonl } from "./case-file.ts";
+import { readJsonl, textOf } from "./case-file.ts";
 import type { StoredSurprise } from "./labeling.ts";
 import type { LabelRecord } from "./labeling.ts";
 import { passOfRecord } from "./pass.ts";
@@ -54,7 +54,7 @@ export const freezeCorpus = (out: string, force: boolean): FreezeRecord => {
     let frozenAt = "unknown";
     try {
       const existing = JSON.parse(readFileSync(freezePath, "utf8")) as { frozenAt?: unknown };
-      frozenAt = String(existing.frozenAt ?? "unknown");
+      frozenAt = textOf(existing.frozenAt, "unknown");
     } catch {
       // A malformed freeze still freezes the directory.
     }
@@ -63,7 +63,7 @@ export const freezeCorpus = (out: string, force: boolean): FreezeRecord => {
   let trackerVersion = "unknown";
   try {
     const manifest = JSON.parse(manifestText) as { trackerVersion?: unknown };
-    trackerVersion = String(manifest.trackerVersion ?? "unknown");
+    trackerVersion = textOf(manifest.trackerVersion, "unknown");
   } catch {
     // A malformed manifest still freezes; the report will show it.
   }
@@ -230,7 +230,10 @@ export const buildReport = (dir: string, evidence: string = dir): string => {
     const pass = passOfRecord(record);
     byPass.set(pass, (byPass.get(pass) ?? 0) + 1);
   }
-  for (const [pass, count] of [...byPass.entries()].sort()) {
+  // Sort by pass name with code-unit order: `pass10` must not precede `pass9`.
+  for (const [pass, count] of [...byPass.entries()].sort(([a], [b]) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  )) {
     lines.push(`- ${pass}: ${count}`);
   }
   const agreement = selfAgreement(labels);
@@ -309,7 +312,7 @@ export const buildReport = (dir: string, evidence: string = dir): string => {
 
 interface Options {
   readonly out: string;
-  readonly evidence?: string;
+  readonly evidence?: string | undefined;
   readonly report: boolean;
   readonly force: boolean;
 }

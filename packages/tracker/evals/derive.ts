@@ -4,6 +4,7 @@ import { completedInActiveList } from "../src/compaction/completion.ts";
 import { buildDigests, compactQuestions } from "../src/compaction/digest.ts";
 import { formatItemRef } from "../src/core/deps.ts";
 import type { DeclaredProduct, DeclaredReference, TrackerState } from "../src/core/domain.ts";
+import { textOf } from "./case-file.ts";
 
 /**
  * Derive one eval case per smart-compaction decision from a session's tracker
@@ -109,7 +110,7 @@ const asRecord = (value: unknown): Record<string, unknown> =>
     : {};
 
 const stringField = (record: Record<string, unknown>, key: string): string =>
-  String(record[key] ?? "");
+  textOf(record[key], "");
 
 /**
  * Read the digest back into a typed shape. A missing field yields an empty

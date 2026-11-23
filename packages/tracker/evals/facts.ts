@@ -463,7 +463,7 @@ export const driftOf = (
 
 interface Options {
   readonly out: string;
-  readonly evidence?: string;
+  readonly evidence?: string | undefined;
   readonly drift: boolean;
   readonly force: boolean;
 }

@@ -7,9 +7,9 @@ const factsOf = (
   caseId: string,
   row: string,
   options?: {
-    readonly verdict?: "compact" | "keep" | "abstain";
-    readonly declaredHead?: boolean;
-    readonly promotable?: boolean;
+    readonly verdict?: "compact" | "keep" | "abstain" | undefined;
+    readonly declaredHead?: boolean | undefined;
+    readonly promotable?: boolean | undefined;
   },
 ): CaseFacts => ({
   caseId,
@@ -40,9 +40,9 @@ const corpusOf = (
   row: string,
   count: number,
   options?: {
-    readonly verdict?: "compact" | "keep" | "abstain";
-    readonly prefix?: string;
-    readonly declaredHead?: boolean;
+    readonly verdict?: "compact" | "keep" | "abstain" | undefined;
+    readonly prefix?: string | undefined;
+    readonly declaredHead?: boolean | undefined;
   },
 ): readonly CaseFacts[] =>
   Array.from({ length: count }, (_, index) =>

@@ -55,7 +55,7 @@ const mixedSession = (cwd = "/tmp/work"): string =>
     snapshot("2026-10-01T00:00:04.000Z", stateOf(true, true, true)),
   ].join("\n");
 
-const harvest = (dir: string, format?: "declared" | "legacy") =>
+const harvest = (_dir: string, format?: "declared" | "legacy") =>
   harvestSession(
     mixedSession(),
     "session",
