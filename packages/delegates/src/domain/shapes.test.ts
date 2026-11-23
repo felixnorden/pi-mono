@@ -60,6 +60,7 @@ it("the view shapes decode their values", () => {
     agent: "scout",
     status: "answered",
     answer: "done",
+    durationMs: 3_000,
   });
   const lane = Schema.decodeUnknownSync(LaneView)({
     name: "default",
@@ -75,6 +76,7 @@ it("the view shapes decode their values", () => {
     taskId: null,
     status: "answered",
     answer: "done",
+    durationMs: 3_000,
     children: [child],
     missing: [],
     gates: [],

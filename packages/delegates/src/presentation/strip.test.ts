@@ -28,6 +28,7 @@ const runView = (
   conversationId: null,
   taskId: null,
   answer: null,
+  durationMs: null,
   children: [],
   missing: [],
   gates: [],
@@ -43,6 +44,7 @@ const childView = (
   agent: "scout",
   status: "running",
   answer: null,
+  durationMs: null,
   ...input,
 });
 
@@ -74,7 +76,7 @@ const snapshotOf = (
 };
 
 const fanoutWith = (children: readonly ChildView[], status: RunStatus = "running"): RunView =>
-  runView({ runId: "run:fanout", status, children });
+  runView({ runId: "run:fanout", definition: "fanout", status, children });
 
 it("the strip renders the house frame around its content lines", () => {
   const children = [
@@ -93,9 +95,14 @@ it("the strip renders the house frame around its content lines", () => {
   const lines = strip.render(80);
   assert.strictEqual(lines.length, 5);
   assert.ok(lines[0]?.includes("Delegates"));
-  assert.ok(lines[1]?.includes("running 2 · waiting 0 · gates 1 — alt+i"));
+  assert.ok(lines[1]?.includes("running 2 · waiting 0 · gates 1 — ctrl+space"));
   assert.ok(lines[2]?.includes("deployer · bash"));
   assert.ok(lines[3]?.includes("scout · 1m 12s ago"));
+});
+
+it("the counter line names a configured shortcut", () => {
+  const snapshot = snapshotOf([fanoutWith([childView({ child: 0, runId: "run:a" })])]);
+  assert.ok(stripLines(snapshot, "ctrl+alt+i")[0]?.includes("ctrl+alt+i"));
 });
 
 it("a gates-only strip renders one content line, a live-work strip two, a full strip three", () => {
@@ -124,14 +131,32 @@ it("a gates-only strip renders one content line, a live-work strip two, a full s
 
 it("the two child lines name the oldest live rows, running before waiting", () => {
   const children = [
-    childView({ child: 0, runId: "run:oldest", agent: "oldest" }),
-    childView({ child: 1, runId: "run:second", agent: "second" }),
-    childView({ child: 2, runId: "run:third", agent: "third" }),
-    childView({ child: 3, runId: "run:fourth", agent: "fourth" }),
+    childView({ child: 0, runId: "run:wait-old", agent: "wait-old", status: "waiting" }),
+    childView({ child: 1, runId: "run:run-old", agent: "run-old", status: "running" }),
+    childView({ child: 2, runId: "run:run-new", agent: "run-new", status: "running" }),
+    childView({ child: 3, runId: "run:wait-new", agent: "wait-new", status: "waiting" }),
   ];
   const lines = stripLines(snapshotOf([fanoutWith(children)]));
-  assert.ok(lines[1]?.startsWith("oldest · "), lines[1]);
-  assert.ok(lines[2]?.startsWith("second · "), lines[2]);
+  assert.ok(lines[1]?.startsWith("run-old · "), lines[1]);
+  assert.ok(lines[2]?.startsWith("run-new · "), lines[2]);
+  assert.ok(!lines.some((line) => line.includes("wait-old")), lines.join("\n"));
+});
+
+it("the counter line names queued work only when non-zero", () => {
+  const running = snapshotOf([
+    fanoutWith([childView({ child: 0, runId: "run:a", status: "running" })]),
+  ]);
+  assert.ok(!stripLines(running)[0]?.includes("queued"), stripLines(running)[0]);
+
+  const queued = snapshotOf([
+    fanoutWith([
+      childView({ child: 0, runId: "run:a", status: "running" }),
+      childView({ child: 1, runId: "run:b", status: "queued" }),
+    ]),
+  ]);
+  const line = stripLines(queued)[0];
+  assert.ok(line?.includes("queued 1"), line);
+  assert.strictEqual(stripVisible(queued), true);
 });
 
 it("elapsed ages are pinned at seconds, minutes and hours", () => {

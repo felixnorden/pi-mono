@@ -1,6 +1,12 @@
 import { Schema } from "effect";
 import type { GateRecord } from "../domain/orchestration/gates.ts";
-import { laneViews, LaneView, RunStatus, type SessionView } from "../domain/view.ts";
+import {
+  isTerminalStatus,
+  laneViews,
+  LaneView,
+  RunStatus,
+  type SessionView,
+} from "../domain/view.ts";
 import type { RunActivity } from "./activity.ts";
 
 /** The status vocabulary of one live tool slot, as `LiveState.tools` carries it. */
@@ -11,6 +17,10 @@ export const InspectorRow = Schema.Struct({
   id: Schema.String,
   /** The id a control write addresses (the row's own run id). */
   runId: Schema.String,
+  /** `run:<parentRunId>` for a child row; null for a top-level or single run. */
+  parentId: Schema.NullOr(Schema.String),
+  /** Child runs under this row; 0 for an execution row. */
+  childCount: Schema.Number,
   label: Schema.String,
   lane: Schema.String,
   status: RunStatus,
@@ -21,6 +31,8 @@ export const InspectorRow = Schema.Struct({
   tool: Schema.NullOr(Schema.String),
   slot: Schema.NullOr(SlotStatus),
   idleMs: Schema.NullOr(Schema.Number),
+  /** `endedAt - startedAt` once terminal; null while live or without timestamps. */
+  durationMs: Schema.NullOr(Schema.Number),
   diagnostic: Schema.NullOr(Schema.String),
 });
 export type InspectorRow = Schema.Schema.Type<typeof InspectorRow>;
@@ -33,6 +45,8 @@ export const GateRow = Schema.Struct({
   /** Joined from the gate's run row; the projection already has it. */
   lane: Schema.String,
   tool: Schema.NullOr(Schema.String),
+  /** Every child run whose conversation reached this gate. */
+  childRunIds: Schema.Array(Schema.String),
   /** `now - requestedAt`: the gate age, and the expansion block's only clock reading. */
   idleMs: Schema.Number,
 });
@@ -78,18 +92,21 @@ export const emptySnapshot = (): InspectorSnapshot => ({
 const idleOf = (
   activity: RunActivity | undefined,
   now: number,
+  status: InspectorRow["status"],
 ): {
   readonly tool: string | null;
   readonly slot: RunActivity["slot"];
   readonly idleMs: number | null;
 } =>
-  activity === undefined
+  activity === undefined || isTerminalStatus(status)
     ? { tool: null, slot: null, idleMs: null }
     : { tool: activity.tool, slot: activity.slot, idleMs: now - activity.at };
 
 const rowOf = (input: {
   readonly id: string;
   readonly runId: string;
+  readonly parentId: string | null;
+  readonly childCount: number;
   readonly label: string;
   readonly lane: string;
   readonly status: InspectorRow["status"];
@@ -97,11 +114,14 @@ const rowOf = (input: {
   readonly taskId: number | null;
   readonly gates: readonly string[];
   readonly diagnostic: string | null;
+  readonly durationMs: number | null;
   readonly activity: RunActivity | undefined;
   readonly now: number;
 }): InspectorRow => ({
   id: input.id,
   runId: input.runId,
+  parentId: input.parentId,
+  childCount: input.childCount,
   label: input.label,
   lane: input.lane,
   status: input.status,
@@ -109,10 +129,21 @@ const rowOf = (input: {
   taskId: input.taskId,
   gates: [...input.gates],
   diagnostic: input.diagnostic,
-  ...idleOf(input.activity, input.now),
+  durationMs: input.durationMs,
+  ...idleOf(input.activity, input.now, input.status),
 });
 
-/** One row per live child, newest run first; a run without children is its own row. */
+/** A group run is the only kind whose `children` are real child runs, not the single-run alias. */
+const isGroupRun = (run: SessionView["runs"][number]): boolean =>
+  run.children.some((child) => child.runId !== run.runId);
+
+/** Gate names whose record names this child, directly or through `childRunIds`. */
+const gatesForChild = (gates: readonly GateRecord[], childRunId: string): string[] =>
+  gates
+    .filter((gate) => gate.runId === childRunId || gate.childRunIds.includes(childRunId))
+    .map((gate) => gate.gate);
+
+/** One row per run, then its child rows newest first; a single run is its own row. */
 const rowsOf = (
   view: SessionView,
   activity: ReadonlyMap<string, RunActivity>,
@@ -120,36 +151,41 @@ const rowsOf = (
 ): InspectorRow[] => {
   const rows: InspectorRow[] = [];
   for (const run of [...view.runs].reverse()) {
-    if (run.children.length === 0) {
-      rows.push(
-        rowOf({
-          id: `run:${run.runId}`,
-          runId: run.runId,
-          label: run.definition,
-          lane: run.lane,
-          status: run.status,
-          conversationId: run.conversationId,
-          taskId: run.taskId,
-          gates: run.gates,
-          diagnostic: run.diagnostic,
-          activity: activity.get(run.runId),
-          now,
-        }),
-      );
-      continue;
-    }
+    const group = isGroupRun(run);
+    rows.push(
+      rowOf({
+        id: `run:${run.runId}`,
+        runId: run.runId,
+        parentId: null,
+        childCount: group ? run.children.length : 0,
+        label: run.definition,
+        lane: run.lane,
+        status: run.status,
+        conversationId: run.conversationId,
+        taskId: run.taskId,
+        gates: run.gates,
+        diagnostic: run.diagnostic,
+        durationMs: run.durationMs,
+        activity: activity.get(run.runId),
+        now,
+      }),
+    );
+    if (!group) continue;
     for (const child of [...run.children].reverse()) {
       rows.push(
         rowOf({
           id: `child:${child.runId}`,
           runId: child.runId,
+          parentId: `run:${run.runId}`,
+          childCount: 0,
           label: child.agent,
           lane: run.lane,
           status: child.status,
           conversationId: child.conversationId,
           taskId: child.taskId,
-          gates: run.gates,
+          gates: gatesForChild(view.gates, child.runId),
           diagnostic: run.diagnostic,
+          durationMs: child.durationMs,
           activity: activity.get(child.runId),
           now,
         }),
@@ -179,6 +215,7 @@ const gatesOf = (view: SessionView, rows: readonly InspectorRow[], now: number):
       gate: gate.gate,
       lane: laneOf(gate, rows),
       tool: gate.tool,
+      childRunIds: [...gate.childRunIds],
       idleMs: now - gate.requestedAt,
     }));
 
@@ -188,6 +225,8 @@ const countsOf = (
 ): InspectorSnapshot["counts"] => {
   const counts = { running: 0, queued: 0, waiting: 0, gates: gateCount };
   for (const row of rows) {
+    // A parent row is a container; its children carry the execution status.
+    if (row.childCount > 0) continue;
     if (row.status === "running") counts.running += 1;
     else if (row.status === "queued") counts.queued += 1;
     else if (row.status === "waiting") counts.waiting += 1;

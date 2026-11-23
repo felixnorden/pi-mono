@@ -28,6 +28,8 @@ export const ChildView = Schema.Struct({
   agent: Schema.String,
   status: RunStatus,
   answer: Schema.NullOr(Schema.String),
+  /** `endedAt - startedAt` once terminal; null while live or without timestamps. */
+  durationMs: Schema.NullOr(Schema.Number),
 });
 export type ChildView = Schema.Schema.Type<typeof ChildView>;
 
@@ -49,6 +51,8 @@ export const RunView = Schema.Struct({
   taskId: Schema.NullOr(Schema.Number),
   status: RunStatus,
   answer: Schema.NullOr(Schema.String),
+  /** `endedAt - startedAt` once terminal; null while live or without timestamps. */
+  durationMs: Schema.NullOr(Schema.Number),
   children: Schema.Array(ChildView),
   missing: Schema.Array(Schema.String),
   /** Gate names the run waits on; empty unless `status` is `waiting`. */
@@ -109,6 +113,17 @@ export const statusOf = (task: TaskRecord<unknown, unknown, unknown> | undefined
   }
 };
 
+export const isTerminalStatus = (status: RunStatus): boolean =>
+  status === "answered" || status === "failed" || status === "stopped" || status === "denied";
+
+/** `endedAt - startedAt` once the task is terminal; absent timestamps stay null. */
+const durationOf = (task: TaskRecord<unknown, unknown, unknown> | undefined): number | null => {
+  if (task?.state.status !== "terminal") return null;
+  const { startedAt, endedAt } = task;
+  if (typeof startedAt !== "number" || typeof endedAt !== "number") return null;
+  return Math.max(0, endedAt - startedAt);
+};
+
 const diagnosticOf = (task: TaskRecord<unknown, unknown, unknown> | undefined): string | null => {
   if (task === undefined) return null;
   const state = task.state;
@@ -146,6 +161,7 @@ export const viewOf = (input: {
     taskId: input.taskId,
     status,
     answer,
+    durationMs: durationOf(input.task),
     children: input.children ?? [
       {
         child: 0,
@@ -155,6 +171,7 @@ export const viewOf = (input: {
         agent: input.requestedAgent || input.definition,
         status,
         answer,
+        durationMs: durationOf(input.task),
       },
     ],
     missing: input.missing,
@@ -194,6 +211,7 @@ const childView = async (
       agent: doc?.requestedAgent || doc?.definition || "unknown",
       status,
       answer: result?.status === "answered" ? result.answer : null,
+      durationMs: durationOf(task),
     },
     missing,
   };

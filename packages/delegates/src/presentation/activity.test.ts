@@ -1,4 +1,5 @@
 import { MemoryStorage, type TaskGraph } from "@earendil-works/pi-durable";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import assert from "node:assert/strict";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -270,6 +271,19 @@ it("an index observation pushes once per committed change", async () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     assert.strictEqual(recorded.values.length, before + 1);
     assert.ok(recorded.values.at(-1)?.runIds.includes(second.view.runId));
+
+    // An unrelated family write at another address must not push the index.
+    const afterIndex = recorded.values.length;
+    await run.runtime.harness.commit(async (tx) => {
+      const gate = await tx.doc(GateDoc, "run:unrelated:deploy", {
+        runId: "run:unrelated",
+        gate: "deploy",
+      });
+      gate.status = "pending";
+      gate.requestedAt = 1_000;
+    }, BACKGROUND_CONTEXT);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.strictEqual(recorded.values.length, afterIndex);
   } finally {
     await run.runtime.close();
   }

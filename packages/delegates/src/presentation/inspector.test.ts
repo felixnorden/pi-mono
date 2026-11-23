@@ -72,6 +72,7 @@ const runView = (
   conversationId: null,
   taskId: null,
   answer: null,
+  durationMs: null,
   children: [],
   missing: [],
   gates: [],
@@ -87,6 +88,7 @@ const childView = (
   agent: "scout",
   status: "running",
   answer: null,
+  durationMs: null,
   ...input,
 });
 
@@ -295,6 +297,7 @@ it.effect("one observation per address the projection names", () => {
       }),
       runView({
         runId: "run:parent",
+        definition: "fanout",
         status: "running",
         children: [
           childView({ child: 0, runId: "run:child1", status: "running", conversationId: 101 }),
@@ -324,6 +327,7 @@ it.effect("one observation per address the projection names", () => {
           liveAddress(102),
           runAddress("run:child1"),
           runAddress("run:child2"),
+          runAddress("run:parent"),
           runAddress("run:queued"),
           runAddress("run:single"),
           "gate:run:single:deploy",
@@ -369,8 +373,8 @@ it.effect("a row that turns terminal loses its run address and keeps its row", (
       yield* until(() => views.reads() >= 2, "the first fold read");
       const afterFirst = yield* built.inspector.snapshot;
       assert.deepStrictEqual(afterFirst.rows.map((row) => row.id).sort(), [
-        "child:run:a",
-        "child:run:b",
+        "run:run:a",
+        "run:run:b",
       ]);
       assert.ok(fake.detaches.includes(runAddress("run:a")));
       assert.ok(fake.detaches.includes(liveAddress(10)));
@@ -381,7 +385,7 @@ it.effect("a row that turns terminal loses its run address and keeps its row", (
       const afterSecond = yield* built.inspector.snapshot;
       assert.deepStrictEqual(
         afterSecond.rows.map((row) => row.id),
-        ["child:run:b"],
+        ["run:run:b"],
       );
       assert.ok(!fake.detaches.includes(TASK_GRAPH_ADDRESS));
       yield* close(built);

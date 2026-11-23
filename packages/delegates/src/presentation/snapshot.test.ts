@@ -20,6 +20,7 @@ const runView = (
   conversationId: null,
   taskId: null,
   answer: null,
+  durationMs: null,
   children: [],
   missing: [],
   gates: [],
@@ -35,6 +36,7 @@ const childView = (
   agent: "scout",
   status: "running",
   answer: null,
+  durationMs: null,
   ...input,
 });
 
@@ -62,9 +64,10 @@ const view = (runs: readonly RunView[], gates: readonly GateRecord[] = []): Sess
 
 const noActivity = new Map<string, RunActivity>();
 
-it("the projection lists one row per live child, newest run first", () => {
+it("the projection lists one parent row and its children, newest run first", () => {
   const fanout = runView({
     runId: "run:fanout",
+    definition: "fanout",
     status: "running",
     children: [
       childView({ child: 0, runId: "run:fanout:child:0" }),
@@ -82,8 +85,49 @@ it("the projection lists one row per live child, newest run first", () => {
 
   assert.deepStrictEqual(
     snapshot.rows.map((row) => row.id),
-    ["child:run:fanout:child:1", "child:run:fanout:child:0", "run:run:single"],
+    ["run:run:fanout", "child:run:fanout:child:1", "child:run:fanout:child:0", "run:run:single"],
   );
+  assert.deepStrictEqual(snapshot.rows[0], {
+    id: "run:run:fanout",
+    runId: "run:fanout",
+    parentId: null,
+    childCount: 2,
+    label: "fanout",
+    lane: "default",
+    status: "running",
+    conversationId: null,
+    taskId: null,
+    gates: [],
+    tool: null,
+    slot: null,
+    idleMs: null,
+    durationMs: null,
+    diagnostic: null,
+  });
+  assert.strictEqual(snapshot.rows[1]?.parentId, "run:run:fanout");
+  assert.strictEqual(snapshot.rows[1]?.childCount, 0);
+  assert.strictEqual(snapshot.rows[3]?.childCount, 0);
+});
+
+it("a single run whose definition is named fanout stays one row", () => {
+  const named = runView({
+    runId: "run:named",
+    definition: "fanout",
+    status: "running",
+    children: [childView({ child: 0, runId: "run:named" })],
+  });
+  const snapshot = projectSnapshot({
+    view: view([named]),
+    activity: noActivity,
+    now: 4_000,
+    revision: 1,
+  });
+  assert.deepStrictEqual(
+    snapshot.rows.map((row) => row.id),
+    ["run:run:named"],
+  );
+  assert.strictEqual(snapshot.rows[0]?.childCount, 0);
+  assert.strictEqual(snapshot.rows[0]?.parentId, null);
 });
 
 it("a projected row carries the committed status, not a live busy marker", () => {
@@ -121,6 +165,22 @@ it("a projected row without activity is explicit", () => {
     revision: 1,
   });
   const row = snapshot.rows[0];
+  assert.strictEqual(row?.tool, null);
+  assert.strictEqual(row?.slot, null);
+  assert.strictEqual(row?.idleMs, null);
+});
+
+it("a finished row carries a fixed duration and drops stale activity", () => {
+  const snapshot = projectSnapshot({
+    view: view([runView({ runId: "run:one", status: "stopped", durationMs: 12_000 })]),
+    activity: new Map<string, RunActivity>([
+      ["run:one", { tool: "bash", slot: "running", turns: 2, at: 1_000 }],
+    ]),
+    now: 4_000,
+    revision: 1,
+  });
+  const row = snapshot.rows[0];
+  assert.strictEqual(row?.durationMs, 12_000);
   assert.strictEqual(row?.tool, null);
   assert.strictEqual(row?.slot, null);
   assert.strictEqual(row?.idleMs, null);
@@ -196,6 +256,7 @@ it("counters name running, queued, waiting and pending gates", () => {
   const runs = [
     runView({
       runId: "run:fanout",
+      definition: "fanout",
       status: "running",
       children: [
         childView({ child: 0, runId: "run:fanout:0", status: "running" }),
@@ -260,10 +321,43 @@ it("a pending gate carries the fields the expansion block reads", () => {
   assert.strictEqual(gate?.gate, "deploy");
   assert.strictEqual(gate?.lane, "coding");
   assert.strictEqual(gate?.tool, "bash");
+  assert.deepStrictEqual(gate?.childRunIds, ["run:child"]);
   assert.strictEqual(gate?.idleMs, 3_000);
-  for (const key of ["decision", "decidedBy", "reason", "childRunIds"]) {
+  for (const key of ["decision", "decidedBy", "reason"]) {
     assert.ok(!(key in (gate as object)), `gate row owns ${key}`);
   }
+});
+
+it("a child row carries only the gates whose record names that child", () => {
+  const runs = [
+    runView({
+      runId: "run:fanout",
+      definition: "fanout",
+      lane: "coding",
+      status: "waiting",
+      gates: ["deploy"],
+      children: [
+        childView({ child: 0, runId: "run:fanout:child:0", status: "waiting" }),
+        childView({ child: 1, runId: "run:fanout:child:1", status: "running" }),
+      ],
+    }),
+  ];
+  const snapshot = projectSnapshot({
+    view: view(runs, [
+      gateRecord({
+        runId: "run:fanout",
+        gate: "deploy",
+        childRunIds: ["run:fanout:child:0"],
+      }),
+    ]),
+    activity: noActivity,
+    now: 4_000,
+    revision: 1,
+  });
+  const waitingChild = snapshot.rows.find((row) => row.runId === "run:fanout:child:0");
+  const runningChild = snapshot.rows.find((row) => row.runId === "run:fanout:child:1");
+  assert.deepStrictEqual(waitingChild?.gates, ["deploy"]);
+  assert.deepStrictEqual(runningChild?.gates, []);
 });
 
 it("a view larger than the live window keeps the newest rows and reports the omitted count", () => {

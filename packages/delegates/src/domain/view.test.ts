@@ -18,6 +18,7 @@ import { openSessionRuntime, type SessionRuntime } from "../runtime/session.ts";
 import {
   laneViews,
   statusOf,
+  viewOf,
   viewRun,
   viewSession,
   type RunStatus,
@@ -102,6 +103,43 @@ it.prop(
   { arbitrary: { runs: PROPERTY_RUNS } },
 );
 
+it("a terminal view reports the fixed task duration", () => {
+  const task = {
+    ...recordOf({ status: "terminal", signals: 0, outcome: "completed_answered" }),
+    startedAt: 1_000,
+    endedAt: 4_000,
+  };
+  const view = viewOf({
+    runId: "run:one",
+    definition: "scout",
+    lane: "default",
+    requestedAgent: "scout",
+    conversationId: null,
+    taskId: 1,
+    task,
+    missing: [],
+    gates: [],
+  });
+  assert.strictEqual(view.durationMs, 3_000);
+  assert.strictEqual(view.children[0]?.durationMs, 3_000);
+});
+
+it("a live view has no fixed duration", () => {
+  const view = viewOf({
+    runId: "run:one",
+    definition: "scout",
+    lane: "default",
+    requestedAgent: "scout",
+    conversationId: null,
+    taskId: 1,
+    task: recordOf({ status: "running", signals: 0, outcome: "none" }),
+    missing: [],
+    gates: [],
+  });
+  assert.strictEqual(view.durationMs, null);
+  assert.strictEqual(view.children[0]?.durationMs, null);
+});
+
 it("status reports one row per child and lane counts", async () => {
   const sessionDir = await mkdtemp(join(tmpdir(), "delegates-view-"));
   const runtime = await openSessionRuntime({
@@ -121,6 +159,10 @@ it("status reports one row per child and lane counts", async () => {
     assert.deepStrictEqual(
       run.children.map((child) => child.status),
       Array.from({ length: 6 }, () => "answered"),
+    );
+    assert.ok(
+      run.children.every((child) => child.durationMs !== null),
+      JSON.stringify(run.children.map((child) => child.durationMs)),
     );
     assert.deepStrictEqual(laneViews([run]), [
       { name: "review", running: 0, queued: 0, answered: 6 },
@@ -221,6 +263,7 @@ it("status text shows gates, missing names, children and reviews", () => {
     taskId: null,
     status: "waiting",
     answer: null,
+    durationMs: null,
     children: [
       {
         child: 0,
@@ -230,6 +273,7 @@ it("status text shows gates, missing names, children and reviews", () => {
         agent: "scout",
         status: "waiting",
         answer: null,
+        durationMs: null,
       },
     ],
     missing: ["coding-tools"],
@@ -417,6 +461,7 @@ const viewRow = (runId: string, status: RunStatus): RunView => ({
   taskId: null,
   status,
   answer: null,
+  durationMs: null,
   children: [],
   missing: [],
   gates: [],
