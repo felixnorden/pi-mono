@@ -147,13 +147,17 @@ const optionRecommended = Schema.Boolean.pipe(
   Schema.withConstructorDefault(Effect.succeed(false)),
 );
 
-export class Option extends Schema.Class<Option>("inquiry/core/domain/Option")({
+export class Option extends Schema.Class<Option, { readonly brand: unique symbol }>(
+  "inquiry/core/domain/Option",
+)({
   label: Schema.String,
   description: Schema.optionalKey(Schema.String),
   recommended: optionRecommended,
 }) {}
 
-export class Question extends Schema.Class<Question>("inquiry/core/domain/Question")({
+export class Question extends Schema.Class<Question, { readonly brand: unique symbol }>(
+  "inquiry/core/domain/Question",
+)({
   id: Schema.String,
   label: Schema.String,
   prompt: Schema.String,
@@ -162,14 +166,16 @@ export class Question extends Schema.Class<Question>("inquiry/core/domain/Questi
   multiple: Schema.Boolean,
 }) {}
 
-export class Answer extends Schema.Class<Answer>("inquiry/core/domain/Answer")({
+export class Answer extends Schema.Class<Answer, { readonly brand: unique symbol }>(
+  "inquiry/core/domain/Answer",
+)({
   id: Schema.String,
   label: Schema.String,
   wasCustom: Schema.Boolean,
   index: Schema.optionalKey(Schema.Int),
 }) {}
 
-export class QuestionResult extends Schema.Class<QuestionResult>(
+export class QuestionResult extends Schema.Class<QuestionResult, { readonly brand: unique symbol }>(
   "inquiry/core/domain/QuestionResult",
 )({
   questions: Schema.Array(Question),

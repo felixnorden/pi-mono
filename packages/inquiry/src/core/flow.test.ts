@@ -21,7 +21,7 @@ const question = (over: Partial<QuestionType> = {}): QuestionType =>
 const scriptedKeyboard = (keys: KeyEvent[]): Keyboard["Service"] => {
   const remaining = [...keys];
   return {
-    nextKey: () => Effect.sync(() => remaining.shift() ?? KeyEvent.escape),
+    nextKey: Effect.sync(() => remaining.shift() ?? KeyEvent.escape),
   };
 };
 

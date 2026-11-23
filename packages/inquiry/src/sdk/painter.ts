@@ -25,10 +25,10 @@ const paintSpan = (span: Span, theme: Theme): string => {
   // One `theme.style()` call per span: fg (or the cursor's inverse) and bold
   // combine into a single SGR wrapper instead of nested fg(bold(text)).
   if (span.style === "cursor") {
-    return theme.style(span.text, { inverse: true, bold: span.bold });
+    return theme.style(span.text, { inverse: true, bold: span.bold ?? false });
   }
   if (span.style !== undefined) {
-    return theme.style(span.text, { fg: span.style, bold: span.bold });
+    return theme.style(span.text, { fg: span.style, bold: span.bold ?? false });
   }
   return span.bold ? theme.bold(span.text) : span.text;
 };

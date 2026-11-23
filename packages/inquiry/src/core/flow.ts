@@ -32,7 +32,7 @@ export const runQuestionnaire = Effect.fn("inquiry.core.runQuestionnaire")(funct
   yield* renderer.present(state);
 
   while (true) {
-    const key = yield* keyboard.nextKey();
+    const key = yield* keyboard.nextKey;
     const previousEditor = state.editor;
     const stepped = step(state, key);
     state = stepped.state;

@@ -29,8 +29,9 @@ export interface CompletionState {
 export class Keyboard extends Context.Service<
   Keyboard,
   {
-    /** Wait for the next key event from the user. Blocks until one is available. */
-    nextKey(): Effect.Effect<KeyEvent>;
+    /** Wait for the next key event from the user. Effect is already lazy, so the
+     * member is the Effect itself, not a factory returning one. */
+    readonly nextKey: Effect.Effect<KeyEvent>;
   }
 >()("inquiry/core/services/Keyboard") {}
 

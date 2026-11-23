@@ -71,7 +71,11 @@ export const wrapLine = (content: SceneLine, width: number): readonly SceneLine[
         continue;
       }
       if (part !== "")
-        segments[segments.length - 1]!.push({ text: part, style: s.style, bold: s.bold });
+        segments[segments.length - 1]!.push({
+          text: part,
+          ...(s.style === undefined ? {} : { style: s.style }),
+          ...(s.bold === undefined ? {} : { bold: s.bold }),
+        });
     }
   }
 
@@ -91,7 +95,12 @@ const wrapSegment = (segment: SceneLine, width: number): readonly SceneLine[] =>
   const tokens: Span[] = [];
   for (const s of segment) {
     for (const part of s.text.split(/(\s+)/)) {
-      if (part !== "") tokens.push({ text: part, style: s.style, bold: s.bold });
+      if (part !== "")
+        tokens.push({
+          text: part,
+          ...(s.style === undefined ? {} : { style: s.style }),
+          ...(s.bold === undefined ? {} : { bold: s.bold }),
+        });
     }
   }
 
@@ -152,7 +161,13 @@ const breakLongSpan = (token: Span, width: number): readonly Span[][] => {
   }
   if (current !== "") chunks.push(current);
   if (chunks.length === 0) chunks.push("");
-  return chunks.map((text) => [{ text, style: token.style, bold: token.bold }]);
+  return chunks.map((text) => [
+    {
+      text,
+      ...(token.style === undefined ? {} : { style: token.style }),
+      ...(token.bold === undefined ? {} : { bold: token.bold }),
+    },
+  ]);
 };
 
 /** Description and subtitle indent for the option block: seven cells, two more than before the marker column. */

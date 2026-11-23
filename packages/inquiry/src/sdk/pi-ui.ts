@@ -52,7 +52,7 @@ export const runQuestionUi = (
     const cell: { state: MachineState } = { state: initialMachineState(questions) };
 
     const keyboard: Keyboard["Service"] = {
-      nextKey: () => Queue.take(keys),
+      nextKey: Queue.take(keys),
     };
     const renderer: Renderer["Service"] = {
       present: (state) =>
@@ -199,7 +199,7 @@ const makeFileSuggestions = (cwd: string): FileSuggestions["Service"] => {
           result === null ? null : { prefix: result.prefix, items: result.items },
         ),
         // A failed lookup just closes the popup; it must never break the flow.
-        Effect.catch(() => Effect.succeed(null)),
+        Effect.orElseSucceed(() => null),
       ),
     apply: (text, cursor, item, prefix) =>
       Effect.sync(() => {

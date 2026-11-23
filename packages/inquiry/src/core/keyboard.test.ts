@@ -23,7 +23,7 @@ describe("KeyEvent", () => {
     expect(new Set(events).size).toBe(13); // distinct instances
     // each singleton survives a decode round-trip
     for (const event of events) {
-      expect(Schema.decodeUnknownSync(KeyEventSchema)(event)).toEqual(event);
+      expect(Schema.decodeSync(KeyEventSchema)(event)).toEqual(event);
     }
   });
 
@@ -32,8 +32,8 @@ describe("KeyEvent", () => {
     const pasted = KeyEvent.paste("hello\nworld");
     expect(typed).toEqual({ _tag: "char", char: "a" });
     expect(pasted).toEqual({ _tag: "paste", text: "hello\nworld" });
-    expect(Schema.decodeUnknownSync(KeyEventSchema)(typed)).toEqual(typed);
-    expect(Schema.decodeUnknownSync(KeyEventSchema)(pasted)).toEqual(pasted);
+    expect(Schema.decodeSync(KeyEventSchema)(typed)).toEqual(typed);
+    expect(Schema.decodeSync(KeyEventSchema)(pasted)).toEqual(pasted);
   });
 
   it("rejects unknown tags and missing payloads", () => {

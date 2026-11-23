@@ -149,7 +149,7 @@ export const optionsForTab = (
   if (!question) return [];
   const options: OptionChoice[] = question.options.map((o) => ({
     label: o.label,
-    description: o.description,
+    ...(o.description === undefined ? {} : { description: o.description }),
     recommended: o.recommended,
     isOther: false,
   }));
