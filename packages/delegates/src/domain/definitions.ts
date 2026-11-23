@@ -46,6 +46,12 @@ export const AgentDefinition = Schema.Struct({
   extensions: Schema.Array(Schema.String),
   /** Rules committed with the run's toolkit at launch. Empty: no gate. */
   approval: Schema.Struct({ gates: Schema.Array(ApprovalRule) }),
+  /**
+   * Optional on the wire; the binder reads `skills ?? []`. A definition that
+   * declares skills needs the `read` tool: the prompt section tells the model
+   * to load a body with it.
+   */
+  skills: Schema.optional(Schema.Array(Schema.String)),
 });
 export type AgentDefinition = Schema.Schema.Type<typeof AgentDefinition>;
 
@@ -64,7 +70,7 @@ export class DefinitionFieldNotAllowed extends Schema.TaggedError<DefinitionFiel
   { field: Schema.String, message: Schema.String },
 ) {}
 
-const OWNER_ONLY_FIELDS = ["extensions", "approval"] as const;
+const OWNER_ONLY_FIELDS = ["extensions", "approval", "skills"] as const;
 
 /** Pre-decode guard: only a registered definition owns these fields. */
 export const assertInlineDefinition = (input: unknown): void => {

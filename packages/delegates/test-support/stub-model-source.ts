@@ -9,6 +9,7 @@ import {
   type ModelsSimpleStreamOptions,
   type Provider,
 } from "@earendil-works/pi-ai";
+import { getCurrentSystemPrompt } from "@earendil-works/pi-ai/utils/transcript";
 import type { HostModelSource } from "../src/runtime/models.ts";
 
 export const STUB_MODEL_ID = "stub-1";
@@ -43,6 +44,8 @@ export interface StubModelSource extends HostModelSource {
   active: number;
   maxConcurrent: number;
   readonly calls: Array<{ readonly provider: string; readonly modelId: string }>;
+  /** One entry per generation, in call order: the prompt text the model receives. */
+  readonly requests: Array<{ readonly systemPrompt: string }>;
 }
 
 export interface StubHostOptions {
@@ -205,6 +208,7 @@ export const stubHostSource = (options: StubHostOptions = {}): StubModelSource =
   const models = options.models ?? [stubModel];
   const available = options.available ?? models;
   const calls: Array<{ provider: string; modelId: string }> = [];
+  const requests: Array<{ systemPrompt: string }> = [];
   const begin = (model: Model<"openai-completions">) => {
     calls.push({ provider: model.provider, modelId: model.id });
     source.active += 1;
@@ -240,6 +244,7 @@ export const stubHostSource = (options: StubHostOptions = {}): StubModelSource =
     active: 0,
     maxConcurrent: 0,
     calls,
+    requests,
     getProvider: (_id: string): Provider | undefined => undefined,
     getAll: () => models,
     getAvailable: () => available,
@@ -266,10 +271,11 @@ export const stubHostSource = (options: StubHostOptions = {}): StubModelSource =
     refresh: async () => ({ aborted: false, errors: new Map() }),
     stream: (
       model: Model<"openai-completions">,
-      _context: Context,
+      context: Context,
       options?: ModelsSimpleStreamOptions,
     ) => {
       source.streamCalls += 1;
+      requests.push({ systemPrompt: getCurrentSystemPrompt(context.messages) });
       const generation = begin(model);
       return scriptedStream(generation.text ?? text, model, {
         ...generation,
@@ -278,10 +284,11 @@ export const stubHostSource = (options: StubHostOptions = {}): StubModelSource =
     },
     streamSimple: (
       model: Model<"openai-completions">,
-      _context: Context,
+      context: Context,
       options?: ModelsSimpleStreamOptions,
     ) => {
       source.streamSimpleCalls += 1;
+      requests.push({ systemPrompt: getCurrentSystemPrompt(context.messages) });
       const generation = begin(model);
       return scriptedStream(generation.text ?? text, model, {
         ...generation,

@@ -24,6 +24,7 @@ import {
 } from "./toolkit.ts";
 import type { Context } from "@earendil-works/chord/context";
 import { reasonOf } from "../runtime/log.ts";
+import type { SkillsService } from "./skills.ts";
 import { GateDoc, GateIndexDoc, type GateRecord } from "./orchestration/gates.ts";
 
 export const RunMetadata = Schema.Struct({
@@ -120,15 +121,20 @@ export const answerText = (messages: readonly Message[]): string => {
   return (last?.content ?? []).map((part) => (part.type === "text" ? part.text : "")).join("");
 };
 
-/** Resolves toolkit names against the phase's registry snapshot. */
-export const resolverFor = (snapshot: RegistrySnapshot): ToolkitResolver => {
-  const installed = snapshot.installed();
-  const tools = snapshot.tools();
+/** Resolves toolkit names against the phase's registry snapshot and the runtime's catalogue. */
+export const resolverFor = (deps: {
+  readonly registry: RegistrySnapshot;
+  readonly skills: SkillsService;
+}): ToolkitResolver => {
+  const installed = deps.registry.installed();
+  const tools = deps.registry.tools();
   return {
     availableExtensions: installed.map((extension) => extension.name),
     availableTools: tools.map((entry) => entry.tool.name),
-    extension: (name) => snapshot.extension(name),
+    availableSkills: deps.skills.all().map((skill) => skill.name),
+    extension: (name) => deps.registry.extension(name),
     tool: (name) => tools.find((entry) => entry.tool.name === name)?.tool,
+    skill: deps.skills.find,
   };
 };
 
@@ -139,6 +145,7 @@ const bind = async (
   runtime: TaskRuntime<RunInput, RunState, RunResult, RunHooks>,
   context: Context,
   admission: AdmissionHost,
+  skills: SkillsService,
 ): Promise<void> => {
   const inspection = await admission.inspect();
   const ownedTasks = await runtime.ownedTasks(context);
@@ -161,7 +168,7 @@ const bind = async (
 
   // Launch-time binding reads the live registry, not a snapshot: the task needs
   // the phase's own view. A view builds one `registry.snapshot()` instead.
-  const resolver = resolverFor(runtime.registry);
+  const resolver = resolverFor({ registry: runtime.registry, skills });
   let bound;
   try {
     bound = await Effect.runPromise(bindToolkit(task.input.definition, resolver));
@@ -299,13 +306,13 @@ const settle = async (
   );
 };
 
-export const createRunTask = (admission: AdmissionHost) =>
+export const createRunTask = (admission: AdmissionHost, skills: SkillsService) =>
   defineTask<RunInput, RunState, RunResult, RunHooks>({
     name: "delegates.run",
     version: 1,
     initial: (input) => ({ phase: "bind", input }),
     phases: {
-      bind: (task, runtime, context) => bind(task, runtime, context, admission),
+      bind: (task, runtime, context) => bind(task, runtime, context, admission, skills),
       submit,
       settle,
     },

@@ -41,6 +41,8 @@ export interface CreateDelegatesOptions {
    * whose name matches a preset overrides that preset.
    */
   readonly definitions?: readonly AgentDefinition[];
+  /** The Pi agent directory; default `getAgentDir()` in a real host. */
+  readonly agentDir?: string;
   /** Observes the session runtime for host integration and reload tests. */
   readonly onRuntime?: (runtime: SessionRuntime | undefined) => void;
   /** Overrides the version verdict in tests. */
@@ -140,10 +142,15 @@ export const createDelegatesExtension =
           sessionId: ctx.sessionManager.getSessionId(),
           sessionDir: ctx.sessionManager.getSessionDir(),
           cwd: ctx.cwd,
-          agentDir: getAgentDir(),
+          agentDir: options.agentDir ?? getAgentDir(),
         },
         models: new HostModelAdapter(ctx.modelRegistry),
         log,
+        skills: {
+          cwd: ctx.cwd,
+          agentDir: options.agentDir ?? getAgentDir(),
+          skillPaths: pi.getSettings().skills ?? [],
+        },
       });
       options.onRuntime?.(runtime);
       try {
