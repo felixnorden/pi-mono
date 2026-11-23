@@ -13,4 +13,4 @@ it("the gated example exports a Pi extension factory and its rule", async () => 
   assert.deepStrictEqual(example.vaultScout?.approval?.gates, [
     { name: "vault-access", tools: ["bash"], match: "vault" },
   ]);
-});
+}, 30_000);

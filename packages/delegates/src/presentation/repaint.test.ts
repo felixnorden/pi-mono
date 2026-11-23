@@ -294,3 +294,42 @@ it.effect("a repaint after the runtime closed publishes nothing and does not thr
     log.sink,
   );
 });
+
+it.effect("a failed refresh logs its cause and keeps the published snapshot", () => {
+  const log = recordingLog();
+  const clock = inspectorClock();
+  const fake = fakeObservations();
+  let failing = false;
+  return withRuntime(
+    (runtime) =>
+      Effect.gen(function* () {
+        const built = yield* build({
+          runtime,
+          observe: fake,
+          view: async () => {
+            if (failing) throw new Error("boom");
+            return oneRunningView();
+          },
+          now: () => 4_000,
+          timers: clock,
+        });
+        const before = yield* built.inspector.snapshot;
+        failing = true;
+        yield* built.inspector.refresh;
+        const after = yield* built.inspector.snapshot;
+        assert.strictEqual(after.revision, before.revision);
+        assert.deepStrictEqual(
+          log.entries.filter((entry) => entry.code === "inspector.refresh_failed"),
+          [
+            {
+              level: "warn",
+              code: "inspector.refresh_failed",
+              fields: { error: "Error", detail: "boom" },
+            },
+          ],
+        );
+        yield* close(built);
+      }),
+    log.sink,
+  );
+});

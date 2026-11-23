@@ -311,10 +311,11 @@ export class Inspector extends Context.Service<Inspector, InspectorService>()(
 
         const logRefreshFailure = (cause: Cause.Cause<unknown>): Effect.Effect<void> =>
           Effect.sync(() => {
+            const failure = Cause.squash(cause);
             deps.runtime.log.write(
               "warn",
               "inspector.refresh_failed",
-              errorFields(Cause.squash(cause)),
+              errorFields(failure instanceof InspectorReadFailed ? failure.cause : failure),
             );
           });
 
