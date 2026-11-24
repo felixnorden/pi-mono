@@ -37,6 +37,7 @@
   "scripts": {
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:evals": "vitest run --config evals/vitest.config.ts",
     "eval:harvest": "bun evals/harvest.ts",
     "eval:harvest:v2": "bun evals/harvest.ts --format declared",
     "eval:facts": "bun evals/facts.ts",

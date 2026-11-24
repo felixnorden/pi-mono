@@ -1,0 +1,45 @@
+import { expect, it } from "@effect/vitest";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const PACKAGES_ROOT = fileURLToPath(new URL("../..", import.meta.url));
+const SKIP = new Set(["node_modules", ".git", ".worktrees", "coverage"]);
+const RUNNER_MODULES = ["vitest", "@effect/vitest", "bun:test"];
+
+/** Every test file under `packages/`, as absolute paths. */
+const testFiles = (dir: string, found: string[] = []): string[] => {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (SKIP.has(entry.name)) continue;
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) testFiles(path, found);
+    else if (entry.name.endsWith(".test.ts")) found.push(path);
+  }
+  return found;
+};
+
+/** The runner modules a file imports. */
+const runnersOf = (source: string): string[] =>
+  RUNNER_MODULES.filter((module) => source.includes(`from "${module}"`));
+
+it("every test file imports at most one runner module", () => {
+  const violations = testFiles(PACKAGES_ROOT)
+    .map((path) => ({ path, runners: runnersOf(readFileSync(path, "utf8")) }))
+    .filter((entry) => entry.runners.length > 1)
+    .map((entry) => `${entry.path.replace(`${PACKAGES_ROOT}/`, "")}: ${entry.runners.join(", ")}`);
+
+  expect(violations).toEqual([]);
+});
+
+it("no file asserts with both expect and node:assert", () => {
+  const violations = testFiles(PACKAGES_ROOT)
+    .filter((path) => {
+      const source = readFileSync(path, "utf8");
+      const usesExpect = /\bexpect\(/.test(source);
+      const importsNodeAssert = /from "node:assert(\/strict)?"/.test(source);
+      return usesExpect && importsNodeAssert;
+    })
+    .map((path) => path.replace(`${PACKAGES_ROOT}/`, ""));
+
+  expect(violations).toEqual([]);
+});

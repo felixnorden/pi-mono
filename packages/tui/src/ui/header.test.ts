@@ -1,7 +1,8 @@
-import { assert, it } from "@effect/vitest";
-import { vi } from "vitest";
+import { assert, it, vi } from "@effect/vitest";
+import { themeDouble } from "@ftrdotdev/pi-test-kit";
+import { headerCtxDouble, headerPiDouble } from "../../test-support/doubles.ts";
 import { Effect, Random } from "effect";
-import { VERSION, type Theme } from "@earendil-works/pi-coding-agent";
+import { VERSION } from "@earendil-works/pi-coding-agent";
 import { HeaderRenderService, installHeader, resetScreenClearMemory } from "./header.ts";
 
 // Pixel parity: the header must render byte-identically through makeBorderedBox
@@ -9,14 +10,13 @@ import { HeaderRenderService, installHeader, resetScreenClearMemory } from "./he
 // shuffle draws from Effect's Random service, so every construction in this
 // file runs under a fixed seed to keep the tips cells — and therefore the
 // frozen tables — deterministic.
-const plainTheme = {
-  fg: (_color: string, text: string) => text,
-  bg: (_color: string, text: string) => text,
-  bold: (text: string) => `*${text}*`,
-  style: (text: string) => text,
-} as unknown as Theme;
+const plainTheme = themeDouble({ bold: (text) => `*${text}*` });
 
-const pi = {
+const REAL_PROCESS = process;
+const REAL_STDOUT = process.stdout;
+const REAL_IS_TTY = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
+
+const pi = headerPiDouble({
   getCommands: () => [
     { name: "tui" },
     { name: "settings" },
@@ -24,13 +24,13 @@ const pi = {
     { name: "preview" },
   ],
   getThinkingLevel: () => "off",
-} as never;
+});
 
-const ctx = {
+const ctx = headerCtxDouble({
   model: { provider: "anthropic", id: "claude-sonnet-4" },
   cwd: "/projects/pi-mono/packages/tui",
   ui: { theme: plainTheme },
-} as never;
+});
 
 const TIPS_SEED = "pixel-parity";
 
@@ -152,24 +152,19 @@ for (const [width, lines] of Object.entries(EXPECTED)) {
   });
 }
 
-// Render one width through the service layer entry under the fixed seed.
-const renderHeader = (width: number) =>
-  Effect.runSync(
+// Each width renders through the service layer entry under the fixed seed.
+for (const width of Object.keys(EXPECTED)) {
+  it.effect(`renders the boxed header identically at width ${width}`, () =>
     Effect.gen(function* () {
       const svc = yield* HeaderRenderService;
-      return yield* svc.render(width);
+      assert.deepStrictEqual(yield* svc.render(Number(width)), EXPECTED[width]);
     }).pipe(Effect.provide(HeaderRenderService.make(pi, ctx)), Random.withSeed(TIPS_SEED)),
   );
-
-for (const width of Object.keys(EXPECTED)) {
-  it(`renders the boxed header identically at width ${width}`, () => {
-    assert.deepStrictEqual(renderHeader(Number(width)), EXPECTED[width]);
-  });
 }
 
-it("header tips are fixed at service build while live inputs are re-read per run", () => {
+it.effect("header tips are fixed at service build while live inputs are re-read per run", () => {
   let thinking = "off";
-  const mutablePi = {
+  const mutablePi = headerPiDouble({
     getCommands: () => [
       { name: "tui" },
       { name: "settings" },
@@ -177,56 +172,51 @@ it("header tips are fixed at service build while live inputs are re-read per run
       { name: "preview" },
     ],
     getThinkingLevel: () => thinking,
-  } as never;
-  const mutableCtx = {
+  });
+  const mutableCtx = headerCtxDouble({
     model: { provider: "anthropic", id: "claude-sonnet-4" },
     cwd: "/projects/pi-mono/packages/tui",
     ui: { theme: plainTheme },
-  } as never;
-
+  });
   const layer = HeaderRenderService.make(mutablePi, mutableCtx);
-  const render = (width: number) =>
-    Effect.runSync(
-      Effect.gen(function* () {
-        const svc = yield* HeaderRenderService;
-        return yield* svc.render(width);
-      }).pipe(Effect.provide(layer), Random.withSeed(TIPS_SEED)),
-    );
 
-  const first = render(60);
-  thinking = "high";
-  (mutableCtx as { cwd: string }).cwd = "/workspace/elsewhere";
-  const second = render(60);
+  return Effect.gen(function* () {
+    const svc = yield* HeaderRenderService;
+    const first = yield* svc.render(60);
+    thinking = "high";
+    (mutableCtx as { cwd: string }).cwd = "/workspace/elsewhere";
+    const second = yield* svc.render(60);
 
-  // The tips cells (everything after the column separator) are frozen at
-  // service build: identical across both runs, including the four slash
-  // commands. The left cells re-read live inputs per run.
-  // Row shape: rail │ LEFT cell │ tips cell │ rail — the tips cell is the
-  // second split part after the rail-separated LEFT cell.
-  const tipsCells = (lines: string[]) =>
-    lines.map((line) => {
-      const parts = line.split("│");
-      const cell = parts.length >= 3 ? parts[2] : undefined;
-      return cell?.trim() ?? "";
-    });
-  assert.deepStrictEqual(tipsCells(second), tipsCells(first));
-  assert.deepStrictEqual(tipsCells(first).slice(6, 10), [
-    "/tui",
-    "/copy",
-    "/logout",
-    "/scoped-models",
-  ]);
+    // The tips cells (everything after the column separator) are frozen at
+    // service build: identical across both runs, including the four slash
+    // commands. The left cells re-read live inputs per run.
+    // Row shape: rail │ LEFT cell │ tips cell │ rail — the tips cell is the
+    // second split part after the rail-separated LEFT cell.
+    const tipsCells = (lines: string[]) =>
+      lines.map((line) => {
+        const parts = line.split("│");
+        const cell = parts.length >= 3 ? parts[2] : undefined;
+        return cell?.trim() ?? "";
+      });
+    assert.deepStrictEqual(tipsCells(second), tipsCells(first));
+    assert.deepStrictEqual(tipsCells(first).slice(6, 10), [
+      "/tui",
+      "/copy",
+      "/logout",
+      "/scoped-models",
+    ]);
 
-  // Live re-reads per run: the model/thinking row (index 9) and the cwd row
-  // (index 10) change when the fake live inputs change.
-  assert.notStrictEqual(second[9], first[9]);
-  assert.notStrictEqual(second[10], first[10]);
+    // Live re-reads per run: the model/thinking row (index 9) and the cwd row
+    // (index 10) change when the fake live inputs change.
+    assert.notStrictEqual(second[9], first[9]);
+    assert.notStrictEqual(second[10], first[10]);
+  }).pipe(Effect.provide(layer), Random.withSeed(TIPS_SEED));
 });
 
 it("installHeader registers a closure component at mount and unregisters on cleanup", () => {
   let captured: ((tui: unknown, theme: unknown) => unknown) | undefined;
   let unregistered = false;
-  const mountCtx = {
+  const mountCtx = headerCtxDouble({
     model: { provider: "anthropic", id: "claude-sonnet-4" },
     cwd: "/projects/pi-mono/packages/tui",
     ui: {
@@ -236,7 +226,7 @@ it("installHeader registers a closure component at mount and unregisters on clea
         if (factory === undefined) unregistered = true;
       },
     },
-  } as never;
+  });
 
   const cleanup = installHeader(pi, mountCtx);
 
@@ -277,7 +267,7 @@ it("installHeader registers a closure component at mount and unregisters on clea
 const captureMountCtx = (
   onFactory: (factory: ((tui: unknown, theme: unknown) => unknown) | undefined) => void,
 ) =>
-  ({
+  headerCtxDouble({
     model: { provider: "anthropic", id: "claude-sonnet-4" },
     cwd: "/projects/pi-mono/packages/tui",
     ui: {
@@ -286,34 +276,48 @@ const captureMountCtx = (
         onFactory(factory);
       },
     },
-  }) as never;
+  });
 
 it("clears the screen once per process, and only in regular mode", () => {
-  const originalIsTTY = process.stdout.isTTY;
-  Object.defineProperty(process.stdout, "isTTY", { value: true, configurable: true });
-  const write = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
-  try {
-    resetScreenClearMemory();
-    let captured: ((tui: unknown, theme: unknown) => unknown) | undefined;
-    const mountCtx = captureMountCtx((factory) => {
-      captured = factory;
-    });
+  const written: unknown[] = [];
+  const fakeStdout = {
+    isTTY: true,
+    write: (chunk: unknown) => {
+      written.push(chunk);
+      return true;
+    },
+  };
+  vi.stubGlobal(
+    "process",
+    Object.create(process, { stdout: { value: fakeStdout, configurable: true } }),
+  );
 
-    installHeader(pi, mountCtx);
-    captured!({ mode: "fullscreen" }, plainTheme);
-    assert.strictEqual(write.mock.calls.length, 0, "fullscreen must not clear");
+  resetScreenClearMemory();
+  let captured: ((tui: unknown, theme: unknown) => unknown) | undefined;
+  const mountCtx = captureMountCtx((factory) => {
+    captured = factory;
+  });
 
-    captured!({ mode: "regular" }, plainTheme);
-    assert.deepStrictEqual(write.mock.calls[0]?.[0], "\x1b[2J\x1b[H");
+  installHeader(pi, mountCtx);
+  captured!({ mode: "fullscreen" }, plainTheme);
+  assert.strictEqual(written.length, 0, "fullscreen must not clear");
 
-    // A reload re-mounts in regular mode while pi-tui still holds the
-    // previous lines. The once guard must keep it from writing escape codes
-    // behind the renderer's back (the blank-widget regression).
-    captured!({ mode: "regular" }, plainTheme);
-    assert.strictEqual(write.mock.calls.length, 1, "re-mount must not clear again");
-  } finally {
-    write.mockRestore();
-    Object.defineProperty(process.stdout, "isTTY", { value: originalIsTTY, configurable: true });
-    resetScreenClearMemory();
-  }
+  captured!({ mode: "regular" }, plainTheme);
+  assert.deepStrictEqual(written[0], "\x1b[2J\x1b[H");
+
+  // A reload re-mounts in regular mode while pi-tui still holds the
+  // previous lines. The once guard must keep it from writing escape codes
+  // behind the renderer's back (the blank-widget regression).
+  captured!({ mode: "regular" }, plainTheme);
+  assert.strictEqual(written.length, 1, "re-mount must not clear again");
+
+  resetScreenClearMemory();
+});
+
+it("the faked terminal does not outlive the test that made it", () => {
+  assert.strictEqual(process, REAL_PROCESS);
+  assert.strictEqual(process.stdout, REAL_STDOUT);
+  assert.deepStrictEqual(Object.getOwnPropertyDescriptor(process.stdout, "isTTY"), REAL_IS_TTY);
+  // oxlint-disable-next-line typescript/unbound-method -- identity check only.
+  assert.strictEqual(vi.isMockFunction(process.stdout.write), false);
 });

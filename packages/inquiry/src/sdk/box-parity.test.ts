@@ -10,7 +10,7 @@
  * editor box and the tui/tracker/preview boxes diverge visually.
  */
 import { assert, it } from "@effect/vitest";
-import type { Theme } from "@earendil-works/pi-coding-agent";
+import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import type { Component } from "@earendil-works/pi-tui";
 import { makeBorderedBox } from "@ftrdotdev/pi-tui";
 import { buildBoxFrame } from "@ftrdotdev/pi-tui/box-frame";
@@ -18,12 +18,7 @@ import type { EditorState } from "../core/editor.ts";
 import { buildEditorBox, buildEditorRows } from "../core/scene.ts";
 import { paintScene } from "./painter.ts";
 
-const identityTheme = {
-  fg: (_color: string, text: string): string => text,
-  inverse: (text: string): string => text,
-  bold: (text: string): string => text,
-  style: (text: string): string => text,
-} as unknown as Theme;
+const identityTheme = themeDouble({ inverse: (text) => text });
 
 const THEMED = [
   { text: "", cursor: 0 },

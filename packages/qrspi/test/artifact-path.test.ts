@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, test } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,6 +21,20 @@ const MISSING = () => false;
 const EXISTS = () => true;
 const fetchA = async () => ({ commit: "a" });
 const fetchB = async () => ({ commit: "b" });
+
+let orderFetches = 0;
+let orderCached: unknown;
+const orderFetch = async () => ({ commit: `c${++orderFetches}` });
+
+/**
+ * The git-metadata cache is one module-level map. These are the literal cwds
+ * this file caches under, so every test starts cold instead of inheriting an
+ * entry another file wrote.
+ */
+const CACHED_CWDS = ["/repo", "/repo-ttl", "/repo-invalidate", "/repo-order", "/a", "/b"];
+beforeEach(() => {
+  for (const cwd of CACHED_CWDS) invalidateGitMetadata(cwd);
+});
 
 describe("dateStamp", () => {
   test("formats local date as YYYYMMDD", () => {
@@ -173,6 +187,19 @@ describe("cachedGitMetadata", () => {
     const fresh = await cachedGitMetadata("/repo-invalidate", () => 0, fetch);
     expect(fresh).toEqual({ commit: "c2" });
     expect(fetches).toBe(2);
+  });
+
+  test("a fetch is cached for its cwd", async () => {
+    const first = await cachedGitMetadata("/repo-order", () => 0, orderFetch);
+    orderCached = first;
+    expect(await cachedGitMetadata("/repo-order", () => 0, orderFetch)).toBe(first);
+  });
+
+  test("a test starts with a cold cache for that cwd", async () => {
+    // Order-independent: if the caching test ran first, the hook above cleared
+    // the entry, so this is a new object; otherwise nothing was cached yet.
+    // Without the hook the second order returns the cached entry.
+    expect(await cachedGitMetadata("/repo-order", () => 0, orderFetch)).not.toBe(orderCached);
   });
 });
 

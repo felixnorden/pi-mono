@@ -9,9 +9,7 @@ import {
   type AgentBeforeSettleEvent,
   type AgentToolResult,
   type CompactOptions,
-  type ExtensionAPI,
   type ExtensionToolContext,
-  type Theme,
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import type {
@@ -24,8 +22,10 @@ import type {
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import { Effect } from "effect";
 import * as FileSystem from "effect/FileSystem";
+import { themeDouble } from "@ftrdotdev/pi-test-kit";
+import { trackerApiDouble, trackerCtxDouble } from "../test-support/doubles.ts";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   NEEDS_CONTEXT_LABEL,
   NEEDS_NONE_LABEL,
@@ -39,6 +39,12 @@ import type { TrackerToolDetails, TrackerToolParams } from "./presentation/tool-
  * `ENV_AGENT_DIR` constant from its package root, so its value is inlined here.
  */
 const AGENT_DIR_ENV = "PI_CODING_AGENT_DIR";
+
+/** The agent directory the runner started with; a stub must not outlive its test. */
+const AGENT_DIR_AT_MODULE_LOAD = process.env[AGENT_DIR_ENV];
+
+/** The console functions the runner started with; a capture must not outlive its test. */
+const REAL_LOG = console.log;
 
 interface Harness {
   readonly tool: ToolDefinition<any, unknown, any>;
@@ -127,7 +133,7 @@ const prepareAgentDir = (config: unknown): Promise<string> =>
  */
 const makeHarness = async (options: HarnessOptions = {}): Promise<Harness> => {
   const agentDir = await prepareAgentDir(options.config);
-  process.env[AGENT_DIR_ENV] = agentDir;
+  vi.stubEnv(AGENT_DIR_ENV, agentDir);
 
   let registered: ToolDefinition<any, unknown, any> | undefined;
   const handlers = new Map<string, (event: any, ctx: any) => unknown>();
@@ -142,7 +148,7 @@ const makeHarness = async (options: HarnessOptions = {}): Promise<Harness> => {
     classify: async (_model, context) => choiceResult(1, context),
   };
 
-  const api = {
+  const api = trackerApiDouble({
     registerTool: (tool: ToolDefinition<any, unknown, any>) => {
       registered = tool;
     },
@@ -159,12 +165,12 @@ const makeHarness = async (options: HarnessOptions = {}): Promise<Harness> => {
     sendUserMessage: (content: unknown) => {
       userSends.push(content);
     },
-  } as unknown as ExtensionAPI;
+  });
 
   tracker(api);
   if (!registered) throw new Error("tracker did not register a tool");
 
-  const ctx = {
+  const ctx = trackerCtxDouble({
     ui: {
       setWidget: () => {},
       notify: (message: string, severity?: string) => {
@@ -176,7 +182,7 @@ const makeHarness = async (options: HarnessOptions = {}): Promise<Harness> => {
     compact: (opts?: CompactOptions) => {
       compacts.push(opts ?? {});
     },
-  } as unknown as ExtensionToolContext;
+  });
 
   const settle = async (event: Partial<AgentBeforeSettleEvent> = {}): Promise<void> => {
     const handler = handlers.get("agent_before_settle");
@@ -217,12 +223,7 @@ const textOf = (result: AgentToolResult<TrackerToolDetails>): string => {
 };
 
 /** Identity theme: styles pass text through, so assertions search plain text. */
-const identityTheme = {
-  fg: (_color: string, text: string): string => text,
-  bold: (text: string): string => text,
-  strikethrough: (text: string): string => text,
-  style: (text: string): string => text,
-} as unknown as Theme;
+const identityTheme = themeDouble();
 
 /** Render a tool result through the registered `renderResult`. */
 const renderList = (
@@ -242,24 +243,17 @@ const renderList = (
 
 /**
  * Capture everything the tracker's Effect logger writes while `body` runs.
- * Vitest's console proxy defeats `vi.spyOn`, so replace the methods directly.
+ * The spies are reset by the harness's restore policy, so the helper leaves the
+ * console as it found it without a `finally`.
  */
 const captureConsole = async (body: () => Promise<void>): Promise<string[]> => {
   const lines: string[] = [];
-  const originalLog = console.log;
-  const originalError = console.error;
-  console.log = (...args: unknown[]) => {
+  const record = (...args: unknown[]) => {
     lines.push(args.map(String).join(" "));
   };
-  console.error = (...args: unknown[]) => {
-    lines.push(args.map(String).join(" "));
-  };
-  try {
-    await body();
-  } finally {
-    console.log = originalLog;
-    console.error = originalError;
-  }
+  vi.spyOn(console, "log").mockImplementation(record);
+  vi.spyOn(console, "error").mockImplementation(record);
+  await body();
   return lines;
 };
 
@@ -278,6 +272,10 @@ describe("tracker tool bridge", () => {
     expect(result.details?.items?.[0]?.done).toBe(true);
     expect(textOf(result)).toContain("Updated 1 item");
     expect(textOf(result)).toContain("Work:1 (completed)");
+  });
+
+  it("the agent-directory override does not leak into the next test", () => {
+    expect(process.env[AGENT_DIR_ENV]).toBe(AGENT_DIR_AT_MODULE_LOAD);
   });
 
   it("keeps the title patch for the scalar update_items form", async () => {
@@ -690,6 +688,11 @@ describe("tracker smart-compaction bridge", () => {
     const lines = await captureConsole(() => harness.settle());
 
     expect(lines).toEqual([]);
+  });
+
+  it("the captured console is not a mock after the capture block", () => {
+    expect(vi.isMockFunction(console.log)).toBe(false);
+    expect(console.log).toBe(REAL_LOG);
   });
 
   it("a raised needsContextProbabilityThreshold compacts an answer the default would keep", async () => {

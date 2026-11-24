@@ -1,4 +1,6 @@
-import { assert, it } from "@effect/vitest";
+import { afterEach, assert, beforeEach, it, vi } from "@effect/vitest";
+import { themeDouble } from "@ftrdotdev/pi-test-kit";
+import { footerCtxDouble } from "../../test-support/doubles.ts";
 import { Effect } from "effect";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { GitStatus } from "../commands/git-status.ts";
@@ -6,6 +8,7 @@ import type { TuiConfig } from "../config.ts";
 import type { IconGlyphs } from "../icons.ts";
 import { ActivityTracker, type ActivityEvent } from "../activity.ts";
 import type { FooterState } from "../state.ts";
+import { getUsageTotals, invalidateUsageCache } from "../state.ts";
 import { FooterRenderService, installFooter, type FooterHooks } from "./footer.ts";
 import { renderTimerSegment } from "./render-helpers.ts";
 
@@ -21,13 +24,19 @@ import { renderTimerSegment } from "./render-helpers.ts";
 //    argument and ctx.ui.theme (the recorded identity assumption)
 // ---------------------------------------------------------------------------
 
-const plainTheme = {
-  fg: (_color: string, text: string) => text,
-  bg: (_color: string, text: string) => text,
-  bold: (text: string) => `*${text}*`,
-} as unknown as Theme;
+const plainTheme = themeDouble({ bold: (text) => `*${text}*` });
 
 const WIDTHS = [30, 40, 60, 80, 100, 120];
+
+/** The instant a test that consults the clock installs before it renders. */
+const FIXED_CLOCK = Date.parse("2021-03-04T05:06:07.000Z");
+
+// Timers are the runner's job: the fragment carries no clock policy, so this
+// file puts the real clock back after any test that faked it.
+afterEach(() => vi.useRealTimers());
+
+// The usage cache is a single module slot, so every test starts empty.
+beforeEach(() => invalidateUsageCache());
 
 const state: FooterState = {
   git: GitStatus.make({
@@ -156,18 +165,19 @@ const ctxFixture = {
 // Fake ctx.ui.setFooter captures the factory; the SAME identity theme
 // instance is passed as both the factory theme argument and ctx.ui.theme
 // (the recorded identity assumption).
-const makeMountCtx = (captureFactory: (f: unknown) => void) => ({
-  model: ctxFixture.model,
-  cwd: ctxFixture.cwd,
-  getContextUsage: ctxFixture.getContextUsage,
-  sessionManager: ctxFixture.sessionManager,
-  ui: {
-    theme: plainTheme,
-    setFooter(factory: unknown) {
-      captureFactory(factory);
+const makeMountCtx = (captureFactory: (f: unknown) => void) =>
+  footerCtxDouble({
+    model: ctxFixture.model,
+    cwd: ctxFixture.cwd,
+    getContextUsage: ctxFixture.getContextUsage,
+    sessionManager: ctxFixture.sessionManager,
+    ui: {
+      theme: plainTheme,
+      setFooter(factory: unknown) {
+        captureFactory(factory);
+      },
     },
-  },
-});
+  });
 
 const runMount = (): { component: { render(width: number): string[] } } => {
   let capturedFactory: ((tui: unknown, theme: Theme, data: unknown) => unknown) | undefined;
@@ -178,7 +188,7 @@ const runMount = (): { component: { render(width: number): string[] } } => {
     setRequestRender: () => {},
     scheduleGitRefresh: () => {},
   };
-  const cleanup = installFooter(mountCtx as never, getState, getConfig, getModelMeta, hooks);
+  const cleanup = installFooter(mountCtx, getState, getConfig, getModelMeta, hooks);
   void cleanup;
   const component = capturedFactory!(undefined, plainTheme, footerData()) as {
     render(width: number): string[];
@@ -274,7 +284,7 @@ it("installFooter registers the request-render hook and branch subscriber at mou
     },
   };
 
-  const cleanup = installFooter(mountCtx as never, getState, getConfig, getModelMeta, hooks);
+  const cleanup = installFooter(mountCtx, getState, getConfig, getModelMeta, hooks);
   void cleanup;
   const tui = { requestRender: () => void renders++ };
   const component = capturedFactory!(tui, plainTheme, data) as { dispose: () => void };
@@ -304,59 +314,52 @@ it("installFooter registers the request-render hook and branch subscriber at mou
 // ---------------------------------------------------------------------------
 
 // The context the service reads: same fixture, no setFooter seam involved.
-const svcCtx = {
+const svcCtx = footerCtxDouble({
   model: ctxFixture.model,
   cwd: ctxFixture.cwd,
   getContextUsage: ctxFixture.getContextUsage,
   sessionManager: ctxFixture.sessionManager,
   ui: { theme: plainTheme },
-};
+});
 
-const buildFooterService = (getConfigOverride: () => TuiConfig = getConfig) =>
-  Effect.runSync(
+const footerLayer = (getConfigOverride: () => TuiConfig = getConfig) =>
+  FooterRenderService.make(svcCtx, getState, getConfigOverride, getModelMeta, footerData());
+
+it.effect(
+  "FooterRenderService.render reproduces the frozen golden lines at every pinned width",
+  () =>
     Effect.gen(function* () {
       const svc = yield* FooterRenderService;
-      return svc;
-    }).pipe(
-      Effect.provide(
-        FooterRenderService.make(
-          svcCtx as never,
-          getState,
-          getConfigOverride,
-          getModelMeta,
-          footerData(),
-        ),
-      ),
-    ),
-  );
+      for (const w of WIDTHS) {
+        assert.deepStrictEqual(yield* svc.render(w), FOOTER_EXPECTED[String(w)]);
+      }
+    }).pipe(Effect.provide(footerLayer())),
+);
 
-it("FooterRenderService.render reproduces the frozen golden lines at every pinned width", () => {
-  const svc = buildFooterService();
-  for (const w of WIDTHS) {
-    assert.deepStrictEqual(Effect.runSync(svc.render(w)), FOOTER_EXPECTED[String(w)]);
-  }
-});
+it.effect("FooterRenderService.render returns a single empty line for non-positive widths", () =>
+  Effect.gen(function* () {
+    const svc = yield* FooterRenderService;
+    assert.deepStrictEqual(yield* svc.render(0), [""]);
+    assert.deepStrictEqual(yield* svc.render(-1), [""]);
+  }).pipe(Effect.provide(footerLayer())),
+);
 
-it("FooterRenderService.render returns a single empty line for non-positive widths", () => {
-  const svc = buildFooterService();
-  assert.deepStrictEqual(Effect.runSync(svc.render(0)), [""]);
-  assert.deepStrictEqual(Effect.runSync(svc.render(-1)), [""]);
-});
-
-it("FooterRenderService.render re-invokes the live getters on every run", () => {
+it.effect("FooterRenderService.render re-invokes the live getters on every run", () => {
   let liveConfig: TuiConfig = config;
-  const svc = buildFooterService(() => liveConfig);
+  return Effect.gen(function* () {
+    const svc = yield* FooterRenderService;
 
-  const withContext = Effect.runSync(svc.render(80));
-  assert.ok(withContext[0]!.includes("%"));
+    const withContext = yield* svc.render(80);
+    assert.ok(withContext[0]!.includes("%"));
 
-  liveConfig = {
-    ...config,
-    footerSegments: { ...config.footerSegments, context: false },
-  };
-  const withoutContext = Effect.runSync(svc.render(80));
-  assert.ok(!withoutContext[0]!.includes("%"));
-  assert.ok(withoutContext[0]!.includes("feature/refactor"));
+    liveConfig = {
+      ...config,
+      footerSegments: { ...config.footerSegments, context: false },
+    };
+    const withoutContext = yield* svc.render(80);
+    assert.ok(!withoutContext[0]!.includes("%"));
+    assert.ok(withoutContext[0]!.includes("feature/refactor"));
+  }).pipe(Effect.provide(footerLayer(() => liveConfig)));
 });
 
 // ---------------------------------------------------------------------------
@@ -365,11 +368,10 @@ it("FooterRenderService.render re-invokes the live getters on every run", () => 
 // the no-timer pixels byte-for-byte.
 // ---------------------------------------------------------------------------
 
-const timerTheme = {
-  fg: (color: string, text: string) => `${color}:${text}`,
-  bg: (_color: string, text: string) => text,
-  bold: (text: string) => `*${text}*`,
-} as unknown as Theme;
+const timerTheme = themeDouble({
+  fg: (color, text) => `${color}:${text}`,
+  bold: (text) => `*${text}*`,
+});
 
 const TIMER_GLYPHS = { working: "o", done: "+", inference: "~", tool: ">" } as IconGlyphs;
 
@@ -466,11 +468,12 @@ it("renderTimerSegment shows the frozen total and split after the run", () => {
   }
 });
 
-it("the split yields before the total on narrow widths", () => {
+it.effect("the split yields before the total on narrow widths", () => {
   // A live run whose buckets are non-zero: a complete 10s run ending in the
-  // past, so the real-clock render (Date.now(), few ms later) always sees
-  // total >= buckets. Assertions are glyph-presence based, never duration.
-  const base = Date.now();
+  // past, so the render's clock never moves between the events and the read.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const base = FIXED_CLOCK;
+  vi.setSystemTime(base);
   const tracker = new ActivityTracker();
   for (const event of [
     { type: "run_start", now: base - 10_000 },
@@ -496,29 +499,64 @@ it("the split yields before the total on narrow widths", () => {
       context: false,
     },
   };
-  const packSvc = Effect.runSync(
-    Effect.service(FooterRenderService).pipe(
-      Effect.provide(
-        FooterRenderService.make(
-          svcCtx as never,
-          () => liveState,
-          () => bareConfig,
-          getModelMeta,
-          footerData(),
-        ),
+  return Effect.gen(function* () {
+    const packSvc = yield* FooterRenderService;
+
+    const narrow = (yield* packSvc.render(14))[0]!;
+    const wide = (yield* packSvc.render(30))[0]!;
+
+    // Narrow: the split (priority 1) drops, the total (priority 2) survives.
+    assert.ok(narrow.includes("working"));
+    assert.ok(!narrow.includes("~"));
+    assert.ok(!narrow.includes(">"));
+    // Wide: both parts render.
+    assert.ok(wide.includes("working"));
+    assert.ok(wide.includes("~"));
+    assert.ok(wide.includes(">"));
+    assert.strictEqual(Date.now(), base);
+  }).pipe(
+    Effect.provide(
+      FooterRenderService.make(
+        svcCtx,
+        () => liveState,
+        () => bareConfig,
+        getModelMeta,
+        footerData(),
       ),
     ),
   );
+});
 
-  const narrow = Effect.runSync(packSvc.render(14))[0]!;
-  const wide = Effect.runSync(packSvc.render(30))[0]!;
+// ---------------------------------------------------------------------------
+// Module state — the usage cache is one slot the file must not inherit
+// ---------------------------------------------------------------------------
 
-  // Narrow: the split (priority 1) drops, the total (priority 2) survives.
-  assert.ok(narrow.includes("working"));
-  assert.ok(!narrow.includes("~"));
-  assert.ok(!narrow.includes(">"));
-  // Wide: both parts render.
-  assert.ok(wide.includes("working"));
-  assert.ok(wide.includes("~"));
-  assert.ok(wide.includes(">"));
+it("invalidating the usage cache makes the next read recompute", () => {
+  // The cache is keyed by the session entries; the first read fills it and the
+  // invalidator is the only thing that empties it. Without this hook the suite
+  // would depend on ENTRIES never changing across files.
+  const first = getUsageTotals(svcCtx);
+  assert.strictEqual(getUsageTotals(svcCtx), first);
+
+  invalidateUsageCache();
+
+  const recomputed = getUsageTotals(svcCtx);
+  assert.notStrictEqual(recomputed, first);
+  assert.deepStrictEqual(recomputed, first);
+});
+
+let filledTotals: unknown;
+
+it("a usage read caches its totals", () => {
+  const totals = getUsageTotals(svcCtx);
+  filledTotals = totals;
+  assert.strictEqual(getUsageTotals(svcCtx), totals);
+});
+
+it("a test starts with an empty usage cache", () => {
+  // Order-independent: if the caching test ran first, the hook above emptied
+  // the cache, so this read is a new object; otherwise nothing was cached yet
+  // and the comparison is against `undefined`. Without the hook the second
+  // order returns the previous test's object and this fails.
+  assert.notStrictEqual(getUsageTotals(svcCtx), filledTotals);
 });

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, it } from "vitest";
 import { readJsonl } from "./case-file.ts";
@@ -21,6 +22,11 @@ describe("passOf", () => {
 
 describe("partitionByPass", () => {
   it("reproduces the recorded sizes", () => {
+    if (!existsSync(LABELS_PATH)) {
+      throw new Error(
+        `missing eval corpus at ${LABELS_PATH}; regenerate it with bun run eval:label`,
+      );
+    }
     const rows = readJsonl<{ readonly caseId: string; readonly at: string }>(LABELS_PATH);
     const parts = partitionByPass(rows);
     assert.strictEqual(parts.get("pass1")!.length, 811);

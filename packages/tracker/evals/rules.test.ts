@@ -28,6 +28,12 @@ import {
 
 const DATA = fileURLToPath(new URL("data", import.meta.url));
 
+/** The labelled corpus. A clean clone without the local artifact fails here. */
+const corpus = readCorpus(DATA);
+if (corpus.cases.length === 0) {
+  throw new Error(`missing eval corpus under ${DATA}; regenerate it with bun run eval:label`);
+}
+
 /** One minimal corpus case with a single candidate and question. */
 const caseOf = (overrides: Partial<StoredCase> = {}): StoredCase => ({
   caseId: "case#0",
@@ -49,7 +55,7 @@ const caseOf = (overrides: Partial<StoredCase> = {}): StoredCase => ({
 });
 
 it("the frozen replay reproduces the pre-revert verdict for every candidate", () => {
-  const { cases, evidence, labels, verdicts } = readCorpus(DATA);
+  const { cases, evidence, labels, verdicts } = corpus;
   const replay = frozenEntries(cases, evidence, labels);
   const report = checkParity(replay.entries, verdicts);
   assert.deepStrictEqual(report.mismatches, []);
@@ -119,7 +125,7 @@ it("the production replay counts a completed item's description as batch text", 
 });
 
 it("the production gate accepts exactly the measured rule set", () => {
-  const { cases, evidence, labels } = readCorpus(DATA);
+  const { cases, evidence, labels } = corpus;
   const measured = gateAccepted(gateOf(productionEntries(cases, evidence, labels).entries));
   assert.isTrue(
     sameRuleSet(measured, ACCEPTED_RULES),

@@ -1,8 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const PROMPTS_DIR = join(import.meta.dir, "..", "prompts");
+const PACKAGE_ROOT = fileURLToPath(new URL("..", import.meta.url));
+const PROMPTS_DIR = join(PACKAGE_ROOT, "prompts");
 
 /** Replicates pi's frontmatter parsing for prompt templates. */
 function parseFrontmatter(raw: string) {
@@ -74,7 +76,7 @@ describe("prompt templates", () => {
       test("references only existing skill templates", () => {
         const refs = [...raw.matchAll(/templates\/([a-z-]+)\.md/g)].map((m) => m[1]!);
         const existing = readdirSync(
-          join(import.meta.dir, "..", "skills", "planning-workflow", "templates"),
+          join(PACKAGE_ROOT, "skills", "planning-workflow", "templates"),
         ).map((f) => f.replace(/\.md$/, ""));
         for (const ref of refs) {
           expect(existing).toContain(ref);

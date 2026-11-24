@@ -1,20 +1,14 @@
-import { afterEach, assert, it } from "@effect/vitest";
-import { vi } from "vitest";
+import { afterEach, assert, it, vi } from "@effect/vitest";
 import { Effect } from "effect";
+import { CustomEditor, type ThemeColor } from "@earendil-works/pi-coding-agent";
 import {
-  CustomEditor,
-  type KeybindingsManager,
-  type ThemeColor,
-} from "@earendil-works/pi-coding-agent";
-import {
-  KeybindingsManager as TuiKeybindingsManager,
+  getKeybindings,
   setKeybindings,
-  TUI_KEYBINDINGS,
   type Color,
   type EditorTheme,
-  type TUI,
 } from "@earendil-works/pi-tui";
 import { TuiEditor, type TuiEditorOptions } from "../ui/editor.ts";
+import { fakeKeybindings, fakeTui } from "../../test-support/doubles.ts";
 import { vimModeGlyph, vimModeTint } from "./mode-indicator.ts";
 import {
   EditorTintService,
@@ -35,14 +29,8 @@ const fakeEditorTheme: EditorTheme = {
 };
 
 const makeEditor = (options: TuiEditorOptions = {}): TuiEditor => {
-  const tui = {
-    terminal: { rows: 24, write() {} },
-    requestRender() {},
-  } as unknown as TUI;
-  // pi hands the editor its richer KeybindingsManager in production; a base
-  // pi-tui manager (with the same `matches` surface the tests exercise)
-  // suffices here.
-  const kb = new TuiKeybindingsManager(TUI_KEYBINDINGS, {}) as unknown as KeybindingsManager;
+  const tui = fakeTui();
+  const kb = fakeKeybindings();
   setKeybindings(kb);
   return new TuiEditor(tui, fakeEditorTheme, kb, options);
 };
@@ -54,7 +42,13 @@ const spyOnSuper = (): ReturnType<typeof vi.spyOn> =>
 const argsOf = (spy: ReturnType<typeof vi.spyOn>): string[] =>
   spy.mock.calls.map((call: unknown[]) => call[0] as string);
 
-afterEach(() => vi.restoreAllMocks());
+/** The super-handler the runner started with; a spy must not outlive its test. */
+// oxlint-disable-next-line typescript/unbound-method -- identity capture only.
+const REAL_HANDLE_INPUT = CustomEditor.prototype.handleInput;
+
+/** The keybindings global lives inside the dependency; every test puts it back. */
+const ORIGINAL_KEYBINDINGS = getKeybindings();
+afterEach(() => setKeybindings(ORIGINAL_KEYBINDINGS));
 
 // ---------------------------------------------------------------------------
 // Gating (vim off ⇒ plain always-insert editor)
@@ -205,8 +199,8 @@ const makeBorderEditor = (
   tint: (() => ThemeColor | undefined) | undefined,
   extra: TuiEditorOptions = {},
 ): TuiEditor => {
-  const tui = { terminal: { rows: 24, write() {} }, requestRender() {} } as unknown as TUI;
-  const kb = new TuiKeybindingsManager(TUI_KEYBINDINGS, {}) as unknown as KeybindingsManager;
+  const tui = fakeTui();
+  const kb = fakeKeybindings();
   setKeybindings(kb);
   // `borderColor` is identity in the fake theme, so a tint shows up as a
   // literal `<color>:` prefix on the border tokens we assert on.
@@ -249,21 +243,12 @@ it("tracks a changing tint source across renders", () => {
 // vim border-tint registration lives in the editor, not the state machine
 // ---------------------------------------------------------------------------
 
-const resolveTint = (): EditorTintServiceHandle =>
-  Effect.runSync(Effect.service(EditorTintService).pipe(Effect.provide(EditorTintService.layer)));
-
-/**
- * Mirror installEditor's wiring on a bare TuiEditor. installEditor receives a
- * single resolved service handle and uses it for both the editor's border
- * getter and vim's provider registration; a per-test handle is passed in (or
- * freshly resolved) so both closures see the same provider registry.
- */
 const makeVimTintEditor = (
   getVimEnabled: () => boolean,
-  tint: EditorTintServiceHandle = resolveTint(),
+  tint: EditorTintServiceHandle,
 ): TuiEditor => {
-  const tui = { terminal: { rows: 24, write() {} }, requestRender() {} } as unknown as TUI;
-  const kb = new TuiKeybindingsManager(TUI_KEYBINDINGS, {}) as unknown as KeybindingsManager;
+  const tui = fakeTui();
+  const kb = fakeKeybindings();
   setKeybindings(kb);
   const editor = new TuiEditor(tui, fakeEditorTheme, kb, {
     getVimEnabled,
@@ -276,38 +261,44 @@ const makeVimTintEditor = (
   return editor;
 };
 
-it("vim registers a live provider so the border tracks normal/visual/insert", () => {
-  const editor = makeVimTintEditor(() => true);
-  assert.ok(!topBorderOf(editor).includes("syntaxOperator:")); // insert
-  editor.handleInput("\x1b"); // → normal
-  assert.ok(topBorderOf(editor).includes("syntaxOperator:"));
-  editor.handleInput("v"); // → visual
-  assert.ok(topBorderOf(editor).includes("syntaxNumber:"));
-  assert.ok(!topBorderOf(editor).includes("syntaxOperator:"));
-  editor.handleInput("\x1b"); // → normal
-  assert.ok(topBorderOf(editor).includes("syntaxOperator:"));
-  editor.handleInput("i"); // → insert
-  assert.ok(!topBorderOf(editor).includes("syntaxOperator:"));
-});
+it.effect("vim registers a live provider so the border tracks normal/visual/insert", () =>
+  Effect.gen(function* () {
+    const editor = makeVimTintEditor(() => true, yield* EditorTintService);
+    assert.ok(!topBorderOf(editor).includes("syntaxOperator:")); // insert
+    editor.handleInput("\x1b"); // → normal
+    assert.ok(topBorderOf(editor).includes("syntaxOperator:"));
+    editor.handleInput("v"); // → visual
+    assert.ok(topBorderOf(editor).includes("syntaxNumber:"));
+    assert.ok(!topBorderOf(editor).includes("syntaxOperator:"));
+    editor.handleInput("\x1b"); // → normal
+    assert.ok(topBorderOf(editor).includes("syntaxOperator:"));
+    editor.handleInput("i"); // → insert
+    assert.ok(!topBorderOf(editor).includes("syntaxOperator:"));
+  }).pipe(Effect.provide(EditorTintService.layer)),
+);
 
-it("vim stays untinted when the toggle is off", () => {
-  const editor = makeVimTintEditor(() => false);
-  editor.handleInput("\x1b"); // even an escape cannot leave insert gated off
-  assert.ok(!topBorderOf(editor).includes("syntaxOperator:"));
-});
+it.effect("vim stays untinted when the toggle is off", () =>
+  Effect.gen(function* () {
+    const editor = makeVimTintEditor(() => false, yield* EditorTintService);
+    editor.handleInput("\x1b"); // even an escape cannot leave insert gated off
+    assert.ok(!topBorderOf(editor).includes("syntaxOperator:"));
+  }).pipe(Effect.provide(EditorTintService.layer)),
+);
 
-it("another extension can override vim's tint through configure", () => {
-  const tint = resolveTint();
-  const editor = makeVimTintEditor(() => true, tint);
-  editor.handleInput("\x1b"); // normal → vim tints syntaxOperator
-  assert.ok(topBorderOf(editor).includes("syntaxOperator:"));
-  // A later .configure from a different extension takes precedence.
-  tint.configure((cur) =>
-    upsertBorderTintProvider(cur, { id: "my-extension", getTint: () => "error" }),
-  );
-  assert.ok(topBorderOf(editor).includes("error:"));
-  assert.ok(!topBorderOf(editor).includes("syntaxOperator:"));
-});
+it.effect("another extension can override vim's tint through configure", () =>
+  Effect.gen(function* () {
+    const tint = yield* EditorTintService;
+    const editor = makeVimTintEditor(() => true, tint);
+    editor.handleInput("\x1b"); // normal → vim tints syntaxOperator
+    assert.ok(topBorderOf(editor).includes("syntaxOperator:"));
+    // A later .configure from a different extension takes precedence.
+    tint.configure((cur) =>
+      upsertBorderTintProvider(cur, { id: "my-extension", getTint: () => "error" }),
+    );
+    assert.ok(topBorderOf(editor).includes("error:"));
+    assert.ok(!topBorderOf(editor).includes("syntaxOperator:"));
+  }).pipe(Effect.provide(EditorTintService.layer)),
+);
 
 // ---------------------------------------------------------------------------
 // vim mode indicator (injectable top-border glyph)
@@ -319,8 +310,8 @@ it("another extension can override vim's tint through configure", () => {
  * state.
  */
 const makeVimGlyphEditor = (getVimEnabled: () => boolean): TuiEditor => {
-  const tui = { terminal: { rows: 24, write() {} }, requestRender() {} } as unknown as TUI;
-  const kb = new TuiKeybindingsManager(TUI_KEYBINDINGS, {}) as unknown as KeybindingsManager;
+  const tui = fakeTui();
+  const kb = fakeKeybindings();
   setKeybindings(kb);
   const editor = new TuiEditor(tui, fakeEditorTheme, kb, {
     getVimEnabled,
@@ -390,4 +381,16 @@ it("returns to the plain border after the status indicator clears", () => {
   assert.ok(topBorderOf(editor).includes("Working"));
   editor.setWorkingStatusIndicator(undefined);
   assert.ok(!topBorderOf(editor).includes("Working"));
+});
+
+it("the super-handler spy does not outlive the test that made it", () => {
+  // oxlint-disable typescript/unbound-method -- identity comparison only: the
+  // policy under test is whether the runner put the original method back.
+  assert.strictEqual(vi.isMockFunction(CustomEditor.prototype.handleInput), false);
+  assert.strictEqual(CustomEditor.prototype.handleInput, REAL_HANDLE_INPUT);
+  // oxlint-enable typescript/unbound-method
+});
+
+it("the keybindings global is restored after each test", () => {
+  assert.strictEqual(getKeybindings(), ORIGINAL_KEYBINDINGS);
 });

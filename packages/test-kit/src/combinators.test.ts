@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "vitest";
 import { Arbitrary, Effect } from "effect";
 import { textFrom } from "./combinators.ts";
 

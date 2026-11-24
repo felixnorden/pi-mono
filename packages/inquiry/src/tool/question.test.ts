@@ -4,12 +4,9 @@
  * prepareArguments shim wiring.
  */
 import { describe, expect, it, vi } from "vitest";
-import type {
-  ExtensionAPI,
-  ExtensionToolContext,
-  Theme,
-  ToolDefinition,
-} from "@earendil-works/pi-coding-agent";
+import { themeDouble } from "@ftrdotdev/pi-test-kit";
+import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { inquiryApiDouble, questionCtxDouble } from "../../test-support/doubles.ts";
 import question from "./question.ts";
 import {
   Answer,
@@ -21,21 +18,18 @@ import {
 
 const register = (): ToolDefinition<any, unknown, any> => {
   let captured: ToolDefinition<any, unknown, any> | undefined;
-  const fakeApi = {
+  const fakeApi = inquiryApiDouble({
     registerTool: (tool: ToolDefinition<any, unknown, any>) => {
       captured = tool;
     },
-  } as unknown as ExtensionAPI;
+  });
   question(fakeApi);
   if (!captured) throw new Error("registerTool was not called");
   return captured;
 };
 
 /** Theme double: every style and colour returns its text unchanged. */
-const theme = {
-  style: (text: string) => text,
-  fg: (_color: string, text: string) => text,
-} as unknown as Theme;
+const theme = themeDouble();
 
 const rendered = (component: { render(width: number): string[] }): string =>
   component
@@ -151,7 +145,7 @@ describe("question tool renderers and execute (unchanged surfaces)", () => {
       cancelled: false,
     });
     const custom = vi.fn(() => Promise.resolve(result));
-    const ctx = { mode: "tui", ui: { custom } } as unknown as ExtensionToolContext;
+    const ctx = questionCtxDouble({ mode: "tui", ui: { custom } });
     const out = await tool.execute(
       "call-1",
       {
@@ -177,7 +171,7 @@ describe("question tool execute: invalid recommendations", () => {
   it("returns one invalid-parameters message and cancelled details without opening the UI", async () => {
     const tool = register();
     const custom = vi.fn();
-    const ctx = { mode: "tui", ui: { custom } } as unknown as ExtensionToolContext;
+    const ctx = questionCtxDouble({ mode: "tui", ui: { custom } });
     const out = await tool.execute(
       "call-1",
       {

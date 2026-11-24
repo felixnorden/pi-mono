@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import type { Theme } from "@earendil-works/pi-coding-agent";
+import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import type { Component } from "@earendil-works/pi-tui";
 import { makeBorderedBox } from "./bordered-box.ts";
 
@@ -10,25 +10,22 @@ const lines = (content: string[]): Component => ({
 });
 
 // Identity theme for structural assertions.
-const plainTheme = {
-  fg: (_color: string, text: string) => text,
-  bg: (_color: string, text: string) => text,
-  bold: (text: string) => text,
-  style: (text: string) => text,
-} as unknown as Theme;
+const plainTheme = themeDouble();
 
 // Marker theme for color and background assertions.
-const markerTheme = {
-  fg: (color: string, text: string) => `<${color}>${text}</${color}>`,
-  bg: (color: string, text: string) => `[${color}]${text}[/${color}]`,
-  bold: (text: string) => text,
-  style: (text: string, options: { fg?: string; bg?: string }) => {
+const markerTheme = themeDouble({
+  fg: (color, text) => `<${color}>${text}</${color}>`,
+  bg: (color, text) => `[${color}]${text}[/${color}]`,
+  style: (text, options) => {
+    // Only token strings are marked; a concrete terminal color stays unmarked.
+    const fg = typeof options.fg === "string" ? options.fg : undefined;
+    const bg = typeof options.bg === "string" ? options.bg : undefined;
     let out = text;
-    if (options.fg) out = `<${options.fg}>${out}</${options.fg}>`;
-    if (options.bg) out = `[${options.bg}]${out}[/${options.bg}]`;
+    if (fg !== undefined) out = `<${fg}>${out}</${fg}>`;
+    if (bg !== undefined) out = `[${bg}]${out}[/${bg}]`;
     return out;
   },
-} as unknown as Theme;
+});
 
 it("renders top and bottom borders with the content rail-wrapped between them", () => {
   const out = makeBorderedBox(lines(["hi"]), plainTheme).render(12);

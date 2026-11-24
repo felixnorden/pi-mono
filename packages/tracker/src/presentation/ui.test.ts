@@ -1,5 +1,5 @@
-import { assert, it } from "@effect/vitest";
-import type { Theme } from "@earendil-works/pi-coding-agent";
+import { assert, it, vi } from "@effect/vitest";
+import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { VimRouter } from "@ftrdotdev/pi-tui";
 import { Effect } from "effect";
@@ -17,17 +17,9 @@ import {
 
 /**
  * Identity theme: styles pass text through unchanged, so render output is
- * plain text that assertions can search. The overlay and widget only use
- * `fg`, `bold`, `strikethrough` and `style`, which this stub covers.
+ * plain text that assertions can search.
  */
-const baseTheme = {
-  fg: (_color: string, text: string): string => text,
-  bold: (text: string): string => text,
-  strikethrough: (text: string): string => text,
-  style: (text: string): string => text,
-};
-
-const identityTheme = baseTheme as unknown as Theme;
+const identityTheme = themeDouble();
 
 /** A realistic two-list state: Work is the active list. */
 const twoListState = (): TrackerState =>
@@ -102,9 +94,6 @@ const makeOverlay = (
   return { overlay, actions };
 };
 
-/** Flush the microtask queue so fire-and-forget `runAction` continuations land. */
-const flushAsync = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
-
 // --------------------------------------------------------------------------
 // Interactive overlay: items pane follows the focused list
 // --------------------------------------------------------------------------
@@ -153,9 +142,10 @@ it("enter commits the focused list as active and opens its items", async () => {
   const h = makeOverlay(twoListState());
   h.overlay.handleInput("\x1b[B"); // focus Home
   h.overlay.handleInput("\r"); // commit
-  await flushAsync();
 
-  assert.deepStrictEqual(h.actions, [{ type: "setActive", listId: 2 }]);
+  await vi.waitFor(() => {
+    assert.deepStrictEqual(h.actions, [{ type: "setActive", listId: 2 }]);
+  });
   const text = h.overlay.render(80).join("\n");
   assert.match(text, /Items — Home/);
   assert.match(text, /water plants/);
@@ -595,11 +585,13 @@ it("annotates a done item whose dependency is open again in the overlay", () => 
 it("paints the selected overlay row with the selection background", () => {
   // Marker theme: `style()` records the background token so the test can see
   // the selection paint without a real terminal theme.
-  const markerTheme = {
-    ...baseTheme,
-    style: (text: string, options: { bg?: string }) =>
-      options.bg === undefined ? text : `[${options.bg}]${text}[/${options.bg}]`,
-  } as unknown as Theme;
+  const markerTheme = themeDouble({
+    style: (text, options) => {
+      // Only a background token is marked; a concrete terminal color is not.
+      const bg = typeof options.bg === "string" ? options.bg : undefined;
+      return bg === undefined ? text : `[${bg}]${text}[/${bg}]`;
+    },
+  });
   const overlay = makeTrackerOverlay({
     getState: () => twoListState(),
     theme: markerTheme,
@@ -632,8 +624,9 @@ const makeCopyOverlay = (): { overlay: TrackerOverlayHandle; copied: string[] } 
 it("copies the selected list and reports it (c in the lists pane)", async () => {
   const { overlay, copied } = makeCopyOverlay();
   overlay.handleInput("c");
-  await flushAsync();
-  assert.deepStrictEqual(copied, ["Work"]);
+  await vi.waitFor(() => {
+    assert.deepStrictEqual(copied, ["Work"]);
+  });
   assert.ok(overlay.render(80).some((line) => line.includes("Copied")));
 });
 
@@ -641,9 +634,10 @@ it("copies the selected item reference and text (c in the items pane)", async ()
   const { overlay, copied } = makeCopyOverlay();
   overlay.handleInput("\t"); // switch to the items pane
   overlay.handleInput("c");
-  await flushAsync();
-  assert.strictEqual(copied.length, 1);
-  assert.match(copied[0]!, /^Work:\d+ /);
+  await vi.waitFor(() => {
+    assert.strictEqual(copied.length, 1);
+    assert.match(copied[0]!, /^Work:\d+ /);
+  });
 });
 
 it("moves the selection on wheel events", () => {

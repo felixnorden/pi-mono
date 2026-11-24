@@ -1,15 +1,10 @@
 import { assert, it } from "@effect/vitest";
-import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
-import type { Theme } from "@earendil-works/pi-coding-agent";
+import { PROPERTY_RUNS, themeDouble } from "@ftrdotdev/pi-test-kit";
 import { barArbitrary, barPairArbitrary } from "../../test-support/generators.ts";
 import { renderBar, renderRuntimeSegment } from "./render-helpers.ts";
 
 // Identity theme: styling is a no-op so assertions read the plain text.
-const theme = {
-  fg: (_color: string, text: string) => text,
-  bg: (_color: string, text: string) => text,
-  bold: (text: string) => text,
-} as unknown as Theme;
+const theme = themeDouble();
 
 it("renderBar fills by rounded percentage in ascii and unicode", () => {
   assert.strictEqual(renderBar(theme, 50, 10, true), "[#####-----]");

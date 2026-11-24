@@ -34,11 +34,32 @@ See each package README for usage.
 
 ```bash
 bun install           # install workspaces
-bun run check         # format check + typecheck + lint + test every package
-bun run test          # run every package's tests (`bun test` runs bun's runner)
+bun run check         # format check + typecheck + lint + the unit and eval runs
+bun run test          # one runner invocation over the five unit projects
+bun run test:evals    # run the tracker's eval corpus; part of `check`
+bun run coverage      # one coverage report over the package source trees; no threshold
+bun run test:shuffle  # the same run under three recorded seeds; not part of `check`
 bun lint              # lint the package you're in (from the repo root: all)
 bun run typecheck     # type check the package you're in (from the root: all)
 ```
+
+`bun run test` is one Vitest invocation over one root `vitest.config.ts`. Its
+`projects` list names the five unit configurations by path, so the report names
+every project and `Test Files` counts only unit files. A package's own
+`bun run test` runs the same harness for that package.
+
+The tracker's eval corpus runs only under `bun run test:evals`. Its project is
+`tracker-evals`, and the default `bun run test` and `bun run check` exclude it by
+construction: no unit project states `evals/` in its roots. The corpus reads
+files under `packages/tracker/evals/data/`, which `.gitignore` excludes, so a
+fresh clone must regenerate them (`bun run eval:label`) before the eval suite
+passes; a clone that never runs the evals is unaffected.
+
+`bun run coverage` answers one question: which source lines do the unit projects
+execute? It is on demand, has no threshold and is not part of `test` or `check`.
+Do not read it as a quality gate or a target: a low number names an area nobody
+chose to test, not a failure, and adding a threshold is a separate decision with
+its own design.
 
 The compiler options and the `@effect/language-service` plugin live in the root
 `tsconfig.json`; the root `oxlint.config.ts` extends the Effect recommended

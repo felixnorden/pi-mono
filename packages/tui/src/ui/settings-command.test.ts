@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
+import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import { Effect } from "effect";
-import type { Theme } from "@earendil-works/pi-coding-agent";
 import { DEFAULT_CONFIG, type TuiConfig } from "../config.ts";
 import { VimRouter } from "../vim/vim-router.ts";
 import {
@@ -15,19 +15,14 @@ import {
 
 // Pass-through theme: selections and the active tab are detected via
 // plain-text markers ("→ " prefix, "[Tab]" brackets) in the render output.
-const theme = {
-  fg: (_color: string, text: string) => text,
-  bg: (_color: string, text: string) => text,
-  bold: (text: string) => text,
-  style: (text: string) => text,
-} as unknown as Theme;
+const theme = themeDouble();
 
 const RENDER_WIDTH = 120;
 
 // The settings UI injects an always-true gate for its own router instance
 // (per-consumer gate injection), so its h/j/k/l stay unconditional regardless
 // of the vim toggle.
-const settingsRouter = Effect.runSync(
+const settingsRouter = await Effect.runPromise(
   Effect.service(VimRouter).pipe(Effect.provide(VimRouter.make(() => true))),
 );
 

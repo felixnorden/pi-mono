@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
-import type { Theme, ThemeToken } from "@earendil-works/pi-coding-agent";
+import { themeDouble } from "@ftrdotdev/pi-test-kit";
+import type { ThemeToken } from "@earendil-works/pi-coding-agent";
 import { type Color, mixColors, rgbColor } from "@earendil-works/pi-tui";
 import { emphasize, isDark, mixThemeTokens, recede } from "./theme-color.ts";
 
@@ -9,8 +10,8 @@ const colors = {
   text: rgbColor(230, 230, 230),
   userMessageBg: rgbColor(30, 30, 30),
 } as unknown as Readonly<Record<ThemeToken, Color>>;
-const darkTheme = { colors, appearance: "dark" } as unknown as Theme;
-const lightTheme = { colors, appearance: "light" } as unknown as Theme;
+const darkTheme = themeDouble({ colors, appearance: "dark" });
+const lightTheme = themeDouble({ colors, appearance: "light" });
 
 it("mixThemeTokens mixes the two tokens in OKLCH", () => {
   assert.deepStrictEqual(

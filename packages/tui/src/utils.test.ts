@@ -1,6 +1,5 @@
-import { afterEach, assert, it } from "@effect/vitest";
-import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
-import type { Theme } from "@earendil-works/pi-coding-agent";
+import { afterEach, assert, it, vi } from "@effect/vitest";
+import { PROPERTY_RUNS, themeDouble } from "@ftrdotdev/pi-test-kit";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
@@ -34,13 +33,12 @@ import {
 } from "./utils.ts";
 
 // Identity theme: styling is a no-op so assertions read the plain text.
-const theme = {
-  fg: (_color: string, text: string) => text,
-  bg: (_color: string, text: string) => text,
-  bold: (text: string) => text,
-} as unknown as Theme;
+const theme = themeDouble();
 
 const dirs: string[] = [];
+
+/** The home the runner started with; a stub inside a test must not outlive it. */
+const HOME_AT_MODULE_LOAD = process.env.HOME;
 
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -54,16 +52,14 @@ it("stripAnsi removes SGR and OSC sequences", () => {
 it("formatCwd collapses paths inside HOME and leaves others literal", () => {
   const home = mkdtempSync(join(tmpdir(), "pi-tui-home-"));
   dirs.push(home);
-  const previous = process.env.HOME;
-  process.env.HOME = home;
-  try {
-    assert.strictEqual(formatCwd(home), "~");
-    assert.strictEqual(formatCwd(join(home, "dev")), `~${sep}dev`);
-    assert.strictEqual(formatCwd("/etc"), "/etc");
-  } finally {
-    if (previous === undefined) delete process.env.HOME;
-    else process.env.HOME = previous;
-  }
+  vi.stubEnv("HOME", home);
+  assert.strictEqual(formatCwd(home), "~");
+  assert.strictEqual(formatCwd(join(home, "dev")), `~${sep}dev`);
+  assert.strictEqual(formatCwd("/etc"), "/etc");
+});
+
+it("the home override does not outlive the test that made it", () => {
+  assert.strictEqual(process.env.HOME, HOME_AT_MODULE_LOAD);
 });
 
 it("truncatePath keeps the first and trailing segments", () => {

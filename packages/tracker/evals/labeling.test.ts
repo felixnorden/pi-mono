@@ -1,8 +1,7 @@
-import { assert, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe } from "vitest";
 import { parseOptions } from "./label.ts";
 import type { CaseFacts } from "./facts.ts";
 import type { StoredCase, StoredEvidence } from "./case-file.ts";

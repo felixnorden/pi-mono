@@ -22,3 +22,10 @@ export const PROPERTY_RUNS = 50;
 
 /** The only permitted override: pre-authorized once per package, with a reason. */
 export const FALLBACK_RUNS = 25;
+
+/**
+ * The seeds the shuffle run uses, in order. A fourth is a plan change, not a
+ * knob: the script states three invocations and this list is the only place a
+ * seed is written down.
+ */
+export const SHUFFLE_SEEDS = [4242, 90210, 7] as const;

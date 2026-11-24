@@ -1,10 +1,7 @@
 import { assert, it } from "@effect/vitest";
-import type {
-  ExtensionAPI,
-  ExtensionToolContext,
-  Theme,
-  ToolDefinition,
-} from "@earendil-works/pi-coding-agent";
+import { themeDouble } from "@ftrdotdev/pi-test-kit";
+import { extensionApiDouble } from "../../test-support/doubles.ts";
+import type { ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { initTheme } from "@earendil-works/pi-coding-agent";
 import {
   Image,
@@ -492,12 +489,7 @@ it("PreviewReadError carries the expected tag and fields", () => {
 // Slice 4 — preview tool registration behavior
 // ---------------------------------------------------------------------------
 
-const theme = {
-  fg: (_color: string, text: string) => text,
-  bg: (_color: string, text: string) => text,
-  bold: (text: string) => text,
-  style: (text: string) => text,
-} as unknown as Theme;
+const theme = themeDouble();
 
 class FakePi {
   readonly tools: Array<ToolDefinition<any, any, any>> = [];
@@ -535,27 +527,27 @@ const makePreviewContext = (
   mem: MemFs,
   maxBytes?: number,
   maxLines?: number,
-): Context.Context<PreviewService> =>
-  Effect.runSync(
+): Promise<Context.Context<PreviewService>> =>
+  Effect.runPromise(
     Effect.context<PreviewService>().pipe(
       Effect.provide(PreviewService.layerTest(mem.fs, testHomedir, maxBytes, maxLines)),
     ),
   );
 
-const registerTool = (mem: MemFs = makeMemFs()) => {
+const registerTool = async (mem: MemFs = makeMemFs()) => {
   const pi = new FakePi();
-  registerPreview(pi as unknown as ExtensionAPI, makePreviewContext(mem));
+  registerPreview(extensionApiDouble(pi), await makePreviewContext(mem));
   return pi.tools[0]!;
 };
 
-it("the preview tool registers with the preview name and a path parameter", () => {
-  const tool = registerTool();
+it("the preview tool registers with the preview name and a path parameter", async () => {
+  const tool = await registerTool();
   assert.strictEqual(tool.name, "preview");
   assert.strictEqual(tool.parameters.properties.path.type, "string");
 });
 
 it("tool execute returns the exact confirmation stub and the display record for a readable file", async () => {
-  const tool = registerTool(makeMemFs({ "/cwd/src/file.md": "# Title" }));
+  const tool = await registerTool(makeMemFs({ "/cwd/src/file.md": "# Title" }));
   const ctx = { cwd: "/cwd" } as ExtensionToolContext;
   const result = await tool.execute("call-1", { path: "src/file.md" }, undefined, undefined, ctx);
   assert.strictEqual(
@@ -572,7 +564,7 @@ it("tool execute returns the exact confirmation stub and the display record for 
 });
 
 it("tool execute keeps the model stub for images and returns an image detail record", async () => {
-  const tool = registerTool(makeMemFs({}, { "/cwd/pic.png": PNG_BYTES }));
+  const tool = await registerTool(makeMemFs({}, { "/cwd/pic.png": PNG_BYTES }));
   const ctx = { cwd: "/cwd" } as ExtensionToolContext;
   const result = await tool.execute("call-1", { path: "pic.png" }, undefined, undefined, ctx);
   assert.strictEqual(
@@ -593,7 +585,7 @@ it("tool execute keeps the model stub for images and returns an image detail rec
 });
 
 it("tool execute returns only the text stub for text files (no image block)", async () => {
-  const tool = registerTool(makeMemFs({ "/cwd/file.md": "# Title" }));
+  const tool = await registerTool(makeMemFs({ "/cwd/file.md": "# Title" }));
   const ctx = { cwd: "/cwd" } as ExtensionToolContext;
   const result = await tool.execute("call-1", { path: "file.md" }, undefined, undefined, ctx);
   assert.strictEqual(result.content.length, 1);
@@ -601,14 +593,14 @@ it("tool execute returns only the text stub for text files (no image block)", as
 });
 
 it("tool execute resolves relative paths against the tool context cwd", async () => {
-  const tool = registerTool(makeMemFs({ "/cwd/src/file.md": "# Title" }));
+  const tool = await registerTool(makeMemFs({ "/cwd/src/file.md": "# Title" }));
   const ctx = { cwd: "/cwd" } as ExtensionToolContext;
   const result = await tool.execute("call-1", { path: "src/file.md" }, undefined, undefined, ctx);
   assert.strictEqual(result.details.path, "/cwd/src/file.md");
 });
 
 it("tool execute returns the exact failure stub and error details when the read fails", async () => {
-  const tool = registerTool();
+  const tool = await registerTool();
   const ctx = { cwd: "/cwd" } as ExtensionToolContext;
   const result = await tool.execute("call-1", { path: "missing.md" }, undefined, undefined, ctx);
   const expectedMessage = PlatformError.systemError({
@@ -632,7 +624,7 @@ it("tool execute returns the exact failure stub and error details when the read 
 });
 
 it("tool execute reports the failure stub when the reference is unresolvable", async () => {
-  const tool = registerTool();
+  const tool = await registerTool();
   const ctx = { cwd: "/cwd" } as ExtensionToolContext;
   const result = await tool.execute(
     "call-1",
@@ -778,13 +770,13 @@ it("renderBodyComponent image emits a kitty sequence when the terminal supports 
   }
 });
 
-it("the preview tool renders its own shell instead of pi's standard tool box", () => {
-  const tool = registerTool();
+it("the preview tool renders its own shell instead of pi's standard tool box", async () => {
+  const tool = await registerTool();
   assert.strictEqual(tool.renderShell, "self");
 });
 
-it("renderCall renders the preview tool title and the path argument", () => {
-  const tool = registerTool();
+it("renderCall renders the preview tool title and the path argument", async () => {
+  const tool = await registerTool();
   const out = tool.renderCall!({ path: "/abs/x.ts" }, theme, {} as any);
   assert.ok(isComponent(out));
   const rendered = out.render(200).join("\n");
@@ -793,8 +785,8 @@ it("renderCall renders the preview tool title and the path argument", () => {
   assert.strictEqual(rendered.includes("/abs/x.ts"), true);
 });
 
-it("renderResult falls back to the last component when the details are missing", () => {
-  const tool = registerTool();
+it("renderResult falls back to the last component when the details are missing", async () => {
+  const tool = await registerTool();
   const result = { content: [], details: undefined } as any;
   const last = new Text("last", 0, 0);
   const out = tool.renderResult!(result, { expanded: true, isPartial: false }, theme, {
@@ -810,8 +802,8 @@ it("renderResult falls back to the last component when the details are missing",
   assert.instanceOf(fallback, Text);
 });
 
-it("renderResult renders the warning box for an error result", () => {
-  const tool = registerTool();
+it("renderResult renders the warning box for an error result", async () => {
+  const tool = await registerTool();
   const result = {
     content: [],
     details: {
@@ -829,8 +821,8 @@ it("renderResult renders the warning box for an error result", () => {
   assert.strictEqual(out.render(200).join("\n").includes("preview failed: boom"), true);
 });
 
-it("renderResult renders the body in a bordered box for a success result", () => {
-  const tool = registerTool();
+it("renderResult renders the body in a bordered box for a success result", async () => {
+  const tool = await registerTool();
   const record = {
     kind: "text",
     path: "/a.md",
@@ -849,8 +841,8 @@ it("renderResult renders the body in a bordered box for a success result", () =>
   assert.strictEqual(out.render(200).join("\n").includes("Hi"), true);
 });
 
-it("renderResult draws an image caption and leaves pixel drawing to pi's native content blocks", () => {
-  const tool = registerTool();
+it("renderResult draws an image caption and leaves pixel drawing to pi's native content blocks", async () => {
+  const tool = await registerTool();
   const record = {
     kind: "image" as const,
     path: "/a/pic.png",
@@ -878,7 +870,7 @@ it("the model stub and image block both reach the model (image stays in content)
   // The image block is intentional: it is what makes the TUI render the picture
   // through pi's native pipeline, and pi auto-resizes it for provider requests.
   const pi = new FakePi();
-  registerPreview(pi as unknown as ExtensionAPI, makePreviewContext(makeMemFs()));
+  registerPreview(extensionApiDouble(pi), await makePreviewContext(makeMemFs()));
   assert.strictEqual(pi.toolResultHandlers.length, 0, "no tool_result hook registered");
 });
 
@@ -904,14 +896,14 @@ const makeCommandCtx = (): NotifySpy => {
   return { calls, ctx };
 };
 
-const registerCommand = (mem: MemFs = makeMemFs()) => {
+const registerCommand = async (mem: MemFs = makeMemFs()) => {
   const pi = new FakePi();
-  registerPreview(pi as unknown as ExtensionAPI, makePreviewContext(mem));
+  registerPreview(extensionApiDouble(pi), await makePreviewContext(mem));
   return { pi, handler: pi.commands.find((c) => c.name === "preview")!.handler };
 };
 
 it("the preview command notifies the usage warning when the argument is empty", async () => {
-  const { pi, handler } = registerCommand();
+  const { pi, handler } = await registerCommand();
   const { calls, ctx } = makeCommandCtx();
   await handler("   ", ctx);
   assert.strictEqual(calls.length, 1);
@@ -921,7 +913,7 @@ it("the preview command notifies the usage warning when the argument is empty", 
 
 it("the preview command appends the display record as a custom entry on success", async () => {
   const mem = makeMemFs({ "/cwd/file.md": "# Hi" });
-  const { pi, handler } = registerCommand(mem);
+  const { pi, handler } = await registerCommand(mem);
   const { calls, ctx } = makeCommandCtx();
   await handler("/cwd/file.md", ctx);
   assert.deepStrictEqual(pi.entries, [
@@ -941,14 +933,14 @@ it("the preview command appends the display record as a custom entry on success"
 
 it("the preview command resolves relative paths before reading", async () => {
   const mem = makeMemFs({ "/cwd/file.md": "# Hi" });
-  const { pi, handler } = registerCommand(mem);
+  const { pi, handler } = await registerCommand(mem);
   const { ctx } = makeCommandCtx();
   await handler("file.md", ctx);
   assert.strictEqual((pi.entries[0]!.data as { path: string }).path, "/cwd/file.md");
 });
 
 it("the preview command notifies the error message when the read fails", async () => {
-  const { pi, handler } = registerCommand();
+  const { pi, handler } = await registerCommand();
   const { calls, ctx } = makeCommandCtx();
   await handler("missing.md", ctx);
   const expectedMessage = PlatformError.systemError({
@@ -964,7 +956,7 @@ it("the preview command notifies the error message when the read fails", async (
 });
 
 it("the preview command notifies the error message when the reference is unresolvable", async () => {
-  const { pi, handler } = registerCommand();
+  const { pi, handler } = await registerCommand();
   const { calls, ctx } = makeCommandCtx();
   await handler("file://host/path", ctx);
   assert.strictEqual(calls.length, 1);
@@ -973,9 +965,9 @@ it("the preview command notifies the error message when the reference is unresol
   assert.strictEqual(pi.entries.length, 0);
 });
 
-it("the entry renderer renders a warning bordered box when the entry has no data", () => {
+it("the entry renderer renders a warning bordered box when the entry has no data", async () => {
   const pi = new FakePi();
-  registerPreview(pi as unknown as ExtensionAPI, makePreviewContext(makeMemFs()));
+  registerPreview(extensionApiDouble(pi), await makePreviewContext(makeMemFs()));
   const renderer = pi.renderers.find((r) => r.type === "preview")!.renderer;
   const out = renderer({ data: undefined }, { expanded: true }, theme);
   assert.ok(isComponent(out));
@@ -983,9 +975,9 @@ it("the entry renderer renders a warning bordered box when the entry has no data
   assert.strictEqual(out.render(200).join("\n").includes("[preview] no data"), true);
 });
 
-it("the entry renderer renders the path header and the body inside a bordered box when the entry has data", () => {
+it("the entry renderer renders the path header and the body inside a bordered box when the entry has data", async () => {
   const pi = new FakePi();
-  registerPreview(pi as unknown as ExtensionAPI, makePreviewContext(makeMemFs()));
+  registerPreview(extensionApiDouble(pi), await makePreviewContext(makeMemFs()));
   const renderer = pi.renderers.find((r) => r.type === "preview")!.renderer;
   const out = renderer(
     {
@@ -1007,11 +999,11 @@ it("the entry renderer renders the path header and the body inside a bordered bo
   assert.strictEqual(rendered.includes("Hi"), true);
 });
 
-it("the entry renderer draws image entries as caption box + spacer + bare kitty transmission", () => {
+it("the entry renderer draws image entries as caption box + spacer + bare kitty transmission", async () => {
   setCapabilities({ images: "kitty", trueColor: true, hyperlinks: true });
   try {
     const pi = new FakePi();
-    registerPreview(pi as unknown as ExtensionAPI, makePreviewContext(makeMemFs()));
+    registerPreview(extensionApiDouble(pi), await makePreviewContext(makeMemFs()));
     const renderer = pi.renderers.find((r) => r.type === "preview")!.renderer;
     const out = renderer(
       {
@@ -1078,39 +1070,39 @@ const nestedEndEvent = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
-const registerEndHook = () => {
+const registerEndHook = async () => {
   const pi = new FakePi();
-  registerPreview(pi as unknown as ExtensionAPI, makePreviewContext(makeMemFs()));
+  registerPreview(extensionApiDouble(pi), await makePreviewContext(makeMemFs()));
   return { pi, handler: pi.toolExecutionEndHandlers[0]! };
 };
 
-it("the nested-preview hook appends the display record so the entry renderer can draw it", () => {
-  const { pi, handler } = registerEndHook();
+it("the nested-preview hook appends the display record so the entry renderer can draw it", async () => {
+  const { pi, handler } = await registerEndHook();
   assert.strictEqual(pi.toolExecutionEndHandlers.length, 1);
   handler(nestedEndEvent(), { mode: "tui" });
   assert.deepStrictEqual(pi.entries, [{ type: "preview", data: TEXT_RECORD }]);
 });
 
-it("the nested-preview hook ignores model-issued (top-level) preview ends", () => {
-  const { pi, handler } = registerEndHook();
+it("the nested-preview hook ignores model-issued (top-level) preview ends", async () => {
+  const { pi, handler } = await registerEndHook();
   handler(nestedEndEvent({ parentToolCallId: undefined }), { mode: "tui" });
   assert.strictEqual(pi.entries.length, 0);
 });
 
-it("the nested-preview hook ignores nested ends for other tools", () => {
-  const { pi, handler } = registerEndHook();
+it("the nested-preview hook ignores nested ends for other tools", async () => {
+  const { pi, handler } = await registerEndHook();
   handler(nestedEndEvent({ toolName: "read" }), { mode: "tui" });
   assert.strictEqual(pi.entries.length, 0);
 });
 
-it("the nested-preview hook ignores non-tui modes", () => {
-  const { pi, handler } = registerEndHook();
+it("the nested-preview hook ignores non-tui modes", async () => {
+  const { pi, handler } = await registerEndHook();
   handler(nestedEndEvent(), { mode: "rpc" });
   assert.strictEqual(pi.entries.length, 0);
 });
 
-it("the nested-preview hook ignores failed previews", () => {
-  const { pi, handler } = registerEndHook();
+it("the nested-preview hook ignores failed previews", async () => {
+  const { pi, handler } = await registerEndHook();
   handler(
     nestedEndEvent({
       result: { content: [], details: { ...TEXT_RECORD, content: "", error: "boom" } },

@@ -18,18 +18,24 @@
     "publish:packages": "bun run publish:tui && bun run publish:tracker && bun run publish:inquiry && bun run publish:qrspi",
     "lint": "bun run --filter \"./packages/*\" lint",
     "typecheck": "bun run --filter \"./packages/*\" typecheck",
-    "test": "bun run --filter \"./packages/*\" test",
-    "check": "bun run fmt:check && bun run typecheck && bun run lint && bun run test",
+    "test": "vitest run",
+    "test:evals": "vitest run --config packages/tracker/evals/vitest.config.ts",
+    "test:shuffle": "vitest run --sequence.shuffle --sequence.seed=4242 && vitest run --sequence.shuffle --sequence.seed=90210 && vitest run --sequence.shuffle --sequence.seed=7",
+    "coverage": "vitest run --coverage",
+    "check": "bun run fmt:check && bun run typecheck && bun run lint && bun run test && bun run test:evals",
     "fmt:check": "oxfmt --check ."
   },
   "devDependencies": {
     "@changesets/cli": "^3.0.3",
     "@effect/tsgo": "catalog:effect",
+    "@effect/vitest": "catalog:effect",
     "@types/bun": "catalog:tooling",
+    "@vitest/coverage-v8": "catalog:tooling",
     "oxfmt": "catalog:tooling",
     "oxlint": "catalog:tooling",
     "oxlint-tsgolint": "catalog:tooling",
-    "typescript": "catalog:tooling"
+    "typescript": "catalog:tooling",
+    "vitest": "catalog:tooling"
   },
   "catalogs": {
     "effect": {
@@ -47,6 +53,7 @@
     },
     "tooling": {
       "@types/bun": "latest",
+      "@vitest/coverage-v8": "^5.1.0",
       "oxfmt": "^0.63.0",
       "oxlint": "1.94.0",
       "oxlint-tsgolint": "7.0.2008",

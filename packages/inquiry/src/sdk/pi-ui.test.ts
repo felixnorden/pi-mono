@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import type { ExtensionUIContext, Theme } from "@earendil-works/pi-coding-agent";
 import { KeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { initialMachineState, step, type MachineState } from "../core/machine.ts";
@@ -15,21 +16,20 @@ import {
 describe("makeSceneRenderer cache", () => {
   const fixture = (): { state: MachineState; theme: Theme; paints: () => number } => {
     let count = 0;
-    const theme = {
-      fg: (_color: string, text: string): string => {
+    const theme = themeDouble({
+      fg: (_color, text) => {
         count++;
         return text;
       },
-      inverse: (text: string): string => {
+      inverse: (text) => {
         count++;
         return text;
       },
-      bold: (text: string): string => text,
-      style: (text: string): string => {
+      style: (text) => {
         count++;
         return text;
       },
-    } as unknown as Theme;
+    });
     const state = initialMachineState([
       new Question({
         id: "q1",

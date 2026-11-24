@@ -36,7 +36,7 @@
     "prepare": "[ -d skills/planning-workflow ] || bun run fetch:skills",
     "prepack": "bun run fetch:skills",
     "pack": "bun pm pack --destination ./dist",
-    "test": "bun test",
+    "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
@@ -46,11 +46,14 @@
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "catalog:pi",
     "@effect/tsgo": "catalog:effect",
+    "@effect/vitest": "catalog:effect",
+    "@ftrdotdev/pi-test-kit": "workspace:*",
     "@types/bun": "catalog:tooling",
     "oxfmt": "catalog:tooling",
     "oxlint": "catalog:tooling",
     "oxlint-tsgolint": "catalog:tooling",
-    "typescript": "catalog:tooling"
+    "typescript": "catalog:tooling",
+    "vitest": "catalog:tooling"
   },
   "pi": {
     "prompts": [
