@@ -482,7 +482,7 @@ const workflowMethods = (deps: WorkflowDeps): WorkflowServiceShape => ({
       refuseOwnRun(toolkit, args.run, "steer");
       await control(
         { action: "steer", run: args.run, message: args.message },
-        { runtime, waitMs: 0 },
+        { runtime, wait: { policy: "settle", waitMs: 0 } },
       );
     }),
   stop: (args, api, context) =>
@@ -490,7 +490,10 @@ const workflowMethods = (deps: WorkflowDeps): WorkflowServiceShape => ({
       const runtime = deps.runtime();
       const toolkit = await toolkitOf(api, context);
       refuseOwnRun(toolkit, args.run, "stop");
-      await control({ action: "stop", run: args.run }, { runtime, waitMs: 0 });
+      await control(
+        { action: "stop", run: args.run },
+        { runtime, wait: { policy: "settle", waitMs: 0 } },
+      );
     }),
   gate: (args, api, context) => step(() => gateOfWorkflow(args, api, context)),
 });

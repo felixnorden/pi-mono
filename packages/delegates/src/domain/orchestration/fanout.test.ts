@@ -343,7 +343,7 @@ it("live counts merge direct owned tasks without double counting", () => {
       ownedTasks: [
         record(1, "review", "running"),
         record(2, "review", "sleeping"),
-      ] as unknown as NonNullable<Parameters<typeof liveCounts>[2]>["ownedTasks"],
+      ] as unknown as NonNullable<NonNullable<Parameters<typeof liveCounts>[2]>["ownedTasks"]>,
     }),
     { laneLive: 2, sessionLive: 2 },
   );

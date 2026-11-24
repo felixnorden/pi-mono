@@ -706,7 +706,7 @@ it("a steer refuses a run whose declared skill was deleted", async () => {
     await assert.rejects(
       control(
         { action: "steer", run: result.view.runId, message: "again" },
-        { runtime, waitMs: 1_000 },
+        { runtime, wait: { policy: "settle", waitMs: 1_000 } },
       ),
       (error: unknown) => error instanceof RunNotRunning && error.message.includes("alpha"),
     );

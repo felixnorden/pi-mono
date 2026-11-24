@@ -10,6 +10,10 @@ import { it } from "vitest";
 import { failingStorage } from "../../test-support/failing-storage.ts";
 import { ProbeDoc } from "../../test-support/probe-doc.ts";
 import { stubHostSource } from "../../test-support/stub-model-source.ts";
+import { RunDoc } from "../domain/run-records.ts";
+import { viewSession } from "../domain/view.ts";
+import { createCatalogue } from "../domain/definitions.ts";
+import { launch } from "../domain/orchestration/launch.ts";
 import { HarnessClosed } from "./bridge.ts";
 import { HostModelAdapter } from "./models.ts";
 import type { LogFields, LogLevel, LogSink } from "./log.ts";
@@ -285,6 +289,35 @@ it("a viewer reads a store written by a runtime", async () => {
   const viewer = await openReadOnlyRuntime({ storePath: storePathFor(identity), models: models() });
   try {
     assert.deepStrictEqual(await viewer.snapshot(ProbeDoc), { counter: 1 });
+  } finally {
+    await viewer.close();
+  }
+});
+
+it("the read-only viewer satisfies the view port", async () => {
+  const identity = await identityFor("s-1");
+  const writer = await openSessionRuntime({ identity, models: models() });
+  const launched = await launch(
+    { kind: "single", agent: "scout", task: "look" },
+    {
+      runtime: writer,
+      catalogue: createCatalogue(),
+      host: { model: { provider: "stub", modelId: "stub-1" }, thinkingLevel: "low" },
+      waitMs: 10_000,
+    },
+  );
+  const runId = launched.view.runId;
+  await writer.close();
+
+  const viewer = await openReadOnlyRuntime({ storePath: storePathFor(identity), models: models() });
+  try {
+    const session = await viewSession(viewer);
+    assert.deepStrictEqual(
+      session.runs.map((run) => run.runId),
+      [runId],
+    );
+    const doc = await viewer.snapshot(RunDoc, runId);
+    assert.strictEqual(doc?.definition, "scout");
   } finally {
     await viewer.close();
   }

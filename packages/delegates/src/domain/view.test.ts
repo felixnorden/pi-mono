@@ -112,6 +112,7 @@ it("a terminal view reports the fixed task duration", () => {
   const view = viewOf({
     runId: "run:one",
     definition: "scout",
+    mode: "single",
     lane: "default",
     requestedAgent: "scout",
     conversationId: null,
@@ -128,6 +129,7 @@ it("a live view has no fixed duration", () => {
   const view = viewOf({
     runId: "run:one",
     definition: "scout",
+    mode: "single",
     lane: "default",
     requestedAgent: "scout",
     conversationId: null,

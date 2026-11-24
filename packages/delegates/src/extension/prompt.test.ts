@@ -22,7 +22,7 @@ const started = async (definitions?: readonly AgentDefinition[]) => {
     modelRegistry: new HostModelAdapter(stubHostSource()),
     mode: "rpc",
   });
-  createDelegatesExtension({ definitions })(stub.api);
+  createDelegatesExtension(definitions === undefined ? {} : { definitions })(stub.api);
   await stub.fire("session_start", { type: "session_start", reason: "startup" });
   return stub;
 };

@@ -68,14 +68,21 @@ type DeepMutable<T> = T extends readonly (infer U)[]
   : T extends object
     ? { -readonly [K in keyof T]: DeepMutable<T[K]> }
     : T;
-type SameShape<A, B> = [DeepMutable<A>] extends [DeepMutable<B>]
-  ? [DeepMutable<B>] extends [DeepMutable<A>]
+/** Drop the `| undefined` that `exactOptionalPropertyTypes` adds to optional properties. */
+type StripUndefined<T> = T extends readonly (infer U)[]
+  ? StripUndefined<U>[]
+  : T extends object
+    ? { [K in keyof T]: StripUndefined<Exclude<T[K], undefined>> }
+    : Exclude<T, undefined>;
+type SameShape<A, B> = [DeepMutable<StripUndefined<A>>] extends [DeepMutable<StripUndefined<B>>]
+  ? [DeepMutable<StripUndefined<B>>] extends [DeepMutable<StripUndefined<A>>]
     ? true
     : false
   : false;
 type WireDefinition = Static<typeof definitionSchema>;
 
-type _DefinitionSchemaMatchesInline = Assert<
+/** Compile-time check: the wire schema and the inline definition still agree. */
+export type _DefinitionSchemaMatchesInline = Assert<
   [
     SameKeys<WireDefinition, InlineDefinition>,
     SameKeys<WireDefinition["prompt"], InlineDefinition["prompt"]>,

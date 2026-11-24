@@ -625,7 +625,7 @@ it("a gated child of a group parks under the workflow", async () => {
 
     await control(
       { action: "approve", run: parent.runId, gate: "ship" },
-      { runtime, waitMs: 20_000 },
+      { runtime, wait: { policy: "settle", waitMs: 20_000 } },
     );
     const done = await waitFor(async () => {
       const view = await viewRun(parent.runId, runtime);
@@ -672,7 +672,10 @@ it("stopping a workflow mid-group keeps its child nested", async () => {
       }
     });
     const childId = parent.childRunIds[0]!;
-    await control({ action: "stop", run: parent.runId }, { runtime, waitMs: 10_000 });
+    await control(
+      { action: "stop", run: parent.runId },
+      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    );
     const stopped = await viewRun(parent.runId, runtime);
     assert.strictEqual(stopped.status, "stopped");
     assert.ok(
@@ -730,7 +733,10 @@ it("stopping the workflow stops its running children", async () => {
         return undefined;
       }
     });
-    await control({ action: "stop", run: parent.runId }, { runtime, waitMs: 10_000 });
+    await control(
+      { action: "stop", run: parent.runId },
+      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    );
     const result = await pending;
     assert.strictEqual(result.view.status, "stopped");
     const stoppedParent = await workflowRun(runtime);
@@ -972,9 +978,15 @@ it("resuming a workflow is refused", async () => {
       deps(runtime, 100),
     );
     assert.strictEqual(result.view.status, "running");
-    await control({ action: "stop", run: result.view.runId }, { runtime, waitMs: 5_000 });
+    await control(
+      { action: "stop", run: result.view.runId },
+      { runtime, wait: { policy: "settle", waitMs: 5_000 } },
+    );
     await assert.rejects(
-      control({ action: "resume", run: result.view.runId }, { runtime, waitMs: 0 }),
+      control(
+        { action: "resume", run: result.view.runId },
+        { runtime, wait: { policy: "settle", waitMs: 0 } },
+      ),
       (error: unknown) =>
         error instanceof Error &&
         error.name === "RunNotResumable" &&
@@ -994,12 +1006,15 @@ it("resuming a stopped single run is unchanged", async () => {
       deps(runtime, 100),
     );
     assert.strictEqual(result.view.status, "running");
-    await control({ action: "stop", run: result.view.runId }, { runtime, waitMs: 5_000 });
+    await control(
+      { action: "stop", run: result.view.runId },
+      { runtime, wait: { policy: "settle", waitMs: 5_000 } },
+    );
     const resumed = await control(
       { action: "resume", run: result.view.runId },
-      { runtime, waitMs: 100 },
+      { runtime, wait: { policy: "settle", waitMs: 100 } },
     );
-    assert.notStrictEqual(resumed.view.status, "stopped");
+    assert.notStrictEqual(resumed.view!.status, "stopped");
   } finally {
     await runtime.close();
   }
@@ -1040,9 +1055,9 @@ it("approving the gate releases the script", async () => {
     const parent = await workflowRun(runtime);
     const decided = await control(
       { action: "approve", run: parent.runId, gate: "script:ship" },
-      { runtime, waitMs: 20_000 },
+      { runtime, wait: { policy: "settle", waitMs: 20_000 } },
     );
-    assert.ok(decided.view.answer?.includes("answer go"), decided.view.answer ?? "");
+    assert.ok(decided.view!.answer?.includes("answer go"), decided.view!.answer ?? "");
     const after = await workflowRun(runtime);
     assert.strictEqual(after.childRunIds.length, 1);
     const record = await runtime.snapshot(GateDoc, gateKeyOf(parked.view.runId, "script:ship"));
@@ -1061,9 +1076,9 @@ it("denying the gate lets the script branch", async () => {
     );
     const decided = await control(
       { action: "deny", run: parked.view.runId, gate: "script:ship" },
-      { runtime, waitMs: 20_000 },
+      { runtime, wait: { policy: "settle", waitMs: 20_000 } },
     );
-    assert.ok(decided.view.answer?.includes("blocked"), decided.view.answer ?? "");
+    assert.ok(decided.view!.answer?.includes("blocked"), decided.view!.answer ?? "");
     const parent = await workflowRun(runtime);
     assert.strictEqual(parent.childRunIds.length, 0);
     const record = await runtime.snapshot(GateDoc, gateKeyOf(parent.runId, "script:ship"));
@@ -1085,9 +1100,9 @@ it("a repeated gate name in one script is refused", async () => {
     );
     const decided = await control(
       { action: "approve", run: parked.view.runId, gate: "script:ship" },
-      { runtime, waitMs: 20_000 },
+      { runtime, wait: { policy: "settle", waitMs: 20_000 } },
     );
-    assert.ok(decided.view.answer?.includes("refused"), decided.view.answer ?? "");
+    assert.ok(decided.view!.answer?.includes("refused"), decided.view!.answer ?? "");
     const keys = (await runtime.snapshot(GateIndexDoc))?.keys ?? [];
     assert.deepStrictEqual(keys, [gateKeyOf(parked.view.runId, "script:ship")]);
   } finally {
@@ -1119,9 +1134,9 @@ it("a script gate does not collide with an approval rule of the same name", asyn
 
     const decided = await control(
       { action: "approve", run: parked.view.runId, gate: "script:ship" },
-      { runtime, waitMs: 20_000 },
+      { runtime, wait: { policy: "settle", waitMs: 20_000 } },
     );
-    assert.ok(decided.view.answer?.includes("approved"), decided.view.answer ?? "");
+    assert.ok(decided.view!.answer?.includes("approved"), decided.view!.answer ?? "");
     const rule = await runtime.snapshot(GateDoc, ruleKey);
     assert.strictEqual(rule?.status, "pending");
     const scriptGate = await runtime.snapshot(GateDoc, gateKeyOf(parent.runId, "script:ship"));

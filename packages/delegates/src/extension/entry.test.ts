@@ -6,9 +6,14 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
 import { GateDoc, GateIndexDoc, gateKey } from "../domain/orchestration/gates.ts";
+import { RunIndexDoc } from "../domain/run-records.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
 import { waitFor } from "../../test-support/wait.ts";
-import type { SessionRuntime } from "../runtime/session.ts";
+import {
+  openReadOnlyRuntime,
+  openSessionRuntime,
+  type SessionRuntime,
+} from "../runtime/session.ts";
 import type { LogLevel, LogSink } from "../runtime/log.ts";
 import { stubHostSource } from "../../test-support/stub-model-source.ts";
 import { makeStubPi } from "../../test-support/stub-pi.ts";
@@ -25,27 +30,202 @@ import { defineAgent } from "../domain/definitions.ts";
 /** A scratch agent directory, so a session start never scans the developer's `~/.pi/agent`. */
 const tempAgentDir = (): Promise<string> => mkdtemp(join(tmpdir(), "delegates-agent-"));
 
-it("the first session start throws the refusal and registers nothing", async () => {
+it("a first-start conflict registers only the commands", async () => {
+  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-entry-"));
   const stub = makeStubPi({
-    settings: { packages: ["npm:pi-subagents"] },
-    tools: [{ name: "subagent", source: "npm:pi-subagents" }],
+    sessionId: "s-1",
+    sessionDir,
+    activeTools: ["read", "delegate_launch", "delegate_control", "delegate_status", "bash"],
+    tools: [{ name: "delegate_launch", source: "npm:pi-subagents" }],
   });
-  assert.doesNotThrow(() => createDelegatesExtension()(stub.api));
-  await assert.rejects(
-    () => stub.fire("session_start", { type: "session_start", reason: "startup" }),
-    (error: unknown) =>
-      error instanceof Error && error.message.includes("pi remove npm:pi-subagents"),
-  );
+  let opened = 0;
+  createDelegatesExtension({
+    agentDir: await tempAgentDir(),
+    onRuntime: () => {
+      opened += 1;
+    },
+  })(stub.api);
+
+  await stub.fire("session_start", { type: "session_start", reason: "startup" });
+
   assert.deepStrictEqual(stub.registrations.tools, []);
-  assert.deepStrictEqual(stub.registrations.commands, []);
-  assert.deepStrictEqual(stub.registrations.renderers, []);
-  assert.deepStrictEqual([...stub.registrations.handlers.keys()].sort(), [
-    "model_select",
-    "session_shutdown",
-    "session_start",
-    "session_tree",
-    "thinking_level_select",
-  ]);
+  assert.deepStrictEqual(stub.registrations.commands, ["delegates", "delegates:list"]);
+  assert.ok(!stub.registrations.handlers.has("before_agent_start"));
+  assert.deepStrictEqual(stub.activeTools, ["read", "bash"]);
+  assert.strictEqual(stub.calls.setActiveTools, 1);
+  assert.strictEqual(stub.notices.length, 1);
+  assert.strictEqual(stub.notices[0]?.severity, "error");
+  assert.ok(stub.notices[0]?.message.includes("pi remove npm:pi-subagents"));
+  assert.ok(stub.notices[0]?.message.includes("resume"));
+  assert.strictEqual(opened, 0);
+});
+
+it("a later start re-filters without a second notice", async () => {
+  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-entry-"));
+  const stub = makeStubPi({
+    sessionId: "s-1",
+    sessionDir,
+    activeTools: ["read", "delegate_launch"],
+    tools: [{ name: "delegate_launch", source: "npm:pi-subagents" }],
+  });
+  createDelegatesExtension({ agentDir: await tempAgentDir() })(stub.api);
+  await stub.fire("session_start", { type: "session_start", reason: "startup" });
+
+  stub.restoreRegisteredTools();
+  await stub.fire("session_start", { type: "session_start", reason: "reload" });
+
+  assert.strictEqual(stub.calls.setActiveTools, 2);
+  assert.strictEqual(stub.notices.length, 1);
+  assert.deepStrictEqual(stub.registrations.tools, []);
+});
+
+it("a clear verdict after a refusal changes nothing", async () => {
+  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-entry-"));
+  const stub = makeStubPi({
+    sessionId: "s-1",
+    sessionDir,
+    tools: [{ name: "delegate_launch", source: "npm:pi-subagents" }],
+  });
+  let opened = 0;
+  createDelegatesExtension({
+    agentDir: await tempAgentDir(),
+    onRuntime: () => {
+      opened += 1;
+    },
+  })(stub.api);
+  await stub.fire("session_start", { type: "session_start", reason: "startup" });
+
+  stub.setTools([]);
+  await stub.fire("session_start", { type: "session_start", reason: "reload" });
+
+  assert.strictEqual(opened, 0);
+  assert.deepStrictEqual(stub.registrations.tools, []);
+  assert.strictEqual(stub.notices.length, 1);
+});
+
+it("a clear session registers and opens the runtime", async () => {
+  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-entry-"));
+  const stub = makeStubPi({
+    settings: { packages: [] },
+    sessionId: "s-1",
+    sessionDir,
+    modelRegistry: new HostModelAdapter(stubHostSource()),
+  });
+  const runtimes: SessionRuntime[] = [];
+  createDelegatesExtension({
+    agentDir: await tempAgentDir(),
+    onRuntime: (current) => {
+      if (current !== undefined) runtimes.push(current);
+    },
+  })(stub.api);
+  try {
+    await stub.fire("session_start", { type: "session_start", reason: "startup" });
+    assert.deepStrictEqual([...stub.registrations.tools].sort(), [
+      "delegate_control",
+      "delegate_launch",
+      "delegate_status",
+    ]);
+    assert.ok(stub.registrations.handlers.has("before_agent_start"));
+    assert.strictEqual(runtimes.length, 1);
+    assert.deepStrictEqual(stub.activeTools, []);
+  } finally {
+    await stub.fire("session_shutdown", { type: "session_shutdown" });
+  }
+});
+
+it("a clear start activates the tools it registers", async () => {
+  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-entry-"));
+  const stub = makeStubPi({
+    sessionId: "s-1",
+    sessionDir,
+    activeTools: ["read", "bash"],
+    activateOnRegister: true,
+    modelRegistry: new HostModelAdapter(stubHostSource()),
+  });
+  createDelegatesExtension({ agentDir: await tempAgentDir() })(stub.api);
+  try {
+    await stub.fire("session_start", { type: "session_start", reason: "startup" });
+    assert.deepStrictEqual(stub.activeTools, [
+      "read",
+      "bash",
+      "delegate_launch",
+      "delegate_control",
+      "delegate_status",
+    ]);
+    assert.strictEqual(stub.calls.setActiveTools, 0);
+  } finally {
+    await stub.fire("session_shutdown", { type: "session_shutdown" });
+  }
+});
+
+it("print mode gets the message on stderr", async () => {
+  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-entry-"));
+  const stub = makeStubPi({
+    sessionId: "s-1",
+    sessionDir,
+    mode: "print",
+    tools: [{ name: "delegate_launch", source: "npm:pi-subagents" }],
+  });
+  createDelegatesExtension({ agentDir: await tempAgentDir() })(stub.api);
+  const writes: string[] = [];
+  const stderr = process.stderr;
+  const original = stderr.write.bind(stderr);
+  process.stderr.write = ((chunk: unknown) => {
+    writes.push(String(chunk));
+    return true;
+  }) as typeof process.stderr.write;
+  try {
+    await stub.fire("session_start", { type: "session_start", reason: "startup" });
+  } finally {
+    stderr.write = original;
+  }
+  assert.strictEqual(writes.length, 1);
+  assert.ok(writes[0]?.includes("pi remove npm:pi-subagents"), writes[0] ?? "");
+  // One stderr line, not the two lines the TUI notice uses.
+  assert.strictEqual((writes[0] ?? "").replace(/\n$/, "").includes("\n"), false);
+});
+
+it("a refusal writes one log line", async () => {
+  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-entry-"));
+  const stub = makeStubPi({
+    sessionId: "s-1",
+    sessionDir,
+    tools: [{ name: "delegate_launch", source: "npm:pi-subagents" }],
+  });
+  createDelegatesExtension({ agentDir: await tempAgentDir() })(stub.api);
+  await stub.fire("session_start", { type: "session_start", reason: "startup" });
+
+  const entries = readFileSync(join(sessionDir, "delegates.log"), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as { code: string; conflict?: string; removed?: string });
+  assert.strictEqual(entries.length, 1);
+  assert.strictEqual(entries[0]?.code, "coexistence.revoked");
+  assert.strictEqual(entries[0]?.conflict, "pi-subagents");
+  assert.ok(!("removed" in (entries[0] ?? {})));
+});
+
+it("a reload reports again", async () => {
+  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-entry-"));
+  const factory = createDelegatesExtension({ agentDir: await tempAgentDir() });
+  const first = makeStubPi({
+    sessionId: "s-1",
+    sessionDir,
+    tools: [{ name: "delegate_launch", source: "npm:pi-subagents" }],
+  });
+  factory(first.api);
+  await first.fire("session_start", { type: "session_start", reason: "startup" });
+
+  const second = makeStubPi({
+    sessionId: "s-1",
+    sessionDir,
+    tools: [{ name: "delegate_launch", source: "npm:pi-subagents" }],
+  });
+  factory(second.api);
+  await second.fire("session_start", { type: "session_start", reason: "reload" });
+
+  assert.strictEqual(first.notices.length, 1);
+  assert.strictEqual(second.notices.length, 1);
 });
 
 it("a model or thinking-level switch updates the host", async () => {
@@ -283,6 +463,11 @@ const stubForSession = async (mode: "tui" | "rpc" = "tui"): Promise<StubPi> => {
   cleanStub = stub;
   return stub;
 };
+
+const sessionDirOf = (stub: StubPi): string =>
+  (
+    stub.context as { sessionManager: { getSessionDir: () => string } }
+  ).sessionManager.getSessionDir();
 
 // A failed assertion must not leave an activation or an open runtime for the next test.
 afterEach(async () => {
@@ -549,6 +734,324 @@ it("session shutdown removes the strip, writes no notice and detaches once", asy
   assert.strictEqual(stub.notices.length, 0);
   assert.strictEqual(fake.detaches.length, attaches);
   assert.strictEqual(new Set(fake.detaches).size, fake.detaches.length);
+});
+
+it("a late conflict withdraws the tools and closes the runtime", async () => {
+  const stub = await stubForSession();
+  const delivered: Array<SessionRuntime | undefined> = [];
+  createDelegatesExtension({
+    agentDir: await tempAgentDir(),
+    onRuntime: (current) => {
+      delivered.push(current);
+    },
+  })(stub.api);
+  await stub.fire("session_start", { type: "session_start", reason: "startup" });
+  const first = delivered.at(-1);
+  assert.ok(first !== undefined);
+  stub.activeTools.push("delegate_launch", "delegate_control", "delegate_status");
+
+  stub.addTool({ name: "delegate_launch", source: "npm:pi-subagents" });
+  await stub.fire("session_start", { type: "session_start", reason: "reload" });
+
+  assert.strictEqual(delivered.at(-1), undefined);
+  assert.strictEqual(first.state.kind, "closed");
+  assert.deepStrictEqual(stub.activeTools, []);
+  assert.strictEqual(stub.notices.length, 1);
+  assert.strictEqual(stub.registrations.commands.filter((name) => name === "delegates").length, 1);
+});
+
+it("the notice precedes the close", async () => {
+  const stub = await stubForSession();
+  let runtime: SessionRuntime | undefined;
+  createDelegatesExtension({
+    agentDir: await tempAgentDir(),
+    onRuntime: (current) => {
+      if (current !== undefined) runtime = current;
+    },
+  })(stub.api);
+  await stub.fire("session_start", { type: "session_start", reason: "startup" });
+  assert.ok(runtime !== undefined);
+
+  // A runtime double: the real close, preceded by the notice count it observes.
+  const original = runtime.close.bind(runtime);
+  const doubled = runtime as { close: () => Promise<void> };
+  let noticesAtClose = -1;
+  doubled.close = async () => {
+    noticesAtClose = stub.notices.length;
+    await original();
+  };
+
+  stub.addTool({ name: "delegate_launch", source: "npm:pi-subagents" });
+  await stub.fire("session_start", { type: "session_start", reason: "reload" });
+  assert.strictEqual(noticesAtClose, 1);
+});
+
+it("the inspector and the gate alerts stop", async () => {
+  const stub = await stubForSession();
+  const fake = fakeObservations();
+  createDelegatesExtension({
+    agentDir: await tempAgentDir(),
+    inspector: inspectorOptions(fake),
+  })(stub.api);
+  await stub.fire("session_start", { type: "session_start", reason: "startup" });
+
+  const toggle = stub.registrations.commandHandlers.get("delegates");
+  assert.ok(toggle !== undefined);
+  await toggle("", stub.context);
+  assert.strictEqual(stub.widgetCalls.length, 1);
+  assert.ok(fake.attaches.length > 0);
+
+  stub.addTool({ name: "delegate_control", source: "npm:pi-subagents" });
+  await stub.fire("session_start", { type: "session_start", reason: "reload" });
+  assert.strictEqual(stub.widgetCalls.at(-1)?.content, undefined);
+  assert.deepStrictEqual(fake.attached(), []);
+
+  // A gate appended after the refusal must not alert: the watcher stopped with the runtime.
+  const sessionDir = sessionDirOf(stub);
+  const second = await openSessionRuntime({
+    identity: { sessionId: "s-1", sessionDir, cwd: sessionDir, agentDir: sessionDir },
+    models: new HostModelAdapter(stubHostSource()),
+  });
+  try {
+    await second.harness.commit(async (tx) => {
+      const index = await tx.doc(GateIndexDoc);
+      const key = gateKey("run:fan", "deploy");
+      const gate = await tx.doc(GateDoc, key, { runId: "run:fan", gate: "deploy" });
+      gate.status = "pending";
+      gate.requestedAt = 1_000;
+      index.keys.push(key);
+    }, BACKGROUND_CONTEXT);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert.strictEqual(stub.messages.length, 0);
+    assert.strictEqual(stub.notices.length, 1);
+  } finally {
+    await second.close();
+  }
+});
+
+it("a close that never settles does not block the start", async () => {
+  const stub = await stubForSession();
+  const delivered: Array<SessionRuntime | undefined> = [];
+  let runtime: SessionRuntime | undefined;
+  createDelegatesExtension({
+    agentDir: await tempAgentDir(),
+    revocationCloseMs: 5,
+    onRuntime: (current) => {
+      delivered.push(current);
+      if (current !== undefined) runtime = current;
+    },
+  })(stub.api);
+  await stub.fire("session_start", { type: "session_start", reason: "startup" });
+  assert.ok(runtime !== undefined);
+
+  const original = runtime.close.bind(runtime);
+  const doubled = runtime as { close: () => Promise<void> };
+  doubled.close = () => new Promise<void>(() => {});
+
+  stub.addTool({ name: "delegate_launch", source: "npm:pi-subagents" });
+  await stub.fire("session_start", { type: "session_start", reason: "reload" });
+
+  // The handle is owed to the shutdown; restore its close so the drain terminates.
+  doubled.close = original;
+  await stub.fire("session_shutdown", { type: "session_shutdown" });
+
+  const entries = readFileSync(join(sessionDirOf(stub), "delegates.log"), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as { code: string });
+  assert.ok(
+    entries.some((entry) => entry.code === "revocation.close_timeout"),
+    JSON.stringify(entries),
+  );
+
+  const filtered = stub.calls.setActiveTools;
+  await stub.fire("session_start", { type: "session_start", reason: "reload" });
+  assert.strictEqual(stub.calls.setActiveTools, filtered + 1);
+  // Startup opened one runtime; the refusal and the shutdown each reported none.
+  assert.strictEqual(delivered.length, 3);
+  assert.strictEqual(delivered[1], undefined);
+  assert.strictEqual(delivered[2], undefined);
+});
+
+it("the prompt section is present before the refusal and absent after", async () => {
+  const stub = await stubForSession();
+  createDelegatesExtension({ agentDir: await tempAgentDir() })(stub.api);
+  await stub.fire("session_start", { type: "session_start", reason: "startup" });
+
+  const before = {
+    systemPromptOptions: {
+      selectedTools: ["delegate_launch"],
+      sections: {} as Record<string, string>,
+    },
+  };
+  await stub.fire("before_agent_start", before);
+  assert.ok(
+    before.systemPromptOptions.sections.delegates?.startsWith("Delegates (call delegate_launch):"),
+    before.systemPromptOptions.sections.delegates ?? "",
+  );
+
+  stub.addTool({ name: "delegate_launch", source: "npm:pi-subagents" });
+  await stub.fire("session_start", { type: "session_start", reason: "reload" });
+
+  const after = {
+    systemPromptOptions: {
+      selectedTools: ["delegate_launch"],
+      sections: {} as Record<string, string>,
+    },
+  };
+  await stub.fire("before_agent_start", after);
+  assert.ok(!("delegates" in after.systemPromptOptions.sections));
+});
+
+it("a later turn still omits the section", async () => {
+  const stub = await stubForSession();
+  createDelegatesExtension({ agentDir: await tempAgentDir() })(stub.api);
+  await stub.fire("session_start", { type: "session_start", reason: "startup" });
+  stub.addTool({ name: "delegate_launch", source: "npm:pi-subagents" });
+  await stub.fire("session_start", { type: "session_start", reason: "reload" });
+
+  for (let turn = 0; turn < 2; turn += 1) {
+    const event = {
+      systemPromptOptions: {
+        selectedTools: ["delegate_launch"],
+        sections: {} as Record<string, string>,
+      },
+    };
+    await stub.fire("before_agent_start", event);
+    assert.ok(!("delegates" in event.systemPromptOptions.sections));
+  }
+});
+
+it("every later start re-filters", async () => {
+  const stub = await stubForSession();
+  const delivered: Array<SessionRuntime | undefined> = [];
+  createDelegatesExtension({
+    agentDir: await tempAgentDir(),
+    onRuntime: (current) => {
+      delivered.push(current);
+    },
+  })(stub.api);
+  await stub.fire("session_start", { type: "session_start", reason: "startup" });
+  stub.activeTools.push("delegate_launch", "delegate_control", "delegate_status");
+
+  stub.addTool({ name: "delegate_status", source: "npm:pi-subagents" });
+  await stub.fire("session_start", { type: "session_start", reason: "reload" });
+  const afterRefusal = stub.calls.setActiveTools;
+  assert.ok(afterRefusal > 0);
+
+  stub.restoreRegisteredTools();
+  await stub.fire("session_start", { type: "session_start", reason: "reload" });
+  await stub.fire("session_start", { type: "session_start", reason: "reload" });
+
+  assert.strictEqual(stub.calls.setActiveTools, afterRefusal + 2);
+  assert.strictEqual(stub.notices.length, 1);
+  assert.strictEqual(delivered.length, 2);
+  assert.strictEqual(delivered[1], undefined);
+});
+
+it("committed runs stay readable", async () => {
+  const stub = await stubForSession();
+  let runtime: SessionRuntime | undefined;
+  createDelegatesExtension({
+    agentDir: await tempAgentDir(),
+    onRuntime: (current) => {
+      if (current !== undefined) runtime = current;
+    },
+  })(stub.api);
+  await stub.fire("session_start", { type: "session_start", reason: "startup" });
+  assert.ok(runtime !== undefined);
+  const storePath = runtime.storePath;
+
+  // Launch one run through the registered tool, as a live session does.
+  const tool = stub.registrations.toolDefinitions.get("delegate_launch") as {
+    execute: (
+      id: string,
+      params: unknown,
+      signal: undefined,
+      onUpdate: undefined,
+      ctx: unknown,
+    ) => Promise<{ content: readonly { readonly text: string }[] }>;
+  };
+  await tool.execute(
+    "",
+    {
+      request: {
+        kind: "single",
+        agent: "scout",
+        task: "look",
+        definition: {
+          name: "scout",
+          role: "Scout",
+          prompt: { role: "look" },
+          tools: ["read"],
+          model: { provider: "stub", modelId: "stub-1" },
+        },
+      },
+    },
+    undefined,
+    undefined,
+    stub.context,
+  );
+  const written = await runtime.snapshot(RunIndexDoc);
+  const runId = written?.runIds.at(-1);
+  assert.ok(runId !== undefined);
+
+  stub.addTool({ name: "delegate_launch", source: "npm:pi-subagents" });
+  await stub.fire("session_start", { type: "session_start", reason: "reload" });
+
+  const viewer = await openReadOnlyRuntime({
+    storePath,
+    models: new HostModelAdapter(stubHostSource()),
+  });
+  try {
+    const index = await viewer.snapshot(RunIndexDoc);
+    assert.ok(index?.runIds.includes(runId), JSON.stringify(index?.runIds));
+    await assert.rejects(
+      viewer.harness.commit(async (tx) => {
+        const index = await tx.doc(RunIndexDoc);
+        index.runIds.push("run:forbidden");
+      }, BACKGROUND_CONTEXT),
+      (error: unknown) => error instanceof Error && error.name === "ReadOnlySession",
+    );
+  } finally {
+    await viewer.close();
+  }
+});
+
+it("a close that settles after the bound is retried at shutdown", async () => {
+  const stub = await stubForSession();
+  let runtime: SessionRuntime | undefined;
+  createDelegatesExtension({
+    agentDir: await tempAgentDir(),
+    revocationCloseMs: 5,
+    onRuntime: (current) => {
+      if (current !== undefined) runtime = current;
+    },
+  })(stub.api);
+  await stub.fire("session_start", { type: "session_start", reason: "startup" });
+  assert.ok(runtime !== undefined);
+
+  // A runtime double: the close resolves only after the bound, once for each caller.
+  const original = runtime.close.bind(runtime);
+  let closeCalls = 0;
+  let settled = false;
+  const work = (async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    settled = true;
+    await original();
+  })();
+  const doubled = runtime as { close: () => Promise<void> };
+  doubled.close = () => {
+    closeCalls += 1;
+    return work;
+  };
+
+  stub.addTool({ name: "delegate_launch", source: "npm:pi-subagents" });
+  await stub.fire("session_start", { type: "session_start", reason: "reload" });
+  await stub.fire("session_shutdown", { type: "session_shutdown" });
+
+  assert.strictEqual(closeCalls, 2);
+  assert.strictEqual(settled, true);
 });
 
 it("the catalogue loads Pi's configured skill paths", async () => {

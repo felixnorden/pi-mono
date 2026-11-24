@@ -25,6 +25,7 @@ import { createDelegatesRegistry, type DelegatesTasks } from "./extensions.ts";
 import { createCatalogue, type DefinitionCatalogue } from "../domain/definitions.ts";
 import type { HostDefaults } from "../domain/orchestration/launch.ts";
 import { refusingSandbox } from "../domain/orchestration/workflow.ts";
+import type { ViewPort } from "../domain/view.ts";
 import type { CodemodeSandboxBase } from "@earendil-works/pi-codemode/portable";
 import { logReport, nullLogSink, reasonOf, type LogSink } from "./log.ts";
 import {
@@ -111,13 +112,7 @@ export interface SessionRuntime {
   close(): Promise<void>;
 }
 
-export type ReadOnlyRuntime = {
-  readonly harness: Harness;
-  readonly snapshot: <T extends JsonObject>(
-    token: SessionDocToken<T>,
-  ) => Promise<Readonly<T> | undefined>;
-  readonly close: () => Promise<void>;
-};
+export type ReadOnlyRuntime = ViewPort & { readonly close: () => Promise<void> };
 
 export const storePathFor = (identity: SessionIdentity): string =>
   join(identity.sessionDir, `delegates-${identity.sessionId}.sqlite`);
@@ -297,11 +292,11 @@ export async function openSessionRuntime(deps: SessionRuntimeDeps): Promise<Sess
 }
 
 /**
- * The read-only viewer path the CLI and panel plans use: it opens an existing
- * store, exposes only reads and runs no task. The registry gets no session
- * runtime, so it installs no run tools: a viewer can read runs and cannot start
- * or control one. No shipped command calls it yet; `session.test.ts` proves
- * reads succeed and writes are refused.
+ * The read-only viewer path: it opens an existing store, exposes only reads and
+ * runs no task. The registry gets no session runtime, so it installs no run
+ * tools: a viewer can read runs and cannot start or control one. The refused
+ * `/delegates` reader opens it; `session.test.ts` proves reads succeed and
+ * writes are refused.
  */
 export async function openReadOnlyRuntime(options: {
   readonly storePath: string;
@@ -310,13 +305,14 @@ export async function openReadOnlyRuntime(options: {
   readonly sandbox?: CodemodeSandboxBase;
 }): Promise<ReadOnlyRuntime> {
   const storage = await openNodeSqliteStorage(options.storePath);
+  const skills = emptySkills();
   const installed = createDelegatesRegistry({
     admission: {
       inspect: () => Promise.reject(new Error("a read-only viewer runs no task")),
       caps: () => ({ laneCap: 0, sessionCeiling: 0 }),
       pollMs: 1000,
     },
-    skills: emptySkills(),
+    skills,
     sandbox: options.sandbox ?? refusingSandbox(),
   });
   const harness = await Harness.open(
@@ -328,9 +324,19 @@ export async function openReadOnlyRuntime(options: {
     },
     BACKGROUND_CONTEXT,
   );
+  const snapshot = <T extends JsonObject, I extends JsonValue>(
+    token: SessionDocToken<T> | SessionDocFamilyToken<T, I>,
+    key?: string,
+  ): Promise<Readonly<T> | undefined> =>
+    key === undefined
+      ? harness.snapshot(token as SessionDocToken<T>, BACKGROUND_CONTEXT)
+      : harness.snapshot(token as SessionDocFamilyToken<T, I>, key, BACKGROUND_CONTEXT);
   return {
     harness,
-    snapshot: (token) => harness.snapshot(token, BACKGROUND_CONTEXT),
+    registry: installed.registry,
+    skills,
+    snapshot,
+    run: (operation) => operation(BACKGROUND_CONTEXT),
     close: async () => {
       await harness.close(BACKGROUND_CONTEXT);
       await installed.sandbox.close();

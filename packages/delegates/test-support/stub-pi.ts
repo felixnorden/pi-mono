@@ -24,6 +24,8 @@ export interface StubPiOptions {
   readonly cwd?: string;
   readonly modelRegistry?: unknown;
   readonly mode?: ExtensionContext["mode"];
+  /** Models the host's registration refresh: a registered tool becomes active. */
+  readonly activateOnRegister?: boolean;
 }
 
 export type StubHandler = (event: unknown, ctx: unknown) => unknown;
@@ -65,10 +67,17 @@ export interface StubPi {
   readonly customCalls: StubCustomCall[];
   readonly entries: SessionEntry[];
   readonly activeTools: string[];
+  readonly calls: { setActiveTools: number };
   readonly context: unknown;
   /** Ends the loading phase, as Pi does after the factory returns. */
   activate(): void;
   fire(event: string, payload?: unknown, ctx?: unknown): Promise<unknown[]>;
+  /** Appends a tool signal; `getAllTools` reads it on the next call. */
+  addTool(tool: StubToolInfo): void;
+  /** Replaces the tool signals, so a test can make a conflict disappear. */
+  setTools(tools: readonly StubToolInfo[]): void;
+  /** Models the host re-seeding the active set: adds every registered tool back. */
+  restoreRegisteredTools(): void;
 }
 
 /** A recording Pi double: it captures registrations and runs handlers on demand. */
@@ -86,8 +95,9 @@ export const makeStubPi = (options: StubPiOptions = {}): StubPi => {
   const customCalls: StubCustomCall[] = [];
   const entries: SessionEntry[] = [];
   const activeTools = [...(options.activeTools ?? [])];
-  const toolInfos = options.tools ?? [];
+  const toolInfos: StubToolInfo[] = [...(options.tools ?? [])];
   const commandInfos = options.commands ?? [];
+  const calls = { setActiveTools: 0 };
 
   // Pi rejects host reads until the extension factory returns. Model that here,
   // so a load-time action call fails a test instead of a manual run.
@@ -112,7 +122,7 @@ export const makeStubPi = (options: StubPiOptions = {}): StubPi => {
     modelRegistry: options.modelRegistry ?? {},
     ui: {
       notify: (message: string, severity?: string) => {
-        notices.push({ message, severity });
+        notices.push(severity === undefined ? { message } : { message, severity });
       },
       setWidget: (key: string, content: unknown, widgetOptions?: unknown) => {
         widgetCalls.push({ key, content, options: widgetOptions });
@@ -153,6 +163,9 @@ export const makeStubPi = (options: StubPiOptions = {}): StubPi => {
     registerTool: (tool: { readonly name: string }) => {
       tools.push(tool.name);
       toolDefinitions.set(tool.name, tool);
+      if (options.activateOnRegister === true && !activeTools.includes(tool.name)) {
+        activeTools.push(tool.name);
+      }
     },
     registerCommand: (
       name: string,
@@ -187,6 +200,7 @@ export const makeStubPi = (options: StubPiOptions = {}): StubPi => {
     },
     getActiveTools: () => afterLoad(() => [...activeTools]),
     setActiveTools: (names: string[]) => {
+      calls.setActiveTools += 1;
       afterLoad(() => activeTools.splice(0, activeTools.length, ...names));
     },
     getAllTools: () =>
@@ -235,8 +249,20 @@ export const makeStubPi = (options: StubPiOptions = {}): StubPi => {
     customCalls,
     entries,
     activeTools,
+    calls,
     context,
     activate,
+    addTool: (tool) => {
+      toolInfos.push(tool);
+    },
+    setTools: (next) => {
+      toolInfos.splice(0, toolInfos.length, ...next);
+    },
+    restoreRegisteredTools: () => {
+      for (const name of tools) {
+        if (!activeTools.includes(name)) activeTools.push(name);
+      }
+    },
     fire: async (event: string, payload: unknown = {}, ctx: unknown = context) => {
       activate();
       const list = handlers.get(event) ?? [];

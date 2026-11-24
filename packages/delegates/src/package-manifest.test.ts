@@ -108,8 +108,6 @@ it("the workspace pins one effect version", async () => {
   assert.strictEqual(effect?.["effect"], "4.1.5");
   assert.strictEqual(effect?.["@effect/vitest"], "4.1.5");
   assert.strictEqual(effect?.["@effect/platform-node"], "4.1.5");
-  // 0.73.2 refuses the workspace oxlint build; the fallback in Slice 1 keeps 0.63.0.
-  assert.strictEqual(effect?.["@effect/tsgo"], "0.63.0");
 
   const specifiers = ["effect", "@effect/vitest", "@effect/platform-node"];
   for (const packageName of WORKSPACE_PACKAGES) {

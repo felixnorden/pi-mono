@@ -1,12 +1,13 @@
-import { isTerminalStatus, type LaneView } from "../domain/view.ts";
+import { isTerminalStatus, type LaneView, type RunStatus } from "../domain/view.ts";
+import type { RunMode } from "../domain/run-records.ts";
 import { DEFAULT_INSPECT_SHORTCUT } from "./shortcut.ts";
 import type { GateRow, InspectorRow, InspectorSnapshot } from "./snapshot.ts";
 
 /**
  * Every string a surface renders is a constant here, so the slices assert
- * exact text and the manual gates confirm instead of choosing. `tools.ts`
- * imports the lane and omitted formatters, so the tool text and the surfaces
- * cannot drift.
+ * exact text and the manual gates confirm instead of choosing. `tools.ts` and
+ * `commands.ts` share the lane, row and omitted formatters, so their text and
+ * the surfaces cannot drift.
  */
 
 /** Elapsed age: `12s`, `1m 12s`, `1h 05m`. */
@@ -66,6 +67,14 @@ export const rowLine = (row: InspectorRow): string => {
   const gates = row.gates.length > 0 ? ` · gate ${row.gates.join(", ")}` : "";
   return `${row.label} · ${row.status}${children}${detail}${gates}`;
 };
+
+/** `definition · mode · status`, with the mode dropped for a single run. */
+export const runStatusLine = (run: {
+  readonly definition: string;
+  readonly mode: RunMode;
+  readonly status: RunStatus;
+}): string =>
+  [run.definition, ...(run.mode === "single" ? [] : [run.mode]), run.status].join(" · ");
 
 /** `coding: running 1, queued 0, answered 2` — the same function `tools.ts` renders. */
 export const laneLine = (lane: LaneView): string =>

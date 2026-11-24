@@ -13,6 +13,7 @@ import {
 import { obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { Schema } from "effect";
 import type { SessionRuntime } from "../../runtime/session.ts";
+import type { ViewPort } from "../view.ts";
 import { ToolkitDoc, type ApprovalRule } from "../toolkit.ts";
 
 export class GateNotFound extends Schema.TaggedError<
@@ -329,9 +330,12 @@ export const decideGate = async (
   return { record, deliveredTaskIds, endedTaskIds };
 };
 
+/** The document reads a gate listing needs; live and read-only runtimes both satisfy it. */
+type SnapshotPort = Pick<ViewPort, "snapshot">;
+
 /** Every gate record of one run, or of the whole session. */
 export const gateRecords = async (
-  runtime: SessionRuntime,
+  runtime: SnapshotPort,
   runId?: string,
 ): Promise<readonly GateRecord[]> => {
   const index = await runtime.snapshot(GateIndexDoc);
@@ -348,7 +352,7 @@ export const gateRecords = async (
 
 /** Pending gates of one run, or of the whole session. */
 export const pendingGates = async (
-  runtime: SessionRuntime,
+  runtime: SnapshotPort,
   runId?: string,
 ): Promise<readonly GateRecord[]> =>
   (await gateRecords(runtime, runId)).filter((record) => record.status === "pending");

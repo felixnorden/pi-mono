@@ -69,6 +69,7 @@ const runView = (
   input: Partial<RunView> & { readonly runId: string; readonly status: RunStatus },
 ): RunView => ({
   definition: "scout",
+  mode: "single",
   lane: "default",
   conversationId: null,
   taskId: null,

@@ -1,3 +1,12 @@
+import type { Context } from "@earendil-works/chord/context";
+import type { JsonValue } from "@earendil-works/chord/json";
+import type {
+  Harness,
+  JsonObject,
+  Registry,
+  SessionDocFamilyToken,
+  SessionDocToken,
+} from "@earendil-works/pi-durable";
 import { AgentDoc, type TaskRecord } from "@earendil-works/pi-durable";
 import { Schema } from "effect";
 import {
@@ -11,7 +20,26 @@ import {
 import { resolveStoredToolkit, ToolkitDoc, type ToolkitResolver } from "./toolkit.ts";
 import { GateDecision, GateRecord, pendingGates } from "./orchestration/gates.ts";
 import { ReviewDoc, ReviewRecord } from "./orchestration/review.ts";
-import type { SessionRuntime } from "../runtime/session.ts";
+import type { SkillsService } from "./skills.ts";
+
+/**
+ * Everything a listing reads. A live session and the read-only viewer both
+ * satisfy it, so one listing path serves both.
+ */
+export interface ViewPort {
+  readonly harness: Harness;
+  readonly registry: Registry;
+  readonly skills: SkillsService;
+  snapshot<T extends JsonObject>(token: SessionDocToken<T>): Promise<Readonly<T> | undefined>;
+  snapshot<T extends JsonObject, I extends JsonValue>(
+    token: SessionDocFamilyToken<T, I>,
+    key: string,
+  ): Promise<Readonly<T> | undefined>;
+  readonly run: <A>(
+    operation: (context: Context) => Promise<A>,
+    signal?: AbortSignal,
+  ) => Promise<A>;
+}
 
 export const RunStatus = Schema.Literals([
   "queued",
@@ -192,7 +220,7 @@ export const viewOf = (input: {
 
 /** The declared skill names of a child's toolkit document. */
 export const declaredSkills = async (
-  runtime: SessionRuntime,
+  runtime: ViewPort,
   conversationId: number | null | undefined,
 ): Promise<readonly string[]> => {
   if (conversationId === null || conversationId === undefined) return [];
@@ -203,7 +231,7 @@ export const declaredSkills = async (
 };
 
 const childView = async (
-  runtime: SessionRuntime,
+  runtime: ViewPort,
   runId: string,
   index: number,
   gateNames: readonly string[],
@@ -267,7 +295,7 @@ export interface ViewShared {
 
 export const viewRun = async (
   runId: string,
-  runtime: SessionRuntime,
+  runtime: ViewPort,
   shared?: ViewShared,
 ): Promise<RunView> => {
   const doc = await runtime.snapshot(RunDoc, runId);
@@ -356,7 +384,7 @@ export const laneViews = (runs: readonly RunView[]): readonly LaneView[] => {
 /** A session view lists the newest runs; the count of the rest is `omitted`. */
 export const STATUS_RUN_LIMIT = 50;
 
-export const viewSession = async (runtime: SessionRuntime): Promise<SessionView> => {
+export const viewSession = async (runtime: ViewPort): Promise<SessionView> => {
   const index = await runtime.snapshot(RunIndexDoc);
   const runIds = index?.runIds ?? [];
   // The index is in creation order, so the tail is the newest.

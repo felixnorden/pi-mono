@@ -1,10 +1,17 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { createCatalogue, type AgentDefinition } from "../domain/definitions.ts";
-import { fileLogSink, nullLogSink } from "../runtime/log.ts";
+import { viewSession, type SessionView } from "../domain/view.ts";
+import { fileLogSink, errorFields, nullLogSink, type LogSink } from "../runtime/log.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
-import { openSessionRuntime, type SessionRuntime } from "../runtime/session.ts";
+import {
+  openReadOnlyRuntime,
+  openSessionRuntime,
+  storePathFor,
+  type SessionRuntime,
+} from "../runtime/session.ts";
 import { DEFAULTS } from "../runtime/config.ts";
 import { registerDelegatesCommand } from "./commands.ts";
 import { coexistenceVerdict } from "./guard.ts";
@@ -22,6 +29,14 @@ import {
 } from "./inspector-command.ts";
 import { readHostSignals } from "./host-signals.ts";
 import { registerPromptSection } from "./prompt.ts";
+import {
+  closeWithin,
+  reportRefusal,
+  revokeTools,
+  REVOCATION_CLOSE_MS,
+  type RefusedVerdict,
+  type RevocationState,
+} from "./revocation.ts";
 import { resolveInspectShortcut } from "./shortcut.ts";
 import { registerDelegateTools, hostFrom } from "./tools.ts";
 import type { HostDefaults } from "../domain/orchestration/launch.ts";
@@ -52,6 +67,8 @@ export interface CreateDelegatesOptions {
   readonly inspector?: InspectorOverrides;
   /** Overrides the resolved overlay shortcut; defaults to `ctrl+space`. */
   readonly inspectorShortcut?: string;
+  /** How long a refusal waits for the previous runtime; default `REVOCATION_CLOSE_MS`. */
+  readonly revocationCloseMs?: number;
 }
 
 /**
@@ -60,7 +77,9 @@ export interface CreateDelegatesOptions {
  * `options.definitions`; each definition's toolkit is committed at launch.
  *
  * Both guards gate registration: the version guard runs at load, the
- * coexistence guard runs at the first session start.
+ * coexistence guard runs at every session start until it refuses. A refusal
+ * latches for this instance: before registration it keeps only the commands,
+ * after registration it withdraws its tools and closes its runtime.
  * Pi rejects host reads until the factory returns, so the coexistence signals
  * are only readable from an event handler. The runtime is composed once per
  * session and torn down on shutdown.
@@ -80,7 +99,10 @@ export const createDelegatesExtension =
     const inspectorShortcut = resolveInspectShortcut(options.inspectorShortcut);
     let runtime: SessionRuntime | undefined;
     let gateAlerts: GateAlertWatch | undefined;
-    let registered = false;
+    const state: RevocationState = {};
+    let surface: "none" | "commands" | "full" = "none";
+    /** Runtimes whose close outlived the bound; `session_shutdown` drains them. */
+    const closing: SessionRuntime[] = [];
 
     const inspectorDeps = (): InspectorCommandDeps => ({
       runtime: () => runtime,
@@ -95,20 +117,57 @@ export const createDelegatesExtension =
       await current?.close();
     };
 
-    const register = (): void => {
-      if (registered) return;
-      const coexistence = coexistenceVerdict(readHostSignals(pi));
-      if (coexistence.kind === "refused") throw new Error(coexistence.message);
-      registered = true;
+    const logFor = (ctx: ExtensionContext): LogSink =>
+      fileLogSink(join(ctx.sessionManager.getSessionDir(), "delegates.log"));
+
+    /** The store behind a refused session, opened for reading only. */
+    const readStore = async (ctx: ExtensionContext): Promise<SessionView | undefined> => {
+      const storePath = storePathFor({
+        sessionId: ctx.sessionManager.getSessionId(),
+        sessionDir: ctx.sessionManager.getSessionDir(),
+        cwd: ctx.cwd,
+        agentDir: options.agentDir ?? getAgentDir(),
+      });
+      if (!existsSync(storePath)) return undefined;
+      const viewer = await openReadOnlyRuntime({
+        storePath,
+        models: new HostModelAdapter(ctx.modelRegistry),
+      });
+      try {
+        return await viewSession(viewer);
+      } finally {
+        await viewer.close();
+      }
+    };
+
+    const registerCommands = (): void => {
+      if (surface !== "none") return;
+      surface = "commands";
+      registerDelegatesCommand(pi, {
+        definitions: catalogue.all,
+        log: () => nullLogSink,
+        revoked: () => state.verdict,
+        reader: readStore,
+      });
+    };
+
+    const registerFull = (): void => {
+      if (surface === "full") return;
+      surface = "full";
 
       registerDelegatesCommand(pi, {
         definitions: catalogue.all,
         runtime: () => runtime,
         log: () => runtime?.log ?? nullLogSink,
         inspector: (ctx) => runDelegatesCommand(inspectorDeps(), ctx),
+        revoked: () => state.verdict,
+        reader: readStore,
       });
       registerInspectorOverlay(pi, inspectorDeps());
-      registerPromptSection(pi, { catalogue });
+      registerPromptSection(pi, {
+        catalogue,
+        revoked: () => state.verdict !== undefined,
+      });
 
       registerDelegateTools(pi, {
         runtime: () => {
@@ -133,8 +192,50 @@ export const createDelegatesExtension =
       currentHost = hostFrom(ctx, currentHost);
     });
 
+    const refuse = async (ctx: ExtensionContext, verdict: RefusedVerdict): Promise<void> => {
+      state.verdict = verdict;
+      const removed = revokeTools(pi);
+      reportRefusal({ ctx, verdict, removed, log: logFor(ctx) });
+      if (surface !== "full") {
+        registerCommands();
+        return;
+      }
+      await stopGateAlerts();
+      await teardownInspector({ markOff: false });
+      const previous = runtime;
+      runtime = undefined;
+      if (previous === undefined) return;
+      options.onRuntime?.(undefined);
+      await closeWithin(
+        () => previous.close(),
+        options.revocationCloseMs ?? REVOCATION_CLOSE_MS,
+        (error) => {
+          const log = logFor(ctx);
+          if (error === undefined) {
+            // The handle stays owned: a provider that ignores its abort keeps close pending.
+            closing.push(previous);
+            log.write("warn", "revocation.close_timeout", {
+              detail: "the runtime did not close within the bound; the shutdown retries it",
+            });
+          } else {
+            log.write("error", "revocation.close_failed", errorFields(error));
+          }
+        },
+      );
+    };
+
     pi.on("session_start", async (event, ctx) => {
-      register();
+      if (state.verdict !== undefined) {
+        // The host builds a set per session; keep the tools out of it.
+        revokeTools(pi);
+        return;
+      }
+      const verdict = coexistenceVerdict(readHostSignals(pi));
+      if (verdict.kind === "refused") {
+        await refuse(ctx, verdict);
+        return;
+      }
+      registerFull();
       // A second start without a shutdown (a reload the host did not announce)
       // must tear the previous activation down before its runtime closes.
       await stopGateAlerts();
@@ -146,7 +247,7 @@ export const createDelegatesExtension =
         options.onRuntime?.(undefined);
         await previous.close();
       }
-      const log = fileLogSink(join(ctx.sessionManager.getSessionDir(), "delegates.log"));
+      const log = logFor(ctx);
       if (version.kind === "clear" && version.note === "unverified") {
         log.write("warn", "version.unverified", {
           detail: "The pi-ai version could not be read; the identity check did not run.",
@@ -196,5 +297,7 @@ export const createDelegatesExtension =
       await runtime?.close();
       runtime = undefined;
       options.onRuntime?.(undefined);
+      // A close that settled after the bound was never retried by `closeWithin`.
+      for (const overdue of closing.splice(0)) await overdue.close();
     });
   };

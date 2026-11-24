@@ -43,33 +43,33 @@ each step, including the child-row approval and gate-alert cases; M3 is the only
 
 Observed in this worktree after the nested overlay and gate-alert follow-up. Run from the repository root unless noted.
 
-| Command | Observed result |
-| --- | --- |
-| `cd packages/delegates && bun run test` | 38 files, 367 tests passed |
-| `cd packages/delegates && bun run typecheck` | exit 0 (pre-existing effect suggestions only) |
-| `cd packages/delegates && bun run lint` | exit 0 |
-| `cd packages/delegates && bun run fmt:check` | `All matched files use the correct format.` |
-| `cd packages/delegates && bun run check:identity` | `One realpath per shared package.` |
-| `cd packages/tui && bun run test` | 24 files, 381 tests passed |
-| `cd packages/tui && bun run typecheck` | exit 0 |
-| `cd packages/tui && bun run lint` | exit 0 (pre-existing `no-control-regex` warnings) |
-| `cd packages/tui && bun run fmt:check` | `All matched files use the correct format.` |
-| `cd packages/tracker && bun run test --exclude "evals/**"` | 19 files, 389 tests passed |
-| `cd packages/tracker && bun run test` | 624 passed, 2 failed: `evals/pass.test.ts`, `evals/rules.test.ts`; pre-existing, `evals/data/labels.jsonl` is absent |
-| `cd packages/inquiry && bun run test` | 12 files, 247 tests passed |
-| `cd packages/qrspi && bun run test` | 63 tests passed |
-| root `bun run build` | exit 0 |
-| root `bun run test` | 624 passed, 2 failed in `packages/tracker/evals`; pre-existing and outside this feature |
-| root `bun run lint` | exit 0 |
-| root `bun run fmt:check` | exit 0 |
-| `rg -n "Layer.scoped" packages/delegates/src` | no matches |
-| `rg -c "Queue.sliding" packages/delegates/src/presentation/inspector.ts` | 2 (plan now expects 2) |
-| `rg -c "observeTaskGraph" packages/delegates/src/presentation/inspector.ts` | 3 (plan now expects 3) |
-| `rg -n "Effect.runPromise|Effect.runSync|Effect.runFork" packages/delegates/src/presentation --glob '!*test*'` | no matches (the test helper is excluded) |
-| `rg -c "ManagedRuntime.make" packages/delegates/src/extension` | 1 |
-| `rg -c "registerCommand" packages/delegates/src/extension/commands.ts` | 2 (total 3 with `/delegates:overlay`) |
-| `rg -n "entries.some" packages/delegates/src/extension` | no matches |
-| `git status --short` | the changed source and test files, ` M skills-lock.json`, and the untracked handoff; `.qrspi` is gitignored |
+| Command                                                                     | Observed result                                                                                                      |
+| --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `cd packages/delegates && bun run test`                                     | 38 files, 367 tests passed                                                                                           |
+| `cd packages/delegates && bun run typecheck`                                | exit 0 (pre-existing effect suggestions only)                                                                        |
+| `cd packages/delegates && bun run lint`                                     | exit 0                                                                                                               |
+| `cd packages/delegates && bun run fmt:check`                                | `All matched files use the correct format.`                                                                          |
+| `cd packages/delegates && bun run check:identity`                           | `One realpath per shared package.`                                                                                   |
+| `cd packages/tui && bun run test`                                           | 24 files, 381 tests passed                                                                                           |
+| `cd packages/tui && bun run typecheck`                                      | exit 0                                                                                                               |
+| `cd packages/tui && bun run lint`                                           | exit 0 (pre-existing `no-control-regex` warnings)                                                                    |
+| `cd packages/tui && bun run fmt:check`                                      | `All matched files use the correct format.`                                                                          |
+| `cd packages/tracker && bun run test --exclude "evals/**"`                  | 19 files, 389 tests passed                                                                                           |
+| `cd packages/tracker && bun run test`                                       | 624 passed, 2 failed: `evals/pass.test.ts`, `evals/rules.test.ts`; pre-existing, `evals/data/labels.jsonl` is absent |
+| `cd packages/inquiry && bun run test`                                       | 12 files, 247 tests passed                                                                                           |
+| `cd packages/qrspi && bun run test`                                         | 63 tests passed                                                                                                      |
+| root `bun run build`                                                        | exit 0                                                                                                               |
+| root `bun run test`                                                         | 624 passed, 2 failed in `packages/tracker/evals`; pre-existing and outside this feature                              |
+| root `bun run lint`                                                         | exit 0                                                                                                               |
+| root `bun run fmt:check`                                                    | exit 0                                                                                                               |
+| `rg -n "Layer.scoped" packages/delegates/src`                               | no matches                                                                                                           |
+| `rg -c "Queue.sliding" packages/delegates/src/presentation/inspector.ts`    | 2 (plan now expects 2)                                                                                               |
+| `rg -c "observeTaskGraph" packages/delegates/src/presentation/inspector.ts` | 3 (plan now expects 3)                                                                                               |
+| `rg -n "Effect.runPromise                                                   | Effect.runSync                                                                                                       | Effect.runFork" packages/delegates/src/presentation --glob '!_test_'` | no matches (the test helper is excluded) |
+| `rg -c "ManagedRuntime.make" packages/delegates/src/extension`              | 1                                                                                                                    |
+| `rg -c "registerCommand" packages/delegates/src/extension/commands.ts`      | 2 (total 3 with `/delegates:overlay`)                                                                                |
+| `rg -n "entries.some" packages/delegates/src/extension`                     | no matches                                                                                                           |
+| `git status --short`                                                        | the changed source and test files, ` M skills-lock.json`, and the untracked handoff; `.qrspi` is gitignored          |
 
 Not run: the plan's manual gates. They need an interactive Pi session; see "Manual gates (M3)".
 

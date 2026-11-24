@@ -25,6 +25,7 @@ import type { InspectorDeps } from "./inspector.ts";
 
 const runView = (input: Partial<RunView> & { readonly runId: string }): RunView => ({
   definition: "scout",
+  mode: "single",
   lane: "default",
   conversationId: null,
   taskId: null,
