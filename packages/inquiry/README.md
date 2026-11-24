@@ -21,7 +21,9 @@ plain text — the model guidance is contributed through `promptSnippet` and
 and how to present questions.
 
 The tool renders in pi's TUI. Outside TUI mode it returns an error instead of
-showing a question.
+showing a question. While the questionnaire waits, it reports blocked program
+status (OSC 7501), so supporting terminals and dashboards show pi as waiting
+for an answer. This needs pi 1.5.0 or newer.
 
 ## Installation
 

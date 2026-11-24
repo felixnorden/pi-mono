@@ -42,102 +42,113 @@ export const questionClipboardText = (state: MachineState): string => {
   return lines.join("\n");
 };
 
+/**
+ * Program-status message (OSC 7501) shown while the questionnaire waits.
+ * The message is fixed text: pi reports blocked prompts, and model output
+ * must never reach the program-status stream.
+ */
+const blockedMessage = (questions: readonly Question[]): string =>
+  questions.length > 1 ? `Answer ${questions.length} questions` : "Answer the question";
+
 export const runQuestionUi = (
   ui: ExtensionUIContext,
   questions: readonly Question[],
   cwd: string,
 ): Promise<QuestionResult> =>
-  ui.custom<QuestionResult>((tui, theme, keybindings, done) => {
-    const keys = Effect.runSync(Queue.unbounded<KeyEvent>());
-    const cell: { state: MachineState } = { state: initialMachineState(questions) };
+  ui.custom<QuestionResult>(
+    (tui, theme, keybindings, done) => {
+      const keys = Effect.runSync(Queue.unbounded<KeyEvent>());
+      const cell: { state: MachineState } = { state: initialMachineState(questions) };
 
-    const keyboard: Keyboard["Service"] = {
-      nextKey: Queue.take(keys),
-    };
-    const renderer: Renderer["Service"] = {
-      present: (state) =>
-        Effect.sync(() => {
-          cell.state = state;
-          tui.requestRender();
-        }),
-      complete: (result) =>
-        Effect.sync(() => {
-          done(result);
-        }),
-    };
-
-    const fiber = Effect.runFork(
-      runQuestionnaire(questions).pipe(
-        Effect.provideService(Keyboard, keyboard),
-        Effect.provideService(Renderer, renderer),
-        Effect.provideService(FileSuggestions, makeFileSuggestions(cwd)),
-        Effect.catchCause((cause) =>
+      const keyboard: Keyboard["Service"] = {
+        nextKey: Queue.take(keys),
+      };
+      const renderer: Renderer["Service"] = {
+        present: (state) =>
           Effect.sync(() => {
-            console.error("question flow failed", cause);
-            done(new QuestionResult({ questions: [...questions], answers: [], cancelled: true }));
+            cell.state = state;
+            tui.requestRender();
           }),
+        complete: (result) =>
+          Effect.sync(() => {
+            done(result);
+          }),
+      };
+
+      const fiber = Effect.runFork(
+        runQuestionnaire(questions).pipe(
+          Effect.provideService(Keyboard, keyboard),
+          Effect.provideService(Renderer, renderer),
+          Effect.provideService(FileSuggestions, makeFileSuggestions(cwd)),
+          Effect.catchCause((cause) =>
+            Effect.sync(() => {
+              console.error("question flow failed", cause);
+              done(new QuestionResult({ questions: [...questions], answers: [], cancelled: true }));
+            }),
+          ),
         ),
-      ),
-    );
+      );
 
-    // Width/state-keyed render cache: the TUI calls render() on every
-    // frame, but the scene only changes when the machine emits a new
-    // snapshot or the terminal is resized (tui.md "Performance").
-    const scene = makeSceneRenderer(() => cell.state, theme);
+      // Width/state-keyed render cache: the TUI calls render() on every
+      // frame, but the scene only changes when the machine emits a new
+      // snapshot or the terminal is resized (tui.md "Performance").
+      const scene = makeSceneRenderer(() => cell.state, theme);
 
-    const feed = (data: string): void => {
-      // app.tools.expand (default ctrl+o): keep the transcript's tool-output
-      // expansion toggle working while the questionnaire owns input focus.
-      // The app only routes app actions through the editor, which is not
-      // focused here, so intercept the key ourselves. keybindings.matches()
-      // honors the user's keybindings.json (rebinds, "[]" disables).
-      if (keybindings.matches(data, "app.tools.expand")) {
-        ui.setToolsExpanded(!ui.getToolsExpanded());
-        return;
-      }
-      // ctrl+y copies the current question's text. The core has no binding
-      // for it, so it never reaches the keyboard queue.
-      if (data === "\x19") {
-        const text = questionClipboardText(cell.state);
-        if (text !== "") {
-          void copyToClipboard(text).then(
-            () => ui.notify("Copied question"),
-            (cause: unknown) =>
-              ui.notify(
-                `Copy failed: ${cause instanceof Error ? cause.message : String(cause)}`,
-                "error",
-              ),
-          );
+      const feed = (data: string): void => {
+        // app.tools.expand (default ctrl+o): keep the transcript's tool-output
+        // expansion toggle working while the questionnaire owns input focus.
+        // The app only routes app actions through the editor, which is not
+        // focused here, so intercept the key ourselves. keybindings.matches()
+        // honors the user's keybindings.json (rebinds, "[]" disables).
+        if (keybindings.matches(data, "app.tools.expand")) {
+          ui.setToolsExpanded(!ui.getToolsExpanded());
+          return;
         }
-        return;
-      }
-      const key = parseKey(data);
-      if (key) Effect.runSync(Queue.offer(keys, key));
-    };
+        // ctrl+y copies the current question's text. The core has no binding
+        // for it, so it never reaches the keyboard queue.
+        if (data === "\x19") {
+          const text = questionClipboardText(cell.state);
+          if (text !== "") {
+            void copyToClipboard(text).then(
+              () => ui.notify("Copied question"),
+              (cause: unknown) =>
+                ui.notify(
+                  `Copy failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+                  "error",
+                ),
+            );
+          }
+          return;
+        }
+        const key = parseKey(data);
+        if (key) Effect.runSync(Queue.offer(keys, key));
+      };
 
-    return {
-      render: (width) => scene.render(width),
-      invalidate: () => {
-        scene.invalidate();
-        tui.requestRender();
-      },
-      handleInput: feed,
-      // pi normalizes wheel events to logical lines (the renderer applies
-      // `WheelScrollAccelerator`), so the delta is the step count directly.
-      // Reuse the arrow-key path so wheel and keyboard share one cursor model.
-      handleMouse: (event) => {
-        if (event.type !== "wheel") return undefined;
-        const delta = event.wheelDelta ?? 0;
-        if (delta === 0) return { handled: false };
-        const arrow = delta > 0 ? "\x1b[B" : "\x1b[A";
-        for (let i = 0; i < Math.abs(delta); i++) feed(arrow);
-        return { handled: true };
-      },
-      dispose: () => {
-        Effect.runSync(Fiber.interrupt(fiber));
-      },
-    };
-  });
+      return {
+        render: (width) => scene.render(width),
+        invalidate: () => {
+          scene.invalidate();
+          tui.requestRender();
+        },
+        handleInput: feed,
+        // pi normalizes wheel events to logical lines (the renderer applies
+        // `WheelScrollAccelerator`), so the delta is the step count directly.
+        // Reuse the arrow-key path so wheel and keyboard share one cursor model.
+        handleMouse: (event) => {
+          if (event.type !== "wheel") return undefined;
+          const delta = event.wheelDelta ?? 0;
+          if (delta === 0) return { handled: false };
+          const arrow = delta > 0 ? "\x1b[B" : "\x1b[A";
+          for (let i = 0; i < Math.abs(delta); i++) feed(arrow);
+          return { handled: true };
+        },
+        dispose: () => {
+          Effect.runSync(Fiber.interrupt(fiber));
+        },
+      };
+    },
+    { blocked: { kind: "question", message: blockedMessage(questions) } },
+  );
 
 /**
  * Width/state-keyed scene renderer for the question box (tui.md

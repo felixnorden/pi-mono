@@ -96,10 +96,12 @@ describe("runQuestionUi input routing", () => {
   const makeFakeUi = (): {
     ui: ExtensionUIContext;
     component: () => { handleInput: (data: string) => void };
+    customOptions: () => unknown;
     setToolsExpanded: ReturnType<typeof vi.fn>;
   } => {
     let expanded = false;
     let component: { handleInput: (data: string) => void } | undefined;
+    let customOptions: unknown;
     // Mirror the app's KEYBINDINGS: TUI defaults plus the app.tools.expand
     // action (default ctrl+o), so `matches` has real semantics.
     const keybindings = new KeybindingsManager({
@@ -114,7 +116,9 @@ describe("runQuestionUi input routing", () => {
           injectedKeybindings: unknown,
           done: () => void,
         ) => unknown,
+        options: unknown,
       ) => {
+        customOptions = options;
         component = factory({ requestRender: () => {} }, {}, keybindings, () => {}) as {
           handleInput: (data: string) => void;
         };
@@ -128,6 +132,7 @@ describe("runQuestionUi input routing", () => {
     return {
       ui: ui as unknown as ExtensionUIContext,
       component: () => component!,
+      customOptions: () => customOptions,
       setToolsExpanded: ui.setToolsExpanded as unknown as ReturnType<typeof vi.fn>,
     };
   };
@@ -142,6 +147,30 @@ describe("runQuestionUi input routing", () => {
       multiple: false,
     }),
   ];
+
+  it("reports blocked program status while a question waits", () => {
+    const { ui, customOptions } = makeFakeUi();
+    void runQuestionUi(ui, questions, "/tmp");
+    expect(customOptions()).toEqual({
+      blocked: { kind: "question", message: "Answer the question" },
+    });
+  });
+
+  it("uses a count for several questions", () => {
+    const { ui, customOptions } = makeFakeUi();
+    const second = new Question({
+      id: "q2",
+      label: "Q2",
+      prompt: "Pick another?",
+      options: [new Option({ label: "Yes" })],
+      allowOther: true,
+      multiple: false,
+    });
+    void runQuestionUi(ui, [...questions, second], "/tmp");
+    expect(customOptions()).toEqual({
+      blocked: { kind: "question", message: "Answer 2 questions" },
+    });
+  });
 
   it("toggles tool output expansion on ctrl+o while the questionnaire is open", () => {
     const { ui, component, setToolsExpanded } = makeFakeUi();
