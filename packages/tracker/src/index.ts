@@ -2,10 +2,8 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { makeBorderedBox, VimRouter } from "@ftrdotdev/pi-tui";
-import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
-import { Effect, Layer, ManagedRuntime, Option, Result } from "effect";
+import { Effect, Option, Result } from "effect";
 import { join } from "node:path";
-import { ClassifierGateway } from "./compaction/classifier.ts";
 import { CompletionObserver } from "./compaction/completion.ts";
 import { DECISION_CUSTOM_TYPE, encodeDecisionRecord } from "./compaction/decision-record.ts";
 import { FootprintRecorder, productionProbe, type ToolEvent } from "./compaction/footprint.ts";
@@ -18,10 +16,7 @@ import {
 import { TodoItem, TodoList, TrackerState, emptyState, encodeState } from "./core/domain.ts";
 import { TrackerPersistence } from "./core/persistence.ts";
 import { SMART_COMPACTION_CUSTOM_TYPE } from "./compaction/pointer.ts";
-import {
-  SMART_COMPACTION_CONFIG_FILE,
-  SmartCompactionSettingsService,
-} from "./compaction/settings.ts";
+import { SMART_COMPACTION_CONFIG_FILE } from "./compaction/settings.ts";
 import { SettleDecider } from "./compaction/settle.ts";
 import { TrackerError, TrackerStore, type ItemSpec, type UpdateItemPatch } from "./core/store.ts";
 import {
@@ -43,9 +38,7 @@ import {
   type TrackerUiAction,
 } from "./presentation/ui.ts";
 import { VimSettingsService } from "./presentation/vim-settings.ts";
-
-/** Custom-entry type used to persist the tracker state in the session. */
-const CUSTOM_TYPE = "tracker/state";
+import { CUSTOM_TYPE, makeTrackerRuntime } from "./layers.ts";
 
 // --------------------------------------------------------------------------
 // Effect bridge
@@ -138,23 +131,11 @@ export default function (pi: ExtensionAPI): void {
   // One shared config path: the smart-compaction reader and the vim reader both
   // read `tui.json`, owned by the TUI package.
   const configPath = join(getAgentDir(), SMART_COMPACTION_CONFIG_FILE);
-  const decisionServices = Layer.mergeAll(
-    CompletionObserver.layer,
-    ClassifierGateway.layer,
-    FootprintRecorder.layer(probe),
-    SmartCompactionSettingsService.make(configPath),
-    VimSettingsService.make(configPath),
-  );
-
-  const runtime = ManagedRuntime.make(
-    SettleDecider.layer(probe).pipe(
-      Layer.provideMerge(Layer.mergeAll(TrackerStore.layer, decisionServices)),
-      Layer.provideMerge(
-        TrackerPersistence.layer((encoded) => pi.appendEntry(CUSTOM_TYPE, encoded)),
-      ),
-      Layer.provide(NodeFileSystem.layer),
-    ),
-  );
+  const runtime = makeTrackerRuntime({
+    appendEntry: (type, data) => pi.appendEntry(type, data),
+    configPath,
+    probe,
+  });
 
   /** Mirror of the store state, read by the widget and tool renderers. */
   let state: TrackerState = emptyState();
