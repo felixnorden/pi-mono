@@ -26,7 +26,7 @@ the subsumption checklist that decides when an example case may be deleted.
 
 The runner configuration every package spreads is `src/vitest-config.ts`,
 exported as `@ftrdotdev/pi-test-kit/vitest`. It carries only settings that must
-be identical in all five packages. A package config spreads it and adds only
+be identical in all six packages. A package config spreads it and adds only
 what it could not express without knowing its own directory: its name and its
 test-bearing roots.
 
@@ -71,7 +71,7 @@ Never qualifies: a specific incident payload; an exact glyph, pixel or default v
 
 ## Shuffle runs
 
-`bun run test:shuffle` runs the five unit projects three times, each with a
+`bun run test:shuffle` runs the six unit projects three times, each with a
 different order seed. The seeds live in `run-policy.ts` beside the property
 budget (`SHUFFLE_SEEDS`), so the choice is reviewable in one place; the script
 restates them because a shell command cannot read a TypeScript constant.

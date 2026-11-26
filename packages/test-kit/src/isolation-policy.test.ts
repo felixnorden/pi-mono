@@ -9,7 +9,7 @@ const EVAL_CONFIG = fileURLToPath(new URL("../../tracker/evals/vitest.config.ts"
 it("every unit project resolves without per-file isolation", async () => {
   const vitest = await createVitest({ root: REPOSITORY_ROOT, watch: false });
   try {
-    expect(vitest.projects).toHaveLength(5);
+    expect(vitest.projects).toHaveLength(6);
     for (const project of vitest.projects) {
       expect(project.config.isolate).toBe(false);
     }

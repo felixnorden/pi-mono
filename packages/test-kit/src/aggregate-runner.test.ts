@@ -5,7 +5,7 @@ import { createVitest } from "vitest/node";
 
 const KIT_DIR = fileURLToPath(new URL("..", import.meta.url));
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
-const UNIT_PROJECTS = ["inquiry", "qrspi", "test-kit", "tracker", "tui"];
+const UNIT_PROJECTS = ["delegates", "inquiry", "qrspi", "test-kit", "tracker", "tui"];
 
 it("a root run that selects no project fails", () => {
   let status = 0;
@@ -26,7 +26,7 @@ it("a root run that selects no project fails", () => {
   expect(output).toMatch(/No projects were found/);
 });
 
-it("the root configuration names the five unit projects and nothing else", async () => {
+it("the root configuration names the six unit projects and nothing else", async () => {
   const vitest = await createVitest({ root: REPOSITORY_ROOT, watch: false });
   try {
     expect(vitest.projects.map((project) => project.name).sort()).toEqual(UNIT_PROJECTS);
