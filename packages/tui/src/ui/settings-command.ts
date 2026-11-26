@@ -19,6 +19,7 @@ import {
   type SettingsLanguage,
 } from "../config.ts";
 import { VimRouter } from "../vim/vim-router.ts";
+import { factsFor, flagOf } from "../chrome/facts.ts";
 
 interface SettingItem {
   id: string;
@@ -54,19 +55,6 @@ const COPY = {
       vim: "Vim mode",
       language: "Language",
       iconMode: "Icon mode",
-      cwd: "CWD",
-      gitBranch: "Git branch",
-      gitStatus: "Git status",
-      gitCommit: "Git commit (detached)",
-      runtime: "Runtime",
-      context: "Context bar",
-      tokens: "Tokens",
-      cost: "Cost",
-      extensionStatuses: "Extension status line",
-      totalDuration: "Total duration",
-      tokenCounts: "Token counts",
-      stallDetails: "Stall details",
-      costRate: "Cost rate",
       smartCompactionEnabled: "Smart compaction",
       smartCompactionClassifier: "Compaction classifier",
       smartCompactionNeedsContextProbability: "Needs-context probability",
@@ -275,37 +263,32 @@ function buildIconsItems(config: TuiConfig, copy: SettingsCopy): SettingItem[] {
 }
 
 function buildSegmentsItems(config: TuiConfig, copy: SettingsCopy): SettingItem[] {
-  const segs = config.footerSegments;
-  const flag = (value: boolean) => (value ? copy.values.on : copy.values.off);
-  return [
-    { id: "cwd", label: copy.labels.cwd, currentValue: flag(segs.cwd) },
-    { id: "gitBranch", label: copy.labels.gitBranch, currentValue: flag(segs.gitBranch) },
-    { id: "gitStatus", label: copy.labels.gitStatus, currentValue: flag(segs.gitStatus) },
-    { id: "gitCommit", label: copy.labels.gitCommit, currentValue: flag(segs.gitCommit) },
-    { id: "runtime", label: copy.labels.runtime, currentValue: flag(segs.runtime) },
-    { id: "context", label: copy.labels.context, currentValue: flag(segs.context) },
-    { id: "tokens", label: copy.labels.tokens, currentValue: flag(segs.tokens) },
-    { id: "cost", label: copy.labels.cost, currentValue: flag(segs.cost) },
-    {
-      id: "extensionStatuses",
-      label: copy.labels.extensionStatuses,
-      currentValue: flag(segs.extensionStatuses),
-    },
-  ];
+  return buildFactItems("footer", config, copy);
 }
 
 function buildTelemetryItems(config: TuiConfig, copy: SettingsCopy): SettingItem[] {
-  const telemetry = config.telemetry;
   const flag = (value: boolean) => (value ? copy.values.on : copy.values.off);
   return [
-    { id: "enabled", label: copy.labels.enabled, currentValue: flag(telemetry.enabled) },
-    { id: "tps", label: "TPS", currentValue: flag(telemetry.tps) },
-    { id: "ttft", label: "TTFT", currentValue: flag(telemetry.ttft) },
-    { id: "duration", label: copy.labels.totalDuration, currentValue: flag(telemetry.duration) },
-    { id: "tokens", label: copy.labels.tokenCounts, currentValue: flag(telemetry.tokens) },
-    { id: "stalls", label: copy.labels.stallDetails, currentValue: flag(telemetry.stalls) },
-    { id: "cost", label: copy.labels.costRate, currentValue: flag(telemetry.cost) },
+    { id: "enabled", label: copy.labels.enabled, currentValue: flag(config.telemetry.enabled) },
+    ...buildFactItems("notify", config, copy),
   ];
+}
+
+/** The registry's keyed facts for one surface, in registry order. */
+function buildFactItems(
+  surface: "footer" | "notify",
+  config: TuiConfig,
+  copy: SettingsCopy,
+): SettingItem[] {
+  const section: Record<string, boolean> =
+    surface === "footer" ? config.footerSegments : config.telemetry;
+  const flag = (value: boolean) => (value ? copy.values.on : copy.values.off);
+  return factsFor(surface).flatMap((fact) => {
+    const key = fact.key;
+    if (key === undefined || fact.label === undefined) return [];
+    const id = flagOf(key);
+    return [{ id, label: fact.label, currentValue: flag(section[id] ?? false) }];
+  });
 }
 
 function buildItems(

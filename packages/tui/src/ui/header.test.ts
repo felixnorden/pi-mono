@@ -1,138 +1,111 @@
 import { assert, it, vi } from "@effect/vitest";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
-import { headerCtxDouble, headerPiDouble } from "../../test-support/doubles.ts";
-import { Effect, Random } from "effect";
-import { VERSION } from "@earendil-works/pi-coding-agent";
+import { headerCtxDouble, stubChromePort } from "../../test-support/doubles.ts";
+import { Effect } from "effect";
+import { VERSION, type Theme } from "@earendil-works/pi-coding-agent";
+import { visibleWidth } from "@earendil-works/pi-tui";
+import type { ChromePort } from "../chrome/port.ts";
 import { HeaderRenderService, installHeader, resetScreenClearMemory } from "./header.ts";
 
-// Pixel parity: the header must render byte-identically through makeBorderedBox
-// as it did with its hand-rolled box (captured before the refactor). The tips
-// shuffle draws from Effect's Random service, so every construction in this
-// file runs under a fixed seed to keep the tips cells — and therefore the
-// frozen tables — deterministic.
+// Pixel parity: the header renders byte-identically through makeBorderedBox.
+// The header is deterministic (no Random draw, no tips panel), so the table
+// needs no seed.
 const plainTheme = themeDouble({ bold: (text) => `*${text}*` });
 
 const REAL_PROCESS = process;
 const REAL_STDOUT = process.stdout;
 const REAL_IS_TTY = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
 
-const pi = headerPiDouble({
-  getCommands: () => [
-    { name: "tui" },
-    { name: "settings" },
-    { name: "model" },
-    { name: "preview" },
-  ],
-  getThinkingLevel: () => "off",
-});
+/** A port whose only meaningful fact for the header is its theme. */
+const headerPort = (theme: Theme): ChromePort => stubChromePort({ theme: () => theme });
 
-const ctx = headerCtxDouble({
-  model: { provider: "anthropic", id: "claude-sonnet-4" },
-  cwd: "/projects/pi-mono/packages/tui",
-  ui: { theme: plainTheme },
-});
-
-const TIPS_SEED = "pixel-parity";
+const WIDTHS = [24, 30, 40, 60, 80, 100, 120];
+const FROZEN_VERSION = "v1.5.0";
 
 const EXPECTED: Record<string, string[]> = {
-  20: ["Pi v0.84.4"],
   24: [
-    "\u256d\u2500\u2500\u2500 Pi v0.84.4 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
-    "\u2502                      \u2502",
-    "\u2502                      \u2502",
-    "\u2502     \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588        \u2502",
-    "\u2502     \u2588\u2588\u2588   \u2588\u2588\u2588        \u2502",
-    "\u2502     \u2588\u2588\u2588\u2588\u2588\u2588   \u2588\u2588\u2588     \u2502",
-    "\u2502     \u2588\u2588\u2588      \u2588\u2588\u2588     \u2502",
-    "\u2502                      \u2502",
-    "\u2502*Let's make some Pi\u001b[0m...\u001b[0m\u2502",
-    "\u2502anthropic/claude-so\u001b[0m...\u001b[0m\u2502",
-    "\u2502/projects/pi-mono/p\u001b[0m...\u001b[0m\u2502",
-    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f",
+    "╭─── Pi v1.5.0 ────────╮",
+    "│                      │",
+    "│                      │",
+    "│     █████████        │",
+    "│     ███   ███        │",
+    "│     ██████   ███     │",
+    "│     ███      ███     │",
+    "│                      │",
+    "│*Let's make some Pi\u001b[0m...\u001b[0m│",
+    "╰──────────────────────╯",
   ],
   30: [
-    "\u256d\u2500\u2500\u2500 Pi v0.84.4 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
-    "\u2502                            \u2502",
-    "\u2502                            \u2502",
-    "\u2502        \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588           \u2502",
-    "\u2502        \u2588\u2588\u2588   \u2588\u2588\u2588           \u2502",
-    "\u2502        \u2588\u2588\u2588\u2588\u2588\u2588   \u2588\u2588\u2588        \u2502",
-    "\u2502        \u2588\u2588\u2588      \u2588\u2588\u2588        \u2502",
-    "\u2502                            \u2502",
-    "\u2502  *Let's make some Pi(e)*   \u2502",
-    "\u2502anthropic/claude-sonnet-4\u001b[0m...\u001b[0m\u2502",
-    "\u2502/projects/pi-mono/package\u001b[0m...\u001b[0m\u2502",
-    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f",
+    "╭─── Pi v1.5.0 ──────────────╮",
+    "│                            │",
+    "│                            │",
+    "│        █████████           │",
+    "│        ███   ███           │",
+    "│        ██████   ███        │",
+    "│        ███      ███        │",
+    "│                            │",
+    "│  *Let's make some Pi(e)*   │",
+    "╰────────────────────────────╯",
   ],
   40: [
-    "\u256d\u2500\u2500\u2500 Pi v0.84.4 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
-    "\u2502                                      \u2502",
-    "\u2502                                      \u2502",
-    "\u2502             \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588                \u2502",
-    "\u2502             \u2588\u2588\u2588   \u2588\u2588\u2588                \u2502",
-    "\u2502             \u2588\u2588\u2588\u2588\u2588\u2588   \u2588\u2588\u2588             \u2502",
-    "\u2502             \u2588\u2588\u2588      \u2588\u2588\u2588             \u2502",
-    "\u2502                                      \u2502",
-    "\u2502       *Let's make some Pi(e)*        \u2502",
-    "\u2502anthropic/claude-sonnet-4 \u00b7 thinkin\u001b[0m...\u001b[0m\u2502",
-    "\u2502    /projects/pi-mono/packages/tui    \u2502",
-    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f",
+    "╭─── Pi v1.5.0 ────────────────────────╮",
+    "│                                      │",
+    "│                                      │",
+    "│             █████████                │",
+    "│             ███   ███                │",
+    "│             ██████   ███             │",
+    "│             ███      ███             │",
+    "│                                      │",
+    "│       *Let's make some Pi(e)*        │",
+    "╰──────────────────────────────────────╯",
   ],
   60: [
-    "\u256d\u2500\u2500\u2500 Pi v0.84.4 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
-    "\u2502                                        \u2502                 \u2502",
-    "\u2502                                        \u2502 *Welcome*       \u2502",
-    "\u2502             \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588                  \u2502 Ask Pi anything \u2502",
-    "\u2502             \u2588\u2588\u2588   \u2588\u2588\u2588                  \u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2502",
-    "\u2502             \u2588\u2588\u2588\u2588\u2588\u2588   \u2588\u2588\u2588               \u2502 *Commands*      \u2502",
-    "\u2502             \u2588\u2588\u2588      \u2588\u2588\u2588               \u2502 /tui            \u2502",
-    "\u2502                                        \u2502 /copy           \u2502",
-    "\u2502        *Let's make some Pi(e)*         \u2502 /logout         \u2502",
-    "\u2502anthropic/claude-sonnet-4 \u00b7 thinking\u001b[0m...\u001b[0m \u2502 /scoped-models  \u2502",
-    "\u2502    /projects/pi-mono/packages/tui      \u2502                 \u2502",
-    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f",
+    "╭─── Pi v1.5.0 ────────────────────────────────────────────╮",
+    "│                                                          │",
+    "│                                                          │",
+    "│                       █████████                          │",
+    "│                       ███   ███                          │",
+    "│                       ██████   ███                       │",
+    "│                       ███      ███                       │",
+    "│                                                          │",
+    "│                 *Let's make some Pi(e)*                  │",
+    "╰──────────────────────────────────────────────────────────╯",
   ],
   80: [
-    "\u256d\u2500\u2500\u2500 Pi v0.84.4 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
-    "\u2502                                                      \u2502                       \u2502",
-    "\u2502                                                      \u2502 *Welcome*             \u2502",
-    "\u2502                    \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588                         \u2502 Ask Pi anything       \u2502",
-    "\u2502                    \u2588\u2588\u2588   \u2588\u2588\u2588                         \u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2502",
-    "\u2502                    \u2588\u2588\u2588\u2588\u2588\u2588   \u2588\u2588\u2588                      \u2502 *Commands*            \u2502",
-    "\u2502                    \u2588\u2588\u2588      \u2588\u2588\u2588                      \u2502 /tui                  \u2502",
-    "\u2502                                                      \u2502 /copy                 \u2502",
-    "\u2502               *Let's make some Pi(e)*                \u2502 /logout               \u2502",
-    "\u2502      anthropic/claude-sonnet-4 \u00b7 thinking off        \u2502 /scoped-models        \u2502",
-    "\u2502           /projects/pi-mono/packages/tui             \u2502                       \u2502",
-    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f",
+    "╭─── Pi v1.5.0 ────────────────────────────────────────────────────────────────╮",
+    "│                                                                              │",
+    "│                                                                              │",
+    "│                                 █████████                                    │",
+    "│                                 ███   ███                                    │",
+    "│                                 ██████   ███                                 │",
+    "│                                 ███      ███                                 │",
+    "│                                                                              │",
+    "│                           *Let's make some Pi(e)*                            │",
+    "╰──────────────────────────────────────────────────────────────────────────────╯",
   ],
   100: [
-    "\u256d\u2500\u2500\u2500 Pi v0.84.4 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
-    "\u2502                                                                     \u2502                            \u2502",
-    "\u2502                                                                     \u2502 *Welcome*                  \u2502",
-    "\u2502                            \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588                                \u2502 Ask Pi anything            \u2502",
-    "\u2502                            \u2588\u2588\u2588   \u2588\u2588\u2588                                \u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500     \u2502",
-    "\u2502                            \u2588\u2588\u2588\u2588\u2588\u2588   \u2588\u2588\u2588                             \u2502 *Commands*                 \u2502",
-    "\u2502                            \u2588\u2588\u2588      \u2588\u2588\u2588                             \u2502 /tui                       \u2502",
-    "\u2502                                                                     \u2502 /copy                      \u2502",
-    "\u2502                      *Let's make some Pi(e)*                        \u2502 /logout                    \u2502",
-    "\u2502              anthropic/claude-sonnet-4 \u00b7 thinking off               \u2502 /scoped-models             \u2502",
-    "\u2502                   /projects/pi-mono/packages/tui                    \u2502                            \u2502",
-    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f",
+    "╭─── Pi v1.5.0 ────────────────────────────────────────────────────────────────────────────────────╮",
+    "│                                                                                                  │",
+    "│                                                                                                  │",
+    "│                                           █████████                                              │",
+    "│                                           ███   ███                                              │",
+    "│                                           ██████   ███                                           │",
+    "│                                           ███      ███                                           │",
+    "│                                                                                                  │",
+    "│                                     *Let's make some Pi(e)*                                      │",
+    "╰──────────────────────────────────────────────────────────────────────────────────────────────────╯",
   ],
   120: [
-    "\u256d\u2500\u2500\u2500 Pi v0.84.4 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256e",
-    "\u2502                                                                                        \u2502                             \u2502",
-    "\u2502                                                                                        \u2502 *Welcome*                   \u2502",
-    "\u2502                                     \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588                                          \u2502 Ask Pi anything             \u2502",
-    "\u2502                                     \u2588\u2588\u2588   \u2588\u2588\u2588                                          \u2502 \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500      \u2502",
-    "\u2502                                     \u2588\u2588\u2588\u2588\u2588\u2588   \u2588\u2588\u2588                                       \u2502 *Commands*                  \u2502",
-    "\u2502                                     \u2588\u2588\u2588      \u2588\u2588\u2588                                       \u2502 /tui                        \u2502",
-    "\u2502                                                                                        \u2502 /copy                       \u2502",
-    "\u2502                                *Let's make some Pi(e)*                                 \u2502 /logout                     \u2502",
-    "\u2502                       anthropic/claude-sonnet-4 \u00b7 thinking off                         \u2502 /scoped-models              \u2502",
-    "\u2502                            /projects/pi-mono/packages/tui                              \u2502                             \u2502",
-    "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f",
+    "╭─── Pi v1.5.0 ────────────────────────────────────────────────────────────────────────────────────────────────────────╮",
+    "│                                                                                                                      │",
+    "│                                                                                                                      │",
+    "│                                                     █████████                                                        │",
+    "│                                                     ███   ███                                                        │",
+    "│                                                     ██████   ███                                                     │",
+    "│                                                     ███      ███                                                     │",
+    "│                                                                                                                      │",
+    "│                                               *Let's make some Pi(e)*                                                │",
+    "╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯",
   ],
 };
 
@@ -140,7 +113,6 @@ const EXPECTED: Record<string, string[]> = {
 // dependency bump does not break pixel parity. A version of a different length
 // changes the top-border padding, so restore each boxed row to its frozen width
 // by adding or removing trailing dashes before the closing corner.
-const FROZEN_VERSION = "v0.84.4";
 for (const [width, lines] of Object.entries(EXPECTED)) {
   EXPECTED[width] = lines.map((line) => {
     if (!line.includes(FROZEN_VERSION)) return line;
@@ -152,66 +124,81 @@ for (const [width, lines] of Object.entries(EXPECTED)) {
   });
 }
 
-// Each width renders through the service layer entry under the fixed seed.
-for (const width of Object.keys(EXPECTED)) {
+for (const width of WIDTHS) {
   it.effect(`renders the boxed header identically at width ${width}`, () =>
     Effect.gen(function* () {
       const svc = yield* HeaderRenderService;
-      assert.deepStrictEqual(yield* svc.render(Number(width)), EXPECTED[width]);
-    }).pipe(Effect.provide(HeaderRenderService.make(pi, ctx)), Random.withSeed(TIPS_SEED)),
+      assert.deepStrictEqual(yield* svc.render(width), EXPECTED[String(width)]);
+    }).pipe(Effect.provide(HeaderRenderService.make(headerPort(plainTheme)))),
   );
 }
 
-it.effect("header tips are fixed at service build while live inputs are re-read per run", () => {
-  let thinking = "off";
-  const mutablePi = headerPiDouble({
-    getCommands: () => [
-      { name: "tui" },
-      { name: "settings" },
-      { name: "model" },
-      { name: "preview" },
-    ],
-    getThinkingLevel: () => thinking,
+it.effect("the header renders no fact other than its version", () =>
+  Effect.gen(function* () {
+    // Arrange: the layer with a model name and a cwd the footer owns.
+    const svc = yield* HeaderRenderService;
+
+    // Act: render at 80.
+    const lines = yield* svc.render(80);
+    const joined = lines.join("\n");
+
+    // Assert: none of the footer's facts appear, and the version does.
+    assert.ok(!joined.includes("anthropic"));
+    assert.ok(!joined.includes("claude-sonnet-4"));
+    assert.ok(!joined.includes("/projects/pi-mono"));
+    assert.ok(!joined.includes("thinking"));
+    assert.ok(!joined.includes("/scoped-models"));
+    assert.ok(joined.includes(`Pi v${VERSION}`));
+  }).pipe(Effect.provide(HeaderRenderService.make(headerPort(plainTheme)))),
+);
+
+it.effect("the header renders from the port's theme", () => {
+  // Arrange: a marker theme that labels accent and bold text.
+  const markerTheme = themeDouble({
+    fg: (color, text) => `${color}:${text}`,
+    bold: (text) => `*${text}*`,
   });
-  const mutableCtx = headerCtxDouble({
-    model: { provider: "anthropic", id: "claude-sonnet-4" },
-    cwd: "/projects/pi-mono/packages/tui",
-    ui: { theme: plainTheme },
-  });
-  const layer = HeaderRenderService.make(mutablePi, mutableCtx);
 
   return Effect.gen(function* () {
     const svc = yield* HeaderRenderService;
-    const first = yield* svc.render(60);
-    thinking = "high";
-    (mutableCtx as { cwd: string }).cwd = "/workspace/elsewhere";
-    const second = yield* svc.render(60);
 
-    // The tips cells (everything after the column separator) are frozen at
-    // service build: identical across both runs, including the four slash
-    // commands. The left cells re-read live inputs per run.
-    // Row shape: rail │ LEFT cell │ tips cell │ rail — the tips cell is the
-    // second split part after the rail-separated LEFT cell.
-    const tipsCells = (lines: readonly string[]) =>
-      lines.map((line) => {
-        const parts = line.split("│");
-        const cell = parts.length >= 3 ? parts[2] : undefined;
-        return cell?.trim() ?? "";
-      });
-    assert.deepStrictEqual(tipsCells(second), tipsCells(first));
-    assert.deepStrictEqual(tipsCells(first).slice(6, 10), [
-      "/tui",
-      "/copy",
-      "/logout",
-      "/scoped-models",
-    ]);
+    // Act: render at 60.
+    const lines = yield* svc.render(60);
 
-    // Live re-reads per run: the model/thinking row (index 9) and the cwd row
-    // (index 10) change when the fake live inputs change.
-    assert.notStrictEqual(second[9], first[9]);
-    assert.notStrictEqual(second[10], first[10]);
-  }).pipe(Effect.provide(layer), Random.withSeed(TIPS_SEED));
+    // Assert: the title carries the port theme's bold marker; the footer's
+    // model fact stays absent.
+    assert.ok(lines[8]!.includes("*Let's make some Pi(e)*"));
+    assert.ok(lines[0]!.includes("accent:"));
+    assert.ok(!lines.join("\n").includes("anthropic"));
+  }).pipe(Effect.provide(HeaderRenderService.make(headerPort(markerTheme))));
 });
+
+it.effect("the header box is 10 rows at every width at or above 24", () =>
+  Effect.gen(function* () {
+    const svc = yield* HeaderRenderService;
+
+    for (const width of WIDTHS) {
+      if (width < 24) continue;
+      const lines = yield* svc.render(width);
+      assert.strictEqual(lines.length, 10, `width ${width}: row count`);
+      assert.ok(lines[0]!.startsWith("╭─"), `width ${width}: top border`);
+      assert.ok(lines[0]!.includes(`Pi v${VERSION}`), `width ${width}: version label`);
+      assert.ok(lines[lines.length - 1]!.startsWith("\u2570"), `width ${width}: bottom border`);
+      for (const line of lines) {
+        assert.strictEqual(visibleWidth(line), width, `width ${width}: line width`);
+      }
+    }
+  }).pipe(Effect.provide(HeaderRenderService.make(headerPort(plainTheme)))),
+);
+
+it.effect("the header is deterministic without a seed", () =>
+  Effect.gen(function* () {
+    const svc = yield* HeaderRenderService;
+    const first = yield* svc.render(80);
+    const second = yield* svc.render(80);
+    assert.deepStrictEqual(first, second);
+  }).pipe(Effect.provide(HeaderRenderService.make(headerPort(plainTheme)))),
+);
 
 it("installHeader registers a closure component at mount and unregisters on cleanup", () => {
   let captured: ((tui: unknown, theme: unknown) => unknown) | undefined;
@@ -228,7 +215,7 @@ it("installHeader registers a closure component at mount and unregisters on clea
     },
   });
 
-  const cleanup = installHeader(pi, mountCtx);
+  const cleanup = installHeader(mountCtx, headerPort(plainTheme));
 
   assert.strictEqual(typeof captured, "function");
   const componentA = captured!({ mode: "fullscreen" }, plainTheme) as {
@@ -236,27 +223,16 @@ it("installHeader registers a closure component at mount and unregisters on clea
   };
   const linesA = componentA.render(80);
 
-  // Re-mount swaps the slot to a fresh component; both render the header.
+  // Re-mount swaps the slot to a fresh component; both render the same box.
   const componentB = captured!({ mode: "fullscreen" }, plainTheme) as {
     render: (width: number) => string[];
   };
   assert.notStrictEqual(componentA, componentB);
   const linesB = componentB.render(80);
 
-  // The seam uses the ambient Random service for the tips shuffle, so only
-  // the tips cells of rows 6-9 are non-deterministic. Everything else must be
-  // byte-identical to the frozen table: borders, logo rows, title, and the
-  // empty rail rows.
-  const expected80 = EXPECTED[80]!;
-  for (const [label, lines] of [
-    ["first mount", linesA],
-    ["remount", linesB],
-  ] as const) {
-    assert.strictEqual(lines.length, expected80.length, `${label}: line count`);
-    for (const i of [0, 1, 2, 3, 4, 5, 10, 11]) {
-      assert.deepStrictEqual(lines[i], expected80[i], `${label}: row ${i}`);
-    }
-  }
+  // The seam is deterministic: the remount renders the frozen table exactly.
+  assert.deepStrictEqual(linesA, EXPECTED[80]);
+  assert.deepStrictEqual(linesB, EXPECTED[80]);
 
   cleanup();
   assert.strictEqual(unregistered, true);
@@ -298,7 +274,7 @@ it("clears the screen once per process, and only in regular mode", () => {
     captured = factory;
   });
 
-  installHeader(pi, mountCtx);
+  installHeader(mountCtx, headerPort(plainTheme));
   captured!({ mode: "fullscreen" }, plainTheme);
   assert.strictEqual(written.length, 0, "fullscreen must not clear");
 

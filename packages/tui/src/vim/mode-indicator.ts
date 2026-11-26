@@ -1,4 +1,5 @@
 import type { ThemeColor } from "@earendil-works/pi-coding-agent";
+import type { IconGlyphs } from "../icons.ts";
 import type { EditorMode } from "./editor-state.ts";
 
 /**
@@ -30,15 +31,18 @@ export function vimModeTint(state: VimModeState): ThemeColor | undefined {
 }
 
 /**
- * vim's mode indicator for the current modal state: a single letter on the
- * editor's top border (N normal, V visual, I insert); vim-off yields
- * nothing. Injectable via `TuiEditorOptions.getModeIndicator` — the editor
- * never knows vim exists, installEditor supplies the live glyph reading the
- * modal state.
+ * vim's mode indicator for the current modal state: the resolved glyph table's
+ * `vimNormal`/`vimVisual`/`vimInsert` entry on the editor's top border; vim-off
+ * yields nothing. Injectable via `TuiEditorOptions.getModeIndicator` — the
+ * editor never knows vim exists, installEditor supplies the live glyph reading
+ * the modal state and the configured icon mode.
  */
-export function vimModeGlyph(state: VimModeState): string | undefined {
+export function vimModeGlyph(
+  state: VimModeState,
+  glyphs: Pick<IconGlyphs, "vimNormal" | "vimVisual" | "vimInsert">,
+): string | undefined {
   if (!state.enabled) return undefined;
-  if (state.mode === "normal") return "N";
-  if (state.mode === "visual") return "V";
-  return "I";
+  if (state.mode === "normal") return glyphs.vimNormal;
+  if (state.mode === "visual") return glyphs.vimVisual;
+  return glyphs.vimInsert;
 }

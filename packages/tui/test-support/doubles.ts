@@ -18,6 +18,12 @@ import {
   TUI_KEYBINDINGS,
   type TUI,
 } from "@earendil-works/pi-tui";
+import { themeDouble } from "@ftrdotdev/pi-test-kit";
+import { ActivityTracker } from "../src/activity.ts";
+import { GitStatus } from "../src/commands/git-status.ts";
+import { DEFAULT_CONFIG } from "../src/config.ts";
+import type { ChromeFacts, ChromePort } from "../src/chrome/port.ts";
+import type { UsageTotals } from "../src/state.ts";
 
 /** The editor's TUI dependency, with only the members it reads. */
 export const fakeTui = (): TUI =>
@@ -81,3 +87,35 @@ export interface FooterCtxMembers {
 /** A footer context, cast to the context the footer reads. */
 export const footerCtxDouble = (members: FooterCtxMembers): ExtensionContext =>
   members as unknown as ExtensionContext;
+
+const ZERO_TOTALS: UsageTotals = {
+  input: 0,
+  output: 0,
+  cacheRead: 0,
+  cacheWrite: 0,
+  cost: 0,
+  latestCacheHitRate: undefined,
+};
+
+/**
+ * A `ChromePort` as a container of closures, overriding only what a test reads.
+ * The default is a zeroed, plain-theme port under `DEFAULT_CONFIG`.
+ */
+export const stubChromePort = (overrides: Partial<ChromeFacts> = {}): ChromePort => ({
+  facts: {
+    cwd: () => "/stub/cwd",
+    git: () => GitStatus.empty(),
+    runtime: () => [],
+    usage: () => ZERO_TOTALS,
+    model: () => ({ provider: "P", model: "m", effort: undefined }),
+    contextUsage: () => undefined,
+    extensionStatuses: () => new Map(),
+    activity: () => new ActivityTracker(),
+    lastDoneIn: () => undefined,
+    config: () => DEFAULT_CONFIG,
+    theme: () => themeDouble(),
+    now: () => 0,
+    notifyWidth: () => 80,
+    ...overrides,
+  },
+});

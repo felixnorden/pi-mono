@@ -1,20 +1,13 @@
 import { afterEach, assert, it, vi } from "@effect/vitest";
-import { PROPERTY_RUNS, themeDouble } from "@ftrdotdev/pi-test-kit";
+import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
+import { pathArbitrary } from "../test-support/generators.ts";
 import {
-  alignArbitrary,
-  pathArbitrary,
-  segmentMarker,
-  segmentsArbitrary,
-} from "../test-support/generators.ts";
-import {
-  alignRight,
-  cacheHitColor,
   center,
+  effortColor,
   findBottomBorderIndex,
-  fitSegmentsByPriority,
   fmtTokens,
   formatCost,
   formatCwd,
@@ -32,9 +25,6 @@ import {
   visibleWidth,
 } from "./utils.ts";
 
-// Identity theme: styling is a no-op so assertions read the plain text.
-const theme = themeDouble();
-
 const dirs: string[] = [];
 
 /** The home the runner started with; a stub inside a test must not outlive it. */
@@ -47,6 +37,8 @@ afterEach(() => {
 it("stripAnsi removes SGR and OSC sequences", () => {
   assert.strictEqual(stripAnsi("\x1b[31mred\x1b[0m"), "red");
   assert.strictEqual(stripAnsi("a\x1b]0;title\x07b"), "ab");
+  // A non-SGR CSI sequence (erase line) must go too; the old regex kept it.
+  assert.strictEqual(stripAnsi("a\x1b[2Kb"), "ab");
 });
 
 it("formatCwd collapses paths inside HOME and leaves others literal", () => {
@@ -66,6 +58,12 @@ it("truncatePath keeps the first and trailing segments", () => {
   assert.strictEqual(truncatePath("~/dev", 20), "~/dev");
   assert.strictEqual(truncatePath("~/dev/projects/pi-mono/packages/tui", 20), "~/.../packages/tui");
   assert.strictEqual(truncatePath("abcdefgh", 3), "...");
+});
+
+it("truncatePath measures wide characters in columns", () => {
+  const result = truncatePath("~/界/界界界/界界", 10);
+  assert.isAtMost(visibleWidth(result), 10);
+  assert.ok(result.includes("..."));
 });
 
 it("fmtTokens uses plain digits below 1k and scales above", () => {
@@ -99,47 +97,21 @@ it("model, provider, and thinking labels", () => {
   assert.strictEqual(formatProviderLabel("openai"), "Openai");
   assert.strictEqual(formatThinkingLabel("off"), "thinking off");
   assert.strictEqual(formatThinkingLabel("high"), "high effort");
+  assert.strictEqual(effortColor("max"), "thinkingXhigh");
 });
 
 it("threshold colors map to the expected tokens", () => {
   assert.strictEqual(stressColor(50), "accent");
   assert.strictEqual(stressColor(70), "warning");
   assert.strictEqual(stressColor(95), "error");
-  assert.strictEqual(cacheHitColor(10), "error");
-  assert.strictEqual(cacheHitColor(50), "warning");
-  assert.strictEqual(cacheHitColor(80), "success");
   assert.strictEqual(providerColor("anthropic"), "accent");
   assert.strictEqual(providerColor("openai"), "success");
   assert.strictEqual(providerColor("mystery"), "muted");
 });
 
-it("alignRight pads the gap and keeps the right block flush", () => {
-  assert.strictEqual(alignRight("a", "b", 5, theme), "a   b");
-  assert.strictEqual(alignRight("a", "b", 2, theme), "b");
-});
-
-it("fitSegmentsByPriority drops the lowest priority first", () => {
-  const kept = fitSegmentsByPriority(
-    [
-      { text: "a", priority: 0 },
-      { text: "bb", priority: 1 },
-    ],
-    5,
-  );
-  assert.deepStrictEqual(kept, ["a", "bb"]);
-
-  const dropped = fitSegmentsByPriority(
-    [
-      { text: "aaaa", priority: 0 },
-      { text: "bb", priority: 1 },
-    ],
-    4,
-  );
-  assert.deepStrictEqual(dropped, ["bb"]);
-});
-
 it("padRight and center produce the expected columns", () => {
   assert.strictEqual(padRight("ab", 5), "ab   ");
+  assert.strictEqual(visibleWidth(padRight("界", 4)), 4);
   assert.strictEqual(center("ab", 6), "  ab");
 });
 
@@ -159,7 +131,7 @@ it.prop(
   "truncatePath never exceeds the requested width",
   { path: pathArbitrary },
   ({ path }) => {
-    assert.isAtMost(truncatePath(path.path, path.maxLen).length, path.maxLen);
+    assert.isAtMost(visibleWidth(truncatePath(path.path, path.maxLen)), path.maxLen);
   },
   { arbitrary: { runs: PROPERTY_RUNS } },
 );
@@ -171,54 +143,6 @@ it.prop(
     for (const character of truncatePath(path.path, path.maxLen)) {
       assert(character === "." || path.path.includes(character));
     }
-  },
-  { arbitrary: { runs: PROPERTY_RUNS } },
-);
-
-it.prop(
-  "alignRight never exceeds the width and fills it when both blocks fit",
-  { align: alignArbitrary },
-  ({ align }) => {
-    const result = alignRight(align.left, align.right, align.width, theme);
-    assert.isAtMost(visibleWidth(result), align.width);
-    if (visibleWidth(align.left) + visibleWidth(align.right) < align.width) {
-      assert.strictEqual(visibleWidth(result), align.width);
-    }
-  },
-  { arbitrary: { runs: PROPERTY_RUNS } },
-);
-
-it.prop(
-  "fitSegmentsByPriority keeps a kept subset in original order without inventing text",
-  { segments: segmentsArbitrary },
-  ({ segments }) => {
-    // Each segment text starts with a position-unique marker, so it is never a
-    // prefix of another; the join order can be checked without guessing.
-    const inputs = segments.segments.map(
-      (segment, index) => `${segmentMarker[index]}${segment.body}`,
-    );
-    const items = inputs.map((text, index) => ({
-      text,
-      priority: segments.segments[index]!.priority,
-    }));
-    // A kept text is its input, or a truncated prefix followed by the ellipsis.
-    // The truncation carries pi's ANSI reset codes; they are styling, not text.
-    const sourceOf = (kept: string): number => {
-      const plain = stripAnsi(kept);
-      return inputs.findIndex(
-        (input) =>
-          plain === input || (plain.endsWith("...") && input.startsWith(plain.slice(0, -3))),
-      );
-    };
-    const kept = fitSegmentsByPriority(items, segments.maxWidth);
-    let cursor = -1;
-    for (const text of kept) {
-      const at = sourceOf(text);
-      assert.notStrictEqual(at, -1);
-      assert.isAbove(at, cursor);
-      cursor = at;
-    }
-    assert.isAtMost(visibleWidth(kept.join(" ")), segments.maxWidth);
   },
   { arbitrary: { runs: PROPERTY_RUNS } },
 );

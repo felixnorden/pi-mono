@@ -4,13 +4,19 @@ import { type TuiConfig, DEFAULT_CONFIG, TuiConfigService } from "./config.ts";
 import { installEditor } from "./ui/editor.ts";
 import { installFooter } from "./ui/footer.ts";
 import { installHeader } from "./ui/header.ts";
+import { resolveGlyphs } from "./icons.ts";
+import {
+  makePlainChromeProvider,
+  type ChromePort,
+  type ChromeProviderSources,
+} from "./chrome/port.ts";
 import { GitStatus, GitStatusService } from "./commands/git-status.ts";
 import { GitExecutionService } from "./commands/git-execution.ts";
 import { readRuntimeInfo } from "./runtime.ts";
 import { SessionLifecycle } from "./session-lifecycle.ts";
 import { PreviewService, registerPreview } from "./ui/preview.ts";
 import { registerSettingsCommand } from "./ui/settings-command.ts";
-import { formatTurnTelemetry, TurnTelemetryTracker } from "./telemetry.ts";
+import { composeNotifyLine, TurnTelemetryTracker } from "./telemetry.ts";
 import { ActivityTracker, toTrackerEvent, type TrackerEventSource } from "./activity.ts";
 import {
   createInitialState,
@@ -36,6 +42,14 @@ function isTuiContext(ctx: ExtensionContext): boolean {
   }
 }
 
+/**
+ * The one provider-selection call site (D1 port boundary A). Plan 2 keeps this
+ * signature and changes only the body.
+ */
+export function buildChromePort(ctx: ExtensionContext, sources: ChromeProviderSources): ChromePort {
+  return makePlainChromeProvider(ctx, sources);
+}
+
 const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI) {
   const effectContext = yield* Effect.context<
     GitExecutionService | GitStatusService | PreviewService
@@ -56,6 +70,8 @@ const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI) {
   let cleanupHeader: (() => void) | undefined;
   let cleanupFooter: (() => void) | undefined;
   let cleanupEditor: (() => void) | undefined;
+  /** The single mount provider every chrome surface reads (survives uninstall for the notify line). */
+  let mountedPort: ChromePort | undefined;
 
   const getThinkingLevel = () => (sessionLifecycle.isCurrent() ? pi.getThinkingLevel() : "off");
 
@@ -66,22 +82,27 @@ const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI) {
       return;
     }
     if (!active) {
-      cleanupHeader = installHeader(pi, ctx);
-      cleanupFooter = installFooter(
-        ctx,
-        () => state,
-        () => config,
-        () => getModelMeta(ctx, getThinkingLevel),
-        {
-          setRequestRender: (fn) => {
-            requestFooterRender = fn ?? undefined;
-          },
-          scheduleGitRefresh: () => {
-            void scheduleGitRefresh(ctx);
-          },
+      const port = buildChromePort(ctx, {
+        state: () => state,
+        config: () => config,
+        model: () => getModelMeta(ctx, getThinkingLevel),
+        extensionStatuses: () => new Map(), // replaced per mount by footerData
+      });
+      mountedPort = port;
+      cleanupHeader = installHeader(ctx, port);
+      cleanupFooter = installFooter(ctx, port, {
+        setRequestRender: (fn) => {
+          requestFooterRender = fn ?? undefined;
         },
-      );
-      cleanupEditor = installEditor(pi, ctx, { getVimEnabled: () => config.vim, tint });
+        scheduleGitRefresh: () => {
+          void scheduleGitRefresh(ctx);
+        },
+      });
+      cleanupEditor = installEditor(pi, ctx, {
+        getVimEnabled: () => config.vim,
+        getGlyphs: () => resolveGlyphs(port.facts.config().icons.mode),
+        tint,
+      });
       active = true;
     }
   };
@@ -273,13 +294,19 @@ const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI) {
 
   pi.on("agent_settled", (event, ctx) => {
     const telemetry = turnTelemetry.handle(event);
-    if (telemetry && config.enabled && config.telemetry.enabled && isTuiContext(ctx)) {
-      const message = formatTurnTelemetry(
-        telemetry,
-        ctx.ui.theme,
-        config.telemetry,
-        config.icons.mode,
-      );
+    if (
+      telemetry &&
+      config.enabled &&
+      config.telemetry.enabled &&
+      isTuiContext(ctx) &&
+      mountedPort
+    ) {
+      const message = composeNotifyLine(telemetry, {
+        theme: ctx.ui.theme,
+        config: config.telemetry,
+        iconMode: mountedPort.facts.config().icons.mode,
+        width: mountedPort.facts.notifyWidth(),
+      });
       if (message) ctx.ui.notify(message, "info");
     }
   });

@@ -219,6 +219,69 @@ it("j and k work on tabs with more items than fit the visible list", () => {
   assert.strictEqual(selectedShows(ui, "CWD"), true);
 });
 
+const FOOTER_LABELS = [
+  "CWD",
+  "Git branch",
+  "Git status",
+  "Git commit (detached)",
+  "Runtime",
+  "Context usage",
+  "Tokens",
+  "Cost",
+  "Extension status line",
+] as const;
+
+const TELEMETRY_LABELS = [
+  "Enabled",
+  "TPS",
+  "TTFT",
+  "Total duration",
+  "Token counts",
+  "Stall details",
+  "Cost rate",
+] as const;
+
+/** Switch to a tab by pressing `l` `times` times. */
+const goToTab = (ui: SettingsUiHandle, times: number): void => {
+  for (let i = 0; i < times; i++) ui.handleInput("l");
+};
+
+/** Walk the current tab's rows and assert the labels appear in this order. */
+const assertLabelOrder = (ui: SettingsUiHandle, labels: readonly string[]): void => {
+  labels.forEach((label, index) => {
+    if (index > 0) ui.handleInput("j");
+    assert.strictEqual(selectedShows(ui, label), true, `${label} at position ${index}`);
+  });
+};
+
+it("the Footer rows come from the registry, with unchanged labels", () => {
+  const { ui } = makeUi();
+  goToTab(ui, 3);
+  assert.strictEqual(activeTab(ui), "Footer");
+  assertLabelOrder(ui, FOOTER_LABELS);
+});
+
+it("the Telemetry rows come from the registry, with unchanged labels", () => {
+  const { ui } = makeUi();
+  goToTab(ui, 4);
+  assert.strictEqual(activeTab(ui), "Telemetry");
+  assertLabelOrder(ui, TELEMETRY_LABELS);
+});
+
+it("/tui toggles a fact-scoped key from the new default", () => {
+  const { ui, changes } = makeUi();
+  goToTab(ui, 3);
+  for (let i = 0; i < 4; i++) ui.handleInput("j"); // CWD → Runtime
+  assert.strictEqual(selectedShows(ui, "Runtime"), true);
+  ui.handleInput(" ");
+  assert.strictEqual(changes.length, 1);
+  assert.strictEqual(changes[0]!.footerSegments.runtime, true);
+  assert.deepStrictEqual(
+    { ...changes[0]!.footerSegments, runtime: false },
+    DEFAULT_CONFIG.footerSegments,
+  );
+});
+
 it("q and Escape close the settings UI", () => {
   const spy = makeUi();
   spy.ui.handleInput("q");

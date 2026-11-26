@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { configArbitrary } from "../test-support/generators.ts";
+import { FACTS, type FactRecord } from "./chrome/facts.ts";
 import {
   adjustSmartCompactionProbability,
   adjustMaxCandidates,
@@ -23,6 +24,93 @@ import {
 } from "./config.ts";
 
 const TEST_PATH = "/tmp/tui-test/tui.json";
+
+it("the defaults are the registry's defaults", () => {
+  // Arrange: the registry-derived expected values. Each mapping is explicit
+  // because the flag name and the fact key are not always the same.
+  const fromRegistry = {
+    footerSegments: {
+      cwd: FACTS.cwd.defaultEnabled,
+      gitBranch: FACTS.gitBranch.defaultEnabled,
+      gitStatus: FACTS.gitStatus.defaultEnabled,
+      gitCommit: FACTS.gitCommit.defaultEnabled,
+      runtime: FACTS.runtime.defaultEnabled,
+      context: FACTS.contextOccupancy.defaultEnabled,
+      tokens: FACTS.tokenCounts.defaultEnabled,
+      cost: FACTS.cost.defaultEnabled,
+      extensionStatuses: FACTS.extensionStatuses.defaultEnabled,
+    },
+    telemetry: {
+      enabled: true,
+      tps: FACTS.turnTps.defaultEnabled,
+      ttft: FACTS.turnTtft.defaultEnabled,
+      duration: FACTS.turnDuration.defaultEnabled,
+      tokens: FACTS.turnTokens.defaultEnabled,
+      stalls: FACTS.turnStalls.defaultEnabled,
+      cost: FACTS.turnCostRate.defaultEnabled,
+    },
+  };
+
+  // Assert: the live defaults come from the registry, and the quiet default
+  // is the literal set the design names.
+  assert.deepStrictEqual(DEFAULT_CONFIG.footerSegments, fromRegistry.footerSegments);
+  assert.deepStrictEqual(DEFAULT_CONFIG.telemetry, fromRegistry.telemetry);
+  assert.deepStrictEqual(DEFAULT_CONFIG.footerSegments, {
+    cwd: true,
+    gitBranch: true,
+    gitStatus: true,
+    gitCommit: false,
+    runtime: false,
+    context: true,
+    tokens: true,
+    cost: true,
+    extensionStatuses: true,
+  });
+  assert.deepStrictEqual(DEFAULT_CONFIG.telemetry, {
+    enabled: true,
+    tps: true,
+    ttft: true,
+    duration: false,
+    tokens: false,
+    stalls: true,
+    cost: false,
+  });
+  // The same defaults arrive through the partial-file funnel.
+  assert.deepStrictEqual(applyDefaults({}).footerSegments, DEFAULT_CONFIG.footerSegments);
+  assert.deepStrictEqual(applyDefaults({}).telemetry, DEFAULT_CONFIG.telemetry);
+});
+
+it("every registry key exists in the schema and every schema flag maps to a fact", () => {
+  // Arrange: the decoded config and the registry's keyed facts.
+  const decoded = Schema.decodeSync(TuiConfig)(DEFAULT_CONFIG);
+  const facts: readonly FactRecord[] = Object.values(FACTS);
+  const registryKeys = facts.flatMap((fact) => (fact.key === undefined ? [] : [fact.key]));
+
+  // Assert: every registry key resolves in the decoded config.
+  for (const key of registryKeys) {
+    const container = key.startsWith("footerSegments.")
+      ? decoded.footerSegments
+      : decoded.telemetry;
+    const flag = key.slice(key.indexOf(".") + 1);
+    assert.strictEqual(typeof (container as Record<string, unknown>)[flag], "boolean", key);
+  }
+
+  // Assert: every section flag (except the surface switch) has exactly one fact.
+  const sections = [
+    { name: "footerSegments", flags: Object.keys(decoded.footerSegments) },
+    {
+      name: "telemetry",
+      flags: Object.keys(decoded.telemetry).filter((flag) => flag !== "enabled"),
+    },
+  ] as const;
+  for (const section of sections) {
+    for (const flag of section.flags) {
+      const key = `${section.name}.${flag}`;
+      const owners = registryKeys.filter((candidate) => candidate === key);
+      assert.strictEqual(owners.length, 1, `${key}: expected one fact owner, got ${owners.length}`);
+    }
+  }
+});
 
 interface MemFs {
   readonly fs: Partial<FileSystem.FileSystem>;

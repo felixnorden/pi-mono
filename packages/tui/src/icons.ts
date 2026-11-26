@@ -14,7 +14,6 @@ export interface IconGlyphs {
   tool: string;
   input: string;
   output: string;
-  cacheHit: string;
   cost: string;
   speed: string;
   latency: string;
@@ -30,6 +29,10 @@ export interface IconGlyphs {
   untracked: string;
   renamed: string;
   deleted: string;
+  /** Vim mode indicator on the editor's top border. */
+  vimNormal: string;
+  vimVisual: string;
+  vimInsert: string;
 }
 
 const NERD_GLYPHS: IconGlyphs = {
@@ -45,7 +48,6 @@ const NERD_GLYPHS: IconGlyphs = {
   // client network view: input = upload to API, output = download from API
   input: "",
   output: "",
-  cacheHit: "",
   cost: "",
   speed: "󰓅",
   latency: "",
@@ -61,39 +63,54 @@ const NERD_GLYPHS: IconGlyphs = {
   untracked: "?",
   renamed: "»",
   deleted: "✘",
+  vimNormal: "N",
+  vimVisual: "V",
+  vimInsert: "I",
 };
 
-// the footer's icon-like feel on non-Nerd-Font terminals. Symbols chosen to
-// avoid collisions with the git-status set {= S ! A ? r x ^ v}.
-const ASCII_GLYPHS: IconGlyphs = {
-  cwd: "@",
-  git: "*",
-  working: "o",
-  done: "+",
-  context: "%",
-  model: "M",
-  thinking: "~",
-  inference: "~", // same glyph as thinking: the model is generating
-  tool: ">", // outside the git-status collision set {= S ! A ? r x ^ v}
+// Non-Nerd-Font terminals get the house's Unicode set: every value is one code
+// point, one terminal column, and distinct from every other value in this
+// table. The vim slots stay letters for clarity; the width and distinctness
+// laws cover them and the no-letter law exempts them.
+export const ASCII_GLYPHS: IconGlyphs = {
+  cwd: "⌂",
+  git: "⎇",
+  working: "▶",
+  done: "✓",
+  context: "◧",
+  model: "◈",
+  thinking: "✳",
+  inference: "✻",
+  tool: "⚙",
   input: "↑",
   output: "↓",
-  cacheHit: "c",
   cost: "$",
-  speed: ">",
-  latency: "~",
-  stall: "!",
-  extensions: "&",
-  ahead: "^",
-  behind: "v",
-  diverged: "^v",
-  conflicted: "=",
-  stashed: "S",
-  modified: "!",
-  staged: "A",
+  speed: "»",
+  latency: "◷",
+  stall: "⊘",
+  extensions: "❖",
+  ahead: "⇡",
+  behind: "⇣",
+  diverged: "⋔",
+  conflicted: "≠",
+  stashed: "▣",
+  modified: "●",
+  staged: "▲",
   untracked: "?",
-  renamed: "r",
-  deleted: "x",
+  renamed: "→",
+  deleted: "✕",
+  vimNormal: "N",
+  vimVisual: "V",
+  vimInsert: "I",
 };
+
+/** Bar cells live beside the glyph table so their width is covered by the same law. */
+export const ASCII_BAR_CELLS = { filled: "▮", empty: "▯" } as const;
+export const NERD_BAR_CELLS = { filled: "█", empty: "░" } as const;
+
+export function resolveBarCells(mode: IconMode): { filled: string; empty: string } {
+  return resolveIconMode(mode) === "ascii" ? ASCII_BAR_CELLS : NERD_BAR_CELLS;
+}
 
 const NERD_FONT_TERMINALS = new Set([
   "iTerm.app",

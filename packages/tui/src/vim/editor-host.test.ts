@@ -7,8 +7,10 @@ import {
   type Color,
   type EditorTheme,
 } from "@earendil-works/pi-tui";
-import { TuiEditor, type TuiEditorOptions } from "../ui/editor.ts";
+import { TuiEditor, installEditor, planBorder, type TuiEditorOptions } from "../ui/editor.ts";
 import { fakeKeybindings, fakeTui } from "../../test-support/doubles.ts";
+import { themeDouble } from "@ftrdotdev/pi-test-kit";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { vimModeGlyph, vimModeTint } from "./mode-indicator.ts";
 import {
   EditorTintService,
@@ -16,6 +18,7 @@ import {
   upsertBorderTintProvider,
 } from "../ui/editor-tint.ts";
 import { closeAutocomplete } from "./editor-close-autocomplete.ts";
+import { resolveGlyphs } from "../icons.ts";
 
 const fakeEditorTheme: EditorTheme = {
   borderColor: (s: string) => s,
@@ -315,10 +318,92 @@ const makeVimGlyphEditor = (getVimEnabled: () => boolean): TuiEditor => {
   setKeybindings(kb);
   const editor = new TuiEditor(tui, fakeEditorTheme, kb, {
     getVimEnabled,
-    getModeIndicator: () => vimModeGlyph(editor.vimState),
+    getModeIndicator: () => vimModeGlyph(editor.vimState, resolveGlyphs("ascii")),
   });
   return editor;
 };
+
+it("the border composes work-state \u2192 vim glyph \u2192 scroll hint in declared order", () => {
+  // Act: plan the three declared facts at a wide frame width.
+  const wide = planBorder(
+    { statusText: "Thinking\u2026", vimGlyph: "N", scrollHint: "\u2193 3 more" },
+    80,
+  );
+
+  // Assert: all three kept, in declaration order.
+  assert.deepStrictEqual(
+    wide.filter((decision) => decision.action !== "drop").map((decision) => decision.id),
+    ["editorStatus", "vimMode", "scrollHint"],
+  );
+
+  // Arrange: at 40 the frame's 38-column inner width is already narrow, so
+  // the cap keeps only the highest-priority fact that reaches its floor.
+  const narrowFrame = planBorder(
+    { statusText: "Thinking\u2026", vimGlyph: "N", scrollHint: "\u2193 3 more" },
+    40,
+  );
+
+  // Assert: the status outranks the glyph and the hint.
+  assert.deepStrictEqual(
+    narrowFrame.filter((decision) => decision.action !== "drop").map((decision) => decision.id),
+    ["editorStatus"],
+  );
+
+  // Arrange: below the narrow threshold the cap keeps one field per line; the
+  // one-column spinner is below its declared floor, so the vim glyph survives.
+  const narrow = planBorder(
+    { statusText: "\u280b", vimGlyph: "N", scrollHint: "\u2193 3 more" },
+    14,
+  );
+
+  // Assert: only the highest-priority fact that reaches its floor is kept.
+  assert.deepStrictEqual(
+    narrow.filter((decision) => decision.action !== "drop").map((decision) => decision.id),
+    ["vimMode"],
+  );
+
+  // Arrange: at 8 columns the frame has 6 inner columns; the one-column vim
+  // glyph still reaches its floor.
+  const narrowest = planBorder(
+    { statusText: "\u280b", vimGlyph: "N", scrollHint: "\u2193 3 more" },
+    8,
+  );
+
+  // Assert: the vim glyph is the only survivor at the narrowest frame.
+  assert.deepStrictEqual(
+    narrowest.filter((decision) => decision.action !== "drop").map((decision) => decision.id),
+    ["vimMode"],
+  );
+});
+
+it("installEditor passes the configured icon mode through", () => {
+  // Arrange: a mount context that captures the editor factory.
+  const stubGlyphs = { vimNormal: "<N>", vimVisual: "<V>", vimInsert: "<I>" };
+  const plainTheme = themeDouble();
+  let captured: ((tui: unknown, theme: unknown, kb: unknown) => TuiEditor) | undefined;
+  const ctx = {
+    ui: {
+      theme: plainTheme,
+      notify: () => {},
+      setEditorComponent(factory: unknown) {
+        captured = factory as typeof captured;
+      },
+    },
+  } as unknown as ExtensionContext;
+
+  installEditor(undefined as never, ctx, {
+    getVimEnabled: () => true,
+    getGlyphs: () => stubGlyphs,
+    tint: { configure: () => {}, getTint: () => undefined },
+  });
+
+  // Act: render the captured editor in insert mode.
+  const editor = captured!(fakeTui(), fakeEditorTheme, fakeKeybindings());
+  const top = editor.render(40)[0] ?? "";
+
+  // Assert: the top border carries the supplied insert glyph.
+  assert.ok(top.includes(stubGlyphs.vimInsert));
+});
 
 it("keeps the border glyph-free when no indicator is injected", () => {
   const editor = makeEditor({ getVimEnabled: () => true });
@@ -327,7 +412,7 @@ it("keeps the border glyph-free when no indicator is injected", () => {
   assert.ok(!topBorderOf(editor).includes("V"));
 });
 
-it("shows the insert letter by default and tracks mode transitions", () => {
+it("shows the insert glyph by default and tracks mode transitions", () => {
   const editor = makeVimGlyphEditor(() => true);
   assert.ok(topBorderOf(editor).includes("I"));
   editor.handleInput("\x1b"); // → normal
@@ -367,12 +452,27 @@ it("renders an embedded status indicator in the top border", () => {
   assert.ok(topBorderOf(editor).includes("Working"));
 });
 
-it("keeps the status spinner when the message does not fit the border", () => {
+it("drops the status spinner when it cannot reach its declared floor", () => {
   const editor = makeEditor();
   editor.setWorkingStatusIndicator(fakeStatus("⠋ Working on a long task", "⠋"));
   const top = editor.render(14)[0] ?? "";
-  assert.ok(top.includes("⠋"));
   assert.ok(!top.includes("long task"));
+  assert.ok(!top.includes("⠋"));
+  assert.ok(top.startsWith("╭"));
+});
+
+it("keeps the vim glyph and a labelled frame at 8 columns", () => {
+  // Arrange: vim normal mode and a status spinner below its declared floor.
+  const editor = makeVimGlyphEditor(() => true);
+  editor.handleInput("\x1b"); // insert → normal
+  editor.setWorkingStatusIndicator(fakeStatus("⠋ Working", "⠋"));
+
+  // Act: render at the narrowest frame width.
+  const top = editor.render(8)[0] ?? "";
+
+  // Assert: the vim glyph survives and the frame still carries a label.
+  assert.ok(top.includes("N"));
+  assert.ok(top.startsWith("╭───"));
 });
 
 it("returns to the plain border after the status indicator clears", () => {

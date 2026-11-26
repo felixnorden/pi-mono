@@ -6,23 +6,22 @@
 // so a moved-but-changed helper cannot ship.
 
 import type { ExtensionContext, Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
-import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { TuiConfig } from "../config.ts";
 import type { IconGlyphs } from "../icons.ts";
-import { resolveIconMode, runtimeSymbol } from "../icons.ts";
+import { resolveBarCells, runtimeSymbol } from "../icons.ts";
 import type { GitStatus } from "../commands/git-status.ts";
 import type { RuntimeInfo } from "../runtime.ts";
+import type { ActivityTracker } from "../activity.ts";
 import {
-  cacheHitColor,
   fmtTokens,
   formatCost,
   formatDuration,
-  padRight,
   sanitizeStatus,
   stressColor,
   truncatePath,
 } from "../utils.ts";
-import type { FooterState, UsageTotals } from "../state.ts";
+import type { UsageTotals } from "../state.ts";
 
 // ---------------------------------------------------------------------------
 // Header leaves (relocated verbatim from header.ts, Slice 1)
@@ -63,99 +62,96 @@ export function renderLogo(paint: (text: string) => string): string[] {
 }
 
 /**
- * One header body row: left column padded to `leftWidth`, a painted
- * column separator, and the right cell padded to `rightWidth` (with `…`
- * when the right cell overflows).
- */
-export function twoColumn(
-  left: string,
-  right: string,
-  leftWidth: number,
-  rightWidth: number,
-  paint: (text: string) => string,
-): string {
-  return `${padRight(left, leftWidth)} ${paint("│")} ${padRight(right, rightWidth, "…")}`;
-}
-
-// ---------------------------------------------------------------------------
-// Footer leaves (relocated verbatim from footer.ts, Slice 3)
-// ---------------------------------------------------------------------------
-
-/**
- * A context-usage bar segment: `[####----]` (ascii) or `[████░░░░]`
+ * A context-usage bar segment: `[▮▮▮▮▯▯▯▯]` (ascii) or `[████░░░░]`
  * (nerd) with the filled fraction colored by `stressColor`, framed by
- * dim brackets.
+ * dim brackets. The cells come from the icon table so a mode change is one
+ * edit and the one-column law covers them.
  */
-export function renderBar(theme: Theme, pct: number, barWidth: number, ascii: boolean): string {
+export function renderBar(
+  theme: Theme,
+  pct: number,
+  barWidth: number,
+  mode: TuiConfig["icons"]["mode"],
+): string {
   const filled = Math.max(0, Math.min(barWidth, Math.round((pct / 100) * barWidth)));
   const empty = barWidth - filled;
   const color = stressColor(pct);
-  const filledCell = ascii ? "#" : "█";
-  const emptyCell = ascii ? "-" : "░";
+  const cells = resolveBarCells(mode);
   return (
     theme.fg("dim", "[") +
-    theme.fg(color, filledCell.repeat(filled)) +
-    theme.fg("dim", emptyCell.repeat(empty)) +
+    theme.fg(color, cells.filled.repeat(filled)) +
+    theme.fg("dim", cells.empty.repeat(empty)) +
     theme.fg("dim", "]")
   );
 }
 
 /**
- * The git footer segment: branch (or detached HEAD short hash + tag) and,
- * when enabled, the bracketed status block (`[!3 A2 ?1 S1 ^v2/1]`). Each
- * count is gated by its `footerSegments` flag; an empty result returns
- * `""` so the caller drops the segment.
+ * The git branch segment: branch (or detached HEAD) and, when enabled, the
+ * commit's untracked part. Each fact is its own leaf so the footer's
+ * declarations can fit and drop them independently.
  */
-export function renderGitSegment(
+export function renderGitBranchSegment(
   theme: Theme,
   git: GitStatus,
   glyphs: IconGlyphs,
   segments: TuiConfig["footerSegments"],
   maxBranchLen = 20,
 ): string {
-  const parts: string[] = [];
-  if (segments.gitBranch) {
-    if (git.branch) {
-      parts.push(theme.fg("mdLink", glyphs.git));
-      parts.push(theme.fg("mdLink", truncatePath(git.branch, maxBranchLen)));
-    } else if (git.commit?.detached) {
-      parts.push(theme.fg("warning", glyphs.git));
-      parts.push(theme.fg("warning", "HEAD"));
-      if (git.commit.oid) {
-        const shortHash = git.commit.oid.slice(0, 7);
-        const tag = git.commit.tag ? ` ${git.commit.tag}` : "";
-        parts.push(theme.fg("dim", `${shortHash}${tag}`));
-      }
-    }
+  if (!segments.gitBranch) return "";
+  if (git.branch) {
+    return `${theme.fg("mdLink", glyphs.git)} ${theme.fg("mdLink", truncatePath(git.branch, maxBranchLen))}`;
+  }
+  if (git.commit?.detached) {
+    return `${theme.fg("warning", glyphs.git)} ${theme.fg("warning", "HEAD")}`;
+  }
+  return "";
+}
+
+/** The detached commit's short hash and tag, or `""` when not detached. */
+export function renderGitCommitSegment(
+  theme: Theme,
+  git: GitStatus,
+  segments: TuiConfig["footerSegments"],
+): string {
+  if (!segments.gitCommit || !git.commit?.detached || !git.commit.oid) return "";
+  const shortHash = git.commit.oid.slice(0, 7);
+  const tag = git.commit.tag ? ` ${git.commit.tag}` : "";
+  return theme.fg("dim", `${shortHash}${tag}`);
+}
+
+/**
+ * The git status block: the bracketed counts (`[!3 A2 ?1 S1 ^v2/1]`), each
+ * count gated by its `footerSegments` flag. Returns `""` when empty.
+ */
+export function renderGitStatusSegment(
+  theme: Theme,
+  git: GitStatus,
+  glyphs: IconGlyphs,
+  segments: TuiConfig["footerSegments"],
+): string {
+  if (!segments.gitStatus) return "";
+  const statusIcons: string[] = [];
+  const addStatus = (count: number, glyph: string, color: ThemeColor) => {
+    if (count > 0) statusIcons.push(theme.fg(color, `${glyph}${count}`));
+  };
+  addStatus(git.conflicted, glyphs.conflicted, "error");
+  addStatus(git.deleted, glyphs.deleted, "error");
+  addStatus(git.modified, glyphs.modified, "warning");
+  addStatus(git.renamed, glyphs.renamed, "warning");
+  addStatus(git.staged, glyphs.staged, "success");
+  addStatus(git.untracked, glyphs.untracked, "muted");
+  addStatus(git.stashed, glyphs.stashed, "muted");
+
+  if (git.ahead > 0 && git.behind > 0) {
+    statusIcons.push(theme.fg("warning", `${glyphs.diverged}${git.ahead}/${git.behind}`));
+  } else if (git.ahead > 0) {
+    statusIcons.push(theme.fg("success", `${glyphs.ahead}${git.ahead}`));
+    statusIcons.push(theme.fg("warning", `${glyphs.behind}${git.behind}`));
   }
 
-  if (segments.gitStatus) {
-    const statusIcons: string[] = [];
-    const addStatus = (count: number, glyph: string, color: ThemeColor) => {
-      if (count > 0) statusIcons.push(theme.fg(color, `${glyph}${count}`));
-    };
-    addStatus(git.conflicted, glyphs.conflicted, "error");
-    addStatus(git.deleted, glyphs.deleted, "error");
-    addStatus(git.modified, glyphs.modified, "warning");
-    addStatus(git.renamed, glyphs.renamed, "warning");
-    addStatus(git.staged, glyphs.staged, "success");
-    addStatus(git.untracked, glyphs.untracked, "muted");
-    addStatus(git.stashed, glyphs.stashed, "muted");
-
-    if (git.ahead > 0 && git.behind > 0) {
-      statusIcons.push(theme.fg("warning", `${glyphs.diverged}${git.ahead}/${git.behind}`));
-    } else if (git.ahead > 0) {
-      statusIcons.push(theme.fg("success", `${glyphs.ahead}${git.ahead}`));
-      statusIcons.push(theme.fg("warning", `${glyphs.behind}${git.behind}`));
-    }
-
-    const statusBlock = statusIcons.join(" ");
-    if (statusBlock) {
-      parts.push(`${theme.fg("dim", "[")}${statusBlock}${theme.fg("dim", "]")}`);
-    }
-  }
-
-  return parts.join(" ");
+  const statusBlock = statusIcons.join(" ");
+  if (!statusBlock) return "";
+  return `${theme.fg("dim", "[")}${statusBlock}${theme.fg("dim", "]")}`;
 }
 
 /**
@@ -216,27 +212,28 @@ function renderSplit(theme: Theme, glyphs: IconGlyphs, inference: number, tool: 
  */
 export function renderTimerSegment(
   theme: Theme,
-  state: FooterState,
+  tracker: ActivityTracker,
+  lastDoneIn: number | undefined,
   glyphs: IconGlyphs,
   now: number = Date.now(),
 ): TimerSegmentParts | undefined {
-  if (state.tracker.isRunOpen()) {
-    if (state.tracker.isWaiting()) {
+  if (tracker.isRunOpen()) {
+    if (tracker.isWaiting()) {
       return {
-        total: `${theme.fg("warning", glyphs.working)} ${theme.fg("warning", "waiting")} ${theme.fg("warning", formatDuration(state.tracker.waitingMs(now)))}`,
+        total: `${theme.fg("warning", glyphs.working)} ${theme.fg("warning", formatDuration(tracker.waitingMs(now)))}`,
         split: "",
       };
     }
-    const active = state.tracker.breakdown(now);
+    const active = tracker.breakdown(now);
     return {
-      total: `${theme.fg("accent", glyphs.working)} ${theme.fg("dim", "working")} ${theme.fg("accent", formatDuration(active.total - active.wait))}`,
+      total: `${theme.fg("accent", glyphs.working)} ${theme.fg("accent", formatDuration(active.total - active.wait))}`,
       split: renderSplit(theme, glyphs, active.inference, active.tool),
     };
   }
-  if (state.lastDoneIn !== undefined) {
-    const done = state.tracker.breakdown(now);
+  if (lastDoneIn !== undefined) {
+    const done = tracker.breakdown(now);
     return {
-      total: `${theme.fg("success", glyphs.done)} ${theme.fg("success", "done")} ${theme.fg("text", formatDuration(state.lastDoneIn))}`,
+      total: `${theme.fg("success", glyphs.done)} ${theme.fg("text", formatDuration(lastDoneIn))}`,
       split: renderSplit(theme, glyphs, done.inference, done.tool),
     };
   }
@@ -244,65 +241,53 @@ export function renderTimerSegment(
 }
 
 /**
- * The context-usage footer segment: icon, an ascii/nerd bar sized to
- * the remaining width, the percentage, and `tokens/window`. Returns
- * `""` when the window is unknown (empty session) so the caller drops it.
+ * The context-usage footer segment: the context glyph and `tokens/window`.
+ * Returns `""` when the window is unknown (empty session) so the caller drops
+ * it. The percentage and bar are deliberately omitted: the ratio is the fact.
  */
 export function renderContextBar(
   theme: Theme,
-  ctx: ExtensionContext,
-  width: number,
+  contextUsage: ReturnType<ExtensionContext["getContextUsage"]>,
   glyphs: IconGlyphs,
-  iconMode: TuiConfig["icons"]["mode"],
 ): string {
-  const contextUsage = ctx.getContextUsage();
-  const contextWindow = contextUsage?.contextWindow ?? ctx.model?.contextWindow ?? 0;
-  const contextTokens = contextUsage?.tokens ?? 0;
+  const contextWindow = contextUsage?.contextWindow ?? 0;
+  const contextTokens = contextUsage?.tokens;
   const contextPct = contextUsage?.percent ?? 0;
 
   // populated instead of collapsing everything left in an empty session.
   if (contextWindow <= 0) return "";
 
-  const pctText = theme.fg(stressColor(contextPct), `${contextPct.toFixed(1)}%`);
-  const ctxText = `${theme.fg("text", fmtTokens(contextTokens))}${theme.fg("dim", "/")}${theme.fg("text", fmtTokens(contextWindow))}`;
-  const contextIcon = theme.fg(stressColor(contextPct), glyphs.context);
-  const reserved =
-    visibleWidth(contextIcon) + visibleWidth(pctText) + visibleWidth(ctxText) + 5 + 2;
-  const barWidth = Math.max(4, Math.min(12, width - reserved));
-  return `${contextIcon} ${renderBar(theme, contextPct, barWidth, resolveIconMode(iconMode) === "ascii")} ${pctText} ${theme.fg("dim", "·")} ${ctxText}`;
+  const tokenText =
+    contextTokens === null || contextTokens === undefined ? "—" : fmtTokens(contextTokens);
+  return `${theme.fg(stressColor(contextPct), glyphs.context)} ${theme.fg("text", tokenText)}${theme.fg("dim", "/")}${theme.fg("text", fmtTokens(contextWindow))}`;
 }
 
 /**
- * Token/cache/cost stats from the usage totals, each gated by its
- * `footerSegments` flag and joined with dim pipes. The cache-hit % is
- * shown only when the provider reports cache tokens.
+ * Token totals (`↑ 2.4k | ↓ 800`), gated by the `tokens` flag. `""` when off.
  */
-export function renderStatsBlock(
+export function renderTokenCountsSegment(
   theme: Theme,
   totals: UsageTotals,
   glyphs: IconGlyphs,
   segments: TuiConfig["footerSegments"],
 ): string {
-  const stats: string[] = [];
-  if (segments.tokens) {
-    stats.push(theme.fg("accent", `${glyphs.input} ${fmtTokens(totals.input)}`));
-    stats.push(theme.fg("success", `${glyphs.output} ${fmtTokens(totals.output)}`));
-    // tokens — avoids a misleading "0%" on providers without prompt caching.
-    const hasCacheTokens = totals.cacheRead > 0 || totals.cacheWrite > 0;
-    if (hasCacheTokens && totals.latestCacheHitRate !== undefined) {
-      stats.push(
-        theme.fg(
-          cacheHitColor(totals.latestCacheHitRate),
-          `${glyphs.cacheHit} ${totals.latestCacheHitRate.toFixed(1)}%`,
-        ),
-      );
-    }
-  }
-  if (segments.cost) {
-    stats.push(theme.fg("warning", formatCost(glyphs.cost, totals.cost)));
-  }
-
+  if (!segments.tokens) return "";
+  const stats = [
+    theme.fg("accent", `${glyphs.input} ${fmtTokens(totals.input)}`),
+    theme.fg("success", `${glyphs.output} ${fmtTokens(totals.output)}`),
+  ];
   return stats.join(` ${theme.fg("dim", "|")} `);
+}
+
+/** The session cost (`$ 0.084`), gated by the `cost` flag. `""` when off. */
+export function renderCostSegment(
+  theme: Theme,
+  totals: UsageTotals,
+  glyphs: IconGlyphs,
+  segments: TuiConfig["footerSegments"],
+): string {
+  if (!segments.cost) return "";
+  return theme.fg("warning", formatCost(glyphs.cost, totals.cost));
 }
 
 /**

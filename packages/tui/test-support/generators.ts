@@ -38,10 +38,28 @@ export const frameOptionsArbitrary = Arbitrary.map(
 const barShapeArbitrary = Arbitrary.all({
   pct: Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 150 }))),
   barWidth: Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 40 }))),
-  ascii: Arbitrary.schema(Schema.Boolean),
+  mode: Arbitrary.schema(Schema.Literals(["ascii", "nerd"])),
 });
 
 export const barArbitrary = barShapeArbitrary;
+
+/** A declaration plan: 0-8 rows with unique priorities, for the fit property. */
+export const segmentPlanArbitrary = Arbitrary.map(
+  Arbitrary.array(
+    Arbitrary.all({
+      priority: Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 8 }))),
+      minWidth: Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 12 }))),
+      degradation: Arbitrary.schema(Schema.Literals(["drop", "truncate", "drop-then-truncate"])),
+      align: Arbitrary.schema(Schema.Literals(["left", "right"])),
+      separator: Arbitrary.schema(Schema.Literals([" ", " · ", " | "])),
+      line: Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 2 }))),
+      text: textFrom(asciiAlphabet, { minLength: 0, maxLength: 40 }),
+    }),
+    { minLength: 0, maxLength: 8 },
+  ),
+  // Unique priorities are a total order, whichever way the row array is ordered.
+  (rows) => rows.map((row, i) => ({ ...row, priority: i + 1 })),
+);
 
 /** Two percentages already ordered, for the monotonicity clause. */
 export const barPairArbitrary = Arbitrary.map(
@@ -49,13 +67,13 @@ export const barPairArbitrary = Arbitrary.map(
     first: Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 150 }))),
     second: Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 150 }))),
     barWidth: Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 40 }))),
-    ascii: Arbitrary.schema(Schema.Boolean),
+    mode: Arbitrary.schema(Schema.Literals(["ascii", "nerd"])),
   }),
-  ({ first, second, barWidth, ascii }) => ({
+  ({ first, second, barWidth, mode }) => ({
     left: Math.min(first, second),
     right: Math.max(first, second),
     barWidth,
-    ascii,
+    mode,
   }),
 );
 

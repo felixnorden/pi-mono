@@ -3,6 +3,7 @@ import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { Context, Effect, Layer, Schema } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import * as PlatformError from "effect/PlatformError";
+import { FACTS } from "./chrome/facts.ts";
 export type { IconMode } from "./icons.ts";
 
 export type SettingsLanguage = "en";
@@ -56,25 +57,25 @@ export const DEFAULT_CONFIG: TuiConfig = {
   vim: false,
   icons: { mode: "auto" },
   footerSegments: {
-    cwd: true,
-    gitBranch: true,
-    gitStatus: true,
-    gitCommit: false,
-    runtime: true,
-    context: true,
-    tokens: true,
-    cost: true,
-    extensionStatuses: true,
-  },
+    cwd: FACTS.cwd.defaultEnabled,
+    gitBranch: FACTS.gitBranch.defaultEnabled,
+    gitStatus: FACTS.gitStatus.defaultEnabled,
+    gitCommit: FACTS.gitCommit.defaultEnabled,
+    runtime: FACTS.runtime.defaultEnabled,
+    context: FACTS.contextOccupancy.defaultEnabled,
+    tokens: FACTS.tokenCounts.defaultEnabled,
+    cost: FACTS.cost.defaultEnabled,
+    extensionStatuses: FACTS.extensionStatuses.defaultEnabled,
+  } satisfies TuiConfig["footerSegments"],
   telemetry: {
-    enabled: true,
-    tps: true,
-    ttft: true,
-    duration: true,
-    tokens: true,
-    stalls: true,
-    cost: true,
-  },
+    enabled: true, // the surface switch, not a fact
+    tps: FACTS.turnTps.defaultEnabled,
+    ttft: FACTS.turnTtft.defaultEnabled,
+    duration: FACTS.turnDuration.defaultEnabled,
+    tokens: FACTS.turnTokens.defaultEnabled,
+    stalls: FACTS.turnStalls.defaultEnabled,
+    cost: FACTS.turnCostRate.defaultEnabled,
+  } satisfies TuiConfig["telemetry"],
   smartCompaction: {
     enabled: true,
     classifier: null,

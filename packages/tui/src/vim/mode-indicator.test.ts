@@ -19,9 +19,10 @@ it("normal tints syntaxOperator; visual tints syntaxNumber", () => {
 // vimModeGlyph (pure mode → top-border glyph mapping)
 // ---------------------------------------------------------------------------
 
-it("maps modes to single letters; vim off yields nothing", () => {
-  assert.strictEqual(vimModeGlyph({ enabled: true, mode: "insert" }), "I");
-  assert.strictEqual(vimModeGlyph({ enabled: true, mode: "normal" }), "N");
-  assert.strictEqual(vimModeGlyph({ enabled: true, mode: "visual" }), "V");
-  assert.strictEqual(vimModeGlyph({ enabled: false, mode: "normal" }), undefined);
+it("maps modes through the supplied glyph set; vim off yields nothing", () => {
+  const glyphs = { vimNormal: "<N>", vimVisual: "<V>", vimInsert: "<I>" };
+  assert.strictEqual(vimModeGlyph({ enabled: true, mode: "insert" }, glyphs), "<I>");
+  assert.strictEqual(vimModeGlyph({ enabled: true, mode: "normal" }, glyphs), "<N>");
+  assert.strictEqual(vimModeGlyph({ enabled: true, mode: "visual" }, glyphs), "<V>");
+  assert.strictEqual(vimModeGlyph({ enabled: false, mode: "normal" }, glyphs), undefined);
 });

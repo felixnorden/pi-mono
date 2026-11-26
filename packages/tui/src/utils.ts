@@ -1,28 +1,21 @@
 import { isAbsolute, relative, resolve, sep } from "node:path";
-import type { Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { Effect, Random } from "effect";
+import type { ThemeColor } from "@earendil-works/pi-coding-agent";
+import {
+  replaceControlCharacters,
+  sliceByColumn,
+  stripTerminalSequences,
+  truncateToWidth,
+  visibleWidth,
+} from "@earendil-works/pi-tui";
 
 export { truncateToWidth, visibleWidth };
 
-// These patterns match ESC/BEL by design: stripping ANSI and control characters
-// means matching the codes themselves. Each disable is scoped to its pattern.
-// eslint-disable-next-line no-control-regex
-const SGR_PATTERN = /\x1b\[[0-9;]*m/g;
-// eslint-disable-next-line no-control-regex
-const OSC_PATTERN = /\x1b\][^\x07]*(?:\x07|\x1b\\)/g;
-// eslint-disable-next-line no-control-regex
-const UNDERSCORE_OSC_PATTERN = /\x1b_[^\x07]*\x07/g;
-// eslint-disable-next-line no-control-regex
-const CONTROL_CHARS_PATTERN = /[\u0000-\u001f\u007f-\u009f]/g;
-
 /**
- * Strip ANSI escape sequences (SGR color/style, OSC, and underscore-OSC
- * variants) from a themed string. Used for plain-text comparisons and for
- * measuring content without styling noise.
+ * Strip ANSI, OSC, and APC terminal sequences from a themed string. Used for
+ * plain-text comparisons and for measuring content without styling noise.
  */
 export function stripAnsi(text: string): string {
-  return text.replace(SGR_PATTERN, "").replace(OSC_PATTERN, "").replace(UNDERSCORE_OSC_PATTERN, "");
+  return stripTerminalSequences(text);
 }
 
 /**
@@ -48,23 +41,27 @@ export function formatCwd(cwd: string): string {
  * `...` — e.g. `~/dev/.../packages/tui`.
  */
 export function truncatePath(path: string, maxLen: number): string {
-  if (path.length <= maxLen) return path;
-  if (maxLen <= 3) return "...".slice(0, maxLen);
+  if (visibleWidth(path) <= maxLen) return path;
+  const ellipsis = "...";
+  if (maxLen <= 3) return sliceByColumn(ellipsis, 0, maxLen, true);
   const sepChar = path.includes("/") ? "/" : "\\";
   const parts = path.split(/[\\/]/);
-  if (parts.length <= 2) return path.slice(0, maxLen - 3) + "...";
+  if (parts.length <= 2) return sliceByColumn(path, 0, maxLen - 3, true) + ellipsis;
   // Keep first segment (e.g. ~) and as many trailing segments as fit.
   const tail: string[] = [];
   let tailLen = 0;
   for (let i = parts.length - 1; i >= 1; i--) {
     const seg = parts[i]!;
-    if (tailLen + seg.length + 4 > maxLen) break;
+    const segWidth = visibleWidth(seg);
+    if (tailLen + segWidth + 4 > maxLen) break;
     tail.unshift(seg);
-    tailLen += seg.length + 1;
+    tailLen += segWidth + 1;
   }
   const head = parts[0]!;
-  const result = `${head}${sepChar}...${sepChar}${tail.join(sepChar)}`;
-  return result.length > maxLen ? result.slice(0, maxLen - 3) + "..." : result;
+  const result = `${head}${sepChar}${ellipsis}${sepChar}${tail.join(sepChar)}`;
+  return visibleWidth(result) > maxLen
+    ? sliceByColumn(result, 0, maxLen - 3, true) + ellipsis
+    : result;
 }
 
 /**
@@ -123,81 +120,6 @@ export function formatProviderLabel(provider: string | undefined): string {
 }
 
 /**
- * Compose a single line from a left block and a right block: the right
- * block is right-aligned (truncated with ellipsis when it alone exceeds
- * `width`), and the left block fills the remainder — truncated if it
- * does not fit — separated by one space.
- */
-export function alignRight(left: string, right: string, width: number, theme: Theme): string {
-  const rightW = visibleWidth(right);
-  if (rightW > width) {
-    right = truncateToWidth(right, width, theme.fg("dim", "..."));
-  }
-  const leftW = visibleWidth(left);
-  const rightW2 = visibleWidth(right);
-  const pad = width - leftW - rightW2;
-  if (pad >= 1) {
-    return left + " ".repeat(pad) + right;
-  }
-  const availableForLeft = Math.max(0, width - rightW2 - 1);
-  const truncatedLeft =
-    availableForLeft > 0 ? truncateToWidth(left, availableForLeft, theme.fg("dim", "...")) : "";
-  return truncatedLeft ? truncatedLeft + " " + right : right;
-}
-
-/** A text segment with a survival priority; higher survives longer. */
-export type PrioritizedSegment = {
-  text: string;
-  priority: number;
-};
-
-/**
- * Pack segments into maxWidth, shrinking/dropping lowest-priority segments first.
- * Higher priority = survives longer. Returns the surviving segment texts in
- * original order, space-joined. Each segment is either kept whole, truncated
- * with ellipsis, or dropped entirely.
- */
-export function fitSegmentsByPriority(
-  segs: readonly PrioritizedSegment[],
-  maxW: number,
-  ellipsis = "...",
-): string[] {
-  const items = segs.map((s) => ({ text: s.text, priority: s.priority, w: visibleWidth(s.text) }));
-  const totalW = () => {
-    const active = items.filter((it) => it.text !== "");
-    return active.reduce((a, it) => a + it.w, 0) + Math.max(0, active.length - 1);
-  };
-  while (totalW() > maxW) {
-    let target = -1;
-    for (let i = 0; i < items.length; i++) {
-      if (
-        items[i]?.text !== "" &&
-        (target === -1 || (items[i]?.priority ?? -1) < (items[target]?.priority ?? -1))
-      ) {
-        target = i;
-      }
-    }
-    if (target === -1) break;
-    const item = items[target];
-    if (!item) break;
-
-    const others = items.filter((_, i) => i !== target && items[i]?.text !== "");
-    const otherW = others.reduce((a, it) => a + it.w, 0) + Math.max(0, others.length - 1);
-    const avail = maxW - otherW - (others.length > 0 ? 1 : 0);
-    if (avail <= visibleWidth(ellipsis)) {
-      item.text = "";
-      item.w = 0;
-    } else if (avail < item.w) {
-      item.text = truncateToWidth(item.text, avail, ellipsis);
-      item.w = visibleWidth(item.text);
-    } else {
-      break;
-    }
-  }
-  return items.filter((it) => it.text !== "").map((it) => it.text);
-}
-
-/**
  * Color token for a utilization percentage (accent under `warn`, warning
  * up to `danger`, error from there).
  */
@@ -205,16 +127,6 @@ export function stressColor(value: number, warn = 70, danger = 90): ThemeColor {
   if (value >= danger) return "error";
   if (value >= warn) return "warning";
   return "accent";
-}
-
-/**
- * Color token for a cache-hit rate: error below 30%, warning below 70%,
- * success from there.
- */
-export function cacheHitColor(value: number): ThemeColor {
-  if (value < 30) return "error";
-  if (value < 70) return "warning";
-  return "success";
 }
 
 /**
@@ -264,6 +176,8 @@ export function effortColor(level: string | undefined): ThemeColor {
       return "thinkingHigh";
     case "xhigh":
       return "thinkingXhigh";
+    case "max":
+      return "thinkingXhigh";
     default:
       return "thinkingMedium";
   }
@@ -296,8 +210,7 @@ export function findBottomBorderIndex(lines: string[]): number {
  * overflows. The returned string is exactly `width` terminal columns wide.
  */
 export function padRight(text: string, width: number, ellipsis = ""): string {
-  const clipped = truncateToWidth(text, width, ellipsis);
-  return clipped + " ".repeat(Math.max(0, width - visibleWidth(clipped)));
+  return truncateToWidth(text, width, ellipsis, true);
 }
 
 /**
@@ -316,7 +229,7 @@ export function center(text: string, width: number): string {
  * control characters, collapse whitespace runs, trim.
  */
 export function sanitizeStatus(text: string): string {
-  return stripAnsi(text).replace(CONTROL_CHARS_PATTERN, " ").replace(/ +/g, " ").trim();
+  return replaceControlCharacters(stripTerminalSequences(text)).replace(/ +/g, " ").trim();
 }
 
 /**
@@ -326,127 +239,4 @@ export function sanitizeStatus(text: string): string {
 export function formatThinkingLabel(level: string): string {
   if (level === "off") return "thinking off";
   return `${level} effort`;
-}
-
-/**
- * Slash-command names pi ships built-in (without a leading `/`). Merged
- * with the session-command names to form the header tips pool.
- */
-export const PI_BUILTIN_SLASH_COMMAND_NAMES = [
-  "settings",
-  "model",
-  "scoped-models",
-  "export",
-  "import",
-  "share",
-  "copy",
-  "name",
-  "session",
-  "changelog",
-  "hotkeys",
-  "fork",
-  "clone",
-  "tree",
-  "trust",
-  "login",
-  "logout",
-  "new",
-  "compact",
-  "resume",
-  "reload",
-  "quit",
-] as const;
-
-/**
- * The full slash-command name pool: pi's builtin names plus any session
- * commands (deduplicated, no leading `/`).
- */
-export function collectPiCommandNames(sessionCommands: readonly { name: string }[]): string[] {
-  const names = new Set<string>(PI_BUILTIN_SLASH_COMMAND_NAMES);
-  for (const command of sessionCommands) {
-    if (command.name) names.add(command.name);
-  }
-  return [...names];
-}
-
-/**
- * Select the header's slash-command tips: the fixed commands (always
- * first) followed by `count` commands shuffled from the remaining pool
- * (Fisher–Yates) using Effect's Random service. The shuffle draws from
- * the ambient seed, so runners must wrap the program in
- * `Random.withSeed(seed)` for deterministic output.
- */
-export const pickSlashCommandTips = Effect.fn("tui/utils/pickSlashCommandTips")(function* (
-  availableNames: readonly string[],
-  options: {
-    fixed?: readonly string[];
-    count?: number;
-    exclude?: readonly string[];
-  } = {},
-) {
-  const fixed = [...(options.fixed ?? [])];
-  const count = options.count ?? 3;
-  const exclude = new Set<string>([...(options.exclude ?? []), ...fixed]);
-
-  const pool = [...new Set(availableNames.map((n) => n.trim()).filter(Boolean))].filter(
-    (name) => !exclude.has(name),
-  );
-
-  for (let i = pool.length - 1; i > 0; i--) {
-    const j = yield* Random.nextIntBetween(0, i);
-    const [pi, pj] = [String(pool[i]), String(pool[j])];
-    pool[j] = pi;
-    pool[i] = pj;
-  }
-
-  const picked = pool.slice(0, Math.max(0, count));
-  return [...fixed, ...picked].map((name) => (name.startsWith("/") ? name : `/${name}`));
-});
-
-/** Minimum left-column width for the two-column header body. */
-export const MIN_LEFT_WIDTH = 28;
-/** Minimum tips-column width before the tips are dropped. */
-export const MIN_TIPS_WIDTH = 16;
-/** Maximum tips-column width; excess goes to the left column. */
-export const MAX_TIPS_WIDTH = 28;
-const COLUMN_GAP = 3;
-
-/**
- * Split an inner (rail-to-rail) width into left/tips columns for the
- * header body. Returns `useTips: false` with a single full-width left
- * column when the width cannot hold both columns at their minimums.
- */
-export function headerColumnWidths(
-  innerWidth: number,
-  minTipsWidth = MIN_TIPS_WIDTH,
-  maxTipsWidth = MAX_TIPS_WIDTH,
-  minLeftWidth = MIN_LEFT_WIDTH,
-): { leftWidth: number; rightWidth: number; useTips: boolean } {
-  if (innerWidth <= 0) {
-    return { leftWidth: 0, rightWidth: 0, useTips: false };
-  }
-
-  const gap = COLUMN_GAP;
-  if (innerWidth < minLeftWidth + gap + minTipsWidth) {
-    return { leftWidth: innerWidth, rightWidth: 0, useTips: false };
-  }
-
-  let rightWidth = Math.min(maxTipsWidth, Math.max(minTipsWidth, Math.round(innerWidth * 0.28)));
-  let leftWidth = innerWidth - gap - rightWidth;
-
-  if (leftWidth < minLeftWidth) {
-    leftWidth = minLeftWidth;
-    rightWidth = innerWidth - gap - leftWidth;
-  }
-
-  if (leftWidth <= rightWidth) {
-    leftWidth = Math.ceil((innerWidth - gap) * 0.65);
-    rightWidth = innerWidth - gap - leftWidth;
-  }
-
-  if (rightWidth < minTipsWidth || leftWidth < minLeftWidth) {
-    return { leftWidth: innerWidth, rightWidth: 0, useTips: false };
-  }
-
-  return { leftWidth, rightWidth, useTips: true };
 }

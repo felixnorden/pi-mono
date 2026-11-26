@@ -10,8 +10,13 @@ import type {
   Theme,
 } from "@earendil-works/pi-coding-agent";
 import type { IconMode, TelemetryConfig } from "./config.ts";
+import type { IconGlyphs } from "./icons.ts";
 import { resolveGlyphs } from "./icons.ts";
 import { fmtTokens, formatCost, formatDuration } from "./utils.ts";
+import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { DECLARATIONS, narrowCap } from "./chrome/declarations.ts";
+import { composeLine, fitSurface, type Decision } from "./chrome/budget.ts";
+import type { FactId } from "./chrome/facts.ts";
 
 const STALL_THRESHOLD_MS = 1000;
 
@@ -262,40 +267,110 @@ function formatTurnDuration(ms: number): string {
   return ms < 60_000 ? `${(ms / 1000).toFixed(1)}s` : formatDuration(ms);
 }
 
-export function formatTurnTelemetry(
+/** Notify fact → its telemetry config flag. */
+const NOTIFY_FLAGS = {
+  turnTps: "tps",
+  turnTtft: "ttft",
+  turnStalls: "stalls",
+  turnDuration: "duration",
+  turnTokens: "tokens",
+  turnCostRate: "cost",
+} as const satisfies Partial<Record<FactId, keyof TelemetryConfig>>;
+
+/** True when the fact's telemetry switch is on. */
+function notifyFactEnabled(fact: FactId, config: TelemetryConfig): boolean {
+  const flag = (NOTIFY_FLAGS as Partial<Record<FactId, keyof TelemetryConfig>>)[fact];
+  return flag !== undefined && config[flag];
+}
+
+/** The resolved notify parts, one text per enabled fact. */
+function notifyParts(
   telemetry: TurnTelemetry,
   theme: Theme,
   config: TelemetryConfig,
-  iconMode: IconMode,
-): string {
-  const glyphs = resolveGlyphs(iconMode);
-  const parts: string[] = [];
+  glyphs: IconGlyphs,
+): { id: string; text: string }[] {
+  const parts: { id: string; text: string }[] = [];
+  const push = (id: string, text: string) => parts.push({ id, text });
   if (config.tps) {
     const value = telemetry.tps === null ? "—" : `${telemetry.tps.toFixed(1)} tok/s`;
-    parts.push(
+    push(
+      "turnTps",
       theme.fg(telemetry.tps === null ? "muted" : "accent", `${glyphs.speed} TPS ${value}`),
     );
   }
   if (config.ttft) {
-    parts.push(theme.fg("text", `${glyphs.latency} TTFT ${formatTurnDuration(telemetry.ttftMs)}`));
-  }
-  if (config.duration) {
-    parts.push(theme.fg("success", `${glyphs.done} ${formatTurnDuration(telemetry.totalMs)}`));
-  }
-  if (config.tokens) {
-    parts.push(theme.fg("accent", `${glyphs.input} ${fmtTokens(telemetry.inputTokens)}`));
-    parts.push(theme.fg("success", `${glyphs.output} ${fmtTokens(telemetry.outputTokens)}`));
+    push(
+      "turnTtft",
+      theme.fg("text", `${glyphs.latency} TTFT ${formatTurnDuration(telemetry.ttftMs)}`),
+    );
   }
   if (config.stalls && telemetry.stallMs > 0) {
-    parts.push(
+    push(
+      "turnStalls",
       theme.fg(
         "warning",
         `${glyphs.stall} stall ${telemetry.stallCount}x / ${formatTurnDuration(telemetry.stallMs)}`,
       ),
     );
   }
-  if (config.cost && telemetry.rateUsdPerMTokens !== null) {
-    parts.push(theme.fg("warning", formatCost(glyphs.cost, telemetry.rateUsdPerMTokens, 2) + "/M"));
+  if (config.duration) {
+    push(
+      "turnDuration",
+      theme.fg("success", `${glyphs.done} ${formatTurnDuration(telemetry.totalMs)}`),
+    );
   }
-  return parts.join(` ${theme.fg("dim", "|")} `);
+  if (config.tokens) {
+    push(
+      "turnTokens",
+      `${theme.fg("accent", `${glyphs.input} ${fmtTokens(telemetry.inputTokens)}`)} ${theme.fg("dim", "|")} ${theme.fg("success", `${glyphs.output} ${fmtTokens(telemetry.outputTokens)}`)}`,
+    );
+  }
+  if (config.cost && telemetry.rateUsdPerMTokens !== null) {
+    push(
+      "turnCostRate",
+      theme.fg("warning", formatCost(glyphs.cost, telemetry.rateUsdPerMTokens, 2) + "/M"),
+    );
+  }
+  return parts;
+}
+
+/** The notify surface's fact decisions, fitted by declared priority. */
+export function planNotify(
+  telemetry: TurnTelemetry,
+  config: TelemetryConfig,
+  width: number,
+  glyphs: IconGlyphs,
+  theme: Theme,
+): readonly Decision[] {
+  const cap = narrowCap(width);
+  return fitSurface(
+    DECLARATIONS.notify.filter((declaration) => notifyFactEnabled(declaration.fact, config)),
+    notifyParts(telemetry, theme, config, glyphs),
+    width,
+    {
+      measure: visibleWidth,
+      ...(cap === undefined ? {} : { maxPerLine: cap }),
+      truncate: (text, grant, ellipsis) => truncateToWidth(text, grant, ellipsis),
+    },
+  );
+}
+
+/** The agent-settled notify line, or `""` when the surface switch is off. */
+export function composeNotifyLine(
+  telemetry: TurnTelemetry,
+  input: {
+    readonly theme: Theme;
+    readonly config: TelemetryConfig;
+    readonly iconMode: IconMode;
+    readonly width: number;
+  },
+): string {
+  if (!input.config.enabled) return "";
+  const glyphs = resolveGlyphs(input.iconMode);
+  return composeLine(
+    planNotify(telemetry, input.config, input.width, glyphs, input.theme),
+    input.width,
+    (separator) => input.theme.fg("dim", separator),
+  );
 }

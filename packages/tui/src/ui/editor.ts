@@ -15,6 +15,9 @@ import {
 import { makeBorderedBox } from "../components/bordered-box.ts";
 import { buildBoxFrame, composeBorderLine } from "../frame/box-frame.ts";
 import { findBottomBorderIndex, isEditorBorderLine, padRight, stripAnsi } from "../utils.ts";
+import { DECLARATIONS, narrowCap } from "../chrome/declarations.ts";
+import { composeLine, fitSurface, type Decision } from "../chrome/budget.ts";
+import type { IconGlyphs } from "../icons.ts";
 import { closeAutocomplete } from "../vim/editor-close-autocomplete.ts";
 import { VimEditorState } from "../vim/editor-state.ts";
 import { vimModeGlyph, vimModeTint } from "../vim/mode-indicator.ts";
@@ -31,20 +34,65 @@ interface BorderStatus {
   readonly spinner: string;
 }
 
-/** Join defined, non-empty label parts with the house separator. */
-function joinLabel(...parts: Array<string | undefined>): string | undefined {
-  const kept = parts.filter((part): part is string => part !== undefined && part.length > 0);
-  return kept.length === 0 ? undefined : kept.join(" · ");
+/** The editor-owned state the top border's fact decisions read. */
+export interface BorderState {
+  readonly statusText?: string;
+  readonly vimGlyph?: string;
+  readonly scrollHint?: string;
+}
+
+/** The frame width threshold passed to `buildBoxFrame`; the box default is 8. */
+const MIN_BORDER_LABEL_WIDTH = 3;
+
+/**
+ * The status label's full → spinner → spinner-alone reduction, unchanged from
+ * the former loop: a candidate fits when the status frame keeps at least one
+ * dash after `╭─ <label> ─`. The vim glyph participates as the prefix the
+ * filter must leave room for, then rides its own declaration.
+ */
+function resolveBorderStatus(
+  status: BorderStatus,
+  width: number,
+  glyph: string | undefined,
+): string {
+  const inner = Math.max(0, width - 2);
+  const prefix = glyph === undefined || glyph.length === 0 ? "" : `${glyph} · `;
+  const fits = (text: string): boolean => {
+    const textWidth = visibleWidth(text);
+    return textWidth > 0 && inner - 2 - textWidth - 1 >= 0;
+  };
+  if (fits(`${prefix}${status.full}`)) return status.full;
+  if (fits(`${prefix}${status.spinner}`)) return status.spinner;
+  return status.spinner;
+}
+
+/**
+ * The border's fact decisions: work state → vim glyph → scroll hint, in
+ * declared priority order. Below the narrow threshold the cap keeps one field;
+ * the frame later decides whether the label geometry fits.
+ */
+export function planBorder(state: BorderState, width: number): readonly Decision[] {
+  const inner = Math.max(0, width - 2);
+  const resolved = [
+    state.statusText ? { id: "editorStatus", text: state.statusText } : undefined,
+    state.vimGlyph ? { id: "vimMode", text: state.vimGlyph } : undefined,
+    state.scrollHint ? { id: "scrollHint", text: state.scrollHint } : undefined,
+  ].filter((entry): entry is { id: string; text: string } => entry !== undefined);
+  const cap = narrowCap(inner);
+  const decisions = fitSurface(DECLARATIONS.border, resolved, inner, {
+    measure: visibleWidth,
+    ...(cap === undefined ? {} : { maxPerLine: cap }),
+    truncate: (text, grant, ellipsis) => truncateToWidth(text, grant, ellipsis),
+  });
+  return decisions;
 }
 
 /**
  * Top or bottom border of the editor frame, composed from the shared
  * {@link buildBoxFrame} model and {@link composeBorderLine} so every box in
  * the package uses the same geometry. The top border carries the host
- * editor's scroll hint (`↓ N more`) and, when one is injected, the mode
- * indicator glyph (`N · ↓ 3 more`), with a single trailing space instead of
- * the model's default decorative dash tail — hence the `labelSuffix`
- * override.
+ * editor's scroll hint (`↓ N more`), the mode indicator glyph (`N · ↓ 3 more`)
+ * and any embedded status, fitted by declaration priority.
  */
 function roundedBorder(
   width: number,
@@ -56,25 +104,30 @@ function roundedBorder(
 ): string {
   const scrollLabel =
     sourceLine === undefined ? undefined : stripAnsi(sourceLine).match(/([↑↓]\s+\d+\s+more)/)?.[1];
-  // An embedded status takes the top border's left segment, like pi's own
-  // editor: `╭─ <status> ─────╮`. The status outranks the mode glyph and the
-  // scroll hint, and the spinner alone is the last resort before the plain
-  // border. Narrow widths therefore keep the status instead of dropping it.
-  if (kind === "top" && status !== undefined) {
-    const inner = Math.max(0, width - 2);
-    const glyph = modeGlyph === undefined || modeGlyph.length === 0 ? "" : `${modeGlyph} · `;
-    for (const text of [`${glyph}${status.full}`, `${glyph}${status.spinner}`, status.spinner]) {
-      const textWidth = visibleWidth(text);
-      const dashes = inner - 2 - textWidth - 1;
-      if (textWidth > 0 && dashes >= 0) {
-        return paint("╭─ ") + text + paint(` ${"─".repeat(dashes)}`) + paint("╮");
-      }
+  const statusText =
+    status === undefined ? undefined : resolveBorderStatus(status, width, modeGlyph);
+  const state: BorderState = {
+    ...(statusText === undefined ? {} : { statusText }),
+    ...(modeGlyph === undefined || modeGlyph.length === 0 ? {} : { vimGlyph: modeGlyph }),
+    ...(scrollLabel === undefined ? {} : { scrollHint: scrollLabel }),
+  };
+  const inner = Math.max(0, width - 2);
+  const decisions = planBorder(state, width);
+  const label = composeLine(decisions, inner);
+  const hasStatus = decisions.some(
+    (decision) => decision.fact === "workState" && decision.action !== "drop",
+  );
+  // An embedded status keeps the host editor's `╭─ <status> ─────╮` shape; the
+  // status outranks the glyph and the hint, so its frame is drawn first.
+  if (kind === "top" && hasStatus && visibleWidth(label) > 0) {
+    const dashes = inner - 2 - visibleWidth(label) - 1;
+    if (dashes >= 0) {
+      return paint("╭─ ") + label + paint(` ${"─".repeat(dashes)}`) + paint("╮");
     }
   }
-  const label = joinLabel(modeGlyph, scrollLabel);
   const frame = buildBoxFrame(width, {
-    ...(label === undefined ? {} : { label, labelWidth: visibleWidth(label), labelSuffix: " " }),
-    minLabelWidth: 3,
+    ...(label === "" ? {} : { label, labelWidth: visibleWidth(label), labelSuffix: " " }),
+    minLabelWidth: MIN_BORDER_LABEL_WIDTH,
     paddingX: 0,
   });
   // The caller guards `width < 4`, so the frame is never null here; the
@@ -400,6 +453,7 @@ export function installEditor(
   ctx: ExtensionContext,
   options: {
     readonly getVimEnabled: () => boolean;
+    readonly getGlyphs: () => Pick<IconGlyphs, "vimNormal" | "vimVisual" | "vimInsert">;
     readonly tint: EditorTintServiceHandle;
   },
 ): () => void {
@@ -412,8 +466,9 @@ export function installEditor(
       // knows nothing about vim. vim is just one provider registered here.
       getBorderTint: () => options.tint.getTint(),
       // vim registers its own live mode indicator (the editor stays generic
-      // and just asks the injected getter per render, like the tint).
-      getModeIndicator: () => vimModeGlyph(editor.vimState),
+      // and just asks the injected getter per render, like the tint). The
+      // glyph comes from the configured icon mode's table.
+      getModeIndicator: () => vimModeGlyph(editor.vimState, options.getGlyphs()),
       paintSelection: (s) => ctx.ui.theme.inverse(s),
       onAutocompleteMismatch: (detail) => {
         const message =
