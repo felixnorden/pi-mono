@@ -6,6 +6,12 @@ import { readJsonl } from "./case-file.ts";
 import { LABEL_PASSES, partitionByPass, passOf, passOfRecord, type LabelPass } from "./pass.ts";
 
 const LABELS_PATH = fileURLToPath(new URL("data/labels.jsonl", import.meta.url));
+/** The corpus is a local, gitignored artifact; a clean clone skips these cases. */
+const hasCorpus = existsSync(LABELS_PATH);
+
+if (!hasCorpus) {
+  it.skip(`corpus-dependent cases skipped: ${LABELS_PATH} is absent; regenerate it with bun run eval:label`, () => {});
+}
 
 describe("passOf", () => {
   it("splits the recorded cutoffs", () => {
@@ -21,12 +27,7 @@ describe("passOf", () => {
 });
 
 describe("partitionByPass", () => {
-  it("reproduces the recorded sizes", () => {
-    if (!existsSync(LABELS_PATH)) {
-      throw new Error(
-        `missing eval corpus at ${LABELS_PATH}; regenerate it with bun run eval:label`,
-      );
-    }
+  it.skipIf(!hasCorpus)("reproduces the recorded sizes", () => {
     const rows = readJsonl<{ readonly caseId: string; readonly at: string }>(LABELS_PATH);
     const parts = partitionByPass(rows);
     assert.strictEqual(parts.get("pass1")!.length, 811);
