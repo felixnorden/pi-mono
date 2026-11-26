@@ -1,10 +1,9 @@
 import { MemoryStorage, type TaskGraph } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import assert from "node:assert/strict";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { it } from "vitest";
+import { assert, it } from "@effect/vitest";
 import { stubHostSource } from "../../test-support/stub-model-source.ts";
 import { waitFor } from "../../test-support/wait.ts";
 import { createCatalogue, defineAgent } from "../domain/definitions.ts";
@@ -338,7 +337,7 @@ it("a task-graph observation pushes on the park and on the resume", async () => 
     );
     assert.ok(graphs.length >= 3);
     for (let index = 1; index < graphs.length; index += 1) {
-      assert.notDeepStrictEqual(graphs[index], graphs[index - 1]);
+      assert.notDeepEqual(graphs[index], graphs[index - 1]);
     }
     assert.strictEqual(graphs.at(-1)?.tasks[String(run.taskId)], undefined);
   } finally {

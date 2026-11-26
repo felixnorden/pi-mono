@@ -1,7 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import { ReadOnlySession, SessionFailed } from "@earendil-works/pi-durable";
 import { createHash } from "node:crypto";
-import { Context as EffectContext, Effect, Layer, Ref, Schema } from "effect";
+import { Context as EffectContext, Effect, Layer, Predicate, Ref, Schema } from "effect";
 
 export type HarnessCalls = {
   readonly call: <A>(
@@ -38,8 +38,8 @@ const isFatal = (error: unknown): boolean =>
 const fatalReason = (error: unknown): string => {
   if (error instanceof SessionFailed && error.cause !== undefined) return fatalReason(error.cause);
   if (error instanceof Error) return error.message;
-  if (typeof error === "object" && error !== null && "message" in error) {
-    const message = (error as { readonly message?: unknown }).message;
+  if (Predicate.isObject(error)) {
+    const message = error.message;
     if (typeof message === "string") return message;
   }
   return String(error);
@@ -83,19 +83,15 @@ export class DurableBridge extends EffectContext.Service<
                     ? new HarnessClosed({ reason: fatalReason(error) })
                     : new HarnessFailure({ reason: fatalReason(error), cause: error }),
               }).pipe(
-                Effect.matchEffect({
-                  onFailure: (failure): Effect.Effect<never, HarnessClosed | HarnessFailure> =>
-                    failure instanceof HarnessClosed
-                      ? Effect.gen(function* () {
-                          const current = yield* Ref.modify(closedRef, (value) =>
-                            value === undefined ? [failure, failure] : [value, value],
-                          );
-                          if (current === failure) calls.report?.(failure);
-                          return yield* current;
-                        })
-                      : Effect.fail(failure),
-                  onSuccess: (value) => Effect.succeed(value),
-                }),
+                Effect.catchTag("HarnessClosed", (failure) =>
+                  Effect.gen(function* () {
+                    const current = yield* Ref.modify(closedRef, (value) =>
+                      value === undefined ? [failure, failure] : [value, value],
+                    );
+                    if (current === failure) calls.report?.(failure);
+                    return yield* current;
+                  }),
+                ),
               );
               return yield* attempt;
             }),
@@ -117,11 +113,11 @@ export class DurableBridge extends EffectContext.Service<
 export const stableJson = (value: unknown): string => {
   const canonical = (input: unknown): unknown => {
     if (Array.isArray(input)) return input.map(canonical);
-    if (input !== null && typeof input === "object") {
+    if (Predicate.isObject(input)) {
       return Object.fromEntries(
-        Object.keys(input as Record<string, unknown>)
+        Object.keys(input)
           .sort()
-          .map((key) => [key, canonical((input as Record<string, unknown>)[key])]),
+          .map((key) => [key, canonical(input[key])]),
       );
     }
     return input;

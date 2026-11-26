@@ -35,7 +35,7 @@ See each package README for usage.
 ```bash
 bun install           # install workspaces
 bun run check         # format check + typecheck + lint + the unit and eval runs
-bun run test          # one runner invocation over the five unit projects
+bun run test          # one runner invocation over the six unit projects
 bun run test:evals    # run the tracker's eval corpus; part of `check`
 bun run coverage      # one coverage report over the package source trees; no threshold
 bun run test:shuffle  # the same run under three recorded seeds; not part of `check`
@@ -44,7 +44,7 @@ bun run typecheck     # type check the package you're in (from the root: all)
 ```
 
 `bun run test` is one Vitest invocation over one root `vitest.config.ts`. Its
-`projects` list names the five unit configurations by path, so the report names
+`projects` list names the six unit configurations by path, so the report names
 every project and `Test Files` counts only unit files. A package's own
 `bun run test` runs the same harness for that package.
 

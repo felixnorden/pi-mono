@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { it } from "vitest";
+import { assert, it } from "@effect/vitest";
 import { makeStubPi } from "../../test-support/stub-pi.ts";
 import { readHostSignals } from "./host-signals.ts";
 

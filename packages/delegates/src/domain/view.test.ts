@@ -26,6 +26,7 @@ import {
   type SessionView,
 } from "./view.ts";
 import { RunDoc, RunIndexDoc } from "./run-records.ts";
+import { RunDocV1, RunDocV1WithMode } from "../../test-support/run-doc-v1.ts";
 
 const host: HostDefaults = {
   model: { provider: "stub", modelId: "stub-1" },
@@ -456,6 +457,64 @@ it("the session status returns the newest 50 runs and counts the rest", async ()
   }
 });
 
+it("an old run document reads with mode single and no parent", async () => {
+  const runtime = await openView();
+  try {
+    await runtime.harness.commit(async (tx) => {
+      const doc = await tx.doc(RunDocV1, "run:old", { definition: "scout", lane: "default" });
+      doc.requestedAgent = "scout";
+      const index = await tx.doc(RunIndexDoc);
+      index.runIds.push("run:old");
+    }, BACKGROUND_CONTEXT);
+
+    const view = await viewRun("run:old", runtime);
+    assert.strictEqual(view.mode, "single");
+
+    const doc = await runtime.snapshot(RunDoc, "run:old");
+    assert.strictEqual(doc?.mode, "single");
+    assert.strictEqual(doc?.parentRunId, null);
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("a version 1 workflow run keeps its mode and parent", async () => {
+  const runtime = await openView();
+  try {
+    await runtime.harness.commit(async (tx) => {
+      const parent = await tx.doc(RunDocV1WithMode, "run:wf", {
+        definition: "composer",
+        lane: "workflow",
+        mode: "workflow",
+      });
+      parent.requestedAgent = "composer";
+      parent.childRunIds = ["run:wf#1"];
+      const child = await tx.doc(RunDocV1WithMode, "run:wf#1", {
+        definition: "scout",
+        lane: "workflow",
+        parentRunId: "run:wf",
+      });
+      child.requestedAgent = "scout";
+      const index = await tx.doc(RunIndexDoc);
+      index.runIds.push("run:wf", "run:wf#1");
+    }, BACKGROUND_CONTEXT);
+
+    const view = await viewRun("run:wf", runtime);
+    assert.strictEqual(view.mode, "workflow");
+    assert.strictEqual(view.children.length, 1);
+    const child = await runtime.snapshot(RunDoc, "run:wf#1");
+    assert.strictEqual(child?.parentRunId, "run:wf");
+    assert.strictEqual(child?.mode, "single");
+    const session = await viewSession(runtime);
+    assert.deepStrictEqual(
+      session.runs.map((run) => run.runId),
+      ["run:wf"],
+    );
+  } finally {
+    await runtime.close();
+  }
+});
+
 const viewRow = (runId: string, status: RunStatus): RunView => ({
   runId,
   definition: "scout",
@@ -512,6 +571,25 @@ it("the status text reports omitted runs", () => {
   };
   const text = renderStatusText(view);
   assert.ok(text.endsWith("3 older runs not shown."), text);
+});
+
+it("the status text shows a run's mode except for single", () => {
+  const single = renderStatusText({
+    runs: [viewRow("run:one", "answered")],
+    lanes: [],
+    gates: [],
+    reviews: [],
+  });
+  assert.ok(single.includes("run:one scout · answered"), single);
+  assert.ok(!single.includes("single"), single);
+
+  const workflow = renderStatusText({
+    runs: [{ ...viewRow("run:two", "answered"), definition: "composer", mode: "workflow" }],
+    lanes: [],
+    gates: [],
+    reviews: [],
+  });
+  assert.ok(workflow.includes("run:two composer · workflow · answered"), workflow);
 });
 
 it("a launched run row names its child conversation", async () => {

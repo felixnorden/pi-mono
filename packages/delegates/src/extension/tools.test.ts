@@ -1,16 +1,17 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { AgentDoc, MemoryStorage, type Harness, type Storage } from "@earendil-works/pi-durable";
 import { compile } from "@earendil-works/pi-schema";
-import assert from "node:assert/strict";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { it } from "vitest";
+import { assert, it } from "@effect/vitest";
+import { rejects } from "../../test-support/assertions.ts";
 import { countingRuntime } from "../../test-support/counting-runtime.ts";
 import { stubHostSource, type StubModelSource } from "../../test-support/stub-model-source.ts";
 import { makeStubPi } from "../../test-support/stub-pi.ts";
 import { createCatalogue, defineAgent, type DefinitionCatalogue } from "../domain/definitions.ts";
 import { registerDelegateTools } from "./tools.ts";
+import type { RunView } from "../domain/view.ts";
 import { launch, type HostDefaults } from "../domain/orchestration/launch.ts";
 import { RunDoc, RunIndexDoc } from "../domain/run-records.ts";
 import { ToolkitDoc } from "../domain/toolkit.ts";
@@ -214,7 +215,7 @@ it("status prints the answer of an answered single run", async () => {
       stub.context,
     );
     assert.ok(
-      (status.content[0]?.text ?? "").includes(`${result.view.runId} scout answered: done`),
+      (status.content[0]?.text ?? "").includes(`${result.view.runId} scout · answered: done`),
       status.content[0]?.text ?? "",
     );
   } finally {
@@ -300,7 +301,7 @@ it("launching a preset writes its toolkit into the child conversation", async ()
 it("an unknown definition name fails and lists the valid names", async () => {
   const runtime = await open();
   try {
-    await assert.rejects(
+    await rejects(
       launch({ kind: "single", agent: "nope", task: "look" }, depsFor(runtime)),
       (error: unknown) =>
         error instanceof Error &&
@@ -511,7 +512,7 @@ it("an unresolved toolkit name is refused at launch", async () => {
       extensions: ["missing-extension"],
       approval: { gates: [] },
     });
-    await assert.rejects(
+    await rejects(
       launch(
         { kind: "single", agent: definition.name, task: "look" },
         { ...depsFor(runtime), catalogue: createCatalogue([definition]) },
@@ -770,6 +771,55 @@ it("each delegate tool logs its name and the error", async () => {
   for (const entry of entries) assert.strictEqual(entry.fields.error, "Error");
 });
 
+it("malformed tool arguments are refused and logged", async () => {
+  const { sink, entries } = recordingSink();
+  const runtime = await open();
+  try {
+    const stub = makeStubPi({ settings: { packages: [] } });
+    registerDelegateTools(stub.api, {
+      runtime: () => runtime,
+      catalogue: createCatalogue(),
+      host,
+      launchWaitMs: () => 5_000,
+      log: () => sink,
+    });
+    const execute = async (name: string, params: unknown) => {
+      const tool = stub.registrations.toolDefinitions.get(name) as {
+        execute: (
+          id: string,
+          params: unknown,
+          signal: undefined,
+          onUpdate: undefined,
+          ctx: unknown,
+        ) => Promise<{ content: readonly { readonly text: string }[] }>;
+      };
+      return tool.execute("", params, undefined, undefined, stub.context);
+    };
+
+    const launch = await execute("delegate_launch", {
+      request: { kind: "single", agent: 1, task: "look" },
+    });
+    assert.ok((launch.content[0]?.text ?? "").length > 0);
+    const control = await execute("delegate_control", { action: "stop", run: 5 });
+    assert.match(control.content[0]?.text ?? "", /run is required/);
+    const status = await execute("delegate_status", { run: 5 });
+    assert.ok((status.content[0]?.text ?? "").length > 0);
+
+    assert.deepStrictEqual(
+      entries.map((entry) => [entry.code, entry.fields.tool]),
+      [
+        ["tool.not_ready", "delegate_launch"],
+        ["tool.not_ready", "delegate_control"],
+        ["tool.not_ready", "delegate_status"],
+      ],
+    );
+    // A refused request never claims a run.
+    assert.deepStrictEqual((await runtime.snapshot(RunIndexDoc))?.runIds ?? [], []);
+  } finally {
+    await runtime.close();
+  }
+});
+
 const runStatus = async (runtime: SessionRuntime, params: unknown) => {
   const stub = registeredTools(runtime);
   const tool = stub.registrations.toolDefinitions.get("delegate_status") as {
@@ -800,7 +850,7 @@ it("status reads only the requested run", async () => {
     const counted = countingRuntime(runtime);
     const status = await runStatus(counted.runtime, { run: target.view.runId });
     const text = status.content[0]?.text ?? "";
-    assert.ok(text.includes(`${target.view.runId} scout answered: done`), text);
+    assert.ok(text.includes(`${target.view.runId} scout · answered: done`), text);
     for (const other of [first.view.runId, third.view.runId]) {
       assert.strictEqual(counted.count("delegates.run", other), 0, other);
     }
@@ -839,6 +889,45 @@ it("status for an unknown run returns not found", async () => {
     const missing = await runStatus(runtime, { run: "run:missing" });
     assert.strictEqual(missing.content[0]?.text, "Run run:missing not found.");
     assert.deepStrictEqual(missing.details?.runs, []);
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("the launch card prints the run mode in both forms", async () => {
+  const runtime = await open();
+  try {
+    const stub = registeredTools(runtime);
+    const tool = stub.registrations.toolDefinitions.get("delegate_launch") as {
+      renderResult: (
+        result: { readonly details: { readonly run: RunView } },
+        options: { readonly expanded: boolean },
+      ) => { readonly render: () => string[] };
+    };
+    const run: RunView = {
+      runId: "run:wf#1",
+      definition: "composer",
+      mode: "workflow",
+      lane: "workflow",
+      conversationId: null,
+      taskId: null,
+      status: "answered",
+      answer: "42",
+      durationMs: null,
+      children: [],
+      missing: [],
+      gates: [],
+      diagnostic: null,
+    };
+    assert.strictEqual(
+      tool.renderResult({ details: { run } }, { expanded: false }).render()[0],
+      "Delegate composer workflow answered: 42",
+    );
+    const expanded = tool.renderResult({ details: { run } }, { expanded: true }).render()[0] ?? "";
+    assert.ok(
+      expanded.includes("definition composer · workflow · lane workflow · answered"),
+      expanded,
+    );
   } finally {
     await runtime.close();
   }

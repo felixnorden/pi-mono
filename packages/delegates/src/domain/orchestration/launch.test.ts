@@ -1,9 +1,9 @@
 import { MemoryStorage } from "@earendil-works/pi-durable";
-import assert from "node:assert/strict";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { it } from "vitest";
+import { assert, it } from "@effect/vitest";
+import { rejects } from "../../../test-support/assertions.ts";
 import { stubHostSource } from "../../../test-support/stub-model-source.ts";
 import { createCatalogue, defineAgent } from "../definitions.ts";
 import { RunIndexDoc } from "../run-records.ts";
@@ -68,7 +68,7 @@ it("a launch fails before task creation when the host model is empty", async () 
   const { sink, entries } = recordingSink();
   const runtime = await open(sink);
   try {
-    await assert.rejects(
+    await rejects(
       launch(
         { kind: "single", agent: "scout", task: "look" },
         {

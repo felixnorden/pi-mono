@@ -1,11 +1,10 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { it } from "vitest";
+import { assert, it } from "@effect/vitest";
 import { stubHostSource } from "../../test-support/stub-model-source.ts";
 import { makeStubPi } from "../../test-support/stub-pi.ts";
 import { defineAgent } from "../domain/definitions.ts";

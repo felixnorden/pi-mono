@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { Option, Schema } from "effect";
 
 export type VersionSignals = {
   readonly durablePin: string | undefined;
@@ -11,11 +12,13 @@ export type VersionVerdict =
   | { readonly kind: "clear"; readonly note?: "unverified" }
   | { readonly kind: "refused"; readonly message: string };
 
-type Manifest = {
-  readonly version?: string;
-  readonly dependencies?: Readonly<Record<string, string>>;
-  readonly peerDependencies?: Readonly<Record<string, string>>;
-};
+/** The manifest fields the version check reads; a malformed field reads as absent. */
+const ManifestSchema = Schema.Struct({
+  version: Schema.optional(Schema.String),
+  dependencies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  peerDependencies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+});
+type Manifest = Schema.Schema.Type<typeof ManifestSchema>;
 
 /** The nearest `package.json` above a resolved entry. Node blocks most `./package.json` subpaths. */
 const manifestPathFor = (entry: string): string | undefined => {
@@ -37,7 +40,9 @@ export const readVersionSignals = (
     const path = manifestPathFor(entry);
     if (path === undefined) return undefined;
     try {
-      return JSON.parse(readFileSync(path, "utf8")) as Manifest;
+      return Option.getOrUndefined(
+        Schema.decodeUnknownOption(ManifestSchema)(JSON.parse(readFileSync(path, "utf8"))),
+      );
     } catch {
       return undefined;
     }

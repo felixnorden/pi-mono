@@ -18,3 +18,20 @@ A model or thinking-level switch updates the host the script's children use. A r
 script from durable's journal and reattaches each nested call by key, so no child is duplicated, and
 `delegate_control resume` refuses a workflow run. The `codemode` field is owner-only, and `codemode`
 and `runs` are reserved extension names.
+
+A run document is version 2: an older one fills a missing mode with `single` and a missing parent
+with `null`, and keeps both when it already carries them. The session status prints the run mode
+and omits `single`, and `tools.status` refuses an unknown run. A restart with a pending script gate
+reuses the same gate document instead of refusing a duplicate. A failed open closes the session
+sandbox. The lane cap binds `launch_many` groups only, and the script the model passes is trusted
+rather than compared with the launch script.
+
+Add MCP servers: the package reads `mcp.json` from the agent directory and, in a trusted project,
+`.pi/mcp.json`, with the host's override rules. Only servers a registered definition references
+connect. Each registers one `mcp:<server>` extension and one durable tool per visible server tool,
+selected by exact name or a `mcp__<server>__*` pattern; `exposure` and `toolExposure` map to
+`callers` and `deferred`, and a selected tool auto-selects `codemode` or `tool-search`. Stdio and
+streamable HTTP transports expand `${NAME}` in `env` and `headers` and never run a command. A server
+that fails to connect degrades with one diagnostic and one warning; calls race the server's
+`timeout` and the run's cancellation, and a result over 20 KiB is cut with the full text saved
+under the session directory.

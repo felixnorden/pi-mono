@@ -1,5 +1,5 @@
 import { formatSkillsForPrompt, loadSkills, type Skill } from "@earendil-works/pi-coding-agent";
-import { Context, Effect, Layer } from "effect";
+import { Effect } from "effect";
 
 /** Where Pi finds skills for one session. */
 export interface SkillRoots {
@@ -87,27 +87,11 @@ const serviceFor = (roots: SkillRoots | undefined): SkillsService => {
   return { all, find, resolve, render, diagnostics, reload };
 };
 
-/** One catalogue per runtime; per-conversation restriction comes from `ToolkitDoc.skills`. */
-export class SkillsCatalogue extends Context.Service<SkillsCatalogue, SkillsService>()(
-  "delegates/SkillsCatalogue",
-) {
-  static layer(roots: SkillRoots): Layer.Layer<SkillsCatalogue> {
-    return Layer.effect(
-      SkillsCatalogue,
-      Effect.sync(() => serviceFor(roots)),
-    );
-  }
-
-  /** A catalogue over no roots: viewers and tests that never resolve a skill. */
-  static readonly empty: Layer.Layer<SkillsCatalogue> = Layer.effect(
-    SkillsCatalogue,
-    Effect.sync(() => serviceFor(undefined)),
-  );
-}
-
-/** The one service instance of a catalogue layer, for a runtime that keeps it off Effect. */
-export const skillsFrom = (layer: Layer.Layer<SkillsCatalogue>): SkillsService =>
-  Effect.runSync(SkillsCatalogue.pipe(Effect.provide(layer)));
+/**
+ * One catalogue per runtime; per-conversation restriction comes from `ToolkitDoc.skills`.
+ * The scan is synchronous, so the runtime holds the service directly: no Layer to unwrap.
+ */
+export const createSkills = (roots: SkillRoots | undefined): SkillsService => serviceFor(roots);
 
 /** A catalogue over no roots: viewers and tests that never resolve a skill. */
-export const emptySkills = (): SkillsService => skillsFrom(SkillsCatalogue.empty);
+export const emptySkills = (): SkillsService => serviceFor(undefined);

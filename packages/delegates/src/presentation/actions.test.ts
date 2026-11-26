@@ -1,9 +1,8 @@
 import { MemoryStorage } from "@earendil-works/pi-durable";
-import assert from "node:assert/strict";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { it } from "vitest";
+import { assert, it } from "@effect/vitest";
 import { stubHostSource } from "../../test-support/stub-model-source.ts";
 import { createCatalogue, defineAgent } from "../domain/definitions.ts";
 import { CODING_EXTENSION } from "../domain/names.ts";

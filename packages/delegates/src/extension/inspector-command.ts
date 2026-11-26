@@ -6,7 +6,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { VimRouter } from "@ftrdotdev/pi-tui";
-import { Effect, Fiber, ManagedRuntime, Stream } from "effect";
+import { Effect, Fiber, ManagedRuntime, Predicate, Stream } from "effect";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -55,9 +55,8 @@ export const readActivation = (entries: readonly SessionEntry[]): boolean => {
   const last = entries
     .filter((entry) => entry.type === "custom" && entry.customType === ACTIVATION_ENTRY)
     .at(-1);
-  const data =
-    last?.type === "custom" ? (last.data as { active?: boolean } | undefined) : undefined;
-  return data?.active === true;
+  const data = last?.type === "custom" ? last.data : undefined;
+  return Predicate.isObject(data) && data.active === true;
 };
 
 /** True when the session carries at least one activation marker, on or off. */
@@ -73,8 +72,8 @@ export const readGateAlerts = (entries: readonly SessionEntry[]): ReadonlySet<st
   const ids = new Set<string>();
   for (const entry of entries) {
     if (entry.type !== "custom" || entry.customType !== GATE_ALERT_ENTRY) continue;
-    const data = entry.data as { readonly gateId?: unknown } | undefined;
-    if (typeof data?.gateId === "string") ids.add(data.gateId);
+    const data = entry.data;
+    if (Predicate.isObject(data) && typeof data.gateId === "string") ids.add(data.gateId);
   }
   return ids;
 };
@@ -185,7 +184,7 @@ export const hostFor = (
 
 const messageOf = (error: unknown): string => {
   if (error instanceof Error) {
-    const cause = (error as { readonly cause?: unknown }).cause;
+    const cause = error.cause;
     if (cause instanceof Error) return cause.message;
     if (typeof cause === "string") return cause;
     return error.message;
@@ -197,11 +196,7 @@ const readVimEnabled = async (): Promise<boolean> => {
   try {
     const raw = await readFile(join(getAgentDir(), TUI_CONFIG_FILE), "utf8");
     const parsed: unknown = JSON.parse(raw);
-    return (
-      typeof parsed === "object" &&
-      parsed !== null &&
-      (parsed as { readonly vim?: unknown }).vim === true
-    );
+    return Predicate.isObject(parsed) && parsed.vim === true;
   } catch {
     return false;
   }
@@ -353,7 +348,8 @@ const targetOf = (snapshot: InspectorSnapshot, rowId: string): ActionTarget | un
   // One gate on a waiting row is actionable there: route to the gate's owner run,
   // which is the parent run for a fanout or review child.
   if (row.gates.length === 1) {
-    const gateName = row.gates[0] as string;
+    const gateName = row.gates[0];
+    if (gateName === undefined) return undefined;
     const owned = snapshot.gates.find(
       (candidate) =>
         candidate.gate === gateName &&

@@ -24,6 +24,8 @@ export interface StubPiOptions {
   readonly cwd?: string;
   readonly modelRegistry?: unknown;
   readonly mode?: ExtensionContext["mode"];
+  /** The host's trust answer for the project directory; default false. */
+  readonly projectTrusted?: boolean;
   /** Models the host's registration refresh: a registered tool becomes active. */
   readonly activateOnRegister?: boolean;
 }
@@ -119,6 +121,7 @@ export const makeStubPi = (options: StubPiOptions = {}): StubPi => {
     sessionManager,
     cwd: options.cwd ?? "/tmp/stub-cwd",
     mode: options.mode ?? "tui",
+    isProjectTrusted: () => options.projectTrusted ?? false,
     modelRegistry: options.modelRegistry ?? {},
     ui: {
       notify: (message: string, severity?: string) => {

@@ -3,8 +3,8 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import assert from "node:assert/strict";
-import { afterEach, it } from "vitest";
+import { assert, afterEach, it } from "@effect/vitest";
+import { rejects, throws } from "../../test-support/assertions.ts";
 import { GateDoc, GateIndexDoc, gateKey } from "../domain/orchestration/gates.ts";
 import { RunIndexDoc } from "../domain/run-records.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
@@ -294,7 +294,7 @@ it("an installed but disabled pi-subagents does not block", async () => {
 it("the factory reads no host action while the extension loads", () => {
   const stub = makeStubPi({ settings: { packages: [] } });
   assert.doesNotThrow(() => createDelegatesExtension()(stub.api));
-  assert.throws(
+  throws(
     () => stub.api.getSettings(),
     (error: unknown) =>
       error instanceof Error && error.message.includes("during extension loading"),
@@ -1006,7 +1006,7 @@ it("committed runs stay readable", async () => {
   try {
     const index = await viewer.snapshot(RunIndexDoc);
     assert.ok(index?.runIds.includes(runId), JSON.stringify(index?.runIds));
-    await assert.rejects(
+    await rejects(
       viewer.harness.commit(async (tx) => {
         const index = await tx.doc(RunIndexDoc);
         index.runIds.push("run:forbidden");

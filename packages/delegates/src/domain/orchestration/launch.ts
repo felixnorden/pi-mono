@@ -24,11 +24,12 @@ import {
   type RunState,
 } from "../run-records.ts";
 import { bindToolkit } from "../toolkit.ts";
-import type { FanoutChild, FanoutInput, FanoutPolicy, FanoutRequest } from "./fanout.ts";
+import { FanoutRequest, type FanoutChild, type FanoutInput, type FanoutPolicy } from "./fanout.ts";
 import { REVIEW_INSTRUCTION } from "./review.ts";
 import { CODING_EXTENSION } from "../names.ts";
 import { waitForRun } from "./run-wait.ts";
 import { viewRun, type RunView } from "../view.ts";
+import { taskId as toTaskId } from "../ids.ts";
 
 export const SingleRequest = Schema.Struct({
   kind: Schema.Literal("single"),
@@ -58,6 +59,14 @@ export type WorkflowRequest = Schema.Schema.Type<typeof WorkflowRequest>;
 export const MAX_SCRIPT_BYTES = 65_536;
 
 export type LaunchRequest = SingleRequest | FanoutRequest | ReviewRequest | WorkflowRequest;
+
+/** The model's arguments as one union: decode at the tool boundary, never cast. */
+export const LaunchRequestSchema = Schema.Union([
+  SingleRequest,
+  FanoutRequest,
+  ReviewRequest,
+  WorkflowRequest,
+]);
 
 export interface HostDefaults {
   readonly model: { readonly provider: string; readonly modelId: string };
@@ -101,7 +110,11 @@ const validateToolkit = (definition: AgentDefinition, deps: LaunchDeps): Promise
   Effect.runPromise(
     bindToolkit(
       definition,
-      resolverFor({ registry: deps.runtime.registry.snapshot(), skills: deps.runtime.skills }),
+      resolverFor({
+        registry: deps.runtime.registry.snapshot(),
+        skills: deps.runtime.skills,
+        presence: deps.runtime.mcpPresence,
+      }),
     ),
   );
 
@@ -154,16 +167,15 @@ export const planLaunch = (
 ): Effect.Effect<RunPlan, DefinitionNotFound | DefinitionWidened | HostModelMissing> => {
   const registered = catalogue.find(request.agent);
   const inline = request.definition;
-  if (registered === undefined && inline === undefined) {
-    return Effect.fail(
-      new DefinitionNotFound({
-        message: `Definition "${request.agent}" not found. Available: ${availableDefinitionNames(catalogue)}.`,
-      }),
-    );
-  }
-
   if (inline === undefined) {
-    return planned(fillHost(registered!, host), false);
+    if (registered === undefined) {
+      return Effect.fail(
+        new DefinitionNotFound({
+          message: `Definition "${request.agent}" not found. Available: ${availableDefinitionNames(catalogue)}.`,
+        }),
+      );
+    }
+    return planned(fillHost(registered, host), false);
   }
 
   if (registered === undefined) {
@@ -265,8 +277,8 @@ const finish = async (
   );
   if (outcome !== "settled") runtime.log.write("info", `wait.${outcome}`, { runId });
   if (outcome === "aborted") {
-    await runtime.run((context) => runtime.harness.abortTask(taskId as never, context));
-    await runtime.run((context) => runtime.harness.waitForTask(taskId as never, context));
+    await runtime.run((context) => runtime.harness.abortTask(toTaskId(taskId), context));
+    await runtime.run((context) => runtime.harness.waitForTask(toTaskId(taskId), context));
   }
   const view = await viewRun(runId, runtime);
   return { view, text: textFor(view) };
@@ -301,17 +313,28 @@ const assertScriptSize = (script: string): void => {
   }
 };
 
+/** A new request kind must be handled here, or this call fails to compile. */
+const assertNever = (value: never): never => {
+  throw new Error(`Unhandled launch kind: ${String(value)}`);
+};
+
 /** Launches one agent, waits under the soft deadline and returns its view. */
 export const launch = async (request: LaunchRequest, deps: LaunchDeps): Promise<LaunchResult> => {
-  if (request.kind === "fanout") return launchFanout(request, deps);
-  if (request.kind === "review") return launchReview(request, deps);
-  if (request.kind === "workflow") {
-    return launchSingle({ kind: "single", agent: request.agent, task: request.script }, deps, {
-      lane: request.lane ?? "workflow",
-      mode: "workflow",
-    });
+  switch (request.kind) {
+    case "fanout":
+      return launchFanout(request, deps);
+    case "review":
+      return launchReview(request, deps);
+    case "workflow":
+      return launchSingle({ kind: "single", agent: request.agent, task: request.script }, deps, {
+        lane: request.lane ?? "workflow",
+        mode: "workflow",
+      });
+    case "single":
+      return launchSingle(request, deps, { lane: "default", mode: "single" });
+    default:
+      return assertNever(request);
   }
-  return launchSingle(request, deps, { lane: "default", mode: "single" });
 };
 
 export interface SingleClaimRequest {
@@ -385,7 +408,7 @@ export const claimSingle = async (
     doc.task = input.task;
     doc.requestId = input.requestId;
     doc.attempt = claimed.attempt;
-    doc.taskId = taskId as unknown as number;
+    doc.taskId = taskId;
     doc.gateRunId = gateRunId;
     if (request.parent !== undefined) {
       doc.parentRunId = request.parent.runId;
@@ -400,7 +423,7 @@ export const claimSingle = async (
       const index = await tx.doc(RunIndexDoc);
       if (!index.runIds.includes(claimed.runId)) index.runIds.push(claimed.runId);
     }
-    return { runId: claimed.runId, attempt: claimed.attempt, taskId: taskId as unknown as number };
+    return { runId: claimed.runId, attempt: claimed.attempt, taskId };
   });
 
 const launchSingle = async (
@@ -490,7 +513,7 @@ const startGroup = async (
       doc.task = `${group.label}: ${group.children.length} children`;
       doc.requestId = identity;
       doc.attempt = claimed.attempt;
-      doc.taskId = taskId as unknown as number;
+      doc.taskId = taskId;
       doc.gateRunId = claimed.runId;
       const index = await tx.doc(RunIndexDoc);
       if (!index.runIds.includes(claimed.runId)) index.runIds.push(claimed.runId);

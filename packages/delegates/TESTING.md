@@ -1,7 +1,25 @@
 # Testing pi-delegates in a new session
 
-This checklist runs a local checkout without publishing the package. Run the
-commands from the repository root unless a step says otherwise.
+This checklist runs a local checkout without publishing the package and covers
+every shipped feature: delegation, fanout, review, gates, control, admission,
+skills, workflows, MCP servers, late revocation and the inspector.
+
+Run the checks in order in one session. Each check names the prompt to inject
+and the expected result, so a failure names one feature. Checks that cannot be
+forced by hand are in [Automated-only checks](#automated-only-checks).
+
+| Prefix | Feature                                       |
+| ------ | --------------------------------------------- |
+| `C`    | Session basics, commands, one launch, restart |
+| `F`    | Fanout and review                             |
+| `G`    | Gates, alerts and control                     |
+| `A`    | Admission caps                                |
+| `T`    | Toolkit resolution and pattern grammar        |
+| `S`    | Skills                                        |
+| `W`    | Workflows                                     |
+| `M`    | MCP servers                                   |
+| `R`    | Late revocation                               |
+| `L`    | Failure log                                   |
 
 ## Prerequisites
 
@@ -11,7 +29,16 @@ commands from the repository root unless a step says otherwise.
 - A model and login already configured in `~/.pi/agent`. This checklist keeps
   that configuration and redirects only the session store.
 
-## Isolate the session
+Back up the two agent files the checks edit, then restore them in
+[Cleanup](#cleanup). Stop if a copy fails: cleanup deletes a file with no
+backup.
+
+```bash
+if [ -f ~/.pi/agent/mcp.json ]; then cp ~/.pi/agent/mcp.json ~/.pi/agent/mcp.json.bak; fi
+if [ -f ~/.pi/agent/delegates.json ]; then cp ~/.pi/agent/delegates.json ~/.pi/agent/delegates.json.bak; fi
+```
+
+## 1. Isolate the session
 
 Create a scratch working directory and a separate session store:
 
@@ -21,336 +48,895 @@ cd /tmp/pi-delegates-test/repo
 git init
 ```
 
-`git init` gives the child tools a repository to read. It is optional for the
-status checks. Add files for the read checks:
+`git init` gives the child tools a repository to read. Add files for the read
+checks:
 
 ```bash
-printf 'hello\n' > /tmp/pi-delegates-test/repo/note.txt
-printf 'alpha\n' > /tmp/pi-delegates-test/repo/alpha.txt
-printf 'beta\n' > /tmp/pi-delegates-test/repo/beta.txt
+printf 'hello\n' > note.txt
+printf 'alpha\n' > alpha.txt
+printf 'beta\n' > beta.txt
+printf 'hunter2\n' > vault.txt
 ```
 
-Start Pi with the checkout as the only extension:
+## 2. Fixtures
 
-```bash
-pi -ne --session-dir /tmp/pi-delegates-test/sessions \
-  -e <checkout>/packages/delegates \
-  --skill <checkout>/packages/delegates/skills/pi-delegates
-```
+Every fixture lives under `/tmp/pi-delegates-test`, outside the checkout, so a
+check never changes the repository.
 
-- `-e` loads the package for this run. It writes nothing to settings.
-- `--skill` loads the shipped skill. `-e` loads the extension only, so the
-  skill needs its own flag in this run.
-- `-ne` disables other extensions, so a globally installed pi-delegates cannot
-  load twice.
-- `--session-dir` keeps the test sessions out of your normal store.
+### 2.1 The fixture package
 
-Use the absolute path to your checkout. If Pi does not read the package
-manifest, load the extension file directly:
+One local package registers the eight test agents. It depends on the checkout,
+so no build or publish step is needed.
 
-```bash
-pi -ne --session-dir /tmp/pi-delegates-test/sessions \
-  -e <checkout>/packages/delegates/index.ts \
-  --skill <checkout>/packages/delegates/skills/pi-delegates
-```
-
-The coexistence guard reads the loaded tools and extension commands on the first
-session start, not the configured package list or skill/prompt commands. With
-`-ne`, `pi-subagents` is not loaded as an extension, so it does not block. An
-enabled `pi-subagents` extension blocks the session; remove it, or keep it
-installed and start with `-ne`.
-
-The [guard check](#guard-checks) installs it locally, in the scratch project,
-so you do not need the global install to test the refusal.
-
-## New-session checks
-
-Run these inside the session you started. `scout` and `reviewer` have only
-`read`, so name every file they must read. `builder` has `bash` and the write
-tools.
-
-1. Run `/delegates`. Expect `scout`, `builder` and `reviewer`, each with
-   `gates: none`, and no runs.
-2. Ask the model to call `delegate_status` with `{}`. Expect
-   `No delegation runs in this session.`
-3. Ask the model to call `delegate_launch` with:
-
-   ```json
-   {
-     "request": {
-       "kind": "single",
-       "agent": "scout",
-       "task": "read alpha.txt and reply with its only line"
-     }
-   }
-   ```
-
-   Expect an answer and one run row.
-
-4. Run `/delegates` again. Expect the run with status `answered`.
-5. Ask the model to call `delegate_status` with `{ "run": "<run id>" }`. Expect
-   the same run and its child.
-6. Run `/skill:pi-delegates`. Expect the when-to-delegate rules and the launch
-   shapes.
-7. Ask the model to launch a scout that reads `note.txt`, for example
-   `{"request":{"kind":"single","agent":"scout","task":"read note.txt and reply with its only line"}}`.
-   Expect `hello`. A reply that says `No execution environment is configured`
-   means the runtime dropped its `env` option, and every read, write and bash
-   call inside a delegate would fail.
-
-## Launch shape checks
-
-### Fanout
-
-1. Call `delegate_launch` with two children in one lane:
-
-   ```json
-   {
-     "request": {
-       "kind": "fanout",
-       "lane": "audit",
-       "agents": [
-         { "agent": "scout", "task": "read alpha.txt and reply with its only line" },
-         { "agent": "scout", "task": "read beta.txt and reply with its only line" }
-       ]
-     }
-   }
-   ```
-
-   Expect the run id and the answer `2 children answered`.
-
-2. Call `delegate_status` with `{ "run": "<run id>" }`. Expect the row
-   `<run id> fanout answered · 2 children` and one `child` line per child.
-3. Run `/delegates`. Expect the lane line
-   `audit: running 0, queued 0, answered 2` after the run rows.
-
-The `failFast` policy is covered by `fanout.test.ts`. It needs a child that
-fails before the others finish, which is hard to force by hand.
-
-### Review
-
-1. Call `delegate_launch` with two reviewers:
-
-   ```json
-   {
-     "request": {
-       "kind": "review",
-       "task": "review the top-level layout of this repository and name the files a new contributor should read first",
-       "reviewers": [{ "agent": "reviewer" }, { "agent": "reviewer" }]
-     }
-   }
-   ```
-
-   Expect the aggregate disposition as the answer, for example `accepted`.
-
-2. Call `delegate_status` with `{ "run": "<run id>" }`. Expect
-   `review <run id> <aggregate>` and one `reviewer` line per reviewer, with its
-   disposition and note.
-
-## Control checks
-
-These need a run that is still working when the launch returns. Put a short
-wait in `~/.pi/agent/delegates.json` before starting the session, and restore
-the file afterwards:
+Create `/tmp/pi-delegates-test/pi-delegates-local/package.json`:
 
 ```json
-{ "defaults": { "launchWaitMs": 1000 } }
+{
+  "name": "pi-delegates-local",
+  "private": true,
+  "keywords": ["pi-package"],
+  "pi": { "extensions": ["./delegates.ts"] }
+}
 ```
 
-1. Launch a `builder` with a long task, for example "run `sleep 20`, then
-   report the files in the current directory". Expect `running` and a run id.
-2. Steer it:
+Create `/tmp/pi-delegates-test/pi-delegates-local/delegates.ts`:
 
-   ```json
-   {
-     "action": "steer",
-     "run": "<run id>",
-     "message": "stop the command and answer with what you have"
-   }
-   ```
+```ts
+import { createDelegatesExtension } from "pi-delegates";
+import { defineAgent } from "pi-delegates/agents";
 
-   Expect `steer <run id>: <status>`. Poll `delegate_status` with
-   `{ "run": "<run id>" }` until it is `answered`.
+// G1–G5: a bash call that mentions "vault" parks until a person decides.
+const vaultScout = defineAgent({
+  name: "vault-scout",
+  role: "Gated vault scout",
+  prompt: { role: "You run the shell command you are asked for and report its output." },
+  tools: ["read", "bash"],
+  extensions: ["coding-tools"],
+  approval: { gates: [{ name: "vault-access", tools: ["bash"], match: "vault" }] },
+});
 
-3. Start another long run, then stop it:
+// W1–W6: a workflow-only definition; its child gets codemode and the runs namespace.
+const composer = defineAgent({
+  name: "composer",
+  role: "Workflow composer",
+  prompt: { role: "You compose workflows from delegated runs." },
+  tools: ["read"],
+  extensions: ["coding-tools"],
+  approval: { gates: [] },
+  codemode: "runs",
+});
 
-   ```json
-   { "action": "stop", "run": "<run id>" }
-   ```
+// S1–S3: declares one skill by name.
+const skilled = defineAgent({
+  name: "skilled",
+  role: "Skill reader",
+  prompt: { role: "You follow the skills declared in your instructions." },
+  tools: ["read"],
+  extensions: ["coding-tools"],
+  approval: { gates: [] },
+  skills: ["release-notes"],
+});
 
-   Expect `<run id> stopped`.
+// M1–M7 and M9: selects the whole demo namespace by pattern.
+const mcpScout = defineAgent({
+  name: "mcp-scout",
+  role: "MCP caller",
+  prompt: { role: "You call the tools you are given and report their text." },
+  tools: ["read", "mcp__demo__*"],
+  extensions: ["coding-tools"],
+  approval: { gates: [] },
+});
 
-4. Resume it with `{ "action": "resume", "run": "<run id>" }`. Expect the same
-   run id and a settled status, not a new run.
-5. Resume an answered run. Expect a refusal that names its status.
-6. Remove `~/.pi/agent/delegates.json`, or restore its previous content.
+// T2: names an extension this package does not install.
+const broken = defineAgent({
+  name: "broken",
+  role: "Broken toolkit",
+  prompt: { role: "You are never launched." },
+  tools: ["read"],
+  extensions: ["missing-extension"],
+  approval: { gates: [] },
+});
 
-## Status checks
+// T3: a pattern that does not name its server.
+const greedy = defineAgent({
+  name: "greedy",
+  role: "Broad pattern",
+  prompt: { role: "You are never launched." },
+  tools: ["read", "mcp__*"],
+  extensions: ["coding-tools"],
+  approval: { gates: [] },
+});
 
-Run these with a gate still parked and one answered run in the session. Do the
-[gate fixture](#gate-fixture) up to the parked run, and do not approve it yet.
+// T4: a namespace no server offers.
+const absentScout = defineAgent({
+  name: "absent-scout",
+  role: "Unknown namespace",
+  prompt: { role: "You are never launched." },
+  tools: ["read", "mcp__absent__*"],
+  extensions: ["coding-tools"],
+  approval: { gates: [] },
+});
 
-1. Call `delegate_status` with `{}`. Expect the parked run first, then the
-   answered run, then the lane lines. The parked row contains
-   `waiting on gate deploy`. There is no separate `gates:` line.
-2. Call `delegate_status` with `{ "run": "<parked run id>" }`. Expect no lane
-   line such as `default: running 0, ...`.
-3. With more than 50 runs in the session, the last line reads
-   `<n> older runs not shown.`, and `delegate_status` with `{ "run": "<old id>" }`
-   still reads a run the session view left out. Creating 51 runs by hand is
-   slow; `view.test.ts` covers this case.
+// M8: selects an HTTP server's namespace.
+const docsScout = defineAgent({
+  name: "docs-scout",
+  role: "HTTP MCP caller",
+  prompt: { role: "You call the tools you are given and report their text." },
+  tools: ["read", "mcp__docs__*"],
+  extensions: ["coding-tools"],
+  approval: { gates: [] },
+});
 
-## Restart checks
-
-1. Run `/quit`.
-2. Start Pi again in the same directory and session store:
-
-```bash
-pi -ne --session-dir /tmp/pi-delegates-test/sessions --continue \
-  -e <checkout>/packages/delegates \
-  --skill <checkout>/packages/delegates/skills/pi-delegates
+export default createDelegatesExtension({
+  definitions: [vaultScout, composer, skilled, mcpScout, docsScout, broken, greedy, absentScout],
+});
 ```
 
-3. Run `/delegates`. Expect the previous run.
-4. Ask the model to call `delegate_status` with `{}`. Expect the previous run,
-   not an empty list.
-
-Find the store with:
-
-```bash
-find /tmp/pi-delegates-test/sessions -name 'delegates-*.sqlite'
-```
-
-The file sits beside the session that owns it. `openReadOnlyRuntime` can open
-it read-only, but no shipped command does.
-
-## Gate fixture
-
-For a one-file gated fanout without a local package, see
-[examples/README.md](./examples/README.md). The steps below use the published
-recipe.
-
-Follow "Register an agent with a gate" in `README.md`. The code below installs
-the checkout as the local package's dependency:
+Install the checkout into that package:
 
 ```bash
 cd /tmp/pi-delegates-test/pi-delegates-local
 npm install <checkout>/packages/delegates
 ```
 
-Start Pi with the local package only. Do not also load the checkout, or the
-tools register twice:
+### 2.2 The demo MCP server
 
-```bash
-pi -ne --session-dir /tmp/pi-delegates-test/sessions \
-  -e /tmp/pi-delegates-test/pi-delegates-local
+Create `/tmp/pi-delegates-test/repo/mcp-server.mjs`. It offers `echo`, `add`,
+`big` (25 KiB) and `slow` (never answers).
+
+```js
+import { createInterface } from "node:readline";
+
+const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
+const reply = (id, result) => send({ jsonrpc: "2.0", id, result });
+
+const tools = [
+  {
+    name: "echo",
+    description: "Echo text",
+    inputSchema: { type: "object", properties: { text: { type: "string" } } },
+  },
+  {
+    name: "add",
+    description: "Add two numbers",
+    inputSchema: {
+      type: "object",
+      properties: { a: { type: "number" }, b: { type: "number" } },
+    },
+  },
+  { name: "big", description: "Return 25 KiB of text", inputSchema: { type: "object" } },
+  { name: "slow", description: "Never answers", inputSchema: { type: "object" } },
+];
+
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const message = JSON.parse(line);
+  if (message.id === undefined) return;
+  if (message.method === "initialize") {
+    return reply(message.id, {
+      protocolVersion: message.params.protocolVersion,
+      capabilities: { tools: {} },
+      serverInfo: { name: "demo", version: "0.0.0" },
+    });
+  }
+  if (message.method === "ping") return reply(message.id, {});
+  if (message.method === "tools/list") return reply(message.id, { tools });
+  if (message.method === "tools/call") {
+    const { name, arguments: args = {} } = message.params;
+    if (name === "slow") return;
+    const text =
+      name === "echo"
+        ? `echo:${args.text}`
+        : name === "add"
+          ? String(Number(args.a) + Number(args.b))
+          : name === "big"
+            ? "x".repeat(25600)
+            : null;
+    if (text === null) {
+      return send({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "no tool" } });
+    }
+    return reply(message.id, { content: [{ type: "text", text }] });
+  }
+  return send({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "no method" } });
+});
 ```
 
-Call `delegate_launch` for `deployer` with a task that runs a `deploy` command.
-Expect `waiting` and the gate name. Run `/delegates` and expect
-`gate deploy pending for <run id>`. Approve with `delegate_control`, then expect
-the run to settle.
+Create `/tmp/pi-delegates-test/repo/mcp-http-server.mjs` for `M8`:
 
-## Admission check
+```js
+import { createServer } from "node:http";
 
-1. Before starting the session, set a tight cap in
-   `~/.pi/agent/delegates.json`:
+createServer((request, response) => {
+  if (request.method !== "POST") return response.writeHead(405).end();
+  let body = "";
+  request.on("data", (chunk) => (body += chunk));
+  request.on("end", () => {
+    const message = JSON.parse(body);
+    const reply = (result) => {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
+    };
+    if (message.id === undefined) return response.writeHead(202).end();
+    if (message.method === "ping") return reply({});
+    if (message.method === "initialize") {
+      return reply({
+        protocolVersion: message.params.protocolVersion,
+        capabilities: { tools: {} },
+        serverInfo: { name: "demo-http", version: "0.0.0" },
+      });
+    }
+    if (message.method === "tools/list") {
+      return reply({
+        tools: [{ name: "echo", inputSchema: { type: "object" } }],
+      });
+    }
+    if (message.method === "tools/call") {
+      return reply({
+        content: [{ type: "text", text: `http:${request.headers["x-demo-token"] ?? "none"}` }],
+      });
+    }
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(
+      JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "no" } }),
+    );
+  });
+}).listen(8765, "127.0.0.1");
+```
 
-   ```json
-   { "caps": { "laneCap": 1, "sessionCeiling": 2 } }
-   ```
+### 2.3 The MCP config
 
-2. Launch a fanout of two slow tasks in lane `audit`, with a short
-   `launchWaitMs`. Expect the launch to return a run id.
-3. Call `delegate_status` with `{ "run": "<run id>" }`. Expect one child
-   `running` and one `queued`. Run `/delegates` and expect
-   `audit: running 1, queued 1, answered 0`.
-4. Wait. The queued child starts when the first one ends, and both answer.
-5. Restore `~/.pi/agent/delegates.json`.
+Create `~/.pi/agent/mcp.json`. `direct` exposure makes `M1` one plain tool call:
 
-## Toolkit resolution checks
+```json
+{
+  "mcpServers": {
+    "demo": {
+      "command": "node",
+      "args": ["/tmp/pi-delegates-test/repo/mcp-server.mjs"],
+      "exposure": "direct"
+    }
+  }
+}
+```
 
-1. **An inline definition cannot widen tools.** With the `deployer` from the
-   gate fixture registered (tools `read`, `bash`), call `delegate_launch` with
-   an inline definition that adds `write`:
+### 2.4 The skill
 
-   ```json
-   {
-     "request": {
-       "kind": "single",
-       "agent": "deployer",
-       "task": "deploy the service",
-       "definition": {
-         "name": "deployer",
-         "role": "narrowed",
-         "prompt": { "role": "narrowed" },
-         "tools": ["read", "bash", "write"]
-       }
-     }
-   }
-   ```
+Create `/tmp/pi-delegates-test/repo/.pi/skills/release-notes/SKILL.md` only when
+`S2` says so. `S1` runs without it:
 
-   Expect a refusal that names `write` and says the inline tools exceed the
-   registered set. No run appears in `/delegates`.
+```md
+---
+name: release-notes
+description: Write the release notes for one change.
+---
 
-2. **A missing name fails before any run.** Register a definition whose
-   `extensions` names an extension this package does not install, for example
-   `["missing-extension"]`, then launch it. Expect an error that names
-   `missing-extension`, and no new run in `/delegates`.
-3. A _stored_ name that stops resolving later (the `steer`/`resume` refusal
-   that writes `RunDoc.diagnostics`) needs a hand-edited store or an upgrade
-   that drops an extension. `control.test.ts` covers it.
+Read the change's tests first. List what a user sees, not what the code does.
+```
 
-## Failure-log checks
+### 2.5 Start Pi
 
-The log is at `<sessionDir>/delegates.log`, one JSON object per line. Each line
-has a stable `code` and a `detail` a person reads. Nothing parses `detail`.
+```bash
+cd /tmp/pi-delegates-test/repo
+pi -ne --session-dir /tmp/pi-delegates-test/sessions \
+  -e /tmp/pi-delegates-test/pi-delegates-local \
+  --skill <checkout>/packages/delegates/skills/pi-delegates
+```
 
-1. **A config diagnostic.** Put `{` in `~/.pi/agent/delegates.json`, start a
-   session with the checkout, then read the session log. Expect one `warn`
-   line with `"code":"config.invalid_json"` and the file path in `detail`.
-   Remove the bad file afterwards.
-2. **A failing run.** Launch an agent against a model that fails. Expect one
-   `report.<kind>` line with the `taskId`. The line holds no task text.
-3. **A cancelled launch.** Cancel a running launch in the TUI. Expect one
-   `wait.aborted` line, and a run that ends `stopped`.
-4. **A missing host model.** Launch from a session with no model selected and
-   a definition that sets none. Expect `launch.host_model_missing` and no new
-   run in `/delegates`.
+- `-e` loads the fixture package, which imports the checkout.
+- `-ne` disables other extensions, so a globally installed copy cannot load
+  twice and `pi-subagents` cannot block. `R1` removes `-ne` on purpose.
+- `--skill` loads the shipped agent skill. `-e` does not load it.
+- `--session-dir` keeps the test sessions out of your normal store.
 
-## Guard checks
+Do not also pass `-e <checkout>/packages/delegates`: two copies register the
+tools twice.
 
-- **Version guard.** Start Pi against a host that resolves a different
-  `@earendil-works/pi-ai` version than pi-durable pins. Expect a load failure
-  that names both versions. Do not change the checkout to force this.
-- **pi-subagents.** In a throwaway project with `--local`, install
-  `npm:pi-subagents`, then start Pi with the checkout **without `-ne`**. Expect
-  a startup extension error that names `pi remove npm:pi-subagents`, and no
-  delegation tool. Remove it with `pi remove npm:pi-subagents --local`. Then
-  start the checkout with `-ne`; expect the session to load, because the
-  installed package contributes no loaded tool or command.
-- **Coexistence timing.** The refusal arrives on the first session start, not
-  while the module loads. The version guard still refuses at load.
+## 3. Session basics (`C`)
+
+Inject each prompt by asking the model to call the named tool. The model may
+wrap a call in prose; the expected text is what the tool returns.
+
+**`C1` — the listing.** Run `/delegates:list`. Expect one line per definition:
+the three presets and the eight fixtures, in this order:
+
+```text
+scout — Read-only explorer — tools: read — skills: none — gates: none
+builder — Implementation agent — tools: read, bash, write, edit — skills: none — gates: none
+reviewer — Review agent — tools: read — skills: none — gates: none
+vault-scout — Gated vault scout — tools: read, bash — skills: none — gates: vault-access
+composer — Workflow composer — tools: read — skills: none — gates: none
+skilled — Skill reader — tools: read — skills: release-notes — gates: none
+mcp-scout — MCP caller — tools: read, mcp__demo__* — skills: none — gates: none
+docs-scout — HTTP MCP caller — tools: read, mcp__docs__* — skills: none — gates: none
+broken — Broken toolkit — tools: read — skills: none — gates: none
+greedy — Broad pattern — tools: read, mcp__* — skills: none — gates: none
+absent-scout — Unknown namespace — tools: read, mcp__absent__* — skills: none — gates: none
+```
+
+**`C2` — the empty status.** `delegate_status` with `{}`. Expect
+`No delegation runs in this session.`
+
+**`C3` — one launch.** `delegate_launch` with:
+
+```json
+{
+  "request": {
+    "kind": "single",
+    "agent": "scout",
+    "task": "read note.txt and reply with its only line"
+  }
+}
+```
+
+Expect `hello`. A reply that says `No execution environment is configured`
+means the runtime dropped its `env` option, and every read, write and bash call
+inside a delegate would fail.
+
+**`C4` — the run row.** `delegate_status` with `{ "run": "<run id>" }`.
+Expect the run line `<run id> scout · answered: hello` and no lane line.
+
+**`C5` — the session listing.** Run `/delegates:list` again. Expect the run row
+and the lane line `default: running 0, queued 0, answered 1`.
+
+**`C6` — the inspector.** Press `ctrl+space`. Expect the overlay with the
+agents, the run and the footer
+`enter/i inspect · s stop · a approve · d deny · esc close`. Press `escape`.
+Run `/delegates`; expect the overlay again. Run `/delegates` once more; expect
+it to close.
+
+**`C7` — the shipped skill.** Run `/skill:pi-delegates`. Expect the
+when-to-delegate rules, the launch shapes and the note that an MCP pattern must
+name its server.
+
+**`C8` — write access.** `delegate_launch` with a builder:
+
+```json
+{
+  "request": {
+    "kind": "single",
+    "agent": "builder",
+    "task": "create built.txt in the working directory with the word done in it, then reply with done"
+  }
+}
+```
+
+Expect `done` and `/tmp/pi-delegates-test/repo/built.txt` holding `done`.
+
+## 4. Fanout and review (`F`)
+
+**`F1` — a fanout.** `delegate_launch` with:
+
+```json
+{
+  "request": {
+    "kind": "fanout",
+    "lane": "audit",
+    "agents": [
+      { "agent": "scout", "task": "read alpha.txt and reply with its only line" },
+      { "agent": "scout", "task": "read beta.txt and reply with its only line" }
+    ]
+  }
+}
+```
+
+Expect the run id and the answer `2 children answered`.
+
+**`F2` — the group row.** `delegate_status` with `{ "run": "<run id>" }`.
+Expect `<run id> fanout · fanout · answered · 2 children` and one `child` line
+per child, each `child <n> <child run id> scout answered: <line>`.
+
+**`F3` — the lane.** Run `/delegates:list`. Expect
+`audit: running 0, queued 0, answered 2` after the run rows.
+
+**`F4` — a review.** `delegate_launch` with:
+
+```json
+{
+  "request": {
+    "kind": "review",
+    "task": "review the top-level layout of this repository and name the files a new contributor should read first",
+    "reviewers": [{ "agent": "reviewer" }, { "agent": "reviewer" }]
+  }
+}
+```
+
+Expect the aggregate disposition as the answer, for example `accepted`.
+
+**`F5` — the review rows.** `delegate_status` with `{ "run": "<run id>" }`.
+Expect the parent row, then `review <run id> <aggregate>`, then one
+`reviewer <n> <child run id> <disposition>` line per reviewer, with its note.
+
+## 5. Gates and control (`G`)
+
+**`G1` — a parked child.** `delegate_launch` with:
+
+```json
+{
+  "request": {
+    "kind": "fanout",
+    "lane": "gate-demo",
+    "agents": [
+      { "agent": "scout", "task": "read alpha.txt and reply with its only line" },
+      { "agent": "scout", "task": "read note.txt and reply with its only line" },
+      {
+        "agent": "vault-scout",
+        "task": "run the shell command cat vault.txt and report the output line"
+      }
+    ]
+  }
+}
+```
+
+Expect `Run <run id> waits for gate vault-access.` and one warning notice that
+names the gate and the waiting child. The secret must not appear.
+
+**`G2` — the waiting status.** `delegate_status` with `{ "run": "<run id>" }`.
+Expect `waiting on gate vault-access`, `· 3 children`, two answered child lines
+and one waiting child line, and no lane line.
+
+**`G3` — approve.** `delegate_control` with:
+
+```json
+{ "action": "approve", "run": "<run id>", "gate": "vault-access" }
+```
+
+Expect `approve <run id>: <status>` and the child finishing. A second approve of
+the same gate is refused.
+
+**`G4` — deny.** Repeat `G1`, then call:
+
+```json
+{ "action": "deny", "run": "<run id>", "gate": "vault-access" }
+```
+
+Expect the child to end denied and the run to settle without running the
+command.
+
+**`G5` — the gate line.** With a gate parked, run `/delegates:list`. Expect
+`gate vault-access pending for <run id>`.
+
+**`G6` — steer, stop, resume.** Put a short wait in
+`~/.pi/agent/delegates.json` and restart the session:
+
+```json
+{ "defaults": { "launchWaitMs": 1000 } }
+```
+
+Launch a builder that runs `sleep 20`. Expect `running` and a run id:
+
+```json
+{
+  "request": {
+    "kind": "single",
+    "agent": "builder",
+    "task": "run the shell command sleep 20, then list the files in the working directory"
+  }
+}
+```
+
+Then:
+
+```json
+{ "action": "steer", "run": "<run id>", "message": "stop the command and answer now" }
+```
+
+Expect `steer <run id>: <status>`; poll until answered. Start another long run,
+call `{ "action": "stop", "run": "<run id>" }` and expect
+`stop <run id>: stopped`.
+Resume it with `{ "action": "resume", "run": "<run id>" }`; expect the same
+run id and a settled status, not a new run. Resume an answered run and expect a
+refusal that names its status.
+
+## 6. Admission (`A`)
+
+Keep `launchWaitMs: 1000`. Add caps:
+
+```json
+{ "caps": { "laneCap": 1, "sessionCeiling": 2 }, "defaults": { "launchWaitMs": 1000 } }
+```
+
+**`A1` — one running, one queued.** Launch a fanout of two slow builders in a
+fresh lane `caps`:
+
+```json
+{
+  "request": {
+    "kind": "fanout",
+    "lane": "caps",
+    "agents": [
+      {
+        "agent": "builder",
+        "task": "run the shell command sleep 15, then reply with first"
+      },
+      {
+        "agent": "builder",
+        "task": "run the shell command sleep 15, then reply with second"
+      }
+    ]
+  }
+}
+```
+
+Expect a run id. `delegate_status` with `{ "run": "<run id>" }` shows one child
+`running` and one `queued`; `/delegates:list` shows
+`caps: running 1, queued 1, answered 0`.
+
+**`A2` — the queued child starts.** Wait for the first child to end. Expect the
+second to start and both to answer.
+
+## 7. Toolkit resolution (`T`)
+
+Each check must fail before a run exists; `/delegates:list` must show no new run.
+
+**`T1` — an inline definition cannot widen tools.** Launch `vault-scout` with an
+inline definition that adds `write`:
+
+```json
+{
+  "request": {
+    "kind": "single",
+    "agent": "vault-scout",
+    "task": "deploy the service",
+    "definition": {
+      "name": "vault-scout",
+      "role": "narrowed",
+      "prompt": { "role": "narrowed" },
+      "tools": ["read", "bash", "write"]
+    }
+  }
+}
+```
+
+Expect a refusal that names `write` and says the inline tools exceed the
+registered set.
+
+**`T2` — a missing extension.** Launch `broken`. Expect an error that names
+`missing-extension` and lists the available extensions.
+
+**`T3` — a pattern must name its server.** Launch `greedy`. Expect the grammar
+message `Only "mcp__<server>__*" patterns are allowed: mcp__*.` and the
+available namespaces.
+
+**`T4` — an unknown namespace.** Launch `absent-scout`. Expect
+`ToolkitUnresolved` that names `mcp__absent__*` and lists `mcp__demo` as the
+available namespace. When a server is configured but not connected (disabled,
+unreferenced or failing), the same message adds
+`Configured but not connected: <names>.`; `M6` shows the disabled form and `M7`
+the failing one.
+
+**`T5` — an inline definition cannot declare a skill or enable code mode.**
+Launch `skilled` with an inline definition that sets `skills: ["release-notes"]`:
+
+```json
+{
+  "request": {
+    "kind": "single",
+    "agent": "skilled",
+    "task": "write release notes",
+    "definition": {
+      "name": "skilled",
+      "role": "narrowed",
+      "prompt": { "role": "narrowed" },
+      "tools": ["read"],
+      "skills": ["release-notes"]
+    }
+  }
+}
+```
+
+Expect a refusal naming `skills`. A second request with `"codemode": "runs"` in
+the inline definition is refused the same way.
+
+## 8. Skills (`S`)
+
+**`S1` — a missing skill fails the launch.** With no skill directory yet, launch
+`skilled`:
+
+```json
+{
+  "request": { "kind": "single", "agent": "skilled", "task": "write release notes" }
+}
+```
+
+Expect a refusal that names `release-notes` and lists the available skills as
+`(none)`.
+
+**`S2` — the prompt lists only the declared skill.** Create the skill from
+[2.4](#24-the-skill), then `/quit` and start the session again with `--continue`.
+Launch `skilled` with the task
+`quote the available-skills block of your instructions verbatim`. Expect
+`<name>release-notes</name>`, its description and the `SKILL.md` path, and the
+line `Use the read tool to load a skill's file`. Ask the child to read that path
+and follow it; expect it to quote the body.
+
+**`S3` — a non-invokable skill stays out of the prompt.** Add
+`disable-model-invocation: true` to the frontmatter, restart the session, and
+launch `skilled` again. Expect no `available-skills` block. Ask the child to
+read the file; expect it to succeed, because the body is still on disk.
+
+**`S4` — the listing shows the declared name.** `/delegates:list` shows
+`skilled — Skill reader — tools: read — skills: release-notes — gates: none` in
+`S1`, `S2` and `S3`.
+
+## 9. Workflows (`W`)
+
+**`W1` — a script answers.** `delegate_launch` with:
+
+```json
+{
+  "request": {
+    "kind": "workflow",
+    "agent": "composer",
+    "script": "return 'workflow-ok'"
+  }
+}
+```
+
+Expect the answer `workflow-ok`. `delegate_status` with the run id shows the
+row `composer · workflow · answered: workflow-ok` and no lane line.
+
+**`W2` — two children from one script.** `delegate_launch` with:
+
+```json
+{
+  "request": {
+    "kind": "workflow",
+    "agent": "composer",
+    "script": "const a = await tools.launch({ agent: 'scout', task: 'read alpha.txt and reply with its only line' }); const b = await tools.launch({ agent: 'scout', task: 'read beta.txt and reply with its only line' }); return a.answer + ' | ' + b.answer"
+  }
+}
+```
+
+Expect `alpha | beta` (or the file lines, in that order). `delegate_status`
+shows both children nested under the workflow, each with its answer.
+
+**`W3` — a workflow definition refuses a single launch.** Launch `composer`
+with `kind: "single"`. Expect a refusal that says it runs workflows only and
+names `kind: "workflow"`. No run appears.
+
+**`W4` — a non-workflow definition refuses a workflow launch.** Launch `scout`
+with `kind: "workflow"` and `script: "return 1"`. Expect a refusal that names
+`codemode: "runs"`. No run appears.
+
+**`W5` — a workflow cannot resume.** Take the `W1` run id and call
+`{ "action": "resume", "run": "<run id>" }`. Expect a refusal that names the
+workflow mode.
+
+**`W6` — a script gate.** `delegate_launch` with:
+
+```json
+{
+  "request": {
+    "kind": "workflow",
+    "agent": "composer",
+    "script": "const g = await tools.gate({ name: 'ship' }); return g.decision"
+  }
+}
+```
+
+With `launchWaitMs` short, expect `running` and a pending gate `script:ship` in
+`/delegates:list`. Approve with
+`{ "action": "approve", "run": "<run id>", "gate": "script:ship" }`; the script
+answers `approved`. Repeat and deny; expect `denied`.
+
+## 10. MCP servers (`M`)
+
+Each check edits `~/.pi/agent/mcp.json` and restarts the session. Keep the run
+ids you need and restore the original file in [Cleanup](#cleanup).
+
+**`M1` — a direct tool.** With the config from [2.3](#23-the-mcp-config) and
+`"timeout": 2` beside `demo`, restart. Launch `mcp-scout` with:
+
+```json
+{
+  "request": {
+    "kind": "single",
+    "agent": "mcp-scout",
+    "task": "call mcp__demo__echo with text hello, then call mcp__demo__add with a 2 and b 3, and report both results"
+  }
+}
+```
+
+Expect both `echo:hello` and `5` in the answer.
+
+**`M2` — a bounded result.** Launch `mcp-scout` and ask it to call
+`mcp__demo__big` and report the length and the saved path. Expect a short
+answer with the truncation notice, `mcp.output_saved` in
+`<sessionDir>/delegates.log`, and a file under `<sessionDir>/mcp/` holding 25600
+characters.
+
+**`M3` — a call timeout.** Launch `mcp-scout` and ask it to call
+`mcp__demo__slow`. Expect an error naming `demo` after about 2 s and one
+`mcp.call_timeout` line in the log. The child must not hang.
+
+**`M4` — deferred exposure.** Set `"exposure": "deferred"` on `demo` and
+restart. Launch `mcp-scout` and ask it to find the echo tool with `tool_search`
+and then call it. Expect `echo:hello`; the child's toolkit holds the
+`tool-search` extension, so the model had to load the tool first.
+
+**`M5` — one hidden tool stays hidden.** Set `"exposure": "hidden"` and
+`"toolExposure": { "echo": "direct" }`, then restart. Launch `mcp-scout` with
+the task `call mcp__demo__echo with text hello, then call mcp__demo__add with a 2
+and b 3, and report both results`. Expect `echo:hello`, and the model reporting
+that `add` is not available: no `mcp__demo__add` call appears in the transcript.
+
+**`M6` — a project override disables the server.** With a global `demo` entry,
+create `/tmp/pi-delegates-test/repo/.pi/mcp.json`:
+
+```json
+{ "mcpServers": { "demo": { "enabled": false } } }
+```
+
+Restart and accept the project-trust prompt. Expect no aggregated warning: a
+disabled server is configuration, not a failure. Launching `mcp-scout` fails with
+`ToolkitUnresolved` that names `demo` as configured but not connected, and the
+log holds no `mcp.connect_failed` line. Then set `"enabled": true` in the
+project file and restart: the global `command` still works, which proves the
+override kept it.
+
+**`M7` — a failed server degrades.** Change `demo`'s `command` to
+`/nonexistent/demo` and restart. Expect one aggregated warning naming `demo`,
+the session to load, and `/delegates:list` to work. The log holds one
+`mcp.connect_failed` line. Launching `mcp-scout` fails with `ToolkitUnresolved`
+that names `demo` as configured but not connected.
+
+**`M8` — an HTTP server and a `${NAME}` header.** Start the HTTP fixture:
+
+```bash
+node /tmp/pi-delegates-test/repo/mcp-http-server.mjs
+```
+
+Add `docs` and remove the bad `demo` command:
+
+```json
+{
+  "mcpServers": {
+    "docs": {
+      "url": "http://127.0.0.1:8765/mcp",
+      "headers": { "X-Demo-Token": "${DEMO_TOKEN}" }
+    }
+  }
+}
+```
+
+Start Pi with `DEMO_TOKEN=abc` in the environment, restart the session, and
+launch `docs-scout`:
+
+```json
+{
+  "request": {
+    "kind": "single",
+    "agent": "docs-scout",
+    "task": "call mcp__docs__echo and report its text"
+  }
+}
+```
+
+Expect `http:abc`: the header expanded from the environment. With `DEMO_TOKEN`
+unset, restart and expect one `mcp.env_missing` line in the log and the literal
+`${DEMO_TOKEN}` sent instead.
+
+**`M9` — codemode exposure.** Set `"exposure": "codemode"` (the default) on
+the working `demo` entry and restart. Launch `mcp-scout` and ask it to call the
+demo server's `echo` tool from a codemode script, with text `hello`, and return
+the text. Expect `echo:hello`. The child selects `codemode` because a
+codemode-exposed MCP tool is selected, and the script calls the tool by the name
+the codemode section shows.
+
+## 11. Late revocation (`R`)
+
+**`R1` — `pi-subagents` blocks the start.** In the scratch project, install it
+locally, then start Pi **without `-ne`** and with `--continue` on the same
+session store:
+
+```bash
+cd /tmp/pi-delegates-test/repo
+pi install npm:pi-subagents --local
+pi --session-dir /tmp/pi-delegates-test/sessions --continue \
+  -e /tmp/pi-delegates-test/pi-delegates-local \
+  --skill <checkout>/packages/delegates/skills/pi-delegates
+```
+
+Expect one error notice that starts
+`pi-delegates cannot load while pi-subagents is enabled` and ends with
+`Delegates is shutting down.` No `delegate_launch` tool is offered.
+`/delegates:list` prints the same notice and the runs committed before the
+refusal. The log holds one `coexistence.revoked` line.
+
+**`R2` — removing it restores the package.** Run
+`pi remove npm:pi-subagents --local`, then `/reload` in the session. Expect the
+three tools again and the earlier runs still listed by `/delegates:list`.
+
+## 12. Restart (`N`)
+
+**`N1` — runs survive.** `/quit`, then start again with `--continue` and the
+same `--session-dir`. `/delegates:list` shows the previous runs and
+`delegate_status` with `{}` is not empty.
+
+**`N2` — the store path.** Each session's store sits beside its session file:
+
+```bash
+find /tmp/pi-delegates-test/sessions -name 'delegates-*.sqlite'
+```
+
+A refused session reads this file read-only. No shipped command opens it.
+
+## 13. Failure log (`L`)
+
+The log is `<sessionDir>/delegates.log`, one JSON object per line. Each line has
+a stable `code` and a `detail` a person reads. Nothing parses `detail`.
+
+**`L1` — a config diagnostic.** Put `{` in `~/.pi/agent/delegates.json`, restart,
+and read the log. Expect one `warn` line with `"code":"config.invalid_json"` and
+the file path in `detail`. Restore the file.
+
+**`L2` — a cancelled launch.** Start the `G6` launch and press `ctrl+c` while it
+waits. Expect one `wait.aborted` line and a run that ends `stopped`.
+
+**`L3` — one line per failure kind.** Across `M1`–`M9`, the log holds at most
+one line per problem: `mcp.connect_failed`, `mcp.env_missing`,
+`mcp.call_timeout`, `mcp.output_saved`. No line holds a header value or a
+secret.
 
 ## Automated-only checks
 
 These cases are proven by the suite, not by hand:
 
-| Case                                                                                              | Test                                        |
-| ------------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| A storage failure logs `report.storage_failed` once and closes the runtime                        | `src/runtime/session.test.ts`               |
-| A stored toolkit name that no longer resolves is refused and written to `RunDoc.diagnostics` once | `src/domain/orchestration/control.test.ts`  |
-| The session view returns the newest 50 runs and counts the rest                                   | `src/domain/view.test.ts`                   |
-| A timeout leaves no armed timer; a gate ends the poll                                             | `src/domain/orchestration/run-wait.test.ts` |
-| The `failFast` policy aborts the other children                                                   | `src/domain/orchestration/fanout.test.ts`   |
+| Case                                                                                         | Test                                        |
+| -------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| A storage failure logs `report.storage_failed` once and closes the runtime                   | `src/runtime/session.test.ts`               |
+| A stored toolkit name that no longer resolves is refused and written to `RunDoc.diagnostics` | `src/domain/orchestration/control.test.ts`  |
+| The session view returns the newest 50 runs and counts the rest                              | `src/domain/view.test.ts`                   |
+| A timeout leaves no armed timer; a gate ends the poll                                        | `src/domain/orchestration/run-wait.test.ts` |
+| The `failFast` policy aborts the other children                                              | `src/domain/orchestration/fanout.test.ts`   |
+| Every inspector string is exact, including the queued count and a gate's child count         | `src/presentation/wording.test.ts`          |
+| The timer adapter fires at the delay and `clearTimeout` cancels it                           | `src/runtime/timers.test.ts`                |
+| A registered definition overrides its preset and a new name joins the catalogue              | `src/domain/definitions.test.ts`            |
+| A version 1 toolkit document opens as version 2 with no skills                               | `src/domain/skills.test.ts`                 |
+| A child's prompt lists only its declared skills, and a dropped skill joins the missing list  | `src/domain/skills.test.ts`                 |
+| A script over 64 KiB is refused before a run exists                                          | `src/domain/orchestration/workflow.test.ts` |
+| A restart mid-script reattaches without duplicating or re-claiming children                  | `src/domain/orchestration/workflow.test.ts` |
+| A script cannot stop or steer its own run                                                    | `src/domain/orchestration/workflow.test.ts` |
+| A connect timeout, a dropped connection and a bounded result are one line and one file       | `src/runtime/mcp.test.ts`                   |
+| A viewer builds no MCP layer and reports no MCP name missing                                 | `src/runtime/mcp.test.ts`                   |
+| A conflict that appears mid-session withdraws the tools and closes the runtime               | `src/extension/entry.test.ts`               |
+| A refused `/delegates` reads the store read-only                                             | `src/extension/commands.test.ts`            |
+
+Three modules have no test file of their own. The tests that pin them:
+
+- `src/domain/names.ts` — `src/domain/orchestration/workflow.test.ts`
+  compares the registered snapshot tools with `RUN_TOOL_NAMES` and asserts
+  that the model is offered none of them.
+- `src/domain/orchestration/admission.ts` —
+  `src/domain/orchestration/fanout.test.ts` calls `available` and `liveCounts`
+  with inspection records and owned tasks.
+- `src/presentation/shortcut.ts` — `src/extension/shortcut.test.ts` accepts the
+  default and rejects malformed keys; `src/presentation/wording.test.ts`
+  renders it.
+
+A standalone read-only CLI and panel belong to a separate plan and are not in
+this package; the read-only runtime behind a refused `/delegates` is covered by
+the table above.
 
 ## Cleanup
 
-Run `/quit`, then:
+Run `/quit`, then restore the files the checks edited and remove the scratch
+directory:
 
 ```bash
+if [ -f ~/.pi/agent/mcp.json.bak ]; then
+  mv ~/.pi/agent/mcp.json.bak ~/.pi/agent/mcp.json
+else
+  rm -f ~/.pi/agent/mcp.json
+fi
+if [ -f ~/.pi/agent/delegates.json.bak ]; then
+  mv ~/.pi/agent/delegates.json.bak ~/.pi/agent/delegates.json
+else
+  rm -f ~/.pi/agent/delegates.json
+fi
+cd /tmp/pi-delegates-test/repo && pi remove npm:pi-subagents --local 2>/dev/null || true
 rm -rf /tmp/pi-delegates-test
 ```
 
-The checklist adds nothing to `~/.pi/agent/settings.json`, so no `pi remove`
-step is needed.
+The checklist adds nothing to `~/.pi/agent/settings.json`, so no other
+`pi remove` step is needed. Delete `~/.pi/agent/mcp.json` only when it did not
+exist before the run.

@@ -32,6 +32,10 @@ const resolver = (
   extension: (name) => (extensions.includes(name) ? fakeExtension(name) : undefined),
   tool: (name) => (tools.includes(name) ? fakeTool(name) : undefined),
   skill: () => undefined,
+  mcpServers: [],
+  codemodeTools: [],
+  unconnected: undefined,
+  matchTools: () => [],
 });
 
 const toolsOf = (change: AgentChange): readonly string[] =>

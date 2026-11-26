@@ -1,6 +1,5 @@
 import type { Context, Message } from "@earendil-works/pi-ai";
-import assert from "node:assert/strict";
-import { it } from "vitest";
+import { assert, it } from "@effect/vitest";
 import { stubHostSource, stubModel } from "./stub-model-source.ts";
 
 const contextOf = (system: string, user: string): Context =>

@@ -1,4 +1,5 @@
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { Predicate } from "effect";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_INSPECT_SHORTCUT } from "../presentation/shortcut.ts";
@@ -86,8 +87,8 @@ const accepted = (value: unknown): string | undefined =>
 const fromFile = (agentDir: string): string | undefined => {
   try {
     const parsed: unknown = JSON.parse(readFileSync(join(agentDir, INSPECT_SHORTCUT_FILE), "utf8"));
-    if (typeof parsed !== "object" || parsed === null) return undefined;
-    return accepted((parsed as { readonly inspectorShortcut?: unknown }).inspectorShortcut);
+    if (!Predicate.isObject(parsed)) return undefined;
+    return accepted(parsed.inspectorShortcut);
   } catch {
     return undefined;
   }

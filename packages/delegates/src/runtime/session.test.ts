@@ -1,12 +1,13 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { MemoryStorage, type Harness, type Storage } from "@earendil-works/pi-durable";
-import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { mkdtemp, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
-import { it } from "vitest";
+import type { CodemodeSandboxBase } from "@earendil-works/pi-codemode/portable";
+import { assert, it } from "@effect/vitest";
+import { rejects } from "../../test-support/assertions.ts";
 import { failingStorage } from "../../test-support/failing-storage.ts";
 import { ProbeDoc } from "../../test-support/probe-doc.ts";
 import { stubHostSource } from "../../test-support/stub-model-source.ts";
@@ -41,6 +42,28 @@ const commitProbe = async (harness: Harness, counter: number): Promise<void> => 
     const doc = await tx.doc(ProbeDoc);
     doc.counter = counter;
   }, BACKGROUND_CONTEXT);
+};
+
+/** A sandbox double that records a real `start()` or `close()`; a start is a bug in this test. */
+const countingSandbox = (): {
+  readonly sandbox: CodemodeSandboxBase;
+  readonly events: string[];
+} => {
+  const events: string[] = [];
+  const sandbox = {
+    start: async () => {
+      events.push("start");
+      throw new Error("this test runs no script");
+    },
+    execute: async () => ({
+      ok: false as const,
+      error: { kind: "sandbox" as const, message: "this test runs no script" },
+    }),
+    close: async () => {
+      events.push("close");
+    },
+  } as unknown as CodemodeSandboxBase;
+  return { sandbox, events };
 };
 
 const recordingSink = () => {
@@ -107,7 +130,7 @@ it("a read-only open refuses writes but reads", async () => {
 
   const viewer = await openReadOnlyRuntime({ storePath: storePathFor(identity), models: models() });
   try {
-    await assert.rejects(
+    await rejects(
       viewer.harness.commit(async (tx) => {
         const doc = await tx.doc(ProbeDoc);
         doc.counter = 6;
@@ -128,7 +151,7 @@ it("a failing storage ends the runtime with its reason", async () => {
   const unsubscribe = runtime.onState((state) => states.push(state.kind));
 
   failNext();
-  await assert.rejects(commitProbe(runtime.harness, 1));
+  await rejects(commitProbe(runtime.harness, 1));
   await runtime.harness.closed;
 
   assert.deepStrictEqual(states, ["failing", "closed"]);
@@ -142,6 +165,18 @@ it("a failing storage ends the runtime with its reason", async () => {
   await runtime.close();
 });
 
+it("a failed open closes the sandbox", async () => {
+  const identity = await identityFor("s-1");
+  const events = countingSandbox();
+  const { storage, failAnyNext } = failingStorage(new MemoryStorage());
+  failAnyNext();
+  await rejects(
+    openSessionRuntime({ identity, models: models(), storage, sandbox: events.sandbox }),
+    /storage failed/,
+  );
+  assert.deepStrictEqual(events.events, ["close"]);
+});
+
 it("a storage failure logs one entry and closes the runtime", async () => {
   const identity = await identityFor("s-1");
   const { storage, failNext } = failingStorage(new MemoryStorage());
@@ -149,7 +184,7 @@ it("a storage failure logs one entry and closes the runtime", async () => {
   const runtime = await openSessionRuntime({ identity, models: models(), storage, log: sink });
   try {
     failNext();
-    await assert.rejects(commitProbe(runtime.harness, 1));
+    await rejects(commitProbe(runtime.harness, 1));
     await runtime.harness.closed;
 
     assert.deepStrictEqual(
@@ -196,7 +231,7 @@ it("a failed open closes the storage", async () => {
       return typeof value === "function" ? value.bind(target) : value;
     },
   }) as unknown as Storage;
-  await assert.rejects(openSessionRuntime({ identity, models: models(), storage }));
+  await rejects(openSessionRuntime({ identity, models: models(), storage }));
   assert.strictEqual(closed, true);
 });
 
@@ -246,7 +281,7 @@ it("the caller signal reaches the harness call", async () => {
     }, controller.signal);
     await started;
     controller.abort();
-    await assert.rejects(pending);
+    await rejects(pending);
     await new Promise((resolve) => setTimeout(resolve, 10));
     assert.strictEqual(abortedDuring, true);
   } finally {

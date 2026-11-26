@@ -3,11 +3,10 @@ import type { ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-a
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { MemoryStorage } from "@earendil-works/pi-durable";
 import { Effect } from "effect";
-import assert from "node:assert/strict";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { it } from "vitest";
+import { assert, beforeEach, it } from "@effect/vitest";
 import { fakeObservations } from "../../test-support/fake-observations.ts";
 import { inspectorClock } from "../../test-support/inspector-clock.ts";
 import { makeStubPi, type StubPi } from "../../test-support/stub-pi.ts";
@@ -236,6 +235,11 @@ const reset = async (): Promise<void> => {
   await teardownInspector({ markOff: false });
 };
 
+// A test cut short by the runner must not leave an activation for the next file.
+beforeEach(async () => {
+  await reset();
+});
+
 it("activation builds one layer, writes one marker and registers one widget", async () => {
   const stub = makeStubPi({ mode: "tui" });
   const runtime = await openRuntime();
@@ -247,9 +251,7 @@ it("activation builds one layer, writes one marker and registers one widget", as
       ctxOf(stub),
     );
 
-    assert.deepStrictEqual(stub.entries, [
-      { type: "custom", customType: ACTIVATION_ENTRY, data: { active: true } },
-    ]);
+    assert.deepStrictEqual(stub.entries, [activationMarker(true)]);
     assert.strictEqual(stub.widgetCalls.length, 1);
     assert.deepStrictEqual(stub.widgetCalls[0]?.options, { placement: STRIP_PLACEMENT });
     assert.strictEqual(stub.customCalls.length, 0);

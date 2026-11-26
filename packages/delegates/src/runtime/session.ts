@@ -29,9 +29,16 @@ import type { ViewPort } from "../domain/view.ts";
 import type { CodemodeSandboxBase } from "@earendil-works/pi-codemode/portable";
 import { logReport, nullLogSink, reasonOf, type LogSink } from "./log.ts";
 import {
+  connectServers,
+  readMcpConfig,
+  referencedServers,
+  type McpClientFactory,
+  type McpHost,
+  type McpPresence,
+} from "./mcp.ts";
+import {
+  createSkills,
   emptySkills,
-  SkillsCatalogue,
-  skillsFrom,
   type SkillRoots,
   type SkillsService,
 } from "../domain/skills.ts";
@@ -72,6 +79,14 @@ export interface SessionRuntimeDeps {
   readonly host?: () => HostDefaults;
   /** Overrides the code mode sandbox in tests. */
   readonly sandbox?: CodemodeSandboxBase;
+  /** The project's trust answer; the runtime reads `.pi/mcp.json` only when true. */
+  readonly projectTrusted?: boolean;
+  /** Overrides the file-backed MCP host in tests. */
+  readonly mcp?: McpHost;
+  /** Overrides the real MCP transport factory in tests. */
+  readonly mcpFactory?: McpClientFactory;
+  /** Shows one host notice, such as a dropped MCP connection; default none. */
+  readonly notify?: (message: string) => void;
 }
 
 export interface SessionRuntime {
@@ -98,6 +113,10 @@ export interface SessionRuntime {
   readonly sandbox: CodemodeSandboxBase;
   /** The session's skill catalogue; one scan when the runtime opens. */
   readonly skills: SkillsService;
+  /** The MCP servers this session connects to; none in a read-only runtime. */
+  readonly mcp: McpHost;
+  /** Configured servers with no live connection. */
+  readonly mcpPresence: McpPresence;
   /** The clock the domain reads, shared with the harness. */
   readonly now: () => number;
   /** The timer source the domain reads, shared with the harness. */
@@ -113,6 +132,11 @@ export interface SessionRuntime {
 }
 
 export type ReadOnlyRuntime = ViewPort & { readonly close: () => Promise<void> };
+
+/** A family token's definition carries `family: true`; a singleton token's does not. */
+const isFamilyToken = <T extends JsonObject, I extends JsonValue>(
+  token: SessionDocToken<T> | SessionDocFamilyToken<T, I>,
+): token is SessionDocFamilyToken<T, I> => "family" in token.definition;
 
 export const storePathFor = (identity: SessionIdentity): string =>
   join(identity.sessionDir, `delegates-${identity.sessionId}.sqlite`);
@@ -145,7 +169,7 @@ export async function openSessionRuntime(deps: SessionRuntimeDeps): Promise<Sess
     agentDir: deps.identity.agentDir,
     skillPaths: [],
   };
-  const skills = skillsFrom(SkillsCatalogue.layer(roots));
+  const skills = createSkills(roots);
   for (const diagnostic of skills.diagnostics()) {
     log.write("warn", diagnostic.code, { detail: diagnostic.detail });
   }
@@ -163,6 +187,31 @@ export async function openSessionRuntime(deps: SessionRuntimeDeps): Promise<Sess
   const harnessRef: { current?: Harness } = {};
   const runtimeRef: { current?: SessionRuntime } = {};
   const catalogue = deps.catalogue ?? createCatalogue([]);
+  const mcpConfig = readMcpConfig({
+    agentDir: deps.identity.agentDir,
+    cwd: deps.identity.cwd,
+    projectTrusted: deps.projectTrusted ?? false,
+  });
+  const notify = deps.notify;
+  const mcp =
+    deps.mcp ??
+    (await connectServers(mcpConfig.servers, log, {
+      referenced: referencedServers(catalogue.all, mcpConfig.servers),
+      timers,
+      sessionDir: deps.identity.sessionDir,
+      ...(deps.mcpFactory === undefined ? {} : { factory: deps.mcpFactory }),
+      ...(notify === undefined
+        ? {}
+        : {
+            onLost: (server: string) =>
+              notify(
+                `MCP server "${server}" disconnected; its tools fail until the session restarts.`,
+              ),
+          }),
+    }));
+  for (const diagnostic of [...mcpConfig.diagnostics, ...mcp.diagnostics]) {
+    log.write("warn", diagnostic.code, { detail: diagnostic.detail });
+  }
   const host =
     deps.host ?? (() => ({ model: { provider: "", modelId: "" }, thinkingLevel: "low" }));
   const admission: AdmissionHost = {
@@ -179,6 +228,10 @@ export async function openSessionRuntime(deps: SessionRuntimeDeps): Promise<Sess
     admission,
     skills,
     ...(deps.sandbox === undefined ? {} : { sandbox: deps.sandbox }),
+    mcp,
+    log,
+    timers,
+    mcpPresence: () => runtimeRef.current?.mcpPresence,
     runtime: () => {
       if (runtimeRef.current === undefined) {
         throw new Error("The delegation runtime is not open.");
@@ -218,6 +271,9 @@ export async function openSessionRuntime(deps: SessionRuntimeDeps): Promise<Sess
           ? storage.close(BACKGROUND_CONTEXT)
           : harness.close(BACKGROUND_CONTEXT)
       ).catch(() => undefined);
+      // The registry ran before the harness opened, so its sandbox exists and must stop too.
+      await installed.sandbox.close().catch(() => undefined);
+      await mcp.close().catch(() => undefined);
       throw error;
     }
   };
@@ -250,10 +306,15 @@ export async function openSessionRuntime(deps: SessionRuntimeDeps): Promise<Sess
   const snapshot = <T extends JsonObject, I extends JsonValue>(
     token: SessionDocToken<T> | SessionDocFamilyToken<T, I>,
     key?: string,
-  ): Promise<Readonly<T> | undefined> =>
-    key === undefined
-      ? run((context) => harness.snapshot(token as SessionDocToken<T>, context))
-      : run((context) => harness.snapshot(token as SessionDocFamilyToken<T, I>, key, context));
+  ): Promise<Readonly<T> | undefined> => {
+    if (isFamilyToken(token)) {
+      if (key === undefined) {
+        return Promise.reject(new Error("A family document token needs a key."));
+      }
+      return run((context) => harness.snapshot(token, key, context));
+    }
+    return run((context) => harness.snapshot(token, context));
+  };
 
   const runtime: SessionRuntime = {
     storePath,
@@ -270,6 +331,8 @@ export async function openSessionRuntime(deps: SessionRuntimeDeps): Promise<Sess
     host,
     sandbox: installed.sandbox,
     skills,
+    mcp,
+    mcpPresence: mcp.presence,
     now,
     timers,
     get state() {
@@ -284,6 +347,7 @@ export async function openSessionRuntime(deps: SessionRuntimeDeps): Promise<Sess
     snapshot,
     close: async () => {
       await harness.close(BACKGROUND_CONTEXT);
+      await mcp.close();
       await installed.sandbox.close();
     },
   };
@@ -327,10 +391,15 @@ export async function openReadOnlyRuntime(options: {
   const snapshot = <T extends JsonObject, I extends JsonValue>(
     token: SessionDocToken<T> | SessionDocFamilyToken<T, I>,
     key?: string,
-  ): Promise<Readonly<T> | undefined> =>
-    key === undefined
-      ? harness.snapshot(token as SessionDocToken<T>, BACKGROUND_CONTEXT)
-      : harness.snapshot(token as SessionDocFamilyToken<T, I>, key, BACKGROUND_CONTEXT);
+  ): Promise<Readonly<T> | undefined> => {
+    if (isFamilyToken(token)) {
+      if (key === undefined) {
+        return Promise.reject(new Error("A family document token needs a key."));
+      }
+      return harness.snapshot(token, key, BACKGROUND_CONTEXT);
+    }
+    return harness.snapshot(token, BACKGROUND_CONTEXT);
+  };
   return {
     harness,
     registry: installed.registry,

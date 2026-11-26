@@ -1,9 +1,17 @@
 import { defineTask, type Task, type TaskOutcome } from "@earendil-works/pi-durable";
 import { Schema } from "effect";
 import type { AgentDefinition } from "../definitions.ts";
-import type { HostDefaults } from "./launch.ts";
+import { AgentDefinition as AgentDefinitionSchema } from "../definitions.ts";
 import { available, liveCounts, type AdmissionHost } from "./admission.ts";
-import { RunDoc, type RunInput, type RunResult, type RunState } from "../run-records.ts";
+import {
+  RunDoc,
+  HostDefaultsSchema,
+  runResultOf,
+  type RunInput,
+  type RunResult,
+  type RunState,
+} from "../run-records.ts";
+import { taskId as toTaskId } from "../ids.ts";
 import { ReviewDoc, reviewRecord, reviewRow } from "./review.ts";
 
 export type FanoutPolicy = "failFast" | "allSettled";
@@ -23,32 +31,37 @@ export interface FanoutChild {
   readonly definition: AgentDefinition;
 }
 
-export interface FanoutInput {
-  readonly runId: string;
-  readonly lane: string;
-  readonly children: readonly FanoutChild[];
-  readonly host: HostDefaults;
-  readonly maxTurns: number;
-  readonly policy: FanoutPolicy;
+export const FanoutInputSchema = Schema.Struct({
+  runId: Schema.String,
+  lane: Schema.String,
+  children: Schema.Array(
+    Schema.Struct({
+      agent: Schema.String,
+      task: Schema.String,
+      definition: AgentDefinitionSchema,
+    }),
+  ),
+  host: HostDefaultsSchema,
+  maxTurns: Schema.Finite,
+  policy: Schema.Literals(["failFast", "allSettled"]),
   /** A review parses each child's answer into one disposition row. */
-  readonly review: boolean;
+  review: Schema.Boolean,
   /**
    * The workflow run that nests this group: each child records it as `parentRunId`,
    * parks its approval gates under it, and is appended to its `childRunIds`.
    * Absent for a session-level group.
    */
-  readonly parentRunId?: string;
+  parentRunId: Schema.optional(Schema.String),
   /** The workflow definition name; seeds the parent document only if it is missing. */
-  readonly parentDefinition?: string;
+  parentDefinition: Schema.optional(Schema.String),
   /** A resumed fanout uses fresh child submission keys while keeping the conversations. */
-  readonly submissionKeyPrefix?: string;
+  submissionKeyPrefix: Schema.optional(Schema.String),
   /** A resumed fanout keeps these children's committed answers instead of replaying them. */
-  readonly answeredChildren?: readonly {
-    readonly child: number;
-    readonly taskId: number;
-  }[];
-}
-
+  answeredChildren: Schema.optional(
+    Schema.Array(Schema.Struct({ child: Schema.Finite, taskId: Schema.Finite })),
+  ),
+});
+export type FanoutInput = Schema.Schema.Type<typeof FanoutInputSchema>;
 export type FanoutState =
   | {
       readonly phase: "admit";
@@ -75,11 +88,11 @@ export type FanoutHooks = Record<never, never>;
 
 const resultOf = (outcome: TaskOutcome<unknown>): RunResult | undefined => {
   if (outcome.status === "completed" || outcome.status === "aborted") {
-    return outcome.result as RunResult | undefined;
+    return runResultOf(outcome.result);
   }
   if (outcome.status === "failed") {
     return (
-      (outcome.result as RunResult | undefined) ?? {
+      runResultOf(outcome.result) ?? {
         status: "failed",
         diagnostic: outcome.error.message,
       }
@@ -133,7 +146,7 @@ export const createFanoutTask = (
           let failedAt: number | undefined;
           for (const [index, childId] of state.childTaskIds.entries()) {
             if (childId === null) continue;
-            const child = await runtime.getTask(childId as never, context);
+            const child = await runtime.getTask(toTaskId(childId), context);
             if (child?.state.status !== "terminal") continue;
             const result = resultOf(child.state.outcome);
             if (result !== undefined && result.status !== "answered") {
@@ -146,11 +159,11 @@ export const createFanoutTask = (
               state.childTaskIds.map((childId, index) =>
                 index === failedAt || childId === null
                   ? Promise.resolve()
-                  : runtime.abortOwned(childId as never, context),
+                  : runtime.abortOwned(toTaskId(childId), context),
               ),
             );
             const childTaskIds = state.childTaskIds.filter((id): id is number => id !== null);
-            const settled = await runtime.outcomes(childTaskIds as never[], context);
+            const settled = await runtime.outcomes(childTaskIds.map(toTaskId), context);
             const result = aggregate(input, settled);
             await runtime.commit(
               () => ({
@@ -213,7 +226,8 @@ export const createFanoutTask = (
                   lane: input.lane,
                 });
           for (const index of toCreate) {
-            const child = input.children[index]!;
+            const child = input.children[index];
+            if (child === undefined) continue;
             const runId = `${input.runId}:child:${index}`;
             const childInput: RunInput = {
               runId,
@@ -240,12 +254,12 @@ export const createFanoutTask = (
             doc.task = child.task;
             doc.requestId = runId;
             doc.attempt = 1;
-            doc.taskId = taskId as unknown as number;
+            doc.taskId = taskId;
             doc.gateRunId = input.parentRunId ?? input.runId;
             if (parentDoc !== undefined && !parentDoc.childRunIds.includes(runId)) {
               parentDoc.childRunIds.push(runId);
             }
-            childTaskIds[index] = taskId as unknown as number;
+            childTaskIds[index] = taskId;
             childRunIds[index] = runId;
           }
           const doc = await tx.doc(RunDoc, input.runId, {
@@ -256,7 +270,10 @@ export const createFanoutTask = (
           doc.childRunIds = childRunIds.filter((runId) => runId.length > 0);
           return {
             status: "waiting",
-            on: toCreate.map((index) => childTaskIds[index]!) as never[],
+            on: toCreate.flatMap((index) => {
+              const created = childTaskIds[index];
+              return created === null || created === undefined ? [] : [toTaskId(created)];
+            }),
             policy: input.policy,
             checkpoint: {
               ...state,
@@ -270,7 +287,7 @@ export const createFanoutTask = (
       settle: async (task, runtime, context) => {
         const state = task.state.checkpoint;
         const childTaskIds = state.childTaskIds.filter((id): id is number => id !== null);
-        const outcomes = await runtime.outcomes(childTaskIds as never[], context);
+        const outcomes = await runtime.outcomes(childTaskIds.map(toTaskId), context);
         if (task.input.review) {
           const rows = outcomes.map((outcome, child) => {
             const result = resultOf(outcome);
@@ -284,7 +301,7 @@ export const createFanoutTask = (
           const record = reviewRecord(task.input.runId, rows);
           await runtime.commit(async (tx) => {
             const doc = await tx.doc(ReviewDoc, task.input.runId, { runId: task.input.runId });
-            doc.reviewers = record.reviewers as never;
+            doc.reviewers = [...record.reviewers];
             doc.aggregate = record.aggregate;
             return {
               status: "terminal" as const,

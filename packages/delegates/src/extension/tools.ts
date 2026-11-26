@@ -1,8 +1,9 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { MODEL_THINKING_LEVELS } from "@earendil-works/pi-ai/providers/model-schema";
 import { arr, lit, obj, oneOf, opt, str, union, type Static } from "@earendil-works/pi-schema";
-import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
+import { Option, Predicate, Schema } from "effect";
 import type { SessionRuntime } from "../runtime/session.ts";
-import { laneLine, omittedLine } from "../presentation/wording.ts";
+import { laneLine, omittedLine, runStatusLine } from "../presentation/wording.ts";
 import { errorFields, type LogSink } from "../runtime/log.ts";
 import {
   assertInlineDefinition,
@@ -11,23 +12,23 @@ import {
 } from "../domain/definitions.ts";
 import {
   launch,
+  LaunchRequestSchema,
   type HostDefaults,
-  type LaunchRequest,
   type SingleRequest,
 } from "../domain/orchestration/launch.ts";
 import {
   gateNamesFor,
+  LaneView,
+  RunView,
   viewRun,
   viewSession,
-  type LaneView,
   type RunStatus,
-  type RunView,
   type SessionView,
 } from "../domain/view.ts";
 import { resolverFor, RunDoc } from "../domain/run-records.ts";
 import { gateRecords } from "../domain/orchestration/gates.ts";
 import { ReviewDoc } from "../domain/orchestration/review.ts";
-import { control, type ControlRequest } from "../domain/orchestration/control.ts";
+import { control, decodeControl } from "../domain/orchestration/control.ts";
 
 export interface ToolDeps {
   /** Resolved per call, so a reload's fresh runtime replaces the previous one. */
@@ -52,7 +53,7 @@ const definitionSchema = obj(
     role: str(),
     prompt: obj({ shared: opt(str()), role: str() }, { open: true }),
     model: opt(obj({ provider: str(), modelId: str() }, { open: true })),
-    thinkingLevel: opt(oneOf(["off", "minimal", "low", "medium", "high", "xhigh", "max"])),
+    thinkingLevel: opt(oneOf(MODEL_THINKING_LEVELS)),
     tools: arr(str()),
     cwd: opt(str()),
   },
@@ -175,13 +176,27 @@ const lineComponent = (text: string) => ({
   invalidate: () => {},
 });
 
+/** The model's tool arguments, decoded at the boundary instead of cast. */
+const LaunchParams = Schema.Struct({ request: LaunchRequestSchema });
+const StatusParams = Schema.Struct({
+  run: Schema.optional(Schema.String),
+  lane: Schema.optional(Schema.String),
+});
+
+/** What a tool records for its renderer; a stored value from another build reads as absent. */
+const LaunchDetails = Schema.Struct({ run: RunView });
+const StatusDetails = Schema.Struct({ runs: Schema.Array(RunView), lanes: Schema.Array(LaneView) });
+
+const detailsOf = <A>(schema: Schema.ConstraintDecoder<A>, value: unknown): A | undefined =>
+  Option.getOrUndefined(Schema.decodeUnknownOption(schema)(value));
+
 const collapsedRow = (view: RunView | undefined, expanded: boolean): string => {
   if (view === undefined) return "Delegate launch: no run";
   const answer = view.answer === null ? "" : `: ${view.answer}`;
-  if (!expanded) return `Delegate ${view.definition} ${view.status}${answer}`;
+  if (!expanded) return `Delegate ${view.definition} ${view.mode} ${view.status}${answer}`;
   const lines = [
     `run ${view.runId}`,
-    `definition ${view.definition} · lane ${view.lane} · ${view.status}`,
+    `definition ${view.definition} · ${view.mode} · lane ${view.lane} · ${view.status}`,
     ...(view.missing.length > 0 ? [`missing ${view.missing.join(", ")}`] : []),
     ...(view.diagnostic === null ? [] : [`diagnostic ${view.diagnostic}`]),
     ...(view.answer === null ? [] : [view.answer]),
@@ -216,9 +231,9 @@ export const renderStatusText = (view: SessionView, lane?: string): string => {
   const reviews = view.reviews.filter((review) => runIds.has(review.runId));
   const lines: string[] = [];
   for (const run of ordered) {
-    const group = run.definition === "fanout" || run.definition === "review";
+    const group = run.mode === "fanout" || run.mode === "review";
     lines.push(
-      `${run.runId} ${run.definition} ${run.status}` +
+      `${run.runId} ${runStatusLine(run)}` +
         (run.gates.length > 0 ? ` waiting on gate ${run.gates.join(", ")}` : "") +
         (run.diagnostic === null ? "" : ` (${run.diagnostic})`) +
         (run.children.length > 1 ? ` · ${run.children.length} children` : "") +
@@ -254,7 +269,7 @@ export const hostFrom = (ctx: ExtensionContext, fallback: HostDefaults): HostDef
   if (ctx.model === undefined) return fallback;
   return {
     model: { provider: ctx.model.provider, modelId: ctx.model.id },
-    thinkingLevel: (ctx.thinkingLevel ?? fallback.thinkingLevel) as ModelThinkingLevel,
+    thinkingLevel: ctx.thinkingLevel ?? fallback.thinkingLevel,
   };
 };
 
@@ -267,9 +282,13 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
       "working or waits for a gate.",
     parameters: launchParameters,
     async execute(_toolCallId, rawParams, signal, _onUpdate, ctx) {
-      const request = (rawParams as { readonly request: LaunchRequest }).request;
       try {
-        if (request.kind === "single") assertInlineDefinition(request.definition);
+        // Owner-only fields are checked before decode: the schema strips what it does not know.
+        const rawRequest = Predicate.isObject(rawParams) ? rawParams.request : undefined;
+        if (Predicate.isObject(rawRequest) && rawRequest.kind === "single") {
+          assertInlineDefinition(rawRequest.definition);
+        }
+        const { request } = Schema.decodeUnknownSync(LaunchParams)(rawParams);
         const runtime = deps.runtime();
         const result = await launch(request, {
           runtime,
@@ -302,7 +321,7 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
       }
     },
     renderResult(result, options) {
-      const details = result.details as { readonly run?: RunView } | undefined;
+      const details = detailsOf(LaunchDetails, result.details);
       return lineComponent(collapsedRow(details?.run, options.expanded));
     },
   });
@@ -313,13 +332,12 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
     description: "Steer, stop, resume, approve or deny a delegation run.",
     parameters: controlParameters,
     async execute(_toolCallId, rawParams, signal, _onUpdate, _ctx) {
-      const params = rawParams as {
-        readonly action: ControlRequest["action"];
-        readonly run: string;
-      };
+      let action = "unknown";
       try {
+        const params = decodeControl(rawParams);
+        action = params.action;
         const runtime = deps.runtime();
-        const result = await control(rawParams, {
+        const result = await control(params, {
           runtime,
           wait: { policy: "settle", waitMs: deps.launchWaitMs() },
           ...(signal === undefined ? {} : { signal }),
@@ -340,14 +358,14 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
         const message = error instanceof Error ? error.message : String(error);
         deps.log().write("error", "tool.not_ready", {
           tool: "delegate_control",
-          action: params.action,
+          action,
           ...errorFields(error),
         });
         return { content: [{ type: "text", text: message }], details: { error: message } };
       }
     },
     renderResult(result, options) {
-      const details = result.details as { readonly run?: RunView } | undefined;
+      const details = detailsOf(LaunchDetails, result.details);
       return lineComponent(collapsedRow(details?.run, options.expanded));
     },
   });
@@ -361,8 +379,8 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
       "the newest 50 runs, the count of older runs, and the lanes last.",
     parameters: statusParameters,
     async execute(_toolCallId, rawParams, _signal, _onUpdate, _ctx) {
-      const params = rawParams as { readonly run?: string; readonly lane?: string };
       try {
+        const params = Schema.decodeUnknownSync(StatusParams)(rawParams);
         if (params.run !== undefined) {
           const runtime = deps.runtime();
           const doc = await runtime.snapshot(RunDoc, params.run);
@@ -379,6 +397,7 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
             resolver: resolverFor({
               registry: runtime.registry.snapshot(),
               skills: runtime.skills,
+              presence: runtime.mcpPresence,
             }),
           });
           const review = await runtime.snapshot(ReviewDoc, params.run);
@@ -427,10 +446,8 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
       }
     },
     renderResult(result, options) {
-      const details = result.details as
-        | { readonly runs?: readonly RunView[]; readonly lanes?: readonly LaneView[] }
-        | undefined;
-      if (details?.lanes === undefined || details.runs === undefined) {
+      const details = detailsOf(StatusDetails, result.details);
+      if (details === undefined) {
         return lineComponent("Delegate status: no data");
       }
       if (!options.expanded) {

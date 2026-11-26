@@ -1,3 +1,4 @@
+import { Predicate } from "effect";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -56,17 +57,15 @@ export const readDelegatesConfig = (
     };
   }
 
-  if (typeof parsed !== "object" || parsed === null) {
+  if (!Predicate.isObject(parsed)) {
     return {
       ...DEFAULTS,
       diagnostics: [{ code: "config.not_object", detail: `${path} must hold a JSON object.` }],
     };
   }
 
-  const record = parsed as {
-    readonly caps?: { readonly laneCap?: unknown; readonly sessionCeiling?: unknown };
-    readonly defaults?: { readonly maxTurns?: unknown; readonly launchWaitMs?: unknown };
-  };
+  const caps = Predicate.isObject(parsed.caps) ? parsed.caps : {};
+  const defaults = Predicate.isObject(parsed.defaults) ? parsed.defaults : {};
   const diagnostics: ConfigDiagnostic[] = [];
   const pick = (value: unknown, fallback: number, name: string): number => {
     if (value === undefined) return fallback;
@@ -79,18 +78,10 @@ export const readDelegatesConfig = (
   };
 
   return {
-    laneCap: pick(record.caps?.laneCap, DEFAULTS.laneCap, "caps.laneCap"),
-    sessionCeiling: pick(
-      record.caps?.sessionCeiling,
-      DEFAULTS.sessionCeiling,
-      "caps.sessionCeiling",
-    ),
-    maxTurns: pick(record.defaults?.maxTurns, DEFAULTS.maxTurns, "defaults.maxTurns"),
-    launchWaitMs: pick(
-      record.defaults?.launchWaitMs,
-      DEFAULTS.launchWaitMs,
-      "defaults.launchWaitMs",
-    ),
+    laneCap: pick(caps.laneCap, DEFAULTS.laneCap, "caps.laneCap"),
+    sessionCeiling: pick(caps.sessionCeiling, DEFAULTS.sessionCeiling, "caps.sessionCeiling"),
+    maxTurns: pick(defaults.maxTurns, DEFAULTS.maxTurns, "defaults.maxTurns"),
+    launchWaitMs: pick(defaults.launchWaitMs, DEFAULTS.launchWaitMs, "defaults.launchWaitMs"),
     diagnostics,
   };
 };

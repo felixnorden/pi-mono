@@ -9,6 +9,11 @@ export const SKILLS_EXTENSION = "skills";
 export const CODEMODE_EXTENSION = "codemode";
 /** The script-only run tools; selected beside `codemode` and never offered to the model. */
 export const RUNS_EXTENSION = "runs";
+/**
+ * Durable's tool-search extension; it installs `tool_search`, which loads a deferred tool into the
+ * model's offer. A definition selects the extension, never the tool name.
+ */
+export const TOOL_SEARCH_EXTENSION = "tool-search";
 
 /** The `runs` namespace's eight tools, in declaration order. */
 export const RUN_TOOL_NAMES = [

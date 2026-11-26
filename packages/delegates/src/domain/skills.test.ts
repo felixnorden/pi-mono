@@ -1,11 +1,11 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { defineDoc, MemoryStorage, type JsonObject } from "@earendil-works/pi-durable";
-import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
-import { it } from "vitest";
+import { assert, it } from "@effect/vitest";
+import { rejects, throws } from "../../test-support/assertions.ts";
 import { stubHostSource, type StubModelSource } from "../../test-support/stub-model-source.ts";
 import {
   createCatalogue,
@@ -201,7 +201,7 @@ it("a version 2 document keeps the declared names", async () => {
 });
 
 it("an inline definition cannot declare skills", () => {
-  assert.throws(
+  throws(
     () =>
       decodeInlineDefinition({
         name: "nomad",
@@ -219,7 +219,7 @@ it("an unknown skill name fails before any run is claimed", async () => {
   const runtime = await openRuntime(await identityFor("s-1"), [root]);
   try {
     const definition = tester(["gamma"]);
-    await assert.rejects(
+    await rejects(
       launch({ kind: "single", agent: "tester", task: "look" }, launchDeps(runtime, definition)),
       (error: unknown) =>
         error instanceof ToolkitUnresolved &&
@@ -260,6 +260,10 @@ it("an empty catalogue names no available skills", async () => {
     extension: () => undefined,
     tool: () => undefined,
     skill: skills.find,
+    mcpServers: [],
+    codemodeTools: [],
+    unconnected: undefined,
+    matchTools: () => [],
   };
   const failure = await Effect.runPromise(
     Effect.flip(

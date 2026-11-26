@@ -1,13 +1,14 @@
-import { Result, Schema } from "effect";
+import { Option, Predicate, Result, Schema } from "effect";
 import type { SessionRuntime } from "../../runtime/session.ts";
-import { RunDoc, type RunInput } from "../run-records.ts";
-import type { FanoutInput } from "./fanout.ts";
+import { RunDoc, RunInputSchema, type RunInput } from "../run-records.ts";
+import { FanoutInputSchema, type FanoutInput } from "./fanout.ts";
 import { statusOf, viewRun, declaredSkills, type RunView } from "../view.ts";
 import { resolverFor } from "../run-records.ts";
 import { resolveStoredToolkit } from "../toolkit.ts";
-import { AgentDoc } from "@earendil-works/pi-durable";
+import { AgentDoc, type TaskId, type Tx } from "@earendil-works/pi-durable";
 import { decideGate } from "./gates.ts";
 import { waitForTask } from "./run-wait.ts";
+import { conversationId, taskId } from "../ids.ts";
 
 export class RunNotFound extends Schema.TaggedError<
   RunNotFound,
@@ -50,8 +51,7 @@ export const ControlRequest = Schema.Union([
 export type ControlRequest = Schema.Schema.Type<typeof ControlRequest>;
 
 const missingFieldFor = (input: unknown): string | undefined => {
-  const record =
-    typeof input === "object" && input !== null ? (input as Record<string, unknown>) : {};
+  const record = Predicate.isObject(input) ? input : {};
   if (record.action === "steer" && typeof record.message !== "string") return "message";
   if (
     (record.action === "approve" || record.action === "deny") &&
@@ -64,11 +64,10 @@ const missingFieldFor = (input: unknown): string | undefined => {
 };
 
 /** Decode at the boundary: a bad request names its action and the field it misses. */
-const decodeControl = (input: unknown): ControlRequest => {
+export const decodeControl = (input: unknown): ControlRequest => {
   const decoded = Schema.decodeUnknownResult(ControlRequest)(input);
   if (Result.isSuccess(decoded)) return decoded.success;
-  const record =
-    typeof input === "object" && input !== null ? (input as Record<string, unknown>) : {};
+  const record = Predicate.isObject(input) ? input : {};
   const action = typeof record.action === "string" ? record.action : "unknown";
   const missing = missingFieldFor(input);
   throw new InvalidControlRequest({
@@ -110,10 +109,11 @@ const load = async (request: ControlRequest, runtime: SessionRuntime) => {
   if (doc === undefined) {
     throw new RunNotFound({ message: `Run ${request.run} not found.` });
   }
+  const taskNumber = doc.taskId;
   const task =
-    doc.taskId === null
+    taskNumber === null
       ? undefined
-      : await runtime.run((context) => runtime.harness.getTask(doc.taskId as never, context));
+      : await runtime.run((context) => runtime.harness.getTask(taskId(taskNumber), context));
   return { doc, task };
 };
 
@@ -149,15 +149,20 @@ const missingFor = async (
   runtime: SessionRuntime,
 ): Promise<{ readonly missing: readonly string[]; readonly available: string }> => {
   const doc = await runtime.snapshot(RunDoc, runId);
+  const childNumber = doc?.childConversationId;
   const agent =
-    doc?.childConversationId === null || doc?.childConversationId === undefined
+    childNumber === null || childNumber === undefined
       ? undefined
       : await runtime.run((context) =>
-          runtime.harness.snapshot(AgentDoc, doc.childConversationId as never, context),
+          runtime.harness.snapshot(AgentDoc, conversationId(childNumber), context),
         );
   const resolved = resolveStoredToolkit(
     agent,
-    resolverFor({ registry: runtime.registry.snapshot(), skills: runtime.skills }),
+    resolverFor({
+      registry: runtime.registry.snapshot(),
+      skills: runtime.skills,
+      presence: runtime.mcpPresence,
+    }),
     await declaredSkills(runtime, doc?.childConversationId),
   );
   return {
@@ -189,6 +194,20 @@ const recordMissing = async (
 };
 
 /** Three user verbs over durable primitives. */
+const unresumable = (run: string): RunNotResumable =>
+  new RunNotResumable({ message: `Run ${run} has a stored input this version cannot resume.` });
+
+/** Decode at the resume boundary: a stored input the current build cannot read is a refusal. */
+export const decodeStoredInput = <A>(
+  schema: Schema.ConstraintDecoder<A>,
+  input: unknown,
+  run: string,
+): A => {
+  const decoded = Schema.decodeUnknownOption(schema)(input);
+  if (Option.isNone(decoded)) throw unresumable(run);
+  return decoded.value;
+};
+
 export const control = async (input: unknown, deps: ControlDeps): Promise<ControlResult> => {
   const request = decodeControl(input);
   const { runtime } = deps;
@@ -213,8 +232,9 @@ export const control = async (input: unknown, deps: ControlDeps): Promise<Contro
         message: `Run ${request.run} has no child conversation to steer.`,
       });
     }
+    const childNumber = doc.childConversationId;
     const conversation = await runtime.run((context) =>
-      runtime.harness.conversation(doc.childConversationId as never, context),
+      runtime.harness.conversation(conversationId(childNumber), context),
     );
     if (conversation === undefined) {
       throw new RunNotRunning({
@@ -229,7 +249,8 @@ export const control = async (input: unknown, deps: ControlDeps): Promise<Contro
 
   if (request.action === "stop") {
     if (doc.taskId !== null) {
-      await runtime.run((context) => runtime.harness.abortTask(doc.taskId as never, context));
+      const ownTask = taskId(doc.taskId);
+      await runtime.run((context) => runtime.harness.abortTask(ownTask, context));
       await awaitSettled(request.run, doc.taskId, deps);
     }
     return resultOf(request.run, deps);
@@ -283,18 +304,29 @@ export const control = async (input: unknown, deps: ControlDeps): Promise<Contro
       message: `Run ${request.run} has no recorded input to resume.`,
     });
   }
-  const previousTaskId = doc.taskId as unknown as number;
+  const previousTaskId = previousTask.id;
   const seed = { definition: doc.definition, lane: doc.lane };
+  /** One commit creates the resumed task and points the run document at it. */
+  const commitResumed = async (create: (tx: Tx) => Promise<TaskId>): Promise<number> =>
+    runtime.run((context) =>
+      runtime.harness.commit(async (tx) => {
+        const created = await create(tx);
+        const run = await tx.doc(RunDoc, request.run, seed);
+        run.taskId = created;
+        return created;
+      }, context),
+    );
   let resumedTaskId: number;
 
   if (previousTask.kind === "delegates.fanout") {
-    const previous = previousTask.input as unknown as FanoutInput;
+    const previous = decodeStoredInput(FanoutInputSchema, previousTask.input, request.run);
     const answeredChildren: { child: number; taskId: number }[] = [];
     for (const [child, childRunId] of doc.childRunIds.entries()) {
       const childDoc = await runtime.snapshot(RunDoc, childRunId);
       if (childDoc?.taskId === null || childDoc?.taskId === undefined) continue;
+      const childTaskNumber = childDoc.taskId;
       const childTask = await runtime.run((context) =>
-        runtime.harness.getTask(childDoc.taskId as never, context),
+        runtime.harness.getTask(taskId(childTaskNumber), context),
       );
       if (statusOf(childTask) === "answered") {
         answeredChildren.push({ child, taskId: childDoc.taskId });
@@ -305,33 +337,23 @@ export const control = async (input: unknown, deps: ControlDeps): Promise<Contro
       submissionKeyPrefix: `${request.run}:resume:${previousTaskId}`,
       ...(answeredChildren.length === 0 ? {} : { answeredChildren }),
     };
-    resumedTaskId = await runtime.run((context) =>
-      runtime.harness.commit(async (tx) => {
-        const taskId = await tx.createTask(runtime.tasks.fanout, resumed, {
-          ownership: { kind: "conversation" },
-          conversationId: runtime.root.id,
-        });
-        const run = await tx.doc(RunDoc, request.run, seed);
-        run.taskId = taskId as unknown as number;
-        return taskId as unknown as number;
-      }, context),
+    resumedTaskId = await commitResumed((tx) =>
+      tx.createTask(runtime.tasks.fanout, resumed, {
+        ownership: { kind: "conversation" },
+        conversationId: runtime.root.id,
+      }),
     );
   } else {
-    const previous = previousTask.input as unknown as RunInput;
+    const previous = decodeStoredInput(RunInputSchema, previousTask.input, request.run);
     const resumed: RunInput = {
       ...previous,
       submissionKey: `${request.run}:resume:${previousTaskId}`,
     };
-    resumedTaskId = await runtime.run((context) =>
-      runtime.harness.commit(async (tx) => {
-        const taskId = await tx.createTask(runtime.tasks.run, resumed, {
-          ownership: { kind: "conversation" },
-          conversationId: runtime.root.id,
-        });
-        const run = await tx.doc(RunDoc, request.run, seed);
-        run.taskId = taskId as unknown as number;
-        return taskId as unknown as number;
-      }, context),
+    resumedTaskId = await commitResumed((tx) =>
+      tx.createTask(runtime.tasks.run, resumed, {
+        ownership: { kind: "conversation" },
+        conversationId: runtime.root.id,
+      }),
     );
   }
 

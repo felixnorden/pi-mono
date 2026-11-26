@@ -25,6 +25,7 @@
         "@earendil-works/pi-ai": "catalog:pi",
         "@earendil-works/pi-codemode": "catalog:pi",
         "@earendil-works/pi-durable": "1.6.0",
+        "@earendil-works/pi-mcp": "catalog:pi",
         "@earendil-works/pi-schema": "catalog:pi",
         "@ftrdotdev/pi-tui": "^0.8.0",
         "effect": "catalog:effect",

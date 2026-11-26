@@ -133,6 +133,11 @@ child. The declarative fields, presets and task-shaping rules are in
 a gated agent, follow that reference. The package README has the published
 package recipe.
 
+A definition may select MCP tools by pattern. A pattern must name its server:
+`mcp__<server>__*`. `mcp__*` is refused, and an unknown namespace fails the
+launch. Only servers that a registered definition references connect, so an
+inline definition can use those tools but cannot bring in a server on its own.
+
 ## Limits
 
 - The Pi process that owns the session is the only writer. Do not open or copy

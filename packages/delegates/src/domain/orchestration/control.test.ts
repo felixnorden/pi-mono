@@ -1,17 +1,24 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { AgentDoc } from "@earendil-works/pi-durable";
-import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { it } from "vitest";
+import { assert, it } from "@effect/vitest";
+import { rejects, throws } from "../../../test-support/assertions.ts";
 import { Effect } from "effect";
 import { stubHostSource } from "../../../test-support/stub-model-source.ts";
 import { createCatalogue, defineAgent } from "../definitions.ts";
 import { launch, type HostDefaults } from "./launch.ts";
 import { CODING_EXTENSION } from "../names.ts";
-import { control, InvalidControlRequest, RunNotResumable, RunNotRunning } from "./control.ts";
-import { RunDoc } from "../run-records.ts";
+import {
+  control,
+  decodeStoredInput,
+  InvalidControlRequest,
+  RunNotResumable,
+  RunNotRunning,
+} from "./control.ts";
+import { FanoutInputSchema } from "./fanout.ts";
+import { RunDoc, RunInputSchema } from "../run-records.ts";
 import { ReviewDoc } from "./review.ts";
 import { viewRun, type RunStatus } from "../view.ts";
 import type { LogFields, LogLevel, LogSink } from "../../runtime/log.ts";
@@ -113,7 +120,7 @@ it("a steer without a message is refused and the session still reads", async () 
       { kind: "single", agent: "scout", task: "look around" },
       { ...deps(runtime), waitMs: 10_000 },
     );
-    await assert.rejects(
+    await rejects(
       control({ action: "steer", run: result.view.runId } as never, {
         runtime,
         wait: { policy: "settle", waitMs: 1_000 },
@@ -150,7 +157,7 @@ it("stopping ends the run as stopped and keeps its record", async () => {
     );
     assert.strictEqual(stopped.view!.status, "stopped");
     assert.ok((await runtime.snapshot(RunDoc, result.view.runId)) !== undefined);
-    await assert.rejects(
+    await rejects(
       control(
         { action: "steer", run: result.view.runId, message: "go on" },
         {
@@ -330,6 +337,21 @@ it("resume restarts a stopped review and rebuilds its dispositions", async () =>
   }
 }, 30_000);
 
+it("a stored resume input that no longer matches its shape is refused", () => {
+  const bad: unknown[] = [
+    undefined,
+    null,
+    { runId: "r" },
+    { runId: "r", lane: "l", children: [] },
+    { runId: "r", definition: { name: 1 } },
+  ];
+  for (const input of bad) {
+    const refused = (error: unknown): boolean => error instanceof RunNotResumable;
+    throws(() => decodeStoredInput(RunInputSchema, input, "r"), refused);
+    throws(() => decodeStoredInput(FanoutInputSchema, input, "r"), refused);
+  }
+});
+
 it("an interrupted run resumes by itself after reopen", async () => {
   const identity = await identityFor("s-1");
   const first = await openSessionRuntime({
@@ -406,7 +428,7 @@ it("resume refuses a live run without waiting", async () => {
     );
     assert.strictEqual(result.view.status, "running");
     entries.length = 0;
-    await assert.rejects(
+    await rejects(
       control(
         { action: "resume", run: result.view.runId },
         { runtime, wait: { policy: "settle", waitMs: 10_000 } },
@@ -435,7 +457,7 @@ it("resume refuses a finished run naming its status", async () => {
       { kind: "single", agent: "scout", task: "look around" },
       { ...deps(runtime), waitMs: 10_000 },
     );
-    await assert.rejects(
+    await rejects(
       control(
         { action: "resume", run: result.view.runId },
         { runtime, wait: { policy: "settle", waitMs: 1_000 } },
@@ -512,7 +534,7 @@ it("steering a run with a missing toolkit name names the alternatives", async ()
       const agent = await tx.doc(AgentDoc, doc!.childConversationId as never);
       agent.extensions = ["gone-extension"];
     }, BACKGROUND_CONTEXT);
-    await assert.rejects(
+    await rejects(
       control(
         { action: "steer", run: result.view.runId, message: "go on" },
         { runtime, wait: { policy: "settle", waitMs: 1_000 } },
@@ -556,7 +578,7 @@ it("a refused resume records the names that no longer resolve", async () => {
     }, BACKGROUND_CONTEXT);
 
     const refuse = () =>
-      assert.rejects(
+      rejects(
         control(
           { action: "resume", run: result.view.runId },
           { runtime, wait: { policy: "settle", waitMs: 1_000 } },
@@ -703,7 +725,7 @@ it("a steer refuses a run whose declared skill was deleted", async () => {
     await rm(join(root, "alpha", "SKILL.md"));
     await Effect.runPromise(runtime.skills.reload);
 
-    await assert.rejects(
+    await rejects(
       control(
         { action: "steer", run: result.view.runId, message: "again" },
         { runtime, wait: { policy: "settle", waitMs: 1_000 } },

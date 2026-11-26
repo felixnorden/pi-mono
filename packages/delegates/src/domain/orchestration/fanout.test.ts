@@ -19,7 +19,7 @@ import { openSessionRuntime, type SessionIdentity } from "../../runtime/session.
 import { launch, type HostDefaults } from "./launch.ts";
 import { available, liveCounts, type AdmissionHost } from "./admission.ts";
 import { createDelegatesRegistry } from "../../runtime/extensions.ts";
-import { SkillsCatalogue, skillsFrom } from "../skills.ts";
+import { emptySkills } from "../skills.ts";
 import type { FanoutInput, FanoutState } from "./fanout.ts";
 import { RunDoc, RunIndexDoc } from "../run-records.ts";
 import { viewRun, viewSession } from "../view.ts";
@@ -281,7 +281,7 @@ it("a fanout reserves another fanout's created-but-pending children", async () =
   };
   const { registry, tasks } = createDelegatesRegistry({
     admission,
-    skills: skillsFrom(SkillsCatalogue.empty),
+    skills: emptySkills(),
   });
   const harness = await Harness.open(
     new MemoryStorage(),

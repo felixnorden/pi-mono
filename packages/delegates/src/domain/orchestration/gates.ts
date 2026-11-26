@@ -11,10 +11,11 @@ import {
   type Tx,
 } from "@earendil-works/pi-durable";
 import { obj, oneOf, opt, str } from "@earendil-works/pi-schema";
-import { Schema } from "effect";
+import { Predicate, Schema } from "effect";
 import type { SessionRuntime } from "../../runtime/session.ts";
 import type { ViewPort } from "../view.ts";
 import { ToolkitDoc, type ApprovalRule } from "../toolkit.ts";
+import { taskId as toTaskId } from "../ids.ts";
 
 export class GateNotFound extends Schema.TaggedError<
   GateNotFound,
@@ -103,7 +104,7 @@ export const matchRule = (
   tool: string,
   args: unknown,
 ): ApprovalRule | undefined => {
-  const record = typeof args === "object" && args !== null ? (args as Record<string, unknown>) : {};
+  const record = Predicate.isObject(args) ? args : {};
   const command = typeof record.command === "string" ? record.command : undefined;
   return rules.find((rule) => {
     if (!rule.tools.includes(tool)) return false;
@@ -140,7 +141,7 @@ export const requestGate = async (
       gate: request.gate,
     });
     if (doc.status !== "pending") return;
-    const taskId = api.taskId as unknown as number;
+    const taskId = api.taskId;
     if (doc.taskId === null) {
       doc.tool = request.tool;
       doc.taskId = taskId;
@@ -174,56 +175,56 @@ export const decisionOf = (
  * A same-name override: it commits `GateDoc`, then parks on `GateDecision`.
  * Only a tool can commit and park; a wrapper and a hook each have one power.
  */
-export const gatedTool = (base: ToolRegistration): ToolRegistration =>
-  ({
-    ...base,
-    execute: async (
-      args: Record<string, unknown>,
-      api: ToolExecutionApi,
-      context: Context,
-    ): Promise<ToolExecutionResult | ToolPark> => {
-      const toolkit = await api.snapshot(ToolkitDoc, api.conversationId, context);
-      const rule = matchRule(toolkit?.approval.gates ?? [], base.name, args);
-      if (rule === undefined) return base.execute(args, api, context);
+export const gatedTool = (base: ToolRegistration): ToolRegistration => ({
+  ...base,
+  execute: async (
+    args: JsonObject,
+    api: ToolExecutionApi,
+    context: Context,
+  ): Promise<ToolExecutionResult | ToolPark> => {
+    const toolkit = await api.snapshot(ToolkitDoc, api.conversationId, context);
+    if (toolkit === undefined) return base.execute(args, api, context);
+    const rule = matchRule(toolkit.approval.gates ?? [], base.name, args);
+    if (rule === undefined) return base.execute(args, api, context);
 
-      const key = gateKey(toolkit!.runId, rule.name);
-      const record = await api.snapshot(GateDoc, key, context);
-      if (record?.status === "approved") return base.execute(args, api, context);
-      if (record?.status === "denied") {
-        return blockedResult(`Gate ${rule.name} was denied; ${base.name} did not run.`);
-      }
-      if (record?.status === "expired") {
-        return blockedResult(`Gate ${rule.name} expired; ${base.name} did not run.`);
-      }
+    const key = gateKey(toolkit.runId, rule.name);
+    const record = await api.snapshot(GateDoc, key, context);
+    if (record?.status === "approved") return base.execute(args, api, context);
+    if (record?.status === "denied") {
+      return blockedResult(`Gate ${rule.name} was denied; ${base.name} did not run.`);
+    }
+    if (record?.status === "expired") {
+      return blockedResult(`Gate ${rule.name} expired; ${base.name} did not run.`);
+    }
 
-      const until = await api.memo(`gate.deadline.${key}`, api.now() + DAY_MS, context);
-      if (record !== undefined && record.status === "pending" && api.now() >= until) {
-        await api.commit(async (tx) => {
-          const doc = await tx.doc(GateDoc, key, { runId: toolkit!.runId, gate: rule.name });
-          doc.status = "expired";
-          doc.reason = "deadline";
-        }, context);
-        return blockedResult(`Gate ${rule.name} expired; ${base.name} did not run.`);
-      }
+    const until = await api.memo(`gate.deadline.${key}`, api.now() + DAY_MS, context);
+    if (record !== undefined && record.status === "pending" && api.now() >= until) {
+      await api.commit(async (tx) => {
+        const doc = await tx.doc(GateDoc, key, { runId: toolkit.runId, gate: rule.name });
+        doc.status = "expired";
+        doc.reason = "deadline";
+      }, context);
+      return blockedResult(`Gate ${rule.name} expired; ${base.name} did not run.`);
+    }
 
-      await requestGate(
-        api,
-        {
-          key,
-          runId: toolkit!.runId,
-          gate: rule.name,
-          tool: base.name,
-          until,
-          childRunId: toolkit!.childRunId,
-        },
-        context,
-      );
+    await requestGate(
+      api,
+      {
+        key,
+        runId: toolkit.runId,
+        gate: rule.name,
+        tool: base.name,
+        until,
+        childRunId: toolkit.childRunId,
+      },
+      context,
+    );
 
-      return {
-        sleep: { checkpoint: { args: args as never }, signals: [GateDecision.key(key)], until },
-      };
-    },
-  }) as unknown as ToolRegistration;
+    return {
+      sleep: { checkpoint: { args }, signals: [GateDecision.key(key)], until },
+    };
+  },
+});
 
 export interface GateDecisionInput {
   readonly decision: "approve" | "deny";
@@ -313,7 +314,7 @@ export const decideGate = async (
   for (const taskId of taskIds) {
     const delivery = await runtime.run((context) =>
       runtime.harness.signal(
-        taskId as never,
+        toTaskId(taskId),
         GateDecision,
         key,
         {

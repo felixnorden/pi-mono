@@ -2,6 +2,7 @@ import type { Context } from "@earendil-works/chord/context";
 import type { SessionRuntime } from "../../runtime/session.ts";
 import type { Timers } from "../../runtime/timers.ts";
 import { pendingGates } from "./gates.ts";
+import { taskId as toTaskId } from "../ids.ts";
 
 export type WaitOutcome = "settled" | "timeout" | "aborted" | "gate";
 export type TaskWaitOutcome = Exclude<WaitOutcome, "gate">;
@@ -126,7 +127,7 @@ const race = async <A extends WaitOutcome = never>(
   let decided = false;
   const harness = deps.runtime
     .run(
-      (context: Context) => deps.runtime.harness.waitForTask(input.taskId as never, context),
+      (context: Context) => deps.runtime.harness.waitForTask(toTaskId(input.taskId), context),
       signal,
     )
     .then(

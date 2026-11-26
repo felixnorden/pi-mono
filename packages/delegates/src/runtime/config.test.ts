@@ -1,8 +1,7 @@
-import assert from "node:assert/strict";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { it } from "vitest";
+import { assert, it } from "@effect/vitest";
 import { DEFAULTS, readDelegatesConfig } from "./config.ts";
 
 it("delegates.json overrides the caps and default turn limit", async () => {

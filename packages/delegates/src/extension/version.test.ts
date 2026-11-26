@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { it } from "vitest";
+import { assert, it } from "@effect/vitest";
 import { readVersionSignals, resolveFromPackage, versionVerdict } from "./version.ts";
 
 it("a version mismatch is refused and names both versions", () => {
@@ -90,6 +89,29 @@ it("reads pi-ai from the host copy, not the extension's nested copy", async () =
   });
   assert.deepStrictEqual(signals, { durablePin: "1.6.0", hostResolved: "1.5.0" });
   assert.strictEqual(versionVerdict(signals).kind, "refused");
+});
+
+it("a malformed manifest reads as unverified", async () => {
+  const { mkdtemp, mkdir, writeFile } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const root = await mkdtemp(join(tmpdir(), "delegates-version-bad-"));
+  const durableDir = join(root, "durable");
+  const hostDir = join(root, "host");
+  await mkdir(durableDir, { recursive: true });
+  await mkdir(hostDir, { recursive: true });
+  const durable = join(durableDir, "package.json");
+  const host = join(hostDir, "package.json");
+  // A version that is not a string and a dependency map that is not a map.
+  await writeFile(durable, JSON.stringify({ version: 5 }));
+  await writeFile(host, JSON.stringify({ dependencies: "x" }));
+  const signals = readVersionSignals((specifier) => {
+    if (specifier === "@earendil-works/pi-durable") return durable;
+    if (specifier === "@earendil-works/pi-coding-agent") return host;
+    return undefined;
+  });
+  assert.deepStrictEqual(signals, { durablePin: undefined, hostResolved: undefined });
+  assert.deepStrictEqual(versionVerdict(signals), { kind: "clear", note: "unverified" });
 });
 
 it("resolves the installed manifests through the real package graph", () => {

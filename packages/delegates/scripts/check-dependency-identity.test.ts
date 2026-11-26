@@ -1,9 +1,8 @@
-import assert from "node:assert/strict";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { it } from "vitest";
+import { assert, it } from "@effect/vitest";
 import {
   checkDependencyIdentity,
   findSharedCopies,

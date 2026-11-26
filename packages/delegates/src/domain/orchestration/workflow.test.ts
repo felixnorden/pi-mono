@@ -3,11 +3,11 @@ import { AgentDoc, MemoryStorage, type Storage } from "@earendil-works/pi-durabl
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import type { CodemodeSandboxBase } from "@earendil-works/pi-codemode/portable";
 import type { Message } from "@earendil-works/pi-ai";
-import assert from "node:assert/strict";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { it } from "vitest";
+import { assert, it } from "@effect/vitest";
+import { rejects, throws } from "../../../test-support/assertions.ts";
 import { Effect } from "effect";
 import { stubHostSource, type StubModelSource } from "../../../test-support/stub-model-source.ts";
 import { createCatalogue, defineAgent, decodeInlineDefinition } from "../definitions.ts";
@@ -222,7 +222,7 @@ it("a definition without code mode refuses a workflow launch", async () => {
     catalogue: createCatalogue(),
   });
   try {
-    await assert.rejects(
+    await rejects(
       launch({ kind: "workflow", agent: "scout", script: "return 1" }, deps(runtime)),
       (error: unknown) =>
         error instanceof WorkflowNotEnabled &&
@@ -236,7 +236,7 @@ it("a definition without code mode refuses a workflow launch", async () => {
 });
 
 it("an inline definition cannot enable code mode", () => {
-  assert.throws(
+  throws(
     () =>
       decodeInlineDefinition({
         name: "inline",
@@ -277,7 +277,7 @@ it("the model sees codemode and not the run tools", async () => {
 it("a codemode definition refuses a single launch", async () => {
   const runtime = await open({ source: stubHostSource({ text: "ok" }) });
   try {
-    await assert.rejects(
+    await rejects(
       launch({ kind: "single", agent: "composer", task: "hello" }, deps(runtime)),
       (error: unknown) =>
         error instanceof WorkflowOnly &&
@@ -293,14 +293,14 @@ it("a codemode definition refuses a single launch", async () => {
 it("a codemode definition refuses a fanout and a review launch", async () => {
   const runtime = await open({ source: stubHostSource({ text: "ok" }) });
   try {
-    await assert.rejects(
+    await rejects(
       launch(
         { kind: "fanout", lane: "workflow", agents: [{ agent: "composer", task: "a" }] },
         deps(runtime),
       ),
       (error: unknown) => error instanceof WorkflowOnly && error.message.includes("composer"),
     );
-    await assert.rejects(
+    await rejects(
       launch({ kind: "review", task: "a", reviewers: [{ agent: "composer" }] }, deps(runtime)),
       (error: unknown) => error instanceof WorkflowOnly && error.message.includes("composer"),
     );
@@ -313,7 +313,7 @@ it("a codemode definition refuses a fanout and a review launch", async () => {
 it("a script over 64 KiB is refused", async () => {
   const runtime = await open({ source: workflowSource() });
   try {
-    await assert.rejects(
+    await rejects(
       launch({ kind: "workflow", agent: "composer", script: "x".repeat(65_537) }, deps(runtime)),
       (error: unknown) => error instanceof WorkflowTooLarge && error.message.includes("65536"),
     );
@@ -331,8 +331,12 @@ it("codemode and runs are reserved extension names", async () => {
     extension: () => undefined,
     tool: () => undefined,
     skill: () => undefined,
+    mcpServers: [],
+    codemodeTools: [],
+    unconnected: undefined,
+    matchTools: () => [],
   };
-  await assert.rejects(
+  await rejects(
     Effect.runPromise(
       bindToolkit({ ...composer, codemode: undefined, extensions: ["runs"] }, resolver),
     ),
@@ -512,6 +516,36 @@ it("a script reads a lane and a status", async () => {
       result.view.answer?.includes("2|number|number|3|definition,lane,run,status"),
       result.view.answer ?? "",
     );
+  } finally {
+    await runtime.close();
+  }
+}, 60_000);
+
+it("status narrows to one run", async () => {
+  const script =
+    'const mine = (await tools.status({})).runs.find((run) => run.definition === "composer"); ' +
+    "const one = await tools.status({ run: mine.run }); " +
+    'return [one.runs.length, one.runs[0].run === mine.run].join("|");';
+  const runtime = await open({ source: scriptedSource(script, (task) => task) });
+  try {
+    const result = await launch({ kind: "workflow", agent: "composer", script }, deps(runtime));
+    assert.strictEqual(result.view.status, "answered", result.view.diagnostic ?? "");
+    assert.ok(result.view.answer?.includes("1|true"), result.view.answer ?? "");
+  } finally {
+    await runtime.close();
+  }
+}, 60_000);
+
+it("status refuses an unknown run", async () => {
+  const script =
+    'try { await tools.status({ run: "run:missing#1" }); return "listed"; } ' +
+    "catch (error) { return String(error && error.message ? error.message : error); }";
+  const runtime = await open({ source: scriptedSource(script, (task) => task) });
+  try {
+    const result = await launch({ kind: "workflow", agent: "composer", script }, deps(runtime));
+    assert.strictEqual(result.view.status, "answered", result.view.diagnostic ?? "");
+    assert.ok(result.view.answer?.includes("run:missing#1"), result.view.answer ?? "");
+    assert.ok(!result.view.answer?.includes("listed"), result.view.answer ?? "");
   } finally {
     await runtime.close();
   }
@@ -982,7 +1016,7 @@ it("resuming a workflow is refused", async () => {
       { action: "stop", run: result.view.runId },
       { runtime, wait: { policy: "settle", waitMs: 5_000 } },
     );
-    await assert.rejects(
+    await rejects(
       control(
         { action: "resume", run: result.view.runId },
         { runtime, wait: { policy: "settle", waitMs: 0 } },
@@ -1085,6 +1119,59 @@ it("denying the gate lets the script branch", async () => {
     assert.strictEqual(record?.status, "denied");
   } finally {
     await runtime.close();
+  }
+}, 60_000);
+
+it("a script gate survives a restart without a duplicate", async () => {
+  const identity = await restartIdentity("s-gate-restart");
+  const source = scriptedSource(gateScript, (task) => `answer ${task}`);
+  const openWith = () =>
+    openSessionRuntime({
+      identity,
+      models: new HostModelAdapter(source),
+      catalogue,
+      host: () => host,
+    });
+
+  const first = await openWith();
+  let runId = "";
+  let key = "";
+  let taskIds: readonly number[] = [];
+  try {
+    const parked = await launch(
+      { kind: "workflow", agent: "composer", script: gateScript },
+      deps(first, 20_000),
+    );
+    assert.strictEqual(parked.view.status, "waiting");
+    runId = parked.view.runId;
+    key = gateKeyOf(runId, "script:ship");
+    const record = await waitFor(async () => first.snapshot(GateDoc, key));
+    assert.strictEqual(record.status, "pending");
+    taskIds = [...record.taskIds];
+    assert.strictEqual(taskIds.length, 1);
+  } finally {
+    await first.close();
+  }
+
+  const second = await openWith();
+  try {
+    const pending = await waitFor(async () => second.snapshot(GateDoc, key));
+    assert.strictEqual(pending.status, "pending");
+    assert.deepStrictEqual(pending.taskIds, taskIds);
+    const keys = (await second.snapshot(GateIndexDoc))?.keys ?? [];
+    assert.deepStrictEqual(keys, [key]);
+
+    const decided = await control(
+      { action: "approve", run: runId, gate: "script:ship" },
+      { runtime: second, wait: { policy: "settle", waitMs: 20_000 } },
+    );
+    assert.ok(decided.view?.answer?.includes("answer go"), decided.view?.answer ?? "");
+    const parent = await workflowRun(second);
+    assert.strictEqual(parent.childRunIds.length, 1);
+    const gate = await second.snapshot(GateDoc, key);
+    assert.strictEqual(gate?.status, "approved");
+  } finally {
+    await second.close();
   }
 }, 60_000);
 
@@ -1243,6 +1330,95 @@ it("a script steers and stops a child", async () => {
       }).pipe(Effect.provide(WorkflowService.layer({ runtime: () => runtime }))),
     );
     assert.ok(refused instanceof RunNotRunning, String(refused));
+  } finally {
+    await runtime.close();
+  }
+}, 60_000);
+
+it("a failed child comes back as a value the script branches on", async () => {
+  const script =
+    'const a = await tools.launch({ agent: "scout", task: "broken" }); ' +
+    'if (a.status !== "failed") return "unexpected " + a.status; ' +
+    'return [a.status, a.answer === "" ? "empty" : "answer", typeof a.run].join("|");';
+  const source = stubHostSource({
+    // The workflow's generation passes the script; the child's generation fails.
+    failAt: [2],
+    respond: ({ systemPrompt, messages }) => {
+      if (!systemPrompt.includes("verbatim")) return { text: "never" };
+      const answered = messages.some((message) => message.role === "toolResult");
+      return answered
+        ? { text: lastToolText(messages) }
+        : { toolCall: { name: "codemode", arguments: { code: script } } };
+    },
+  });
+  const runtime = await open({ source });
+  try {
+    const result = await launch({ kind: "workflow", agent: "composer", script }, deps(runtime));
+    assert.strictEqual(result.view.status, "answered", result.view.diagnostic ?? "");
+    assert.ok(result.view.answer?.includes("failed|empty|string"), result.view.answer ?? "");
+    const parent = await workflowRun(runtime);
+    assert.strictEqual(parent.childRunIds.length, 1);
+    const child = await viewRun(parent.childRunIds[0]!, runtime);
+    assert.strictEqual(child.status, "failed");
+  } finally {
+    await runtime.close();
+  }
+}, 60_000);
+
+it("a scripted launch records the lane it names", async () => {
+  const script =
+    'const a = await tools.launch({ agent: "scout", task: "a", lane: "review" }); ' +
+    "return a.status;";
+  const runtime = await open({ source: scriptedSource(script, (task) => `answer ${task}`) });
+  try {
+    const result = await launch({ kind: "workflow", agent: "composer", script }, deps(runtime));
+    assert.strictEqual(result.view.status, "answered", result.view.diagnostic ?? "");
+    const parent = await workflowRun(runtime);
+    assert.strictEqual(parent.childRunIds.length, 1);
+    const child = await runDoc(runtime, parent.childRunIds[0]!);
+    assert.strictEqual(child?.lane, "review");
+    const parentDoc = await runDoc(runtime, parent.runId);
+    assert.strictEqual(parentDoc?.lane, "workflow");
+  } finally {
+    await runtime.close();
+  }
+}, 60_000);
+
+it("stopping an already stopped run answers success", async () => {
+  let script = "";
+  const source = stubHostSource({
+    hold: () => new Promise<void>(() => {}),
+    holdAt: [1],
+    respond: ({ systemPrompt, messages }) => {
+      if (!systemPrompt.includes("verbatim")) return { text: "done" };
+      const answered = messages.some((message) => message.role === "toolResult");
+      return answered
+        ? { text: lastToolText(messages) }
+        : { toolCall: { name: "codemode", arguments: { code: script } } };
+    },
+  });
+  const runtime = await open({ source });
+  try {
+    const stopped = await launch(
+      { kind: "single", agent: "scout", task: "long" },
+      { ...deps(runtime), waitMs: 100 },
+    );
+    assert.strictEqual(stopped.view.status, "running");
+    await control(
+      { action: "stop", run: stopped.view.runId },
+      { runtime, wait: { policy: "settle", waitMs: 5_000 } },
+    );
+    assert.strictEqual((await viewRun(stopped.view.runId, runtime)).status, "stopped");
+
+    script = `const r = await tools.stop({ run: "${stopped.view.runId}" }); return "again";`;
+    const workflow = await launch(
+      { kind: "workflow", agent: "composer", script },
+      { runtime, catalogue, host, waitMs: 20_000 },
+    );
+    assert.strictEqual(workflow.view.status, "answered", workflow.view.diagnostic ?? "");
+    assert.ok(workflow.view.answer?.includes("again"), workflow.view.answer ?? "");
+    assert.strictEqual((await viewRun(stopped.view.runId, runtime)).status, "stopped");
+    assert.strictEqual((await viewRun(workflow.view.runId, runtime)).status, "answered");
   } finally {
     await runtime.close();
   }

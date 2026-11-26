@@ -1,8 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { createRegistry, Harness, MemoryStorage } from "@earendil-works/pi-durable";
-import assert from "node:assert/strict";
-import { it } from "vitest";
+import { assert, it } from "@effect/vitest";
 import {
   stubHostSource,
   stubModel,

@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { MODEL_THINKING_LEVELS } from "@earendil-works/pi-ai/providers/model-schema";
 import { CODING_EXTENSION } from "../domain/names.ts";
 import { ApprovalRule } from "./toolkit.ts";
 
@@ -19,9 +20,7 @@ export const InlineDefinition = Schema.Struct({
   /** Omitted: the registered agent's model, then the host session's model at launch. */
   model: Schema.optional(Schema.Struct({ provider: Schema.String, modelId: Schema.String })),
   /** Omitted: the registered agent's level, then the host session's level at launch. */
-  thinkingLevel: Schema.optional(
-    Schema.Literals(["off", "minimal", "low", "medium", "high", "xhigh", "max"]),
-  ),
+  thinkingLevel: Schema.optional(Schema.Literals(MODEL_THINKING_LEVELS)),
   /**
    * Tool names the child may call. Each must resolve at launch. When the name
    * is registered, this list must be a subset of the registered tools.

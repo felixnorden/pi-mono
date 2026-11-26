@@ -8,10 +8,6 @@
   "module": "index.ts",
   "scripts": {
     "prepare": "bun effect-tsgo patch --typescript --oxlint",
-    "test": "(cd packages/delegates && bun run test) && (cd packages/tracker && bun run test) && (cd packages/tui && bun run test) && (cd packages/inquiry && bun run test) && (cd packages/qrspi && bun run test)",
-    "typecheck": "(cd packages/delegates && bun run typecheck) && (cd packages/tracker && bun run typecheck) && (cd packages/tui && bun run typecheck) && (cd packages/inquiry && bun run typecheck) && (cd packages/qrspi && bun run typecheck) && (cd packages/test-kit && bun run typecheck)",
-    "lint": "(cd packages/delegates && bun run lint) && (cd packages/tracker && bun run lint) && (cd packages/tui && bun run lint) && (cd packages/inquiry && bun run lint) && (cd packages/qrspi && bun run lint) && (cd packages/test-kit && bun run lint)",
-    "fmt:check": "(cd packages/delegates && bun run fmt:check) && (cd packages/tracker && bun run fmt:check) && (cd packages/tui && bun run fmt:check) && (cd packages/inquiry && bun run fmt:check) && (cd packages/qrspi && bun run fmt:check) && (cd packages/test-kit && bun run fmt:check)",
     "build": "bun run typecheck",
     "changeset": "changeset",
     "version:packages": "changeset version",

@@ -15,12 +15,15 @@ import {
   RunMode,
   RunDoc,
   RunIndexDoc,
+  runResultOf,
   type RunResult,
 } from "./run-records.ts";
 import { resolveStoredToolkit, ToolkitDoc, type ToolkitResolver } from "./toolkit.ts";
 import { GateDecision, GateRecord, pendingGates } from "./orchestration/gates.ts";
 import { ReviewDoc, ReviewRecord } from "./orchestration/review.ts";
 import type { SkillsService } from "./skills.ts";
+import type { McpPresence } from "../runtime/mcp.ts";
+import { conversationId as toConversationId, taskId as toTaskId } from "./ids.ts";
 
 /**
  * Everything a listing reads. A live session and the read-only viewer both
@@ -30,6 +33,8 @@ export interface ViewPort {
   readonly harness: Harness;
   readonly registry: Registry;
   readonly skills: SkillsService;
+  /** The live runtime's MCP presence; absent in a viewer, which connects to nothing. */
+  readonly mcpPresence?: McpPresence;
   snapshot<T extends JsonObject>(token: SessionDocToken<T>): Promise<Readonly<T> | undefined>;
   snapshot<T extends JsonObject, I extends JsonValue>(
     token: SessionDocFamilyToken<T, I>,
@@ -112,7 +117,7 @@ const resultOf = (
 ): RunResult | undefined => {
   if (task?.state.status !== "terminal") return undefined;
   return task.state.outcome.status === "completed" || task.state.outcome.status === "aborted"
-    ? (task.state.outcome.result as RunResult | undefined)
+    ? runResultOf(task.state.outcome.result)
     : undefined;
 };
 
@@ -143,7 +148,7 @@ export const statusOf = (task: TaskRecord<unknown, unknown, unknown> | undefined
       ) {
         return "failed";
       }
-      const result = state.outcome.result as RunResult | undefined;
+      const result = runResultOf(state.outcome.result);
       return result?.status ?? "failed";
     }
   }
@@ -168,7 +173,7 @@ const diagnosticOf = (task: TaskRecord<unknown, unknown, unknown> | undefined): 
     return state.outcome.error.message;
   }
   if (state.outcome.status === "orphaned") return state.outcome.reason;
-  const result = state.outcome.result as RunResult | undefined;
+  const result = runResultOf(state.outcome.result);
   return result?.status === "failed" ? result.diagnostic : null;
 };
 
@@ -221,11 +226,11 @@ export const viewOf = (input: {
 /** The declared skill names of a child's toolkit document. */
 export const declaredSkills = async (
   runtime: ViewPort,
-  conversationId: number | null | undefined,
+  childId: number | null | undefined,
 ): Promise<readonly string[]> => {
-  if (conversationId === null || conversationId === undefined) return [];
+  if (childId === null || childId === undefined) return [];
   const toolkit = await runtime.run((context) =>
-    runtime.harness.snapshot(ToolkitDoc, conversationId as never, context),
+    runtime.harness.snapshot(ToolkitDoc, toConversationId(childId), context),
   );
   return toolkit?.skills ?? [];
 };
@@ -238,15 +243,17 @@ const childView = async (
   resolver: ToolkitResolver,
 ): Promise<{ readonly child: ChildView; readonly missing: readonly string[] }> => {
   const doc = await runtime.snapshot(RunDoc, runId);
+  const taskNumber = doc?.taskId;
   const task =
-    doc?.taskId === null || doc?.taskId === undefined
+    taskNumber === null || taskNumber === undefined
       ? undefined
-      : await runtime.run((context) => runtime.harness.getTask(doc.taskId as never, context));
+      : await runtime.run((context) => runtime.harness.getTask(toTaskId(taskNumber), context));
+  const childNumber = doc?.childConversationId;
   const agent =
-    doc?.childConversationId === null || doc?.childConversationId === undefined
+    childNumber === null || childNumber === undefined
       ? undefined
       : await runtime.run((context) =>
-          runtime.harness.snapshot(AgentDoc, doc.childConversationId as never, context),
+          runtime.harness.snapshot(AgentDoc, toConversationId(childNumber), context),
         );
   const missing = resolveStoredToolkit(
     agent,
@@ -300,14 +307,19 @@ export const viewRun = async (
 ): Promise<RunView> => {
   const doc = await runtime.snapshot(RunDoc, runId);
   if (doc === undefined) throw new Error(`Run ${runId} not found.`);
+  const taskNumber = doc.taskId;
   const task =
-    doc.taskId === null
+    taskNumber === null
       ? undefined
-      : await runtime.run((context) => runtime.harness.getTask(doc.taskId as never, context));
+      : await runtime.run((context) => runtime.harness.getTask(toTaskId(taskNumber), context));
   const gateRunId = doc.gateRunId === undefined || doc.gateRunId === "" ? runId : doc.gateRunId;
   const sharedData: ViewShared = shared ?? {
     gateNamesByRun: gateNamesFor(await pendingGates(runtime, gateRunId)),
-    resolver: resolverFor({ registry: runtime.registry.snapshot(), skills: runtime.skills }),
+    resolver: resolverFor({
+      registry: runtime.registry.snapshot(),
+      skills: runtime.skills,
+      ...(runtime.mcpPresence === undefined ? {} : { presence: runtime.mcpPresence }),
+    }),
   };
   const gates = sharedData.gateNamesByRun.get(gateRunId) ?? [];
 
@@ -340,11 +352,12 @@ export const viewRun = async (
     });
   }
 
+  const childNumber = doc.childConversationId;
   const agent =
-    doc.childConversationId === null
+    childNumber === null
       ? undefined
       : await runtime.run((context) =>
-          runtime.harness.snapshot(AgentDoc, doc.childConversationId as never, context),
+          runtime.harness.snapshot(AgentDoc, toConversationId(childNumber), context),
         );
   const missing = resolveStoredToolkit(
     agent,
@@ -392,16 +405,19 @@ export const viewSession = async (runtime: ViewPort): Promise<SessionView> => {
   const omitted = runIds.length - selected.length;
   // The view resolver is one `registry.snapshot()`; `run-records.ts` keeps the live
   // registry for launch-time binding only, where a task needs the phase's own view.
-  const resolver = resolverFor({ registry: runtime.registry.snapshot(), skills: runtime.skills });
+  const resolver = resolverFor({
+    registry: runtime.registry.snapshot(),
+    skills: runtime.skills,
+    ...(runtime.mcpPresence === undefined ? {} : { presence: runtime.mcpPresence }),
+  });
   const pending = await pendingGates(runtime);
   const shared: ViewShared = { gateNamesByRun: gateNamesFor(pending), resolver };
   const runs: RunView[] = [];
   const reviews: ReviewRecord[] = [];
   for (const runId of selected) {
     // A scripted child or a scripted group is nested under its parent run, not listed beside it.
-    // A run document written before `parentRunId` existed has no field, so check both absent values.
     const doc = await runtime.snapshot(RunDoc, runId);
-    if (doc === undefined || (doc.parentRunId !== null && doc.parentRunId !== undefined)) continue;
+    if (doc === undefined || doc.parentRunId !== null) continue;
     runs.push(await viewRun(runId, runtime, shared));
     const review = await runtime.snapshot(ReviewDoc, runId);
     if (review !== undefined) reviews.push(review);

@@ -1,9 +1,8 @@
-import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { it } from "vitest";
+import { assert, it } from "@effect/vitest";
 import type { Report } from "@earendil-works/pi-durable";
 import {
   fileLogSink,

@@ -1,6 +1,6 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { it } from "@effect/vitest";
-import assert from "node:assert/strict";
+import { assert, it } from "@effect/vitest";
+import { rejects } from "../../../test-support/assertions.ts";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { ruleCallArbitrary, ruleListArbitrary } from "../../../test-support/arbitraries.ts";
 import { mkdtemp } from "node:fs/promises";
@@ -154,7 +154,7 @@ it("an approval commits once and the call runs", async () => {
     assert.strictEqual(record?.status, "approved");
     assert.strictEqual(record?.decidedBy?.sessionId, "s-1");
 
-    await assert.rejects(
+    await rejects(
       control(
         { action: "approve", run: view.runId, gate: "deploy" },
         { runtime, wait: { policy: "settle", waitMs: 1_000 } },
@@ -501,7 +501,7 @@ it("the gate deadline reads the injected clock", async () => {
     assert.strictEqual(record?.deadline, start + DAY_MS);
 
     clock = start + DAY_MS;
-    await assert.rejects(
+    await rejects(
       control(
         { action: "approve", run: view.runId, gate: "deploy" },
         { runtime, wait: { policy: "settle", waitMs: 1_000 } },
@@ -526,7 +526,7 @@ it("a decision after the gate deadline is refused", async () => {
       doc.deadline = Date.now() - 1;
     }, BACKGROUND_CONTEXT);
 
-    await assert.rejects(
+    await rejects(
       control(
         { action: "approve", run: view.runId, gate: "deploy" },
         { runtime, wait: { policy: "settle", waitMs: 1_000 } },

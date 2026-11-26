@@ -1,7 +1,6 @@
-import { it } from "@effect/vitest";
+import { assert, it } from "@effect/vitest";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { attemptListArbitrary } from "../../test-support/arbitraries.ts";
-import assert from "node:assert/strict";
 import { nextAttempt } from "./run-records.ts";
 
 it.prop(

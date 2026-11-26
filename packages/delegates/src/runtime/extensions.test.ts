@@ -1,0 +1,84 @@
+import { assert, it } from "@effect/vitest";
+import { Effect } from "effect";
+import { throws } from "../../test-support/assertions.ts";
+import type { AdmissionHost } from "../domain/orchestration/admission.ts";
+import { WORKFLOW_SECTION_KEY, refusingSandbox } from "../domain/orchestration/workflow-section.ts";
+import {
+  CODING_EXTENSION,
+  CODEMODE_EXTENSION,
+  GATE_GUARD_EXTENSION,
+  RUN_TASK_EXTENSION,
+  RUNS_EXTENSION,
+  SKILLS_EXTENSION,
+} from "../domain/names.ts";
+import type { SkillsService } from "../domain/skills.ts";
+import { createDelegatesRegistry } from "./extensions.ts";
+
+const skills: SkillsService = {
+  all: () => [],
+  find: () => undefined,
+  resolve: () => [],
+  render: () => "",
+  diagnostics: () => [],
+  reload: Effect.void,
+};
+
+const admission: AdmissionHost = {
+  inspect: () => Promise.reject(new Error("the install must not inspect the harness")),
+  caps: () => ({ laneCap: 1, sessionCeiling: 1 }),
+  pollMs: 10,
+};
+
+/** One installation over the refusing sandbox, so no worker starts. */
+const install = () => createDelegatesRegistry({ admission, skills, sandbox: refusingSandbox() });
+
+it("the registry installs the seven extensions in contract order", () => {
+  const installed = install()
+    .registry.snapshot()
+    .installed()
+    .map((extension) => extension.name);
+
+  assert.deepStrictEqual(installed, [
+    CODING_EXTENSION,
+    SKILLS_EXTENSION,
+    "tool-search",
+    GATE_GUARD_EXTENSION,
+    CODEMODE_EXTENSION,
+    RUNS_EXTENSION,
+    RUN_TASK_EXTENSION,
+  ]);
+});
+
+it("code mode is installed before the run tools that script it", () => {
+  const installed = install()
+    .registry.snapshot()
+    .installed()
+    .map((extension) => extension.name);
+
+  assert.ok(installed.indexOf(CODEMODE_EXTENSION) < installed.indexOf(RUNS_EXTENSION));
+});
+
+it("the registry registers the run and fanout tasks themselves", () => {
+  const { registry, tasks } = install();
+  const registered = registry.snapshot().tasks();
+
+  assert.ok(registered.includes(tasks.run));
+  assert.ok(registered.includes(tasks.fanout));
+});
+
+it("the registry carries the skills and workflow sections", () => {
+  const keys = install()
+    .registry.snapshot()
+    .sections()
+    .map((entry) => entry.section.key);
+
+  assert.ok(keys.includes(SKILLS_EXTENSION));
+  assert.ok(keys.includes(WORKFLOW_SECTION_KEY));
+});
+
+it("the installation's sandbox names a failed start", () => {
+  throws(
+    () => install().sandbox.start("1", {} as never),
+    /workflow sandbox: this runtime runs no script/,
+  );
+});

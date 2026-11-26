@@ -1,4 +1,5 @@
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
+import { MODEL_THINKING_LEVELS } from "@earendil-works/pi-ai/providers/model-schema";
 import {
   defineDoc,
   defineDocFamily,
@@ -11,20 +12,22 @@ import {
   type TaskRuntime,
   type Tx,
 } from "@earendil-works/pi-durable";
-import { Effect, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import type { DelegatesConfig } from "../runtime/config.ts";
-import type { HostDefaults } from "./orchestration/launch.ts";
-import type { AgentDefinition } from "./definitions.ts";
+import { AgentDefinition } from "./definitions.ts";
 import { available, liveCounts, type AdmissionHost } from "./orchestration/admission.ts";
 import {
   bindToolkit,
   createBoundChild,
   conversationNumber,
+  type McpServerTools,
   type ToolkitResolver,
 } from "./toolkit.ts";
 import type { Context } from "@earendil-works/chord/context";
+import { conversationId, taskId } from "./ids.ts";
 import { reasonOf } from "../runtime/log.ts";
 import type { SkillsService } from "./skills.ts";
+import type { McpPresence } from "../runtime/mcp.ts";
 import { GateDoc, GateIndexDoc, type GateRecord } from "./orchestration/gates.ts";
 
 export const RunMode = Schema.Literals(["single", "fanout", "review", "workflow"]);
@@ -57,9 +60,20 @@ export interface RunDocSeed {
   readonly parentRunId?: string;
 }
 
+const VERSION_WITH_MODE = 2;
+
+/** One migration: version 1 may predate the run mode and the parent run id, or already carry them. */
+export const migrateRun = (value: JsonObject, fromVersion: number): RunMetadata & JsonObject =>
+  ({
+    ...value,
+    ...(fromVersion < VERSION_WITH_MODE
+      ? { mode: value.mode ?? "single", parentRunId: value.parentRunId ?? null }
+      : {}),
+  }) as unknown as RunMetadata & JsonObject;
+
 export const RunDoc = defineDocFamily<RunMetadata & JsonObject, RunDocSeed & JsonObject>({
   kind: "delegates.run",
-  version: 1,
+  version: VERSION_WITH_MODE,
   scope: "session",
   family: true,
   initial: (seed) => ({
@@ -77,6 +91,7 @@ export const RunDoc = defineDocFamily<RunMetadata & JsonObject, RunDocSeed & Jso
     childRunIds: [],
     diagnostics: [],
   }),
+  migrate: migrateRun,
   checkpointWhen: () => true,
 });
 
@@ -89,26 +104,39 @@ export const RunIndexDoc = defineDoc<{ runIds: string[] } & JsonObject>({
   checkpointWhen: () => true,
 });
 
-export interface RunInput {
-  readonly runId: string;
-  /** The launch run that owns gates: the run id itself, or a fanout parent's id. */
-  readonly gateRunId: string;
-  readonly requestId: string;
-  readonly attempt: number;
-  readonly definition: AgentDefinition;
-  readonly task: string;
-  readonly host: HostDefaults;
-  readonly lane: string;
-  readonly maxTurns: number;
-  /** The key of this task's submission; a resume uses a fresh one so it continues the child. */
-  readonly submissionKey: string;
-}
+/** The stored host defaults; the levels are pi-ai's own runtime list, never a copy. */
+export const HostDefaultsSchema = Schema.Struct({
+  model: Schema.Struct({ provider: Schema.String, modelId: Schema.String }),
+  thinkingLevel: Schema.Literals(MODEL_THINKING_LEVELS),
+});
 
-export type RunResult =
-  | { readonly status: "answered"; readonly answer: string }
-  | { readonly status: "failed"; readonly diagnostic: string }
-  | { readonly status: "denied" }
-  | { readonly status: "stopped" };
+export const RunInputSchema = Schema.Struct({
+  runId: Schema.String,
+  /** The launch run that owns gates: the run id itself, or a fanout parent's id. */
+  gateRunId: Schema.String,
+  requestId: Schema.String,
+  attempt: Schema.Finite,
+  definition: AgentDefinition,
+  task: Schema.String,
+  host: HostDefaultsSchema,
+  lane: Schema.String,
+  maxTurns: Schema.Finite,
+  /** The key of this task's submission; a resume uses a fresh one so it continues the child. */
+  submissionKey: Schema.String,
+});
+export type RunInput = Schema.Schema.Type<typeof RunInputSchema>;
+
+export const RunResultSchema = Schema.Union([
+  Schema.Struct({ status: Schema.Literal("answered"), answer: Schema.String }),
+  Schema.Struct({ status: Schema.Literal("failed"), diagnostic: Schema.String }),
+  Schema.Struct({ status: Schema.Literal("denied") }),
+  Schema.Struct({ status: Schema.Literal("stopped") }),
+]);
+export type RunResult = Schema.Schema.Type<typeof RunResultSchema>;
+
+/** A stored outcome result as the run result it claims to be; a malformed value reads as absent. */
+export const runResultOf = (value: unknown): RunResult | undefined =>
+  Option.getOrUndefined(Schema.decodeUnknownOption(RunResultSchema)(value));
 
 export type RunState =
   | { readonly phase: "bind"; readonly input: RunInput }
@@ -127,9 +155,9 @@ type RunHooks = Record<never, never>;
 
 /** The text of the last assistant answer in a context. */
 export const answerText = (messages: readonly Message[]): string => {
-  const last = [...messages].reverse().find((message) => message.role === "assistant") as
-    | AssistantMessage
-    | undefined;
+  const last = [...messages]
+    .reverse()
+    .find((message): message is AssistantMessage => message.role === "assistant");
   return (last?.content ?? []).map((part) => (part.type === "text" ? part.text : "")).join("");
 };
 
@@ -137,16 +165,47 @@ export const answerText = (messages: readonly Message[]): string => {
 export const resolverFor = (deps: {
   readonly registry: RegistrySnapshot;
   readonly skills: SkillsService;
+  /** The runtime's MCP presence; absent in a read-only viewer, which connects to nothing. */
+  readonly presence?: McpPresence;
 }): ToolkitResolver => {
   const installed = deps.registry.installed();
   const tools = deps.registry.tools();
+  const availableTools = tools.map((entry) => entry.tool.name);
+  const mcpServers: McpServerTools[] = installed.flatMap((extension) => {
+    const namespace = extension.namespace;
+    // A server extension always has one namespace; a snapshot entry without it is not a server.
+    if (!extension.name.startsWith("mcp:") || namespace === undefined) return [];
+    return [
+      {
+        extension: extension.name,
+        namespace: namespace.name,
+        tools: (extension.tools ?? []).map((tool) => tool.name),
+      },
+    ];
+  });
   return {
     availableExtensions: installed.map((extension) => extension.name),
-    availableTools: tools.map((entry) => entry.tool.name),
+    availableTools,
     availableSkills: deps.skills.all().map((skill) => skill.name),
     extension: (name) => deps.registry.extension(name),
     tool: (name) => tools.find((entry) => entry.tool.name === name)?.tool,
     skill: deps.skills.find,
+    mcpServers,
+    // A codemode-exposed MCP tool is callable from scripts only, so `callers` names `tools`.
+    codemodeTools: tools
+      .filter((entry) => {
+        if (!entry.extension.name.startsWith("mcp:")) return false;
+        const callers = entry.tool.callers ?? ["model", "tools"];
+        return callers.includes("tools") && !callers.includes("model");
+      })
+      .map((entry) => entry.tool.name),
+    unconnected: deps.presence?.unconnected,
+    matchTools: (pattern) => {
+      const star = pattern.indexOf("*");
+      const prefix = pattern.slice(0, star);
+      const suffix = pattern.slice(star + 1);
+      return availableTools.filter((name) => name.startsWith(prefix) && name.endsWith(suffix));
+    },
   };
 };
 
@@ -158,11 +217,12 @@ const bind = async (
   context: Context,
   admission: AdmissionHost,
   skills: SkillsService,
+  mcpPresence: () => McpPresence | undefined,
 ): Promise<void> => {
   const inspection = await admission.inspect();
   const ownedTasks = await runtime.ownedTasks(context);
   const counts = liveCounts(inspection, task.input.lane, {
-    excludeTaskId: runtime.taskId as unknown as number,
+    excludeTaskId: runtime.taskId,
     ownedTasks,
   });
   const caps = admission.caps();
@@ -180,7 +240,12 @@ const bind = async (
 
   // Launch-time binding reads the live registry, not a snapshot: the task needs
   // the phase's own view. A view builds one `registry.snapshot()` instead.
-  const resolver = resolverFor({ registry: runtime.registry, skills });
+  const presence = mcpPresence();
+  const resolver = resolverFor({
+    registry: runtime.registry,
+    skills,
+    ...(presence === undefined ? {} : { presence }),
+  });
   let bound;
   try {
     bound = await Effect.runPromise(bindToolkit(task.input.definition, resolver));
@@ -231,7 +296,10 @@ const submit = async (
   runtime: TaskRuntime<RunInput, RunState, RunResult, RunHooks>,
   context: Context,
 ): Promise<void> => {
-  const conversation = await runtime.conversation(task.state.checkpoint.childId as never, context);
+  const conversation = await runtime.conversation(
+    conversationId(task.state.checkpoint.childId),
+    context,
+  );
   if (conversation === undefined) {
     const diagnostic = "child conversation is missing";
     await runtime.commit(
@@ -278,7 +346,7 @@ const settle = async (
   } else {
     const record = signal.value;
     if (record.status === "done") {
-      const view = await runtime.context(task.state.checkpoint.childId as never, context);
+      const view = await runtime.context(conversationId(task.state.checkpoint.childId), context);
       result = { status: "answered", answer: answerText(view.messages) };
     } else {
       const gateIndex = await runtime.snapshot(GateIndexDoc, context);
@@ -318,13 +386,19 @@ const settle = async (
   );
 };
 
-export const createRunTask = (admission: AdmissionHost, skills: SkillsService) =>
+export const createRunTask = (
+  admission: AdmissionHost,
+  skills: SkillsService,
+  /** The runtime's MCP presence, read at each bind; absent in a read-only runtime. */
+  mcpPresence: () => McpPresence | undefined = () => undefined,
+) =>
   defineTask<RunInput, RunState, RunResult, RunHooks>({
     name: "delegates.run",
     version: 1,
     initial: (input) => ({ phase: "bind", input }),
     phases: {
-      bind: (task, runtime, context) => bind(task, runtime, context, admission, skills),
+      bind: (task, runtime, context) =>
+        bind(task, runtime, context, admission, skills, mcpPresence),
       submit,
       settle,
     },
@@ -388,7 +462,7 @@ export const claimLaunch = async (
   for (const entry of [...index.attempts].reverse()) {
     const doc = await tx.doc(RunDoc, entry.runId, identity.seed);
     if (doc.taskId === null) continue;
-    const task = await tx.task(doc.taskId as never);
+    const task = await tx.task(taskId(doc.taskId));
     if (isReusable(task)) {
       return { runId: entry.runId, attempt: entry.attempt, reuseTaskId: doc.taskId };
     }

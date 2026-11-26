@@ -1,8 +1,7 @@
-import assert from "node:assert/strict";
 import { readFile, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { it } from "vitest";
+import { assert, it } from "@effect/vitest";
 
 const PACKAGE_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const PACKAGE_MANIFEST = join(PACKAGE_ROOT, "package.json");

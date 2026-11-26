@@ -20,6 +20,7 @@ export default defineConfig({
     reporters: ["verbose"],
     passWithNoTests: false,
     projects: [
+      "./packages/delegates/vitest.config.ts",
       "./packages/test-kit/vitest.config.ts",
       "./packages/tui/vitest.config.ts",
       "./packages/inquiry/vitest.config.ts",

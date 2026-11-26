@@ -1,4 +1,5 @@
 import type { HarnessInspection, TaskRecord } from "@earendil-works/pi-durable";
+import { Predicate } from "effect";
 
 /** How many more children may start now. Never negative, never above either difference. */
 export const available = (
@@ -48,25 +49,21 @@ export const liveCounts = (
     number,
     Pick<TaskRecord<unknown, unknown, unknown>, "id" | "kind" | "input" | "state">
   >();
-  for (const task of inspection.tasks)
-    records.set(task.record.id as unknown as number, task.record);
-  for (const task of options.ownedTasks ?? []) records.set(task.id as unknown as number, task);
+  for (const task of inspection.tasks) records.set(task.record.id, task.record);
+  for (const task of options.ownedTasks ?? []) records.set(task.id, task);
 
   let laneLive = 0;
   let sessionLive = 0;
   for (const record of records.values()) {
     if (record.kind !== "delegates.run") continue;
-    if (
-      options.excludeTaskId !== undefined &&
-      (record.id as unknown as number) === options.excludeTaskId
-    ) {
+    if (options.excludeTaskId !== undefined && record.id === options.excludeTaskId) {
       continue;
     }
-    if (!holdsSlot({ state: record.state as { status: string; signals?: readonly unknown[] } })) {
+    if (!holdsSlot({ state: record.state })) {
       continue;
     }
     sessionLive += 1;
-    const taskLane = (record.input as { readonly lane?: unknown }).lane;
+    const taskLane = Predicate.isObject(record.input) ? record.input.lane : undefined;
     if (taskLane === lane) laneLive += 1;
   }
   return { laneLive, sessionLive };

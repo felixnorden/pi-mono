@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { it } from "vitest";
+import { assert, it } from "@effect/vitest";
 
 it("the gated example exports a Pi extension factory and its rule", async () => {
   const example = (await import("../examples/gated.ts")) as {

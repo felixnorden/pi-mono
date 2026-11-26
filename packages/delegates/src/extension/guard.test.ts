@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { it } from "vitest";
+import { assert, it } from "@effect/vitest";
 import { coexistenceVerdict } from "./guard.ts";
 
 const REMOVAL = "pi remove npm:pi-subagents";

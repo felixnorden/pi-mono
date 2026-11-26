@@ -264,6 +264,8 @@ export const createDelegatesExtension =
         catalogue,
         host: () => currentHost,
         log,
+        projectTrusted: ctx.isProjectTrusted(),
+        notify: (message) => ctx.ui.notify(message, "warning"),
         skills: {
           cwd: ctx.cwd,
           agentDir: options.agentDir ?? getAgentDir(),
@@ -271,6 +273,14 @@ export const createDelegatesExtension =
         },
       });
       options.onRuntime?.(runtime);
+      const failures = runtime.mcp.failures;
+      if (failures.length > 0) {
+        ctx.ui.notify(
+          `MCP servers are not connected: ${failures.map((failure) => failure.server).join(", ")}. ` +
+            "The log has the reason; a definition that selects their tools fails at launch.",
+          "warning",
+        );
+      }
       try {
         gateAlerts = startGateAlerts({
           runtime,

@@ -7,6 +7,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
+import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import type { CodemodeSandboxBase } from "@earendil-works/pi-codemode/portable";
 import {
@@ -33,6 +34,9 @@ import {
 } from "../domain/orchestration/fanout.ts";
 import type { AdmissionHost } from "../domain/orchestration/admission.ts";
 import type { SessionRuntime } from "./session.ts";
+import { nullLogSink, type LogSink } from "./log.ts";
+import { systemTimers, type Timers } from "./timers.ts";
+import { mcpTool, type McpHost, type McpPresence } from "./mcp.ts";
 
 export interface RegistryDeps {
   readonly admission: AdmissionHost;
@@ -47,6 +51,14 @@ export interface RegistryDeps {
   readonly runtime?: () => SessionRuntime;
   /** Overrides the sandbox in tests; default one worker sandbox per runtime. */
   readonly sandbox?: CodemodeSandboxBase;
+  /** The connected MCP servers; absent when the runtime opens none. */
+  readonly mcp?: McpHost;
+  /** Lazy MCP presence for the run task's binder; absent in the viewer. */
+  readonly mcpPresence?: () => McpPresence | undefined;
+  /** The sink an MCP call writes a timeout to; default none. */
+  readonly log?: LogSink;
+  /** The timer source an MCP call bounds itself with; default `systemTimers`. */
+  readonly timers?: Timers;
 }
 
 export interface DelegatesTasks {
@@ -77,7 +89,7 @@ const skillsSection = (skills: SkillsService) =>
  * before the run tools, which it exposes to scripts.
  */
 export const createDelegatesRegistry = (deps: RegistryDeps): DelegatesInstallation => {
-  const run = createRunTask(deps.admission, deps.skills);
+  const run = createRunTask(deps.admission, deps.skills, deps.mcpPresence ?? (() => undefined));
   const fanout = createFanoutTask(deps.admission, run);
   const sandbox = diagnosticSandbox(deps.sandbox ?? new CodemodeSandbox());
   const registry = createRegistry();
@@ -85,10 +97,30 @@ export const createDelegatesRegistry = (deps: RegistryDeps): DelegatesInstallati
   registry.install(
     defineExtension({ name: SKILLS_EXTENSION, sections: [skillsSection(deps.skills)] }),
   );
+  for (const connection of deps.mcp?.connections ?? []) {
+    registry.install(
+      defineExtension({
+        name: connection.extension,
+        namespace: {
+          name: connection.namespace,
+          description: `MCP server ${connection.server}`,
+        },
+        tools: connection.tools.map((tool) =>
+          mcpTool(connection, tool, {
+            log: deps.log ?? nullLogSink,
+            timers: deps.timers ?? systemTimers,
+            timeout: connection.timeout,
+          }),
+        ),
+      }),
+    );
+  }
+  // Installed always, so a child that selects it finds it; the binder adds it for a deferred tool.
+  registry.install(createToolSearchExtension());
   registry.install(
     defineExtension({
       name: GATE_GUARD_EXTENSION,
-      tools: (CodingTools.tools ?? []).map((tool) => gatedTool(tool as never)),
+      tools: (CodingTools.tools ?? []).map((tool) => gatedTool(tool)),
     }),
   );
   registry.install(

@@ -1,5 +1,4 @@
-import assert from "node:assert/strict";
-import { it } from "vitest";
+import { assert, it } from "@effect/vitest";
 import type { SessionRuntime } from "../../runtime/session.ts";
 import { systemTimers, type Timers } from "../../runtime/timers.ts";
 import { gateKey } from "./gates.ts";

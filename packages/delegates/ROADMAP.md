@@ -1,9 +1,35 @@
 # pi-delegates roadmap
 
 The first release ships durable delegation: three in-session tools, one prompt
-section, `/delegates`, single launch, fanout, control, gates and review. Each
-section below names deferred work and why it waits. The last section names what
-the design rejects; that work is not deferred.
+section, `/delegates`, single launch, fanout, review, control, gates, skills,
+scripted workflows, MCP servers and the inspector. Each section below names
+deferred work and why it waits. The last section names what the design rejects;
+that work is not deferred.
+
+## Shipped
+
+- **MCP servers.** The package reads `mcp.json` and, when the project is
+  trusted, `.pi/mcp.json`, with the host's override rules. Only servers a
+  registered definition references connect; an inline definition can use them
+  but cannot bring one in. Each connection registers one extension
+  `mcp:<server>` with the namespace `mcp__<server>` and one durable tool per
+  visible server tool. A definition selects them by exact name or by a
+  `mcp__<server>__<prefix>*` pattern; an unknown namespace fails the launch.
+  `exposure` and `toolExposure` map to `callers` and `deferred`, and a selected
+  tool auto-selects `codemode` or `tool-search`. A server that cannot connect
+  degrades with one diagnostic and one aggregated warning; connects race a 10 s
+  deadline and calls race the server's `timeout` and the run's cancellation.
+  Bounded results are saved under the session directory. Remaining gaps: OAuth
+  sign-in, resource tools, a per-run reconnect, config writes, and servers that
+  other extensions register with `pi.registerMcpServer()`. Also open: an inline
+  definition cannot reference a server that no registered definition does,
+  because the referenced set is read at session start. Re-read
+  `pi-coding-agent/dist/extensions/mcp/config.js` before trusting the merge.
+- **Delegated-agent skills.** A definition declares `skills` by name; the binder
+  adds the `skills` extension, the toolkit document records the names (version
+  2), and the prompt section lists only the declared skills. A name that does
+  not resolve fails the launch, and a stored name that stops resolving is
+  refused with the missing list.
 
 ## Durability and hosts
 
@@ -63,18 +89,15 @@ the design rejects; that work is not deferred.
 
 ## Agent definitions and toolkits
 
-- **Delegated-agent skills toolkit.** Version 1 has no toolkit skills
-  catalogue, no `skills` extension and no `skills` field on a definition. The
-  package's own Pi skill is separate. The toolkit arrives with a version 2
-  document.
 - **Scripted workflows inside a delegate.** A registered definition with
   `codemode: "runs"` runs a workflow launch: the child's model passes the
   script to durable's `codemode` tool, and a script gate parks the workflow on
-  `script:<name>`. What remains: a workflow language of the package's own,
-  nested workflows (code mode is model-only), retry policies for a failed
-  script, and a UI for script progress beyond `pi.live.nestedTools`.
-- **MCP servers.** Host-connected MCP tools are not proxied. The package's own
-  MCP extension is a later slice.
+  `script:<name>`. The lane cap binds `launch_many` groups only; `tools.launch`
+  claims its child without admission. The script the model passes is trusted:
+  the toolkit does not compare it with the launch script. What remains: a
+  workflow language of the package's own, nested workflows (code mode is
+  model-only), retry policies for a failed script, and a UI for script progress
+  beyond `pi.live.nestedTools`.
 - **Declarative definition files.** Definitions are exported objects passed to
   the factory. Version 1 has no definition file format and no reload command.
 - **Loading Pi extension files per agent.** Agents select installed durable

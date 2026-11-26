@@ -153,3 +153,11 @@ Unresolved toolkit names: <names>. Available extensions: <names>. Available tool
 ```
 
 Report the message. The definition owner must fix the registration.
+
+A definition may select MCP tools by pattern. A pattern must name its server:
+`mcp__<server>__*` or `mcp__<server>__<prefix>*`. `mcp__*`, a partial namespace
+and a `*` outside `mcp__` are refused. An unknown namespace fails the launch and
+lists the available namespaces and the configured servers that are not
+connected. Only servers that a registered definition references connect, so an
+inline definition cannot bring in a server on its own. The package README has
+the `mcp.json` rules.

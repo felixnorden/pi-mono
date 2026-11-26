@@ -99,6 +99,68 @@ Presets use the host session's model and thinking level at launch. They carry
 no approval rules. Gates are opt-in and belong to the user who registers the
 definition. See [Register an agent with a gate](#register-an-agent-with-a-gate).
 
+## MCP servers
+
+The package reads `mcp.json` from the agent directory and, when Pi marks the
+project trusted, `<project>/.pi/mcp.json`. Project entries replace global
+entries with the same name. A project entry without `command`, `url` or `type`
+overrides only `enabled`, `exposure` and `toolExposure` of the global server. A
+project entry may not set `auth` beside `url`: a repository cannot choose where
+a credential goes.
+
+```json
+{
+  "mcpServers": {
+    "demo": { "command": "node", "args": ["server.js"] },
+    "docs": {
+      "url": "https://example.test/mcp",
+      "headers": { "Authorization": "Bearer ${DOCS_TOKEN}" }
+    }
+  }
+}
+```
+
+`${NAME}` in `env` and `headers` expands from the process environment. A
+missing variable keeps its literal and writes `mcp.env_missing`. A value that
+starts with `!` writes `mcp.env_unsupported`, and the server is skipped: the
+package never runs a command to build a server environment.
+
+Only a server that a registered definition references connects: a `tools` entry
+under `mcp__<server>__`, or an `extensions` entry `mcp:<server>`. References are
+read at session start, so an inline definition can use a connected server's
+tools but cannot bring in a server that no registered definition references.
+Each connected server registers one extension `mcp:<server>` with the namespace
+`mcp__<server>` and one tool per visible server tool, named
+`mcp__<server>__<tool>`.
+
+A definition selects those tools by exact name or by a pattern that names its
+server:
+
+```json
+{ "tools": ["read", "mcp__demo__*"] }
+```
+
+`mcp__<server>__*` and `mcp__<server>__<prefix>*` are the only accepted shapes;
+`mcp__*` and a partial namespace are refused with a message that states the
+grammar. An unknown namespace fails the launch with `ToolkitUnresolved`, which
+lists the available namespaces and the configured servers that are not
+connected.
+
+`exposure` picks how a server's tools reach the child: `codemode` (default,
+scripts only), `direct` (the model and scripts), `deferred` (the model after
+`tool_search`, and scripts), or `hidden` (no tool is registered unless
+`toolExposure` re-exposes it). A `toolExposure` entry overrides one tool name
+or `*` pattern. A selected codemode tool also selects the `codemode`
+extension; a selected deferred tool selects `tool-search`.
+
+A server that cannot connect degrades: no tools, one `mcp.connect_failed`,
+`mcp.connect_timeout` or `mcp.list_tools_failed` line in `delegates.log`, one
+aggregated warning at session start, and the launch continues. A connect waits
+at most 10 seconds. A tool call is bounded by the server's `timeout` (default 60
+seconds) and by the run's cancellation; a timeout returns an error naming the
+server. A result over 20 KiB is cut, and the full text is saved under the
+session directory.
+
 ## Workflows
 
 A registered definition may set `codemode: "runs"`. Such a definition runs
@@ -157,6 +219,12 @@ its own run; that call returns an error result naming the run. A refused control
 call returns an error result that names the reason; the script catches it to
 branch. An unknown agent or a missing host model fails the call, so the script
 raises.
+
+The lane cap bounds a `launch_many` group. `tools.launch` claims its child
+without admission, like `kind: "single"`; a script that wants parallel children
+calls `launch_many`. The script the model passes is trusted: the toolkit does
+not compare the `codemode` code with the launch script, so the `workflow-script`
+section and the definition prompt are the only instruction.
 
 A restart resumes the script from durable's journal: each nested call reattaches
 by key, so an answered child is not started again. `delegate_control resume`

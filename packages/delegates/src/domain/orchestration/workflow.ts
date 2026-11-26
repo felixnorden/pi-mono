@@ -4,7 +4,6 @@ import {
   defineExtension,
   defineTool,
   type Extension,
-  type TaskId,
   type ToolExecutionApi,
   type ToolExecutionResult,
   type ToolPark,
@@ -18,6 +17,7 @@ import { RUN_TOOL_NAMES, RUNS_EXTENSION } from "../names.ts";
 import { claimLaunch, resolverFor, RunDoc, RunIndexDoc, type LaunchClaim } from "../run-records.ts";
 import { bindToolkit, ToolkitDoc } from "../toolkit.ts";
 import { statusOf, viewRun, viewSession, LaneView, RunStatus } from "../view.ts";
+import { taskId as toTaskId } from "../ids.ts";
 import { declared, decode, type DeclaredSchema } from "../tool-schema.ts";
 import { control, RunNotFound, RunNotResumable, RunNotRunning } from "./control.ts";
 import type { FanoutInput } from "./fanout.ts";
@@ -167,10 +167,7 @@ export class WorkflowService extends EffectContext.Service<WorkflowService, Work
   "pi-delegates/orchestration/WorkflowService",
 ) {
   static layer = (deps: WorkflowDeps) =>
-    Layer.effect(
-      WorkflowService,
-      Effect.sync(() => WorkflowService.of(workflowMethods(deps))),
-    );
+    Layer.sync(WorkflowService, () => WorkflowService.of(workflowMethods(deps)));
 }
 
 type WorkflowToolkit = {
@@ -218,7 +215,14 @@ const planChild = async (
     });
   }
   await Effect.runPromise(
-    bindToolkit(plan.definition, resolverFor({ registry: api.registry, skills: runtime.skills })),
+    bindToolkit(
+      plan.definition,
+      resolverFor({
+        registry: api.registry,
+        skills: runtime.skills,
+        presence: runtime.mcpPresence,
+      }),
+    ),
   );
   return plan;
 };
@@ -230,7 +234,7 @@ const childOutcome = async (runtime: SessionRuntime, runId: string): Promise<Chi
 
 /** The conversation that owns the workflow run task: a task-owned child must live in it. */
 const ownerConversation = async (api: ToolExecutionApi, runTaskId: number, context: Context) => {
-  const owner = await api.getTask(runTaskId as unknown as TaskId, context);
+  const owner = await api.getTask(toTaskId(runTaskId), context);
   if (owner === undefined) {
     throw new WorkflowRefused({
       reason: "not-running",
@@ -272,7 +276,7 @@ const launchChild = async (
     },
     requestedAgent: args.agent,
     conversationId: owner,
-    ownership: { kind: "task", taskId: toolkit.runTaskId as unknown as TaskId },
+    ownership: { kind: "task", taskId: toTaskId(toolkit.runTaskId) },
     mode: "single",
     parent: {
       runId: toolkit.runId,
@@ -283,7 +287,7 @@ const launchChild = async (
     index: true,
   });
 
-  await api.waitForTask(claimed.taskId as unknown as TaskId, context);
+  await api.waitForTask(toTaskId(claimed.taskId), context);
   return childOutcome(runtime, claimed.runId);
 };
 
@@ -339,7 +343,7 @@ const launchGroup = async (
       parentDefinition: parent.definition,
     };
     const taskId = await tx.createTask(runtime.tasks.fanout, input, {
-      ownership: { kind: "task", taskId: toolkit.runTaskId as unknown as TaskId },
+      ownership: { kind: "task", taskId: toTaskId(toolkit.runTaskId) },
       conversationId: owner,
     });
     const doc = await tx.doc(RunDoc, claim.runId, seed);
@@ -347,16 +351,17 @@ const launchGroup = async (
     doc.task = `fanout: ${children.length} children`;
     doc.requestId = identity;
     doc.attempt = claim.attempt;
-    doc.taskId = taskId as unknown as number;
+    doc.taskId = taskId;
     doc.gateRunId = toolkit.runId;
     doc.parentRunId = toolkit.runId;
     const index = await tx.doc(RunIndexDoc);
     if (!index.runIds.includes(claim.runId)) index.runIds.push(claim.runId);
-    return { ...claim, createdTaskId: taskId as unknown as number };
+    return { ...claim, createdTaskId: taskId };
   }, context);
 
-  const taskId = claimed.reuseTaskId ?? claimed.createdTaskId!;
-  await api.waitForTask(taskId as unknown as TaskId, context);
+  const taskId = claimed.reuseTaskId ?? claimed.createdTaskId;
+  if (taskId === undefined) throw new Error("The workflow group task was not created.");
+  await api.waitForTask(toTaskId(taskId), context);
   const group = await workflowDocOf(runtime, claimed.runId);
   const childRunIds = [...group.childRunIds];
   // The workflow nests the group's children: one list the stop path and the view read.
@@ -393,12 +398,17 @@ const statusProjection = async (
   const runIds = run === undefined ? (index?.runIds ?? []) : [run];
   const runs: { run: string; definition: string; lane: string; status: RunStatus }[] = [];
   for (const runId of runIds) {
-    const doc = await runtime.snapshot(RunDoc, runId);
+    // A named run must exist: an unknown id is a refusal, not an empty list.
+    const doc =
+      run === undefined
+        ? await runtime.snapshot(RunDoc, runId)
+        : await workflowDocOf(runtime, runId);
     if (doc === undefined) continue;
+    const taskNumber = doc.taskId;
     const task =
-      doc.taskId === null
+      taskNumber === null
         ? undefined
-        : await runtime.run((context) => runtime.harness.getTask(doc.taskId as never, context));
+        : await runtime.run((context) => runtime.harness.getTask(toTaskId(taskNumber), context));
     runs.push({ run: runId, definition: doc.definition, lane: doc.lane, status: statusOf(task) });
   }
   return { runs };
@@ -439,7 +449,7 @@ const gateOfWorkflow = async (
   const toolkit = await toolkitOf(api, context, "unknown-gate");
   const name = scriptGateName(args.name);
   const key = gateKey(toolkit.runId, name);
-  const ownTaskId = api.taskId as unknown as number;
+  const ownTaskId = api.taskId;
   const existing = await api.snapshot(GateDoc, key, context);
   if (existing !== undefined && existing.status !== "expired") {
     if (!existing.taskIds.includes(ownTaskId)) {
@@ -509,18 +519,37 @@ const call = <A>(
   }).pipe(Effect.provide(WorkflowService.layer(deps)));
 
 /** A refusal is a value the script can branch on; a mistake throws, so code mode raises. */
+const refusalResult = (error: unknown): ToolExecutionResult => {
+  if (isRefusal(error)) {
+    return { output: [{ type: "text", text: error.message }], isError: true };
+  }
+  throw error;
+};
+
+/** Runs one command; a refusal comes back as a tool result, anything else throws. */
+const settleOutcome = async <A>(
+  effect: Effect.Effect<A, WorkflowError>,
+): Promise<
+  | { readonly ok: true; readonly value: A }
+  | { readonly ok: false; readonly failure: ToolExecutionResult }
+> => {
+  try {
+    return { ok: true, value: await Effect.runPromise(effect) };
+  } catch (error) {
+    return { ok: false, failure: refusalResult(error) };
+  }
+};
+
+/** Bounded outputs are local values, but the tool seam requires JSON: encode, never cast. */
+const jsonOf = (value: unknown): JsonValue => Schema.encodeUnknownSync(Schema.MutableJson)(value);
+
 const settle = async <A>(
   effect: Effect.Effect<A, WorkflowError>,
   present: (value: A) => unknown,
 ): Promise<ToolExecutionResult> => {
-  try {
-    return { structuredOutput: present(await Effect.runPromise(effect)) as JsonValue };
-  } catch (error) {
-    if (isRefusal(error)) {
-      return { output: [{ type: "text", text: error.message }], isError: true };
-    }
-    throw error;
-  }
+  const settled = await settleOutcome(effect);
+  if (!settled.ok) return settled.failure;
+  return { structuredOutput: jsonOf(present(settled.value)) };
 };
 
 /** A command with no structured value: answer with text, and a refusal as an error result. */
@@ -528,33 +557,9 @@ const settleText = async (
   effect: Effect.Effect<void, WorkflowError>,
   text: string,
 ): Promise<ToolExecutionResult> => {
-  try {
-    await Effect.runPromise(effect);
-    return { output: [{ type: "text", text }] };
-  } catch (error) {
-    if (isRefusal(error)) {
-      return { output: [{ type: "text", text: error.message }], isError: true };
-    }
-    throw error;
-  }
+  const settled = await settleOutcome(effect);
+  return settled.ok ? { output: [{ type: "text", text }] } : settled.failure;
 };
-
-/** As `settle`, but hands the value back so the gate tool can park instead of answering. */
-const settleOutcome = async <A>(
-  effect: Effect.Effect<A, WorkflowError>,
-): Promise<A | ToolExecutionResult> => {
-  try {
-    return await Effect.runPromise(effect);
-  } catch (error) {
-    if (isRefusal(error)) {
-      return { output: [{ type: "text", text: error.message }], isError: true };
-    }
-    throw error;
-  }
-};
-
-const isResult = (value: unknown): value is ToolExecutionResult =>
-  typeof value === "object" && value !== null && "output" in value;
 
 const runTool = <T, J = unknown>(options: {
   readonly name: (typeof RUN_TOOL_NAMES)[number];
@@ -576,7 +581,7 @@ const runTool = <T, J = unknown>(options: {
     ...(options.output === undefined ? {} : { structuredOutputSchema: options.output.json }),
     execute: async (raw, api, context) =>
       options.execute(decode(options.parameters.schema, raw), api, context),
-  }) as unknown as ToolRegistration;
+  });
 
 /** The eight script tools over the service. */
 export const runTools = (runtime: () => SessionRuntime): readonly ToolRegistration[] => {
@@ -668,10 +673,11 @@ export const runTools = (runtime: () => SessionRuntime): readonly ToolRegistrati
       parameters: declared(GateArgs),
       output: declared(GateDecisionOut),
       execute: async (args, api, context) => {
-        const outcome = await settleOutcome(
+        const settled = await settleOutcome(
           call(deps, (service) => service.gate(args, api, context)),
         );
-        if (isResult(outcome)) return outcome;
+        if (!settled.ok) return settled.failure;
+        const outcome = settled.value;
         if (outcome.kind === "pending") {
           return {
             sleep: { signals: [GateDecision.key(outcome.key)], until: outcome.until },
@@ -692,7 +698,8 @@ export const createRunsExtension = (runtime?: () => SessionRuntime): Extension =
       description: "Start and control delegation runs from a workflow script.",
       instructions:
         "Every call starts or reads a run. `launch` starts one child and waits for it; " +
-        "`launch_many` starts a group.",
+        "`launch_many` starts a group. Prefer `launch_many` for parallel children: " +
+        "the lane cap admits a group, not a single launch.",
     },
     ...(runtime === undefined ? {} : { tools: runTools(runtime) }),
     sections: [workflowSection()],

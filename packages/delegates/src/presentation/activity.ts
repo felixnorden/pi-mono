@@ -2,6 +2,7 @@ import { LiveDoc, type LiveState, type ToolSlot, type WatchEnd } from "@earendil
 import type { DocEndKind } from "../runtime/observe.ts";
 import { endOf } from "../runtime/observe.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
+import { conversationId as toConversationId } from "../domain/ids.ts";
 
 export type SlotStatus = ToolSlot["status"];
 
@@ -57,7 +58,7 @@ export const watchActivity = async (
     },
   };
   const observation = await runtime.run((context) =>
-    runtime.harness.observeDoc(LiveDoc, conversationId as never, observer, context),
+    runtime.harness.observeDoc(LiveDoc, toConversationId(conversationId), observer, context),
   );
   if (observation === undefined) return () => {};
   if (!advanced && !ended) onActivity(activityOf(observation.value, runtime.now()));
