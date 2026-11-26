@@ -5,30 +5,21 @@ import { installEditor } from "./ui/editor.ts";
 import { installFooter } from "./ui/footer.ts";
 import { installHeader } from "./ui/header.ts";
 import { resolveGlyphs } from "./icons.ts";
-import {
-  makePlainChromeProvider,
-  type ChromePort,
-  type ChromeProviderSources,
-} from "./chrome/port.ts";
+import { type ChromePort } from "./chrome/port.ts";
+import { makeChromePortBuilder, type TuiServiceHandles } from "./chrome/service-provider.ts";
 import { GitStatus, GitStatusService } from "./commands/git-status.ts";
 import { GitExecutionService } from "./commands/git-execution.ts";
-import { readRuntimeInfo } from "./runtime.ts";
-import { SessionLifecycle } from "./session-lifecycle.ts";
+import { RuntimeInfoService } from "./runtime-service.ts";
+import { SessionLifecycleService } from "./session-lifecycle.ts";
 import { PreviewService, registerPreview } from "./ui/preview.ts";
 import { registerSettingsCommand } from "./ui/settings-command.ts";
-import { composeNotifyLine, TurnTelemetryTracker } from "./telemetry.ts";
-import { ActivityTracker, toTrackerEvent, type TrackerEventSource } from "./activity.ts";
-import {
-  createInitialState,
-  getModelMeta,
-  invalidateUsageCache,
-  type FooterState,
-} from "./state.ts";
+import { composeNotifyLine, TurnTelemetryService } from "./telemetry.ts";
+import { ActivityService, toTrackerEvent, type TrackerEventSource } from "./activity.ts";
+import { getModelMeta } from "./state.ts";
+import { UsageTotalsService } from "./usage-totals-service.ts";
+import { createTuiSessionHost, tuiServicesLayer, type TuiSessionHost } from "./layers.ts";
 
-import { Effect, Layer } from "effect";
-import * as NodePath from "@effect/platform-node/NodePath";
-import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
-import * as NodeChildProcessSpawner from "@effect/platform-node/NodeChildProcessSpawner";
+import { Effect } from "effect";
 
 import { VimRouter } from "./vim/vim-router.ts";
 import { EditorTintService } from "./ui/editor-tint.ts";
@@ -42,29 +33,27 @@ function isTuiContext(ctx: ExtensionContext): boolean {
   }
 }
 
-/**
- * The one provider-selection call site (D1 port boundary A). Plan 2 keeps this
- * signature and changes only the body.
- */
-export function buildChromePort(ctx: ExtensionContext, sources: ChromeProviderSources): ChromePort {
-  return makePlainChromeProvider(ctx, sources);
-}
-
-const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI) {
+const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI, host: TuiSessionHost) {
   const effectContext = yield* Effect.context<
     GitExecutionService | GitStatusService | PreviewService
   >();
 
-  const sessionLifecycle = new SessionLifecycle();
-  const state: FooterState = createInitialState();
-  const turnTelemetry = new TurnTelemetryTracker();
+  const lifecycle = yield* SessionLifecycleService;
+  const activity = yield* ActivityService;
+  const telemetry = yield* TurnTelemetryService;
+  const usage = yield* UsageTotalsService;
+  const runtime = yield* RuntimeInfoService;
 
   const conf = yield* TuiConfigService;
   const tint = yield* EditorTintService;
 
+  // The one construction point (D11): resolve the handles here, then build the
+  // builder. No module-level cell and no second layer build.
+  const handles: TuiServiceHandles = { activity, usage, runtime };
+  const buildPort = makeChromePortBuilder(host, handles);
+
   let config: TuiConfig = structuredClone(DEFAULT_CONFIG);
   let active = false;
-  let lastCtx: ExtensionContext | undefined;
   let requestFooterRender: (() => void) | undefined;
   let workingTimer: ReturnType<typeof setInterval> | undefined;
   let cleanupHeader: (() => void) | undefined;
@@ -73,7 +62,7 @@ const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI) {
   /** The single mount provider every chrome surface reads (survives uninstall for the notify line). */
   let mountedPort: ChromePort | undefined;
 
-  const getThinkingLevel = () => (sessionLifecycle.isCurrent() ? pi.getThinkingLevel() : "off");
+  const getThinkingLevel = () => (lifecycle.isCurrent() ? pi.getThinkingLevel() : "off");
 
   const applyUi = (ctx: ExtensionContext) => {
     if (!isTuiContext(ctx)) return;
@@ -82,8 +71,7 @@ const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI) {
       return;
     }
     if (!active) {
-      const port = buildChromePort(ctx, {
-        state: () => state,
+      const port = buildPort(ctx, {
         config: () => config,
         model: () => getModelMeta(ctx, getThinkingLevel),
         extensionStatuses: () => new Map(), // replaced per mount by footerData
@@ -122,8 +110,8 @@ const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI) {
   };
 
   const scheduleGitRefresh = async (ctx: ExtensionContext) => {
-    if (!sessionLifecycle.isCurrent()) return;
-    const generation = sessionLifecycle.currentGeneration();
+    if (!lifecycle.isCurrent()) return;
+    const generation = lifecycle.currentGeneration();
     const cwd = ctx.cwd;
     const git = await Effect.runPromiseWith(effectContext)(
       Effect.gen(function* () {
@@ -146,23 +134,19 @@ const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI) {
         }),
       ),
     );
-    if (!sessionLifecycle.isCurrent(generation)) return;
-    state.git = git;
+    if (!lifecycle.isCurrent(generation)) return;
+    host.state.git = git;
     requestFooterRender?.();
   };
 
   const refreshRuntime = async (ctx: ExtensionContext) => {
-    if (!sessionLifecycle.isCurrent()) return;
-    const generation = sessionLifecycle.currentGeneration();
-    const cwd = ctx.cwd;
-    const runtime = await readRuntimeInfo(cwd);
-    if (!sessionLifecycle.isCurrent(generation)) return;
-    state.runtime = runtime;
+    if (!lifecycle.isCurrent()) return;
+    await Effect.runPromiseWith(effectContext)(runtime.refresh(ctx.cwd));
     requestFooterRender?.();
   };
 
   const refreshInteractiveState = (ctx: ExtensionContext, project = false) => {
-    if (!sessionLifecycle.isCurrent() || !ctx.hasUI) return;
+    if (!lifecycle.isCurrent() || !ctx.hasUI) return;
     if (project) {
       void scheduleGitRefresh(ctx);
       void refreshRuntime(ctx);
@@ -173,7 +157,7 @@ const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI) {
   const startWorkingTimer = () => {
     stopWorkingTimer();
     const tick = () => {
-      if (!sessionLifecycle.isCurrent() || !active) return;
+      if (!lifecycle.isCurrent() || !active) return;
       requestFooterRender?.();
     };
     tick();
@@ -194,12 +178,13 @@ const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI) {
   pi.on("session_start", async (_event, ctx) =>
     Effect.runPromiseWith(effectContext)(
       Effect.gen(function* () {
-        sessionLifecycle.start();
-        lastCtx = ctx;
-        state.sessionStartEpoch = Date.now();
-        state.lastDoneIn = undefined;
-        state.tracker = new ActivityTracker();
-        invalidateUsageCache();
+        lifecycle.start();
+        host.ctx = ctx;
+        host.state.sessionStartEpoch = Date.now();
+        host.state.lastDoneIn = undefined;
+        activity.reset();
+        telemetry.reset();
+        usage.reset();
 
         config = yield* conf.load.pipe(Effect.mapError((e) => ctx.ui.notify(e.message, "error")));
 
@@ -211,36 +196,37 @@ const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI) {
   );
 
   pi.on("session_shutdown", async (_event, ctx) => {
-    sessionLifecycle.shutdown();
+    lifecycle.shutdown();
     stopWorkingTimer();
     // Session handoff resets the timer state machine: the next session
     // starts from a clean tracker (matches the session_start reset).
-    state.tracker = new ActivityTracker();
-    state.lastDoneIn = undefined;
+    activity.reset();
+    telemetry.reset();
+    host.state.lastDoneIn = undefined;
     if (active) {
       uninstallUi(ctx);
     }
-    lastCtx = undefined;
+    host.ctx = undefined;
   });
 
   pi.on("agent_start", (event, _ctx) => {
-    turnTelemetry.handle(event);
-    if (!sessionLifecycle.isCurrent()) return;
-    state.tracker.handle({ type: "run_start", now: Date.now() });
-    state.lastDoneIn = undefined;
+    telemetry.handle(event);
+    if (!lifecycle.isCurrent()) return;
+    activity.handle({ type: "run_start", now: Date.now() });
+    host.state.lastDoneIn = undefined;
     startWorkingTimer();
   });
 
   pi.on("agent_end", (_event, _ctx) => {
-    if (!sessionLifecycle.isCurrent()) return;
+    if (!lifecycle.isCurrent()) return;
     stopWorkingTimer();
     // closeRun folds any span still open at run end (a prompt can outlive
     // the run, like the previous waitingAccum fold), so the frozen
     // breakdown never includes user-decision time. lastDoneIn keeps its
     // active-work semantics: total minus waits.
-    const wasOpen = state.tracker.isRunOpen();
-    const frozen = state.tracker.closeRun(Date.now());
-    if (wasOpen) state.lastDoneIn = frozen.total - frozen.wait;
+    const wasOpen = activity.tracker().isRunOpen();
+    const frozen = activity.tracker().closeRun(Date.now());
+    if (wasOpen) host.state.lastDoneIn = frozen.total - frozen.wait;
     requestFooterRender?.();
   });
 
@@ -249,19 +235,19 @@ const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI) {
   // count toward the footer's working/done time. Nested spans are coalesced
   // by pi; the tracker ignores a wait_start that is already open defensively.
   pi.on("ui_prompt_start", (_event, _ctx) => {
-    if (!sessionLifecycle.isCurrent()) return;
-    state.tracker.handle({ type: "wait_start", now: Date.now() });
-    if (state.tracker.isRunOpen()) requestFooterRender?.();
+    if (!lifecycle.isCurrent()) return;
+    activity.handle({ type: "wait_start", now: Date.now() });
+    if (activity.tracker().isRunOpen()) requestFooterRender?.();
   });
 
   pi.on("ui_prompt_end", (_event, _ctx) => {
-    if (!sessionLifecycle.isCurrent()) return;
-    state.tracker.handle({ type: "wait_end", now: Date.now() });
+    if (!lifecycle.isCurrent()) return;
+    activity.handle({ type: "wait_end", now: Date.now() });
     requestFooterRender?.();
   });
 
   pi.on("turn_start", (event) => {
-    turnTelemetry.handle(event);
+    telemetry.handle(event);
   });
 
   // Translate pi event fields into tracker descriptors at the boundary and
@@ -271,37 +257,37 @@ const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI) {
   // event outside the current session is harmless.
   const track = (source: TrackerEventSource) => {
     const mapped = toTrackerEvent(source);
-    if (mapped) state.tracker.handle(mapped);
+    if (mapped) activity.handle(mapped);
   };
 
   pi.on("message_start", (event) => {
-    turnTelemetry.handle(event);
+    telemetry.handle(event);
     track({ kind: "message_start", role: event.message.role, now: Date.now() });
   });
 
   pi.on("message_update", (event) => {
-    turnTelemetry.handle(event);
+    telemetry.handle(event);
   });
 
   pi.on("tool_execution_start", (event) => {
-    turnTelemetry.handle(event);
+    telemetry.handle(event);
     track({ kind: "tool_execution_start", toolCallId: event.toolCallId, now: Date.now() });
   });
 
   pi.on("turn_end", (event) => {
-    turnTelemetry.handle(event);
+    telemetry.handle(event);
   });
 
   pi.on("agent_settled", (event, ctx) => {
-    const telemetry = turnTelemetry.handle(event);
+    const measured = telemetry.handle(event);
     if (
-      telemetry &&
+      measured &&
       config.enabled &&
       config.telemetry.enabled &&
       isTuiContext(ctx) &&
       mountedPort
     ) {
-      const message = composeNotifyLine(telemetry, {
+      const message = composeNotifyLine(measured, {
         theme: ctx.ui.theme,
         config: config.telemetry,
         iconMode: mountedPort.facts.config().icons.mode,
@@ -320,10 +306,10 @@ const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI) {
   });
 
   pi.on("message_end", (event, ctx) => {
-    turnTelemetry.handle(event);
+    telemetry.handle(event);
     track({ kind: "message_end", role: event.message.role, now: Date.now() });
-    if (!sessionLifecycle.isCurrent()) return;
-    invalidateUsageCache();
+    if (!lifecycle.isCurrent()) return;
+    usage.invalidate();
     refreshInteractiveState(ctx);
   });
 
@@ -333,14 +319,14 @@ const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI) {
   });
 
   pi.on("session_compact", (_event, ctx) => {
-    if (!sessionLifecycle.isCurrent()) return;
-    invalidateUsageCache();
+    if (!lifecycle.isCurrent()) return;
+    usage.invalidate();
     refreshInteractiveState(ctx);
   });
 
   pi.on("session_tree", (_event, ctx) => {
-    if (!sessionLifecycle.isCurrent()) return;
-    invalidateUsageCache();
+    if (!lifecycle.isCurrent()) return;
+    usage.invalidate();
     refreshInteractiveState(ctx);
   });
 
@@ -367,11 +353,11 @@ const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI) {
               const wasEnabled = config.enabled;
               yield* conf.save(newConfig);
               config = newConfig;
-              if (lastCtx && wasEnabled !== newConfig.enabled) {
+              if (host.ctx && wasEnabled !== newConfig.enabled) {
                 if (newConfig.enabled) {
-                  applyUi(lastCtx);
+                  applyUi(host.ctx);
                 } else {
-                  uninstallUi(lastCtx);
+                  uninstallUi(host.ctx);
                 }
               }
               requestFooterRender?.();
@@ -384,26 +370,9 @@ const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI) {
 });
 
 export default function (pi: ExtensionAPI) {
-  const nodeLayer = NodeChildProcessSpawner.layer.pipe(
-    Layer.provide(Layer.mergeAll(NodePath.layer, NodeFileSystem.layer)),
-  );
-  const gitExecLayer = GitExecutionService.layer.pipe(Layer.provide(nodeLayer));
-  const gitLayer = Layer.provide(GitStatusService.layer, gitExecLayer);
-  // TODO: remove Node homedir dep
-  const previewLayer = PreviewService.make(homedir).pipe(
-    Layer.provide(Layer.merge(NodePath.layer, NodeFileSystem.layer)),
-  );
-  const tuiLayer = TuiConfigService.layer.pipe(Layer.provide(NodeFileSystem.layer));
-
-  const allLayers = Layer.mergeAll(
-    tuiLayer,
-    EditorTintService.layer,
-    previewLayer,
-    gitExecLayer,
-    gitLayer,
-  );
-
-  const program = main(pi).pipe(Effect.provide(allLayers));
-
-  Effect.runSync(program);
+  const host = createTuiSessionHost();
+  // The entry point injects the two primitives no Effect service covers (D19);
+  // `getEnv` stays live because `process.env` changes.
+  const platform = { homeDir: homedir(), getEnv: (name: string) => process.env[name] };
+  Effect.runSync(main(pi, host).pipe(Effect.provide(tuiServicesLayer(host, platform))));
 }

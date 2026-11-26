@@ -3,7 +3,12 @@ import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import { stubChromePort } from "../test-support/doubles.ts";
 import type { TelemetryConfig } from "./config.ts";
 import { resolveGlyphs } from "./icons.ts";
-import { composeNotifyLine, planNotify, type TurnTelemetry } from "./telemetry.ts";
+import {
+  composeNotifyLine,
+  planNotify,
+  TurnTelemetryTracker,
+  type TurnTelemetry,
+} from "./telemetry.ts";
 
 // Identity theme: styling is a no-op so assertions read the plain text.
 const theme = themeDouble();
@@ -136,4 +141,182 @@ it("the notify table is frozen at 30/80/120 and encodes the default three fields
 it("the notify line is suppressed when its surface switch is off", () => {
   // Act/Assert: the surface switch is the only thing that empties the line.
   assert.strictEqual(notify({ ...defaultNotifyConfig, enabled: false }, 80), "");
+});
+
+// ---------------------------------------------------------------------------
+// TurnTelemetryTracker — characterisation of the per-turn and per-agent
+// measurements (D1). The clock is the test's input: every scripted event
+// carries its instant, so each table is exact and deterministic.
+// ---------------------------------------------------------------------------
+
+/** The frozen measurement of the single scripted turn below. */
+const EXPECTED_TURN: TurnTelemetry = {
+  tps: 142.9,
+  ttftMs: 300,
+  totalMs: 2900,
+  inputTokens: 1200,
+  outputTokens: 400,
+  stallMs: 2000,
+  stallCount: 1,
+  rateUsdPerMTokens: 6.9,
+  generationMs: 2800,
+  totalTokens: 1740,
+  costUsd: 0.012,
+  measurementMs: 2800,
+};
+
+/** The frozen aggregate of the two-turn agent below. */
+const EXPECTED_AGENT: TurnTelemetry = {
+  tps: 128.2,
+  ttftMs: 300,
+  totalMs: 5000,
+  inputTokens: 1500,
+  outputTokens: 500,
+  stallMs: 2000,
+  stallCount: 1,
+  rateUsdPerMTokens: 6.7,
+  generationMs: 3900,
+  totalTokens: 2240,
+  costUsd: 0.015,
+  measurementMs: 3900,
+};
+
+/**
+ * pi's event payloads carry fields the tracker never reads (turn indexes,
+ * entry ids, tool results). One documented cast keeps each script to the
+ * fields under test, as test-support/doubles.ts does for pi types.
+ */
+const event = <T>(value: unknown): T => value as T;
+
+interface ScriptedUsage {
+  input: number;
+  output: number;
+  totalTokens: number;
+  cost: number;
+}
+
+/** The assistant-message fields the tracker reads, as pi shapes them. */
+const assistant = (usage: ScriptedUsage) => ({
+  role: "assistant",
+  usage: { ...usage, cost: { total: usage.cost } },
+});
+
+type TelemetryInput = Parameters<TurnTelemetryTracker["handle"]>[0];
+type Send = (instant: number, input: TelemetryInput) => TurnTelemetry | undefined;
+
+/** The first scripted turn: one assistant message with a 2000 ms stall. */
+const scriptFirstTurn = (send: Send): TurnTelemetry | undefined => {
+  const message = assistant({ input: 1200, output: 400, totalTokens: 1740, cost: 0.012 });
+  send(0, event({ type: "agent_start" }));
+  send(100, event({ type: "turn_start" }));
+  send(100, event({ type: "message_start", message }));
+  send(
+    400,
+    event({
+      type: "message_update",
+      message,
+      assistantMessageEvent: { type: "text_delta", delta: "Hello" },
+    }),
+  );
+  send(
+    2400,
+    event({
+      type: "message_update",
+      message,
+      assistantMessageEvent: { type: "text_delta", delta: " world" },
+    }),
+  );
+  send(2900, event({ type: "message_end", message }));
+  return send(3000, event({ type: "turn_end" }));
+};
+
+const trackerScript = () => {
+  let now = 0;
+  const tracker = new TurnTelemetryTracker(() => now);
+  const send: Send = (instant, input) => {
+    now = instant;
+    return tracker.handle(input);
+  };
+  return send;
+};
+
+it("a scripted turn yields the frozen measurement", () => {
+  // Arrange: the mutable clock is the input; the script advances it.
+  const send = trackerScript();
+
+  // Act
+  const measured = scriptFirstTurn(send);
+
+  // Assert
+  assert.deepStrictEqual(measured, EXPECTED_TURN);
+});
+
+it("a two-turn agent settles into one aggregate measurement", () => {
+  // Arrange: the first turn, then a second whose tokens differ.
+  const send = trackerScript();
+  scriptFirstTurn(send);
+  const message = assistant({ input: 300, output: 100, totalTokens: 500, cost: 0.003 });
+  send(3000, event({ type: "turn_start" }));
+  send(3000, event({ type: "message_start", message }));
+  send(
+    3100,
+    event({
+      type: "message_update",
+      message,
+      assistantMessageEvent: { type: "text_delta", delta: "second" },
+    }),
+  );
+  send(4100, event({ type: "message_end", message }));
+  send(4200, event({ type: "turn_end" }));
+
+  // Act
+  const measured = send(5000, event({ type: "agent_settled" }));
+
+  // Assert
+  assert.deepStrictEqual(measured, EXPECTED_AGENT);
+});
+
+it("a turn with no assistant output is not measured", () => {
+  // Arrange
+  const send = trackerScript();
+  send(0, event({ type: "agent_start" }));
+  send(100, event({ type: "turn_start" }));
+
+  // Act/Assert: neither boundary invents a measurement.
+  assert.strictEqual(send(200, event({ type: "turn_end" })), undefined);
+  assert.strictEqual(send(300, event({ type: "agent_settled" })), undefined);
+});
+
+it("a stall shorter than the threshold is not counted", () => {
+  // Arrange: the second update arrives 900 ms after the first.
+  const send = trackerScript();
+  const message = assistant({ input: 1200, output: 400, totalTokens: 1740, cost: 0.012 });
+  send(0, event({ type: "agent_start" }));
+  send(100, event({ type: "turn_start" }));
+  send(100, event({ type: "message_start", message }));
+  send(
+    400,
+    event({
+      type: "message_update",
+      message,
+      assistantMessageEvent: { type: "text_delta", delta: "Hello" },
+    }),
+  );
+  send(
+    1300,
+    event({
+      type: "message_update",
+      message,
+      assistantMessageEvent: { type: "text_delta", delta: " world" },
+    }),
+  );
+  send(2900, event({ type: "message_end", message }));
+
+  // Act
+  const measured = send(3000, event({ type: "turn_end" }));
+
+  // Assert: the turn is still measured, without a stall.
+  assert.strictEqual(measured?.stallCount, 0);
+  assert.strictEqual(measured?.stallMs, 0);
+  assert.ok(measured !== undefined && Number.isFinite(measured.tps));
 });

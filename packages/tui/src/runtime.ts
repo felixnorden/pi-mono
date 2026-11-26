@@ -1,10 +1,11 @@
-import { execFile } from "node:child_process";
-import { existsSync, readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
-import { promisify } from "node:util";
+import { Duration, Effect, Fiber, Option, Path, Stream } from "effect";
+import * as FileSystem from "effect/FileSystem";
+import * as CP from "effect/process";
 
-const execFileAsync = promisify(execFile);
-const VERSION_TIMEOUT_MS = 2500;
+/** The version probe's fixed time cap (parity with the old `execFile` call). */
+const VERSION_TIMEOUT_MS = Duration.millis(2500);
+/** D18: the same 64 KiB size the old `maxBuffer` used; over the cap the head is parsed. */
+const MAX_STDOUT_BYTES = 64 * 1024;
 
 export interface RuntimeInfo {
   name: string;
@@ -155,99 +156,124 @@ const RUNTIMES: readonly RuntimeDef[] = [
   { name: "dotnet", files: [".csproj", ".fsproj", "global.json", "Directory.Build.props"] },
   { name: "cobol", files: [], extensions: [".cbl", ".cob"] },
 ];
+// ---------------------------------------------------------------------------
+// RuntimeEnv — the boundary this module owns: marker matching, the marker
+// fingerprint and the version probe. The table above stays pure data, and
+// discovery is one loop over it (D9).
+// ---------------------------------------------------------------------------
 
-interface CacheEntry {
-  fingerprint: string;
-  runtime: RuntimeInfo;
+export interface RuntimeEnv {
+  readonly matches: (cwd: string, def: RuntimeDef) => Effect.Effect<boolean>;
+  readonly fingerprint: (cwd: string, def: RuntimeDef) => Effect.Effect<string>;
+  readonly version: (def: RuntimeDef, cwd: string) => Effect.Effect<string | undefined>;
 }
 
-const cache = new Map<string, CacheEntry>();
-const CACHE_MAX = 32;
+/** The directory listing, or `[]` when the directory cannot be read. */
+const readDirectory = (fs: FileSystem.FileSystem, dir: string): Effect.Effect<readonly string[]> =>
+  fs.readDirectory(dir).pipe(Effect.orElseSucceed(() => []));
 
-function fingerprint(cwd: string, def: RuntimeDef): string {
-  const parts: string[] = [];
-  for (const f of def.files) {
-    try {
-      const stat = statSync(join(cwd, f));
-      parts.push(`${f}:${stat.mtimeMs}`);
-    } catch {
-      /* ignore */
-    }
-  }
-  if (def.extensions || def.folders) {
-    try {
-      const entries = readdirSync(cwd);
-      parts.push(...entries.slice().sort());
-    } catch {
-      /* ignore */
-    }
-  }
-  if (def.env && process.env[def.env]) {
-    parts.push(`${def.env}=${process.env[def.env]}`);
-  }
-  return parts.join("\0");
-}
+/** True when the path exists; an unreadable path is a non-match, not a failure. */
+const exists = (fs: FileSystem.FileSystem, path: string): Effect.Effect<boolean> =>
+  fs.exists(path).pipe(Effect.orElseSucceed(() => false));
 
-function matchesDef(cwd: string, def: RuntimeDef): boolean {
-  if (def.env && process.env[def.env]) return true;
-  if (def.files.some((f) => existsSync(join(cwd, f)))) return true;
-  if (def.folders?.some((f) => existsSync(join(cwd, f)))) return true;
-  if (def.extensions) {
-    try {
-      const entries = readdirSync(cwd);
-      if (entries.some((e) => def.extensions!.some((ext) => e.endsWith(ext)))) return true;
-    } catch {
-      /* ignore */
-    }
-  }
-  return false;
-}
-
-async function fetchVersion(def: RuntimeDef, cwd: string): Promise<string | undefined> {
-  if (!def.versionCommand) return undefined;
-  try {
-    const { stdout } = await execFileAsync(def.versionCommand.cmd, def.versionCommand.args ?? [], {
-      cwd,
-      timeout: VERSION_TIMEOUT_MS,
-      maxBuffer: 64 * 1024,
-    });
-    if (def.versionCommand.pattern) {
-      const match = stdout.match(def.versionCommand.pattern);
-      return match?.[1];
-    }
-    return stdout.trim() || undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * Every runtime that matches `cwd`, in table order. Each match carries its
- * version when the runtime's version command answers. Results are cached per
- * `(cwd, runtime)` and invalidated by a fingerprint of the marker files.
- */
-export async function readRuntimeInfo(cwd: string): Promise<RuntimeInfo[]> {
+/** Every runtime that matches `cwd`, in table order (D9: one loop). */
+export const discoverRuntimes = Effect.fnUntraced(function* (cwd: string, env: RuntimeEnv) {
   const matches: RuntimeInfo[] = [];
   for (const def of RUNTIMES) {
-    if (!matchesDef(cwd, def)) continue;
-    matches.push(await resolveRuntime(cwd, def));
+    if (!(yield* env.matches(cwd, def))) continue;
+    const version = yield* env.version(def, cwd);
+    matches.push({ name: def.name, ...(version === undefined ? {} : { version }) });
   }
   return matches;
-}
+});
 
-async function resolveRuntime(cwd: string, def: RuntimeDef): Promise<RuntimeInfo> {
-  const fp = fingerprint(cwd, def);
-  const cacheKey = `${cwd}\0${def.name}`;
-  const cached = cache.get(cacheKey);
-  if (cached && cached.fingerprint === fp) return cached.runtime;
-
-  const version = await fetchVersion(def, cwd);
-  const info: RuntimeInfo = { name: def.name, ...(version === undefined ? {} : { version }) };
-  cache.set(cacheKey, { fingerprint: fp, runtime: info });
-  while (cache.size > CACHE_MAX) {
-    const oldest = cache.keys().next().value;
-    if (oldest === undefined) break;
-    cache.delete(oldest);
-  }
-  return info;
-}
+/** The production env over the platform services and two injected primitives (D19). */
+export const platformRuntimeEnv = (
+  fs: FileSystem.FileSystem,
+  spawner: CP.ChildProcessSpawner.ChildProcessSpawner["Service"],
+  path: Path.Path,
+  getEnv: (name: string) => string | undefined,
+): RuntimeEnv => ({
+  matches: Effect.fnUntraced(function* (cwd: string, def: RuntimeDef) {
+    if (def.env && getEnv(def.env)) return true;
+    for (const file of def.files) {
+      if (yield* exists(fs, path.join(cwd, file))) return true;
+    }
+    for (const folder of def.folders ?? []) {
+      if (yield* exists(fs, path.join(cwd, folder))) return true;
+    }
+    if (def.extensions) {
+      const entries = yield* readDirectory(fs, cwd);
+      if (entries.some((entry) => def.extensions!.some((ext) => entry.endsWith(ext)))) {
+        return true;
+      }
+    }
+    return false;
+  }),
+  fingerprint: Effect.fnUntraced(function* (cwd: string, def: RuntimeDef) {
+    const parts: string[] = [];
+    for (const file of def.files) {
+      const info = yield* Effect.option(fs.stat(path.join(cwd, file)));
+      if (Option.isNone(info)) continue;
+      // `Option.none` means the platform reports no mtime; the old
+      // `statSync(f).mtimeMs` read is `Date.getTime()` when present.
+      const mtime = Option.match(info.value.mtime, {
+        onNone: () => 0,
+        onSome: (date) => date.getTime(),
+      });
+      parts.push(`${file}:${mtime}`);
+    }
+    if (def.extensions || def.folders) {
+      const entries = yield* readDirectory(fs, cwd);
+      parts.push(...entries.slice().sort());
+    }
+    const envValue = def.env === undefined ? undefined : getEnv(def.env);
+    if (envValue) parts.push(`${def.env}=${envValue}`);
+    return parts.join("\0");
+  }),
+  version: Effect.fnUntraced(
+    function* (def: RuntimeDef, cwd: string) {
+      const command = def.versionCommand;
+      if (!command) return undefined;
+      // One run: drain both pipes (an unread pipe blocks a chatty child), keep
+      // the head of stdout, then read the exit code. `execFile` rejected on a
+      // non-zero exit and the old `catch` made that "no version"; the platform
+      // string helper ignores the code, so the check is explicit here.
+      const output = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const handle = yield* spawner.spawn(
+            CP.ChildProcess.make(command.cmd, command.args ?? [], { cwd }),
+          );
+          const stderrDrain = yield* Effect.forkChild(Stream.runDrain(handle.stderr));
+          const kept: Uint8Array[] = [];
+          let keptBytes = 0;
+          yield* Stream.runForEach(handle.stdout, (chunk) =>
+            Effect.sync(() => {
+              const room = MAX_STDOUT_BYTES - keptBytes;
+              if (room <= 0) return; // over the cap: keep draining, keep nothing
+              const piece = chunk.length <= room ? chunk : chunk.subarray(0, room);
+              kept.push(piece);
+              keptBytes += piece.length;
+            }),
+          );
+          const exitCode = yield* handle.exitCode;
+          yield* Fiber.join(stderrDrain);
+          if (exitCode !== 0) return undefined;
+          const bytes = new Uint8Array(keptBytes);
+          let offset = 0;
+          for (const piece of kept) {
+            bytes.set(piece, offset);
+            offset += piece.length;
+          }
+          return new TextDecoder().decode(bytes);
+        }),
+      );
+      if (output === undefined) return undefined;
+      if (command.pattern) return output.match(command.pattern)?.[1];
+      return output.trim() || undefined;
+    },
+    Effect.timeoutOption(VERSION_TIMEOUT_MS),
+    Effect.map(Option.getOrUndefined),
+    Effect.orElseSucceed(() => undefined),
+  ),
+});

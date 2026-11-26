@@ -54,7 +54,8 @@
           "effect/FileSystem",
           "effect/Graph",
           "effect/Path",
-          "effect/PlatformError"
+          "effect/PlatformError",
+          "effect/process"
         ],
         "diagnosticSeverity": {
           // recommended preset, severity "error"

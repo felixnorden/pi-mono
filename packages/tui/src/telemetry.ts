@@ -9,6 +9,7 @@ import type {
   TurnStartEvent,
   Theme,
 } from "@earendil-works/pi-coding-agent";
+import { Context, Layer } from "effect";
 import type { IconMode, TelemetryConfig } from "./config.ts";
 import type { IconGlyphs } from "./icons.ts";
 import { resolveGlyphs } from "./icons.ts";
@@ -373,4 +374,29 @@ export function composeNotifyLine(
     input.width,
     (separator) => input.theme.fg("dim", separator),
   );
+}
+
+export class TurnTelemetryService extends Context.Service<
+  TurnTelemetryService,
+  {
+    /** Synchronous: pi's event handlers and the notify call site are synchronous. */
+    readonly handle: (event: TelemetryEvent) => TurnTelemetry | undefined;
+    /** Session boundary: drop the open turn and the agent window (D6). */
+    readonly reset: () => void;
+  }
+>()("tui/telemetry/TurnTelemetryService") {
+  static make(now: () => number = () => performance.now()): Layer.Layer<TurnTelemetryService> {
+    return Layer.sync(TurnTelemetryService, () => {
+      let tracker = new TurnTelemetryTracker(now);
+      return TurnTelemetryService.of({
+        handle: (event) => tracker.handle(event),
+        reset: () => {
+          tracker = new TurnTelemetryTracker(now);
+        },
+      });
+    });
+  }
+
+  static readonly layer = TurnTelemetryService.make();
+  static readonly layerTest = (now?: () => number) => TurnTelemetryService.make(now);
 }

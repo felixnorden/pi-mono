@@ -151,9 +151,10 @@ it("the mount builds exactly one provider and hands it everywhere", () => {
   // Arrange: the mount wiring's own source text (no test imports index.ts).
   const source = readFileSync(new URL("../index.ts", import.meta.url), "utf8");
 
-  // Assert: one provider selection point, handed to every chrome surface.
-  assert.strictEqual(source.match(/makePlainChromeProvider\(/g)?.length, 1);
-  assert.strictEqual(source.match(/buildChromePort\(/g)?.length, 2);
+  // Assert: one builder construction (D3/D11), and the plain selection gone.
+  assert.strictEqual(source.match(/makeChromePortBuilder\(/g)?.length ?? 0, 1);
+  assert.strictEqual(source.match(/makePlainChromeProvider\(/g)?.length ?? 0, 0);
+  assert.strictEqual(source.match(/buildChromePort\(/g)?.length ?? 0, 0);
   assert.ok(source.includes("installHeader(ctx, port)"));
   assert.ok(source.includes("installFooter(ctx, port,"));
   assert.ok(source.includes("resolveGlyphs(port.facts.config().icons.mode)"));

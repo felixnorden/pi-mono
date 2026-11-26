@@ -24,18 +24,16 @@ export interface UsageTotals {
   latestCacheHitRate: number | undefined;
 }
 
-let usageCache: { key: string; totals: UsageTotals } | undefined;
+/** One session entry, as the usage fold reads it (role-tagged message entries). */
+export type SessionEntry = ReturnType<ExtensionContext["sessionManager"]["getEntries"]>[number];
 
-function entriesKey(ctx: ExtensionContext): string {
-  const entries = ctx.sessionManager.getEntries();
-  const last = entries.at(-1);
-  return `${entries.length}:${last?.id ?? ""}:${last?.timestamp ?? ""}`;
+export interface UsageCache {
+  readonly totals: (key: string, entries: readonly SessionEntry[]) => UsageTotals;
+  readonly invalidate: () => void;
 }
 
-export function getUsageTotals(ctx: ExtensionContext): UsageTotals {
-  const key = entriesKey(ctx);
-  if (usageCache && usageCache.key === key) return usageCache.totals;
-
+/** The pure fold over session entries (characterisation: `state.test.ts`). */
+export const foldUsageTotals = (entries: readonly SessionEntry[]): UsageTotals => {
   const totals: UsageTotals = {
     input: 0,
     output: 0,
@@ -44,7 +42,7 @@ export function getUsageTotals(ctx: ExtensionContext): UsageTotals {
     cost: 0,
     latestCacheHitRate: undefined,
   };
-  for (const entry of ctx.sessionManager.getEntries()) {
+  for (const entry of entries) {
     if (entry.type === "message" && entry.message?.role === "assistant") {
       const m = entry.message as AssistantMessage;
       const u = m.usage;
@@ -60,12 +58,44 @@ export function getUsageTotals(ctx: ExtensionContext): UsageTotals {
       }
     }
   }
-  usageCache = { key, totals };
   return totals;
+};
+
+/** One cache implementation shared by the service and the legacy plain adapter. */
+export const createUsageCache = (): UsageCache => {
+  let cached: { key: string; totals: UsageTotals } | undefined;
+  return {
+    totals: (key, entries) => {
+      if (cached && cached.key === key) return cached.totals;
+      const totals = foldUsageTotals(entries);
+      cached = { key, totals };
+      return totals;
+    },
+    invalidate: () => {
+      cached = undefined;
+    },
+  };
+};
+
+function entriesKey(ctx: ExtensionContext): string {
+  const entries = ctx.sessionManager.getEntries();
+  const last = entries.at(-1);
+  return `${entries.length}:${last?.id ?? ""}:${last?.timestamp ?? ""}`;
+}
+
+/**
+ * Plain-provider adapter over the same cache implementation (legacy, D13).
+ * Plan 1's frozen provider calls this; it is the parity oracle for
+ * `UsageTotalsService` and is deleted when that provider is retired.
+ */
+const plainUsageCache = createUsageCache();
+
+export function getUsageTotals(ctx: ExtensionContext): UsageTotals {
+  return plainUsageCache.totals(entriesKey(ctx), ctx.sessionManager.getEntries());
 }
 
 export function invalidateUsageCache(): void {
-  usageCache = undefined;
+  plainUsageCache.invalidate();
 }
 
 export function createInitialState(): FooterState {

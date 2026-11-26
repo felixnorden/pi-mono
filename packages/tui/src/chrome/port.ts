@@ -39,9 +39,9 @@ export interface ChromeProviderSources {
 }
 
 /**
- * The plain provider: every accessor is a closure over the pi context and the
- * live source getters, so nothing is read at construction (the render seam is
- * synchronous and the facts must stay live).
+ * The plain provider (legacy, D13): plan 1's mount used it. It stays as the
+ * parity oracle for `makeServiceChromeProvider` and is deleted when the plain
+ * path is retired, together with `getUsageTotals`.
  */
 export function makePlainChromeProvider(
   ctx: ExtensionContext,

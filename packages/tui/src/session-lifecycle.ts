@@ -1,3 +1,5 @@
+import { Context, Layer } from "effect";
+
 export class SessionLifecycle {
   private current = 0;
   private shutDown = false;
@@ -20,4 +22,23 @@ export class SessionLifecycle {
   currentGeneration(): number {
     return this.current;
   }
+}
+
+/**
+ * The session generation counter resolved from the layer graph. The pure
+ * `SessionLifecycle` class stays the state machine; the service only moves
+ * acquisition and lifetime into the environment, so two layer builds cannot
+ * see each other's generation.
+ */
+export class SessionLifecycleService extends Context.Service<
+  SessionLifecycleService,
+  Pick<SessionLifecycle, "start" | "shutdown" | "isCurrent" | "currentGeneration">
+>()("tui/session/SessionLifecycleService") {
+  static readonly layer: Layer.Layer<SessionLifecycleService> = Layer.sync(
+    SessionLifecycleService,
+    () => SessionLifecycleService.of(new SessionLifecycle()),
+  );
+
+  /** Test layer: same construction, one fresh counter per build. */
+  static readonly layerTest: Layer.Layer<SessionLifecycleService> = SessionLifecycleService.layer;
 }

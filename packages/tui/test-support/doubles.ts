@@ -42,14 +42,15 @@ export interface ExtensionApiMembers {
   registerCommand(name: string, options: any): void;
   appendEntry(type: string, data?: unknown): void;
   on(event: string, handler: any): void;
+  registerEntryRenderer?(type: string, renderer: unknown): void;
+  getThinkingLevel?(): string;
 }
 
 /** A recording extension API, cast to the full interface once. */
 export const extensionApiDouble = (members: ExtensionApiMembers): ExtensionAPI =>
   members as unknown as ExtensionAPI;
 
-/** The header's read-only view of the extension API. */
-export interface HeaderPiMembers {
+/** The header's read-only view of the extension API. */ export interface HeaderPiMembers {
   getCommands(): Array<{ name: string }>;
   getThinkingLevel(): string;
 }
@@ -86,6 +87,30 @@ export interface FooterCtxMembers {
 
 /** A footer context, cast to the context the footer reads. */
 export const footerCtxDouble = (members: FooterCtxMembers): ExtensionContext =>
+  members as unknown as ExtensionContext;
+
+/**
+ * The mount's view of the extension context: the ui setters the chrome
+ * installers call, plus the facts a session handler reads.
+ */
+export interface MountCtxMembers {
+  readonly cwd: string;
+  readonly model: unknown;
+  readonly hasUI: boolean;
+  readonly mode?: string;
+  readonly getContextUsage?: () => unknown;
+  readonly sessionManager: unknown;
+  readonly ui: {
+    readonly theme: Theme;
+    setHeader?: (factory: unknown) => void;
+    setFooter?: (factory: unknown) => void;
+    setEditorComponent?: (factory: unknown) => void;
+    notify?: (message: string, severity?: string) => void;
+  };
+}
+
+/** A mount context, cast once to the context the extension's handlers read. */
+export const mountCtxDouble = (members: MountCtxMembers): ExtensionContext =>
   members as unknown as ExtensionContext;
 
 const ZERO_TOTALS: UsageTotals = {

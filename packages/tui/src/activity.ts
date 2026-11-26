@@ -7,6 +7,9 @@
 // takes no clock, every method takes `now`, and handle() dispatches typed
 // descriptors. Date.now() lives only in the pi event wiring (index.ts).
 
+import { Context, Layer } from "effect";
+import type { FooterState } from "./state.ts";
+
 export type MessageRole = "user" | "assistant" | "toolResult";
 
 export type ActivityEvent =
@@ -271,4 +274,39 @@ export function toTrackerEvent(source: TrackerEventSource): ActivityEvent | unde
     callId: source.toolCallId,
     now: source.now,
   };
+}
+
+/**
+ * Owns dispatch and the per-session reset of the `ActivityTracker` that lives
+ * in `FooterState.tracker`. The service keeps no state of its own: the state
+ * slot is the single owner, so plan 1's frozen port type
+ * (`activity: () => FooterState["tracker"]`) and this facade read the same
+ * object.
+ */
+export class ActivityService extends Context.Service<
+  ActivityService,
+  {
+    /** The current tracker. Synchronous: the footer render reads it per frame. */
+    readonly tracker: () => ActivityTracker;
+    readonly handle: (event: ActivityEvent) => void;
+    /** Per-session reset: a new machine, installed in the live state slot. */
+    readonly reset: () => void;
+  }
+>()("tui/activity/ActivityService") {
+  static make(getState: () => FooterState): Layer.Layer<ActivityService> {
+    return Layer.sync(ActivityService, () => {
+      const handle = (event: ActivityEvent): void => {
+        getState().tracker.handle(event);
+      };
+      return ActivityService.of({
+        tracker: () => getState().tracker,
+        handle,
+        reset: () => {
+          getState().tracker = new ActivityTracker();
+        },
+      });
+    });
+  }
+
+  static readonly layerTest = (getState: () => FooterState) => ActivityService.make(getState);
 }
