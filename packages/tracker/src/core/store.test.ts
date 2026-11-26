@@ -1,24 +1,33 @@
 import { assert, layer } from "@effect/vitest";
 import { Effect, Option, Result } from "effect";
-import {
-  TodoList,
-  TrackerState,
-  decodeStateEffect,
-  emptyState,
-  encodeState,
-  migrateState,
-} from "./domain.ts";
+import { TodoList, TrackerState, decodeStateEffect, encodeState, migrateState } from "./domain.ts";
 import { TrackerStore } from "./store.ts";
 
 /**
- * The suite shares one `TrackerStore.layer` (one `Ref`), so every test starts
- * from a known state via `reset(emptyState())`.
+ * `buildPerTest` gives every case its own store (`TrackerStore.layer` builds one
+ * `Ref` per build), so no case can leak state into the next (D14).
  */
-layer(TrackerStore.layer)("TrackerStore", (it) => {
+layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
+  // Fresh-store law (D14): the harness must build one store per test, so an
+  // earlier case cannot leak a list into this one.
+  it.effect("each test starts from an empty store (seed)", () =>
+    Effect.gen(function* () {
+      const store = yield* TrackerStore;
+      yield* store.createList("Work");
+      assert.strictEqual((yield* store.state).lists.length, 1);
+    }),
+  );
+
+  it.effect("each test starts from an empty store", () =>
+    Effect.gen(function* () {
+      const store = yield* TrackerStore;
+      assert.strictEqual((yield* store.state).lists.length, 0);
+    }),
+  );
+
   it.effect("createList adds a list and advances the counter", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work");
       assert.strictEqual(list.id, 1);
@@ -34,7 +43,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("createList trims whitespace", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("  Work  ");
       assert.strictEqual(list.name, "Work");
@@ -44,7 +52,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("createList rejects empty names", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       for (const bad of ["", "   "]) {
         const result = yield* Effect.result(store.createList(bad));
@@ -59,7 +66,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("createList rejects duplicate names (case-sensitive)", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       yield* store.createList("Work");
       const result = yield* Effect.result(store.createList("Work"));
@@ -75,7 +81,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("createList makes the first list active", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work");
       const state = yield* store.state;
@@ -86,7 +91,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("createList switches to the new list by default (activate opt-out)", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const a = yield* store.createList("A");
       const b = yield* store.createList("B");
@@ -98,7 +102,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("createList with activate=false keeps the current active list", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const a = yield* store.createList("A");
       yield* store.createList("B", { activate: false });
@@ -109,7 +112,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("createList with activate=false on an empty state leaves no active list", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       yield* store.createList("A", { activate: false });
       assert.strictEqual((yield* store.state).activeListId, null);
@@ -119,7 +121,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("createList with initial items creates the list with its items in one call", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work", { initialItems: ["a", "b"] });
       assert.strictEqual(list.id, 1);
@@ -140,7 +141,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("createList trims initial item texts", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work", { initialItems: ["  a  ", "b"] });
       assert.deepStrictEqual(
@@ -153,7 +153,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("createList rejects empty initial item texts atomically", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const before = yield* store.state;
       for (const bad of [["a", ""], ["a", "   "], [""]]) {
@@ -169,7 +168,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("createList with initial items and activate=false keeps the previous active list", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const a = yield* store.createList("A");
       const b = yield* store.createList("B", { initialItems: ["x"], activate: false });
@@ -182,7 +180,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("createList rejects duplicate names even with initial items", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       yield* store.createList("Work");
       const result = yield* Effect.result(store.createList("Work", { initialItems: ["x"] }));
@@ -194,7 +191,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("deleting the active list clears it; creating again re-activates", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const a = yield* store.createList("A");
       yield* store.deleteList(a.id);
@@ -208,7 +204,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("setActiveList with null clears the active list (deselect)", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       yield* store.createList("A");
       yield* store.setActiveList(null);
@@ -219,7 +214,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("deleteList removes the list and resets the active pointer", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const a = yield* store.createList("A");
       yield* store.createList("B");
@@ -236,7 +230,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("deleteList keeps the active pointer when deleting another list", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const a = yield* store.createList("A");
       const b = yield* store.createList("B");
@@ -251,7 +244,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("deleteList fails for an unknown list", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const result = yield* Effect.result(store.deleteList(99));
       assert(Result.isFailure(result));
@@ -264,7 +256,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("setActiveList accepts null to clear and rejects unknown ids", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const a = yield* store.createList("A");
       yield* store.setActiveList(a.id);
@@ -282,7 +273,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("addItem appends a pending item", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work");
       const item = yield* store.addItem(list.id, "write plan");
@@ -297,7 +287,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("addItem trims text and rejects empty text", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work");
       const item = yield* store.addItem(list.id, "  ship  ");
@@ -314,7 +303,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("addItems appends several items in order", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work");
       const items = yield* store.addItems(list.id, ["a", "b", "c"]);
@@ -338,7 +326,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("addItems trims texts", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work");
       const items = yield* store.addItems(list.id, ["  a  ", "b"]);
@@ -352,7 +339,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("addItems rejects empty texts atomically", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work");
       const before = yield* store.state;
@@ -369,7 +355,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("addItem fails for an unknown list", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const result = yield* Effect.result(store.addItem(42, "x"));
       assert(Result.isFailure(result));
@@ -380,7 +365,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("addItems fails for an unknown list", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const result = yield* Effect.result(store.addItems(42, ["x"]));
       assert(Result.isFailure(result));
@@ -391,7 +375,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("addItems with a single text behaves like addItem", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work");
       const items = yield* store.addItems(list.id, ["write plan"]);
@@ -404,7 +387,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("updateItem sets done", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work");
       yield* store.addItem(list.id, "write plan");
@@ -420,7 +402,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("updateItem sets the task text", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work");
       yield* store.addItem(list.id, "write plan");
@@ -436,7 +417,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("updateItem combines text and done in one patch", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work");
       yield* store.addItem(list.id, "write plan");
@@ -449,7 +429,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("keeps the description across a title-only patch", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work");
       yield* store.addItem(list.id, { title: "T", description: "D" });
@@ -464,7 +443,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("round-trips a path reference with its symbol and span", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work");
       yield* store.addItem(list.id, {
@@ -481,7 +459,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("round-trips a decision reference", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work");
       yield* store.addItem(list.id, {
@@ -496,7 +473,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("an update patch replaces the whole declaration list", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work");
       yield* store.addItem(list.id, {
@@ -515,7 +491,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("updateItem with an empty patch is a no-op", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work");
       yield* store.addItem(list.id, "write plan");
@@ -531,7 +506,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("updateItem rejects empty task text", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work");
       yield* store.addItem(list.id, "write plan");
@@ -549,7 +523,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("updateItems applies several patches within one list", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work");
       yield* store.addItems(list.id, ["a", "b", "c"]);
@@ -582,7 +555,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("updateItems fails atomically for an unknown item id", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work");
       yield* store.addItem(list.id, "a");
@@ -604,7 +576,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("updateItems fails for a missing list", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const result = yield* Effect.result(
         store.updateItems(999, [{ itemId: "Work:1", done: true }]),
@@ -617,7 +588,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("updateItems rejects empty replacement text atomically", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work");
       yield* store.addItem(list.id, "a");
@@ -638,7 +608,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("updateItems with duplicate item id: the last patch wins", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work");
       yield* store.addItem(list.id, "a");
@@ -664,7 +633,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("updateItem rejects malformed ids with a format hint", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       yield* store.createList("Work");
       for (const bad of ["Work", "Work:", ":1", "Work:0", "Work:x", "Work:007"]) {
@@ -680,7 +648,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("updateItem fails for unknown list or item", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work");
       yield* store.addItem(list.id, "write plan");
@@ -705,7 +672,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("removeItem removes only the target item (later ids stay stable)", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work");
       yield* store.addItem(list.id, "a");
@@ -726,7 +692,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("removeItem fails for unknown list or item", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work");
       yield* store.addItem(list.id, "a");
@@ -744,7 +709,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("failed mutations leave the state untouched", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work");
       yield* store.addItem(list.id, "keep me");
@@ -765,7 +729,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("item references are stable ids (listName:id) and survive removal", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const a = yield* store.createList("A");
       const b = yield* store.createList("B");
@@ -800,7 +763,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("createList assigns sequential ids to initial items", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work", { initialItems: ["a", "b", "c"] });
 
@@ -815,7 +777,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("addItem assigns the list counter and advances it", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work", { initialItems: ["a", "b"] });
       const item = yield* store.addItem(list.id, "c");
@@ -828,7 +789,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("removeItem leaves a gap and does not renumber later items", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       yield* store.createList("Work", { initialItems: ["a", "b", "c"] });
       yield* store.removeItem("Work:2");
@@ -845,7 +805,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("a removed id is never reused", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work", { initialItems: ["a", "b", "c"] });
       yield* store.removeItem("Work:2");
@@ -862,7 +821,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("updateItem resolves by id, not by position", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       yield* store.createList("Work", { initialItems: ["a", "b", "c"] });
       yield* store.removeItem("Work:1");
@@ -883,7 +841,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("updateItem preserves the item id", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       yield* store.createList("Work", { initialItems: ["a"] });
       const updated = yield* store.updateItem("Work:1", { done: true, title: "ay" });
@@ -896,7 +853,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("updateItems preserves every item id in the batch", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work", { initialItems: ["a", "b", "c"] });
       const updated = yield* store.updateItems(list.id, [
@@ -918,7 +874,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("the not-found message lists the available ids after a gap", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       yield* store.createList("Work", { initialItems: ["a", "b", "c"] });
       yield* store.removeItem("Work:2");
@@ -939,7 +894,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("list names may contain colons (ids split on the last colon)", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work:2024");
       yield* store.addItem(list.id, "a");
@@ -953,7 +907,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("createList accepts initial items with dependencies", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work", {
         initialItems: ["a", { title: "b", deps: ["Work:1"] }],
@@ -969,7 +922,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("addItems accepts a mix of bare strings and objects with dependencies", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work");
       yield* store.addItem(list.id, "a");
@@ -986,7 +938,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("a dependency can name a sibling created by the same call", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work");
       const items = yield* store.addItems(list.id, ["a", { title: "b", deps: ["Work:1"] }]);
@@ -998,7 +949,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("a dependency on a missing item is refused and leaves state untouched", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work");
       yield* store.addItem(list.id, "a");
@@ -1017,7 +967,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("a malformed dependency reference is refused", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work");
       const before = yield* store.state;
@@ -1036,7 +985,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("a dependency on another list is refused", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const work = yield* store.createList("Work");
       yield* store.createList("Home", { initialItems: ["x"] });
@@ -1055,7 +1003,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("a dependency that closes a cycle is refused, with the path named", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       yield* store.createList("Work", {
         initialItems: ["a", { title: "b", deps: ["Work:1"] }],
@@ -1076,7 +1023,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("deps replaces the dependency set, and an empty array clears it", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       yield* store.createList("Work", { initialItems: ["a", "b"] });
       yield* store.updateItem("Work:2", { deps: ["Work:1"] });
@@ -1090,7 +1036,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("a cycle closed by a later batch patch is refused", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work", { initialItems: ["a", "b"] });
       const before = yield* store.state;
@@ -1113,7 +1058,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("a batch patch cannot make an item depend on itself", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work", { initialItems: ["a"] });
       const before = yield* store.state;
@@ -1131,7 +1075,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("dependencies survive an encode and restore round trip", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       yield* store.createList("Work", {
         initialItems: ["a", { title: "b", deps: ["Work:1"] }],
@@ -1148,7 +1091,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("completing a blocked item is refused and leaves state untouched", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       yield* store.createList("Work", { initialItems: ["a", { title: "b", deps: ["Work:1"] }] });
       const before = yield* store.state;
@@ -1167,7 +1109,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("a blocked item can still be un-completed", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       // "b" is done, then its dependency is reopened, so "b" is blocked but
       // must stay reopenable (only completion is gated).
@@ -1185,7 +1126,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("completing a ready item unblocks its dependents", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       yield* store.createList("Work", { initialItems: ["a", { title: "b", deps: ["Work:1"] }] });
       yield* store.updateItem("Work:1", { done: true });
@@ -1199,7 +1139,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("reopening a dependency is allowed and does not cascade", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       yield* store.createList("Work", { initialItems: ["a", { title: "b", deps: ["Work:1"] }] });
       yield* store.updateItem("Work:1", { done: true });
@@ -1218,7 +1157,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("removing a depended-on item is refused and names the dependents", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       yield* store.createList("Work", { initialItems: ["a", { title: "b", deps: ["Work:1"] }] });
       const before = yield* store.state;
@@ -1236,7 +1174,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("removing an item nothing depends on succeeds and leaves other deps intact", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       yield* store.createList("Work", {
         initialItems: ["a", "b", { title: "c", deps: ["Work:2"] }],
@@ -1255,7 +1192,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("a batch applies its patches in order, so one call can complete a chain", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work", {
         initialItems: ["a", { title: "b", deps: ["Work:1"] }, { title: "c", deps: ["Work:2"] }],
@@ -1279,7 +1215,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("a batch still refuses a completion that is out of order", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work", {
         initialItems: ["a", { title: "b", deps: ["Work:1"] }],
@@ -1304,7 +1239,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("a batch keeps an earlier patch to the same item", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work", {
         initialItems: ["a", { title: "b", deps: ["Work:1"] }],
@@ -1326,7 +1260,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("a batch can complete a dependent once its blocker is done", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       const list = yield* store.createList("Work", {
         initialItems: ["a", { title: "b", deps: ["Work:1"] }],
@@ -1342,7 +1275,6 @@ layer(TrackerStore.layer)("TrackerStore", (it) => {
   it.effect("reset replaces the whole state", () =>
     Effect.gen(function* () {
       const store = yield* TrackerStore;
-      yield* store.reset(emptyState());
 
       yield* store.createList("A");
       const restored = new TrackerState({
