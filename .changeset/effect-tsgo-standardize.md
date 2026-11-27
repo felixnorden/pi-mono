@@ -13,11 +13,14 @@ Standardize the `@effect/tsgo` setup and clear every lint finding.
   `@effect/language-service` plugin, and every package extends it. Stricter
   flags join it: `noUnusedLocals`, `noUnusedParameters`, `noImplicitReturns`,
   `noUncheckedSideEffectImports`, and `exactOptionalPropertyTypes`. Effect
-  correctness rules are errors; style rules are warnings and appear in `tsc`
-  output without failing it.
-- The root `oxlint.config.ts` extends the Effect recommended preset. oxlint
-  finds it by walking up from each package, so the per-package configs are
-  gone.
+  diagnostics come from oxlint alone: the 13 `recommended` errors fail the
+  lint run, and the remaining rules report as warnings.
+- `oxlint` is the only owner of the Effect diagnostics. `tsconfig.json` sets
+  the language-service plugin's `diagnostics` to `false`, so `tsc` no longer
+  repeats what oxlint reports. The root `oxlint.config.ts` extends the Effect
+  `style`, `correctness`, `antipattern` and `recommended` presets in that order;
+  oxlint finds it by walking up from each package, so the per-package configs
+  are gone.
 - `Schema.Class`, `Schema.TaggedClass`, and `Schema.TaggedError` declarations
   now carry the nominal brand type argument. **Type-level breaking change** for
   code that assigned plain object literals to these types; construct them with
