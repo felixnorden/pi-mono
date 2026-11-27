@@ -156,6 +156,7 @@ const decide = (input: {
   readonly probe: FileProbe;
   readonly spy: RegistrySpy;
   readonly candidate: TodoItem;
+  readonly signal?: AbortSignal | undefined;
 }): Effect.Effect<SettleDecision> => {
   const first = item({
     id: 1,
@@ -169,7 +170,11 @@ const decide = (input: {
     const observer = yield* CompletionObserver;
     yield* observer.record(before, after);
     const decider = yield* SettleDecider;
-    return yield* decider.decide({ registry: input.spy.registry, outcome: "completed" });
+    return yield* decider.decide({
+      registry: input.spy.registry,
+      outcome: "completed",
+      ...(input.signal === undefined ? {} : { signal: input.signal }),
+    });
   }).pipe(
     Effect.provide(
       SettleDecider.layer(input.probe).pipe(
@@ -233,6 +238,25 @@ it.effect("a candidate that names a batch output compacts", () =>
     assert.strictEqual(spy.calls(), 0);
   }),
 );
+
+it.effect("the classifier decides a lost reference while the run signal is live", () => {
+  // Constructed outside the Effect program so the run signal is a plain value.
+  const signal = new AbortController().signal;
+  return Effect.gen(function* () {
+    const spy = registrySpy(0.1);
+    const decision = yield* decide({
+      footprint: { ...emptyFootprint(), deleted: [{ path: "src/a.ts" }] },
+      probe: probeOf({}),
+      spy,
+      signal,
+      candidate: candidate({ refs: [{ kind: "path", path: "src/a.ts" }] }),
+    });
+    // A live signal is not an abort: the gateway must still answer, and the
+    // answer must reach the decider. Before the fix this path always kept.
+    assert.strictEqual(spy.calls(), 1);
+    assertCompacts(decision);
+  });
+});
 
 // ---------------------------------------------------------------------------
 // Observe-only rows keep the classifier in the loop
