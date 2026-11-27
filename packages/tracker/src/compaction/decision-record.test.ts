@@ -86,6 +86,6 @@ it("a record caps references at eight and products at four", () => {
 });
 
 it("a malformed record fails to decode", () => {
-  const exit = Effect.runSync(Effect.exit(decodeDecisionRecord({ rule: 42 })));
+  const exit = Effect.exit(decodeDecisionRecord({ rule: 42 })).pipe(Effect.runSync);
   assert.strictEqual(exit._tag, "Failure");
 });

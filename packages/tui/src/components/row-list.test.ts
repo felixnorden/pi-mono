@@ -33,7 +33,7 @@ const recordingTheme = (): { readonly theme: Theme; readonly calls: StyleCall[] 
 };
 
 const vimRouter = (enabled: boolean): VimRouter["Service"] =>
-  Effect.runSync(Effect.service(VimRouter).pipe(Effect.provide(VimRouter.make(() => enabled))));
+  Effect.service(VimRouter).pipe(Effect.provide(VimRouter.make(() => enabled)), Effect.runSync);
 
 const rows = (labels: readonly string[]): SelectableRow[] =>
   labels.map((label) => ({ id: label, lines: [label] }));
@@ -44,7 +44,7 @@ it("renders one line per row in order with the house cursor on the selected row"
   const lines = list.render(40);
   assert.deepStrictEqual(lines, ["→ r1", "  r2", "  r3"]);
   assert.ok(lines[0]?.startsWith(SELECTION_MARKER));
-  assert.ok(!lines[1]?.startsWith(SELECTION_MARKER));
+  assert.ok(!(lines[1]?.startsWith(SELECTION_MARKER) ?? false));
   assert.ok(calls.some((call) => call.options?.bg === "selectedBg"));
 });
 
@@ -231,7 +231,7 @@ it("the cursor stays inside maxLines and the list scrolls", () => {
   const lines = list.render(40);
   assert.strictEqual(lines.length, 5);
   assert.ok(lines.some((line) => line.startsWith(SELECTION_MARKER) && line.includes("row 11")));
-  assert.ok(!lines[0]?.includes("row 0"), lines.join("\n"));
+  assert.ok(!(lines[0]?.includes("row 0") ?? false), lines.join("\n"));
 });
 
 it("the window keeps an expanded row's detail span visible", () => {

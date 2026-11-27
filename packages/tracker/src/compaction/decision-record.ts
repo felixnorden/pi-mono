@@ -50,7 +50,7 @@ export const decisionRecordSchema = Schema.Struct({
   products: Schema.Array(recordProduct),
 });
 
-export type DecisionRecord = Schema.Schema.Type<typeof decisionRecordSchema>;
+export type DecisionRecord = typeof decisionRecordSchema.Type;
 
 const referenceOf = (entry: ResolvedReference): DecisionRecord["references"][number] =>
   entry.reference.kind === "decision"

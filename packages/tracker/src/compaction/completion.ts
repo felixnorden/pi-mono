@@ -73,7 +73,7 @@ export class CompletionObserver extends Context.Service<
     /** Read and clear in one step, so one completion set yields one decision. */
     readonly consume: Effect.Effect<Option.Option<PendingCompletion>>;
   }
->()("tracker/CompletionObserver") {
+>()("@ftrdotdev/pi-tracker/compaction/completion/CompletionObserver") {
   static readonly layer: Layer.Layer<CompletionObserver> = Layer.effect(
     CompletionObserver,
     Effect.gen(function* () {

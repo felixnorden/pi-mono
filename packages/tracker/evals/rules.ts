@@ -245,8 +245,8 @@ const replay = (
         }),
         rule: decision.rule,
         verdict: decision.verdict,
-        truth: labeled?.pilot === true ? undefined : canonical,
-        ...(stored.synthetic === true ? { synthetic: true } : {}),
+        truth: (labeled?.pilot ?? false) ? undefined : canonical,
+        ...((stored.synthetic ?? false) ? { synthetic: true } : {}),
         ...(storedFacts === undefined
           ? {}
           : {
@@ -457,9 +457,9 @@ export const gateOf = (
   const byRule = new Map<string, Map<LabelPass, { labeled: number; correct: number }>>();
   const verdictOf = new Map<string, RuleVerdict>();
   for (const entry of entries) {
-    if (entry.diagnostic === true) continue;
+    if (entry.diagnostic ?? false) continue;
     verdictOf.set(entry.rule, entry.verdict);
-    if (entry.truth !== undefined && (!controlled || entry.control === true)) {
+    if (entry.truth !== undefined && (!controlled || (entry.control ?? false))) {
       const base = baseByPass.get(entry.pass) ?? { labeled: 0, stands: 0 };
       base.labeled += 1;
       if (entry.truth === "stands") base.stands += 1;
@@ -620,7 +620,7 @@ export const summarizeCases = (
   for (const entry of entries) {
     // The synthetic fixture measures a declared row; it is never counted as a
     // real session.
-    if (entry.synthetic === true) continue;
+    if (entry.synthetic ?? false) continue;
     const list = byCase.get(entry.caseId);
     if (list === undefined) byCase.set(entry.caseId, [entry]);
     else list.push(entry);
@@ -704,7 +704,7 @@ export const readCorpus = (out: string) => {
       label: row.label,
       at: row.at,
       ...(row.pass === undefined ? {} : { pass: row.pass }),
-      ...(row.pilot === true ? { pilot: true } : {}),
+      ...((row.pilot ?? false) ? { pilot: true } : {}),
     });
   }
   const verdicts = readJsonl<StoredVerdict>(join(out, "verdicts.jsonl"));

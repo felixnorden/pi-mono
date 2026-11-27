@@ -33,7 +33,7 @@ export class Keyboard extends Context.Service<
      * member is the Effect itself, not a factory returning one. */
     readonly nextKey: Effect.Effect<KeyEvent>;
   }
->()("inquiry/core/services/Keyboard") {}
+>()("@ftrdotdev/pi-inquiry/core/services/Keyboard") {}
 
 export class Renderer extends Context.Service<
   Renderer,
@@ -43,7 +43,7 @@ export class Renderer extends Context.Service<
     /** Resolve the interaction with a final result. */
     complete(result: QuestionResult): Effect.Effect<void>;
   }
->()("inquiry/core/services/Renderer") {}
+>()("@ftrdotdev/pi-inquiry/core/services/Renderer") {}
 
 /**
  * File-reference completion for the inline editor (the `@`-token popup).
@@ -79,4 +79,4 @@ export class FileSuggestions extends Context.Service<
       prefix: string,
     ): Effect.Effect<{ readonly text: string; readonly cursor: number }>;
   }
->()("inquiry/core/services/FileSuggestions") {}
+>()("@ftrdotdev/pi-inquiry/core/services/FileSuggestions") {}

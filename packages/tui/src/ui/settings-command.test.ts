@@ -22,8 +22,9 @@ const RENDER_WIDTH = 120;
 // The settings UI injects an always-true gate for its own router instance
 // (per-consumer gate injection), so its h/j/k/l stay unconditional regardless
 // of the vim toggle.
-const settingsRouter = await Effect.runPromise(
-  Effect.service(VimRouter).pipe(Effect.provide(VimRouter.make(() => true))),
+const settingsRouter = await Effect.service(VimRouter).pipe(
+  Effect.provide(VimRouter.make(() => true)),
+  Effect.runPromise,
 );
 
 interface UiSpy {
@@ -67,7 +68,7 @@ const selectedShows = (ui: SettingsUiHandle, label: string): boolean =>
 
 const activeTab = (ui: SettingsUiHandle): string | undefined => {
   const line = rendered(ui).find((l) => l.includes("["));
-  if (!line) return undefined;
+  if (line === undefined || line === "") return undefined;
   for (const tab of ["General", "Compaction", "Icons", "Footer", "Telemetry"] as const) {
     if (line.includes(`[${tab}]`)) return tab;
   }

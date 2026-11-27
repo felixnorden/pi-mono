@@ -178,7 +178,7 @@ const scriptedStream = (
     });
     void (async () => {
       if (options.hold !== undefined) await Promise.race([options.hold(), aborted]);
-      if (options.signal?.aborted) {
+      if (options.signal?.aborted ?? false) {
         if (ended) return;
         ended = true;
         stream.push({
@@ -194,7 +194,8 @@ const scriptedStream = (
           new Promise((resolve) => setTimeout(resolve, options.delayMs)),
           aborted,
         ]);
-        if (options.signal?.aborted) {
+        const abortedAfterDelay = options.signal?.aborted ?? false;
+        if (abortedAfterDelay) {
           if (ended) return;
           ended = true;
           stream.push({

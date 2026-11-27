@@ -583,7 +583,7 @@ export const doneMarkReminder = (
   patches: readonly { readonly done?: boolean }[],
   openRemaining?: number,
 ): string | null => {
-  const doneCount = patches.filter((patch) => patch.done === true).length;
+  const doneCount = patches.filter((patch) => patch.done ?? false).length;
   // Only the terminal batch — two or more done marks with nothing left open —
   // is flagged. Batches that finish several items while other work remains are
   // normal mid-turn progress and stay quiet. When the post-call open count is

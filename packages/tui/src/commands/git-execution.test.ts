@@ -1,3 +1,6 @@
+// Each test is its own entry point: it builds a fresh layer for one scenario and
+// runs its effects inside it, so providing there is the pattern the rule allows.
+/* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it } from "@effect/vitest";
 import { Duration, Effect } from "effect";
 import {
@@ -59,11 +62,11 @@ it("the default execution cap is the fixed 2-second constant", () => {
 });
 
 it("GitSpawnError and GitTimeoutError carry the expected tags", () => {
-  const spawnErr = new GitSpawnError({ command: "git", message: "boom" });
+  const spawnErr = GitSpawnError.make({ command: "git", message: "boom" });
   assert.strictEqual(spawnErr._tag, "GitSpawnError");
   assert.instanceOf(spawnErr, GitSpawnError);
 
-  const timeoutErr = new GitTimeoutError({ command: "git", durationMillis: 2000 });
+  const timeoutErr = GitTimeoutError.make({ command: "git", durationMillis: 2000 });
   assert.strictEqual(timeoutErr._tag, "GitTimeoutError");
   assert.instanceOf(timeoutErr, GitTimeoutError);
 });

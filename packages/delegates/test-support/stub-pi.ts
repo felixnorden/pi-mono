@@ -166,7 +166,7 @@ export const makeStubPi = (options: StubPiOptions = {}): StubPi => {
     registerTool: (tool: { readonly name: string }) => {
       tools.push(tool.name);
       toolDefinitions.set(tool.name, tool);
-      if (options.activateOnRegister === true && !activeTools.includes(tool.name)) {
+      if ((options.activateOnRegister ?? false) && !activeTools.includes(tool.name)) {
         activeTools.push(tool.name);
       }
     },

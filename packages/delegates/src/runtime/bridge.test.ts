@@ -1,3 +1,6 @@
+// Each test builds its own harness double, so the bridge layer is provided at
+// the test boundary; there is no shared layer to hoist.
+// oxlint-disable effecttsgo/strict-effect-provide
 import type { Context } from "@earendil-works/chord/context";
 import { assert, it } from "@effect/vitest";
 import { SessionFailed } from "@earendil-works/pi-durable";

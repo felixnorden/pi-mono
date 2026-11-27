@@ -168,7 +168,7 @@ const makeHarness = async (options: HarnessOptions = {}): Promise<Harness> => {
   });
 
   tracker(api);
-  if (!registered) throw new Error("tracker did not register a tool");
+  if (registered === undefined) throw new Error("tracker did not register a tool");
 
   const ctx = trackerCtxDouble({
     ui: {
@@ -186,13 +186,15 @@ const makeHarness = async (options: HarnessOptions = {}): Promise<Harness> => {
 
   const settle = async (event: Partial<AgentBeforeSettleEvent> = {}): Promise<void> => {
     const handler = handlers.get("agent_before_settle");
-    if (!handler) throw new Error("tracker did not register an agent_before_settle handler");
+    if (handler === undefined)
+      throw new Error("tracker did not register an agent_before_settle handler");
     await handler({ type: "agent_before_settle", outcome: "completed", ...event }, ctx);
   };
 
   const compactFailed = async (aborted: boolean): Promise<void> => {
     const handler = handlers.get("session_compact_failed");
-    if (!handler) throw new Error("tracker did not register a session_compact_failed handler");
+    if (handler === undefined)
+      throw new Error("tracker did not register a session_compact_failed handler");
     await handler({ type: "session_compact_failed", aborted }, ctx);
   };
 

@@ -31,18 +31,17 @@ const listWith = (
   done: readonly number[] = [],
   name = "Work",
 ): TodoList =>
-  new TodoList({
+  TodoList.make({
     id: 1,
     name,
     nextItemId: deps.length + 1,
-    items: deps.map(
-      (itemDeps, index) =>
-        new TodoItem({
-          id: index + 1,
-          title: `item ${index + 1}`,
-          done: done.includes(index),
-          deps: itemDeps,
-        }),
+    items: deps.map((itemDeps, index) =>
+      TodoItem.make({
+        id: index + 1,
+        title: `item ${index + 1}`,
+        done: done.includes(index),
+        deps: itemDeps,
+      }),
     ),
   });
 
@@ -138,7 +137,7 @@ it("cyclePath ignores a dependency naming another list", () => {
 const openDeps = (list: TodoList, index: number): readonly string[] =>
   (list.items[index]?.deps ?? []).filter((ref) => {
     const target = resolveRef(list, ref);
-    return target === undefined || list.items[target]?.done !== true;
+    return target === undefined || !(list.items[target]?.done ?? false);
   });
 
 it.prop(

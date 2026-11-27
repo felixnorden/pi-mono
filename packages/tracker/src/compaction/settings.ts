@@ -106,7 +106,7 @@ export class SmartCompactionSettingsService extends Context.Service<
     /** Never fails: every read, parse, or shape problem yields the defaults. */
     readonly load: Effect.Effect<SmartCompactionSettings>;
   }
->()("tracker/SmartCompactionSettings") {
+>()("@ftrdotdev/pi-tracker/compaction/settings/SmartCompactionSettingsService") {
   static make(
     path: string,
   ): Layer.Layer<SmartCompactionSettingsService, never, FileSystem.FileSystem> {

@@ -14,7 +14,13 @@ import {
 } from "../autocomplete-contract.ts";
 import { makeBorderedBox } from "../components/bordered-box.ts";
 import { buildBoxFrame, composeBorderLine } from "../frame/box-frame.ts";
-import { findBottomBorderIndex, isEditorBorderLine, padRight, stripAnsi } from "../utils.ts";
+import {
+  findBottomBorderIndex,
+  isEditorBorderLine,
+  isNonEmptyString,
+  padRight,
+  stripAnsi,
+} from "../utils.ts";
 import { DECLARATIONS, narrowCap } from "../chrome/declarations.ts";
 import { composeLine, fitSurface, type Decision } from "../chrome/budget.ts";
 import type { IconGlyphs } from "../icons.ts";
@@ -74,9 +80,9 @@ function resolveBorderStatus(
 export function planBorder(state: BorderState, width: number): readonly Decision[] {
   const inner = Math.max(0, width - 2);
   const resolved = [
-    state.statusText ? { id: "editorStatus", text: state.statusText } : undefined,
-    state.vimGlyph ? { id: "vimMode", text: state.vimGlyph } : undefined,
-    state.scrollHint ? { id: "scrollHint", text: state.scrollHint } : undefined,
+    isNonEmptyString(state.statusText) ? { id: "editorStatus", text: state.statusText } : undefined,
+    isNonEmptyString(state.vimGlyph) ? { id: "vimMode", text: state.vimGlyph } : undefined,
+    isNonEmptyString(state.scrollHint) ? { id: "scrollHint", text: state.scrollHint } : undefined,
   ].filter((entry): entry is { id: string; text: string } => entry !== undefined);
   const cap = narrowCap(inner);
   const decisions = fitSurface(DECLARATIONS.border, resolved, inner, {
@@ -132,7 +138,7 @@ function roundedBorder(
   });
   // The caller guards `width < 4`, so the frame is never null here; the
   // fallback only narrows the type for the degenerate model.
-  if (!frame) return paint(kind === "top" ? "╭╮" : "╰╯");
+  if (frame === null) return paint(kind === "top" ? "╭╮" : "╰╯");
   return composeBorderLine(frame, kind, paint);
 }
 
@@ -294,7 +300,7 @@ export class TuiEditor extends CustomEditor {
       state?: { cursorLine?: number; cursorCol?: number };
       setCursorCol?: (col: number) => void;
     };
-    if (!internal.state) return;
+    if (internal.state === undefined) return;
     const line = Math.max(0, Math.min(c.line, this.getLineCount() - 1));
     const col = Math.max(0, Math.min(c.col, this.lineLength(line)));
     internal.state.cursorLine = line;
@@ -349,7 +355,7 @@ export class TuiEditor extends CustomEditor {
     if (decision.kind === "consumed") {
       // Entering Normal (Escape in Insert) closes the autocomplete popup
       // (binding decision 2); the TUI re-renders after handleInput.
-      if (decision.enteredNormal) closeAutocomplete(this);
+      if (decision.enteredNormal ?? false) closeAutocomplete(this);
       return;
     }
     super.handleInput(data);
@@ -363,7 +369,7 @@ export class TuiEditor extends CustomEditor {
    */
   private borderPaint(s: string): string {
     const tint = this.getBorderTint?.();
-    if (tint !== undefined && this.tintPaint) return this.tintPaint(tint, s);
+    if (tint !== undefined && this.tintPaint !== undefined) return this.tintPaint(tint, s);
     return this.borderColor(s);
   }
 
@@ -381,7 +387,7 @@ export class TuiEditor extends CustomEditor {
     // internals changed shape) we fall back to the scan below.
     const internals = this.getAutocompleteView();
     const list = internals?.autocompleteList;
-    const listLines = list ? list.render(innerWidth) : [];
+    const listLines = list !== undefined ? list.render(innerWidth) : [];
     const hasFramedList =
       this.isShowingAutocomplete() &&
       listLines.length > 0 &&
@@ -394,28 +400,33 @@ export class TuiEditor extends CustomEditor {
     // the content lines (between the top border at 0 and the bottom border at
     // bottomIdx). First cut maps the logical range onto the rendered lines.
     const selection = this.vimState.selection;
-    const contentLines = selection
-      ? renderSelection({
-          lines: baseLines.slice(1, bottomIdx),
-          selection,
-          paint: this.paintSelection,
-        })
-      : undefined;
+    const contentLines =
+      selection !== undefined
+        ? renderSelection({
+            lines: baseLines.slice(1, bottomIdx),
+            selection,
+            paint: this.paintSelection,
+          })
+        : undefined;
 
     const result: string[] = [];
     const indicator = this.statusIndicator;
-    const status: BorderStatus | undefined = indicator
-      ? {
-          full: indicator.renderInBorder(Math.max(1, width - 5)),
-          spinner: indicator.renderSpinnerInBorder(width),
-        }
-      : undefined;
+    const status: BorderStatus | undefined =
+      indicator !== undefined
+        ? {
+            full: indicator.renderInBorder(Math.max(1, width - 5)),
+            spinner: indicator.renderSpinnerInBorder(width),
+          }
+        : undefined;
     result.push(
       roundedBorder(width, "top", borderPaint, baseLines[0], this.getModeIndicator?.(), status),
     );
 
     for (let i = 1; i < bottomIdx; i++) {
-      const line = contentLines ? (contentLines[i - 1] ?? "") : (baseLines[i] ?? "");
+      const line =
+        contentLines !== undefined && contentLines.length > 0
+          ? (contentLines[i - 1] ?? "")
+          : (baseLines[i] ?? "");
       if (isEditorBorderLine(line)) {
         result.push(`${rail} ${padRight("", innerWidth)} ${rail}`);
       } else {
@@ -428,7 +439,7 @@ export class TuiEditor extends CustomEditor {
     if (hasFramedList) {
       const prefix = internals?.autocompletePrefix;
       const label = truncateToWidth(
-        `suggestions${prefix ? ` · ${prefix}` : ""}`,
+        `suggestions${isNonEmptyString(prefix) ? ` · ${prefix}` : ""}`,
         Math.max(4, width - 16),
         "",
       );

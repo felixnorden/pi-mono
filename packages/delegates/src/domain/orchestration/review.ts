@@ -7,7 +7,7 @@ export const Disposition = Schema.Literals([
   "rejected",
   "inconclusive",
 ]);
-export type Disposition = Schema.Schema.Type<typeof Disposition>;
+export type Disposition = typeof Disposition.Type;
 
 export const DISPOSITIONS = ["accepted", "changes_requested", "rejected", "inconclusive"] as const;
 
@@ -30,8 +30,8 @@ export const ReviewRecord = Schema.Struct({
   reviewers: Schema.Array(ReviewEntry),
   aggregate: Disposition,
 });
-export type ReviewRecord = Schema.Schema.Type<typeof ReviewRecord>;
-export type ReviewEntry = Schema.Schema.Type<typeof ReviewEntry>;
+export type ReviewRecord = typeof ReviewRecord.Type;
+export type ReviewEntry = typeof ReviewEntry.Type;
 
 export const ReviewDoc = defineDocFamily<
   ReviewRecord & JsonObject,

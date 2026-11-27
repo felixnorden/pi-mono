@@ -147,7 +147,7 @@ it("the counter line names queued work only when non-zero", () => {
   const running = snapshotOf([
     fanoutWith([childView({ child: 0, runId: "run:a", status: "running" })]),
   ]);
-  assert.ok(!stripLines(running)[0]?.includes("queued"), stripLines(running)[0]);
+  assert.ok(!(stripLines(running)[0]?.includes("queued") ?? false), stripLines(running)[0]);
 
   const queued = snapshotOf([
     fanoutWith([

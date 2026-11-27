@@ -58,7 +58,7 @@ export class DurableBridge extends EffectContext.Service<
     readonly closed: Effect.Effect<HarnessClosed | undefined>;
     readonly report: (error: unknown) => Effect.Effect<void>;
   }
->()("delegates/DurableBridge") {
+>()("pi-delegates/runtime/bridge/DurableBridge") {
   static readonly layer = (calls: HarnessCalls): Layer.Layer<DurableBridge> =>
     Layer.effect(
       DurableBridge,
@@ -80,8 +80,8 @@ export class DurableBridge extends EffectContext.Service<
                 try: () => calls.call(operation, signal),
                 catch: (error): HarnessClosed | HarnessFailure =>
                   isFatal(error)
-                    ? new HarnessClosed({ reason: fatalReason(error) })
-                    : new HarnessFailure({ reason: fatalReason(error), cause: error }),
+                    ? HarnessClosed.make({ reason: fatalReason(error) })
+                    : HarnessFailure.make({ reason: fatalReason(error), cause: error }),
               }).pipe(
                 Effect.catchTag("HarnessClosed", (failure) =>
                   Effect.gen(function* () {

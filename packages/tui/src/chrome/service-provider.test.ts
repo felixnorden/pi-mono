@@ -1,3 +1,6 @@
+// Each test is its own entry point: it builds a fresh layer for one scenario and
+// runs its effects inside it, so providing there is the pattern the rule allows.
+/* oxlint-disable effecttsgo/strict-effect-provide */
 import { afterEach, assert, beforeEach, it, vi } from "@effect/vitest";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import { Effect } from "effect";
@@ -264,7 +267,10 @@ it.effect("footer frames are byte-identical through both providers at every pinn
       Effect.gen(function* () {
         const renderer = yield* FooterRenderService;
         const lines: (readonly string[])[] = [];
-        for (const width of WIDTHS) lines.push(yield* renderer.render(width));
+        for (const width of WIDTHS) {
+          const line = yield* renderer.render(width);
+          lines.push(line);
+        }
         return lines;
       }).pipe(Effect.provide(FooterRenderService.make(port)));
 
@@ -288,7 +294,10 @@ it.effect("header frames are byte-identical at every pinned width", () =>
       Effect.gen(function* () {
         const renderer = yield* HeaderRenderService;
         const lines: (readonly string[])[] = [];
-        for (const width of WIDTHS) lines.push(yield* renderer.render(width));
+        for (const width of WIDTHS) {
+          const line = yield* renderer.render(width);
+          lines.push(line);
+        }
         return lines;
       }).pipe(Effect.provide(HeaderRenderService.make(port)));
 

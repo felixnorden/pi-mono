@@ -57,7 +57,7 @@ export const GateRecord = Schema.Struct({
   decidedBy: Schema.NullOr(Schema.Struct({ sessionId: Schema.String })),
   reason: Schema.NullOr(Schema.String),
 });
-export type GateRecord = Schema.Schema.Type<typeof GateRecord>;
+export type GateRecord = typeof GateRecord.Type;
 
 export const GateDoc = defineDocFamily<
   GateRecord & JsonObject,
@@ -251,7 +251,7 @@ export const decideGate = async (
   const key = gateKey(request.run, request.gate);
   const current = await runtime.snapshot(GateDoc, key);
   if (current === undefined) {
-    throw new GateNotFound({
+    throw GateNotFound.make({
       message: `Gate ${request.gate} of run ${request.run} not found.`,
     });
   }
@@ -266,7 +266,7 @@ export const decideGate = async (
         return doc;
       }, context),
     );
-    throw new GateAlreadyDecided({
+    throw GateAlreadyDecided.make({
       message: `Gate ${request.gate} of run ${request.run} expired before a decision.`,
     });
   }
@@ -300,7 +300,7 @@ export const decideGate = async (
   );
 
   if (!committed.won) {
-    throw new GateAlreadyDecided({
+    throw GateAlreadyDecided.make({
       message: `Gate ${request.gate} of run ${request.run} is already ${committed.status}.`,
     });
   }

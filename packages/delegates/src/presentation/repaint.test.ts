@@ -182,17 +182,10 @@ it.effect("a fired repaint publishes when an age crosses a second", () => {
         timers: clock,
       });
       const subscribed = Deferred.makeUnsafe<void>();
-      const changes = yield* Effect.forkChild(
-        Stream.runCollect(
-          Stream.take(
-            Stream.map(built.inspector.changes, (snapshot) => {
-              Deferred.doneUnsafe(subscribed, Exit.void);
-              return snapshot;
-            }),
-            2,
-          ),
-        ),
-      );
+      const changes = yield* Stream.map(built.inspector.changes, (snapshot) => {
+        Deferred.doneUnsafe(subscribed, Exit.void);
+        return snapshot;
+      }).pipe(Stream.take(2), Stream.runCollect, Effect.forkChild);
       yield* Deferred.await(subscribed);
       fake.pushActivity(liveAddress(10), { tool: "bash", slot: "running", turns: 1, at: 1_000 });
       const collected = yield* Fiber.join(changes);
@@ -276,7 +269,7 @@ it.effect("a repaint after the runtime closed publishes nothing and does not thr
           now: () => 4_000,
           timers: clock,
         });
-        const ends = yield* Effect.forkChild(Stream.runCollect(built.inspector.end));
+        const ends = yield* Stream.runCollect(built.inspector.end).pipe(Effect.forkChild);
         yield* Effect.promise(() => runtime.close());
         const collected = yield* Fiber.join(ends);
         assert.deepStrictEqual([...collected], [{ kind: "runtime-ended" }]);

@@ -38,7 +38,7 @@ export interface PromptDeps {
 
 export const registerPromptSection = (pi: ExtensionAPI, deps: PromptDeps): void => {
   pi.on("before_agent_start", async (event) => {
-    if (deps.revoked?.() === true) return undefined;
+    if (deps.revoked?.() ?? false) return undefined;
     const active = event.systemPromptOptions.selectedTools ?? [];
     if (!active.includes("delegate_launch")) return undefined;
     event.systemPromptOptions.sections[DELEGATES_SECTION] = renderDelegatesSection(

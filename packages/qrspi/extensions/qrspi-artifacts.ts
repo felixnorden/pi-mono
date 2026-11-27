@@ -64,7 +64,7 @@ export function dateStamp(now: Date): string {
  */
 export function fixFrontmatterDate(content: string, now: Date): string {
   const fm = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-  if (!fm) return content;
+  if (fm === null) return content;
   const block = fm[1] ?? "";
   if (!/^date:/m.test(block)) return content;
   const iso = now.toISOString();
@@ -78,7 +78,7 @@ export function fixFrontmatterDate(content: string, now: Date): string {
  */
 export function hasFrontmatterKey(content: string, keys: readonly string[]): boolean {
   const fm = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-  if (!fm) return false;
+  if (fm === null) return false;
   const block = fm[1] ?? "";
   const pattern = new RegExp(`^(${keys.join("|")}):`, "m");
   return pattern.test(block);
@@ -91,7 +91,7 @@ export function hasFrontmatterKey(content: string, keys: readonly string[]): boo
  */
 export function fixFrontmatterGit(content: string, git: GitMetadata): string {
   const fm = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-  if (!fm) return content;
+  if (fm === null) return content;
   const block = fm[1] ?? "";
   let out = block;
   for (const { prop, key } of FRONTMATTER_GIT_KEYS) {
@@ -178,7 +178,7 @@ export async function cachedGitMetadata(
 ): Promise<GitMetadata> {
   const at = now();
   const hit = gitMetadataCache.get(cwd);
-  if (hit && at - hit.at < GIT_CACHE_TTL_MS) return hit.meta;
+  if (hit !== undefined && at - hit.at < GIT_CACHE_TTL_MS) return hit.meta;
   const meta = await fetch(cwd);
   gitMetadataCache.set(cwd, { meta, at });
   return meta;
@@ -253,7 +253,7 @@ export function normalizeArtifactPath(
   }
 
   const match = rawPath.match(ARTIFACT_PATH_RE);
-  if (!match) return {};
+  if (match === null) return {};
   const prefix = match[1] ?? "";
   const kind = match[2] ?? "";
   const basename = match[3] ?? "";
@@ -267,7 +267,7 @@ export function normalizeArtifactPath(
     .replace(COMPACT_DATE_RE, "")
     .replace(DASHED_DATE_RE, "");
   const slug = slugify(stem);
-  if (!slug) return {};
+  if (slug === "") return {};
 
   return { path: `${prefix}.qrspi/${kind}/${dateStamp(now)}-${slug}.md` };
 }
@@ -311,11 +311,11 @@ export default function (pi: ExtensionAPI) {
     const exists = (p: string) => existsSync(resolve(ctx.cwd, p));
     const result = normalizeArtifactPath(rawPath, new Date(), exists);
 
-    if (result.block) {
+    if (result.block !== undefined) {
       if (ctx.hasUI) ctx.ui.notify(result.block, "warning");
       return { block: true, reason: result.block };
     }
-    if (result.path && result.path !== rawPath) {
+    if (result.path !== undefined && result.path !== rawPath) {
       input.path = result.path; // mutate in place — the tool executes with the canonical path
     }
     // Stamp the frontmatter only when creating a NEW .qrspi artifact.

@@ -18,7 +18,7 @@ export const singleRequestArbitrary: Arbitrary.Arbitrary<SingleRequest> = Arbitr
   ({ agent, task }) => ({ kind: "single" as const, agent, task }),
 );
 
-export const approvalRuleArbitrary: Arbitrary.Arbitrary<Schema.Schema.Type<typeof ApprovalRule>> =
+export const approvalRuleArbitrary: Arbitrary.Arbitrary<ApprovalRule> =
   Arbitrary.schema(ApprovalRule);
 
 const TOOL_NAMES = ["read", "bash", "write", "edit", "grep"] as const;
@@ -95,7 +95,7 @@ const taskStateSchema = Schema.Struct({
   ]),
 });
 export const taskStateArbitrary = Arbitrary.schema(taskStateSchema);
-export type TaskStateSample = Schema.Schema.Type<typeof taskStateSchema>;
+export type TaskStateSample = typeof taskStateSchema.Type;
 
 const dispositionSchema = Schema.Literals([
   "accepted",

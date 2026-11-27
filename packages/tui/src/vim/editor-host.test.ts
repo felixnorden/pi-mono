@@ -1,3 +1,6 @@
+// Each test is its own entry point: it builds a fresh layer for one scenario and
+// runs its effects inside it, so providing there is the pattern the rule allows.
+/* oxlint-disable effecttsgo/strict-effect-provide */
 import { afterEach, assert, it, vi } from "@effect/vitest";
 import { Effect } from "effect";
 import { CustomEditor, type ThemeColor } from "@earendil-works/pi-coding-agent";
@@ -266,7 +269,8 @@ const makeVimTintEditor = (
 
 it.effect("vim registers a live provider so the border tracks normal/visual/insert", () =>
   Effect.gen(function* () {
-    const editor = makeVimTintEditor(() => true, yield* EditorTintService);
+    const enabledTint = yield* EditorTintService;
+    const editor = makeVimTintEditor(() => true, enabledTint);
     assert.ok(!topBorderOf(editor).includes("syntaxOperator:")); // insert
     editor.handleInput("\x1b"); // → normal
     assert.ok(topBorderOf(editor).includes("syntaxOperator:"));
@@ -282,7 +286,8 @@ it.effect("vim registers a live provider so the border tracks normal/visual/inse
 
 it.effect("vim stays untinted when the toggle is off", () =>
   Effect.gen(function* () {
-    const editor = makeVimTintEditor(() => false, yield* EditorTintService);
+    const disabledTint = yield* EditorTintService;
+    const editor = makeVimTintEditor(() => false, disabledTint);
     editor.handleInput("\x1b"); // even an escape cannot leave insert gated off
     assert.ok(!topBorderOf(editor).includes("syntaxOperator:"));
   }).pipe(Effect.provide(EditorTintService.layer)),

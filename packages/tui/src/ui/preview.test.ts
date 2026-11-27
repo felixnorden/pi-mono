@@ -1,3 +1,6 @@
+// Each test is its own entry point: it builds a fresh layer for one scenario and
+// runs its effects inside it, so providing there is the pattern the rule allows.
+/* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it } from "@effect/vitest";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import { extensionApiDouble } from "../../test-support/doubles.ts";
@@ -278,7 +281,8 @@ it.effect("read returns the display record for a readable file", () =>
 it.effect("read computes a code language hint from the path", () =>
   Effect.gen(function* () {
     const mem = makeMemFs({ "/abs/main.ts": "const x = 1;\n" });
-    const data = asText(yield* runRead(mem, "/abs/main.ts"));
+    const mainRead = yield* runRead(mem, "/abs/main.ts");
+    const data = asText(mainRead);
     assert.strictEqual(data.lang, "typescript");
     assert.strictEqual(data.truncated, false);
   }),
@@ -287,7 +291,8 @@ it.effect("read computes a code language hint from the path", () =>
 it.effect("read truncates content at the injected byte cap and reports truncated", () =>
   Effect.gen(function* () {
     const mem = makeMemFs({ "/abs/big.txt": "abcdef" });
-    const data = asText(yield* runRead(mem, "/abs/big.txt", 5));
+    const bigRead = yield* runRead(mem, "/abs/big.txt", 5);
+    const data = asText(bigRead);
     assert.strictEqual(data.content, "abcde");
     assert.strictEqual(data.truncated, true);
   }),
@@ -296,7 +301,8 @@ it.effect("read truncates content at the injected byte cap and reports truncated
 it.effect("read does not split a multi-byte character at the injected byte cap", () =>
   Effect.gen(function* () {
     const mem = makeMemFs({ "/abs/uni.txt": "€€€" });
-    const data = asText(yield* runRead(mem, "/abs/uni.txt", 4));
+    const uniRead = yield* runRead(mem, "/abs/uni.txt", 4);
+    const data = asText(uniRead);
     assert.strictEqual(data.content, "€");
     assert.strictEqual(data.truncated, true);
   }),
@@ -305,7 +311,8 @@ it.effect("read does not split a multi-byte character at the injected byte cap",
 it.effect("read truncates content at the injected line cap and reports truncated", () =>
   Effect.gen(function* () {
     const mem = makeMemFs({ "/abs/lines.txt": "a\nb\nc\nd" });
-    const data = asText(yield* runRead(mem, "/abs/lines.txt", 100, 3));
+    const linesRead = yield* runRead(mem, "/abs/lines.txt", 100, 3);
+    const data = asText(linesRead);
     assert.strictEqual(data.content, "a\nb\nc");
     assert.strictEqual(data.truncated, true);
   }),
@@ -314,7 +321,8 @@ it.effect("read truncates content at the injected line cap and reports truncated
 it.effect("read leaves content untruncated at the exact byte and line caps", () =>
   Effect.gen(function* () {
     const mem = makeMemFs({ "/abs/at.txt": "abcde" });
-    const data = asText(yield* runRead(mem, "/abs/at.txt", 5, 2000));
+    const atRead = yield* runRead(mem, "/abs/at.txt", 5, 2000);
+    const data = asText(atRead);
     assert.strictEqual(data.content, "abcde");
     assert.strictEqual(data.truncated, false);
   }),
@@ -478,7 +486,7 @@ it.effect("read fails with PreviewReadError on a permission error", () =>
 );
 
 it("PreviewReadError carries the expected tag and fields", () => {
-  const err = new PreviewReadError({ path: "/x", message: "boom" });
+  const err = PreviewReadError.make({ path: "/x", message: "boom" });
   assert.strictEqual(err._tag, "PreviewReadError");
   assert.instanceOf(err, PreviewReadError);
   assert.strictEqual(err.path, "/x");

@@ -31,11 +31,11 @@ describe("makeSceneRenderer cache", () => {
       },
     });
     const state = initialMachineState([
-      new Question({
+      Question.make({
         id: "q1",
         label: "Q1",
         prompt: "Pick one?",
-        options: [new Option({ label: "Yes" }), new Option({ label: "No" })],
+        options: [Option.make({ label: "Yes" }), Option.make({ label: "No" })],
         allowOther: true,
         multiple: false,
       }),
@@ -138,11 +138,11 @@ describe("runQuestionUi input routing", () => {
   };
 
   const questions = [
-    new Question({
+    Question.make({
       id: "q1",
       label: "Q1",
       prompt: "Pick one?",
-      options: [new Option({ label: "Yes" })],
+      options: [Option.make({ label: "Yes" })],
       allowOther: true,
       multiple: false,
     }),
@@ -158,11 +158,11 @@ describe("runQuestionUi input routing", () => {
 
   it("uses a count for several questions", () => {
     const { ui, customOptions } = makeFakeUi();
-    const second = new Question({
+    const second = Question.make({
       id: "q2",
       label: "Q2",
       prompt: "Pick another?",
-      options: [new Option({ label: "Yes" })],
+      options: [Option.make({ label: "Yes" })],
       allowOther: true,
       multiple: false,
     });
@@ -227,11 +227,11 @@ describe("cursor unit conversion", () => {
 
 describe("questionClipboardText", () => {
   const question = (allowOther: boolean): Question =>
-    new Question({
+    Question.make({
       id: "q1",
       label: "Q1",
       prompt: "Pick one?",
-      options: [new Option({ label: "First" }), new Option({ label: "Second" })],
+      options: [Option.make({ label: "First" }), Option.make({ label: "Second" })],
       allowOther,
       multiple: false,
     });
@@ -247,11 +247,14 @@ describe("questionClipboardText", () => {
   });
 
   it("ignores the recommended flag", () => {
-    const q = new Question({
+    const q = Question.make({
       id: "q1",
       label: "Q1",
       prompt: "Pick one?",
-      options: [new Option({ label: "First", recommended: true }), new Option({ label: "Second" })],
+      options: [
+        Option.make({ label: "First", recommended: true }),
+        Option.make({ label: "Second" }),
+      ],
       allowOther: false,
       multiple: false,
     });

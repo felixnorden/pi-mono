@@ -69,7 +69,7 @@ export const makeBorderedBox = (
       ...(options.labelSuffix === undefined ? {} : { labelSuffix: options.labelSuffix }),
       paddingX: options.paddingX ?? 1,
     });
-    if (!frame) return [];
+    if (frame === null) return [];
 
     // Border chrome carries the foreground token and the background in one
     // `theme.style()` call. Body content styles itself, so it only needs the

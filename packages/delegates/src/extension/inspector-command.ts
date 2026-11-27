@@ -6,7 +6,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { VimRouter } from "@ftrdotdev/pi-tui";
-import { Effect, Fiber, ManagedRuntime, Predicate, Stream } from "effect";
+import { Effect, Fiber, ManagedRuntime, Predicate, Schema, Stream } from "effect";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -51,12 +51,18 @@ export const GATE_ALERT_ENTRY = "delegates.gate-alert";
 /** The shared TUI settings file, owned by `packages/tui`. */
 const TUI_CONFIG_FILE = "tui.json";
 
+/**
+ * A flag read from parsed JSON. Only the boolean `true` counts as on: a
+ * missing, `"true"`, or `1` value reads as off.
+ */
+const readFlag = Schema.is(Schema.Literal(true));
+
 export const readActivation = (entries: readonly SessionEntry[]): boolean => {
   const last = entries
     .filter((entry) => entry.type === "custom" && entry.customType === ACTIVATION_ENTRY)
     .at(-1);
   const data = last?.type === "custom" ? last.data : undefined;
-  return Predicate.isObject(data) && data.active === true;
+  return Predicate.isObject(data) && readFlag(data.active);
 };
 
 /** True when the session carries at least one activation marker, on or off. */
@@ -196,7 +202,7 @@ const readVimEnabled = async (): Promise<boolean> => {
   try {
     const raw = await readFile(join(getAgentDir(), TUI_CONFIG_FILE), "utf8");
     const parsed: unknown = JSON.parse(raw);
-    return Predicate.isObject(parsed) && parsed.vim === true;
+    return Predicate.isObject(parsed) && readFlag(parsed.vim);
   } catch {
     return false;
   }
@@ -204,8 +210,9 @@ const readVimEnabled = async (): Promise<boolean> => {
 
 const readVimRouter = async (): Promise<VimRouter["Service"]> => {
   const enabled = await readVimEnabled();
-  return Effect.runSync(
-    Effect.service(VimRouter).pipe(Effect.provide(VimRouter.make(() => enabled))),
+  return Effect.service(VimRouter).pipe(
+    Effect.provide(VimRouter.make(() => enabled)),
+    Effect.runSync,
   );
 };
 

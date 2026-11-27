@@ -1,3 +1,5 @@
+import { isNonEmptyString } from "./utils.ts";
+
 export type IconMode = "auto" | "nerd" | "ascii";
 
 export interface IconGlyphs {
@@ -125,15 +127,15 @@ const NERD_FONT_TERMINALS = new Set([
 
 export function detectNerdFont(): boolean {
   const termProgram = process.env.TERM_PROGRAM;
-  if (termProgram && NERD_FONT_TERMINALS.has(termProgram)) return true;
+  if (isNonEmptyString(termProgram) && NERD_FONT_TERMINALS.has(termProgram)) return true;
 
   const lcTerminal = process.env.LC_TERMINAL;
-  if (lcTerminal && NERD_FONT_TERMINALS.has(lcTerminal)) return true;
+  if (isNonEmptyString(lcTerminal) && NERD_FONT_TERMINALS.has(lcTerminal)) return true;
 
   if (process.env.TERM === "xterm-kitty") return true;
 
   // Windows Terminal sets WT_SESSION (not TERM_PROGRAM)
-  if (process.env.WT_SESSION) return true;
+  if (isNonEmptyString(process.env.WT_SESSION)) return true;
 
   // VS Code integrated terminal
   if (process.env.TERM_PROGRAM === "vscode") return true;

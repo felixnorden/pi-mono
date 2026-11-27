@@ -9,6 +9,7 @@
 import { readiness } from "../src/core/deps.ts";
 import type { EvidenceEntry } from "./evidence.ts";
 import type { CaseFacts } from "./facts.ts";
+import { readFlag } from "./flag.ts";
 import { passOfRecord } from "./pass.ts";
 import type { LabelSample } from "./sample.ts";
 import { plainPaint, type Paint } from "./style.ts";
@@ -94,7 +95,7 @@ export const parseLabels = (text: string): readonly LabelRecord[] => {
       ...(typeof record.pass === "string" ? { pass: record.pass } : {}),
       ...(typeof record.rule === "string" ? { rule: record.rule } : {}),
       ...(typeof record.source === "string" ? { source: record.source } : {}),
-      ...(record.pilot === true ? { pilot: true as const } : {}),
+      ...(readFlag(record.pilot) ? { pilot: true as const } : {}),
       ...(typeof record.wave === "number" ? { wave: record.wave } : {}),
     });
   }
@@ -133,9 +134,9 @@ export const labeledPairs = (
   }
   const pairs: LabeledPair[] = [];
   for (const record of records) {
-    if (record.pilot === true) continue;
+    if (record.pilot ?? false) continue;
     if (passOfRecord(record) !== pass) continue;
-    if (keys.get(record.caseId)?.has(record.key) !== true) continue;
+    if (!(keys.get(record.caseId)?.has(record.key) ?? false)) continue;
     pairs.push({
       caseId: record.caseId,
       key: record.key,
@@ -234,7 +235,7 @@ const buildSampledQueue = (
     });
     return true;
   };
-  if (options.pilot === true) {
+  if (options.pilot ?? false) {
     for (const caseId of options.sample.pilot) if (!push(caseId, false)) return queue;
     return queue;
   }
@@ -535,7 +536,7 @@ export const renderEvidence = (
   shown.forEach((entry, offset) => {
     const index = hidden + offset + 1;
     const name = entry.name === undefined ? "" : ` ${paint.yellow(entry.name)}`;
-    const error = entry.isError === true ? ` ${paint.red("ERROR")}` : "";
+    const error = (entry.isError ?? false) ? ` ${paint.red("ERROR")}` : "";
     lines.push(
       `  ${paint.dim(String(index).padStart(3, " "))}. ${paint.dim(`[${entry.at.slice(11, 19)}]`)} ${KIND_PAINT(entry.kind, paint)(entry.kind)}${name}${error}`,
     );
@@ -620,7 +621,7 @@ export const renderCandidate = (
       : candidate.index === 0
         ? facts.head
         : facts.diagnostics[candidate.index - 1];
-  const revealed = card.revealed === true;
+  const revealed = card.revealed ?? false;
   if (facts !== undefined) {
     lines.push("", indented("RESOLUTION", width, "  ", paint.dim));
     if (facts.source === "unresolved") {
@@ -933,7 +934,7 @@ export const runLabeling = async (
     candidate: QueueCandidate,
     label: LabelValue,
   ): Promise<void> => {
-    if (options.reveal !== true) return;
+    if (!(options.reveal ?? false)) return;
     const facts = factsOf(queueCase);
     if (facts === undefined) return;
     session.write(
@@ -961,7 +962,7 @@ export const runLabeling = async (
       ...(options.corpus === undefined ? {} : { corpus: options.corpus }),
       ...(options.pass === undefined ? {} : { pass: options.pass }),
       ...(facts === undefined ? {} : { rule: facts.head.row, source: facts.source }),
-      ...(queueCase.pilot === true ? { pilot: true } : {}),
+      ...((queueCase.pilot ?? false) ? { pilot: true } : {}),
       ...(options.wave === undefined ? {} : { wave: options.wave }),
     });
   };

@@ -292,7 +292,7 @@ export class ActivityService extends Context.Service<
     /** Per-session reset: a new machine, installed in the live state slot. */
     readonly reset: () => void;
   }
->()("tui/activity/ActivityService") {
+>()("@ftrdotdev/pi-tui/activity/ActivityService") {
   static make(getState: () => FooterState): Layer.Layer<ActivityService> {
     return Layer.sync(ActivityService, () => {
       const handle = (event: ActivityEvent): void => {

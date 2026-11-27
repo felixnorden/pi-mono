@@ -48,7 +48,7 @@ const withCap = <E extends GitExecutionError>(
   Effect.timeoutOrElse(effect, {
     duration: cap,
     orElse: () =>
-      Effect.fail(new GitTimeoutError({ command, durationMillis: Duration.toMillis(cap) })),
+      Effect.fail(GitTimeoutError.make({ command, durationMillis: Duration.toMillis(cap) })),
   });
 
 /**
@@ -70,7 +70,7 @@ export class GitExecutionService extends Context.Service<
       cwd: string,
     ) => Effect.Effect<CommandResult, GitExecutionError, never>;
   }
->()("tui/git/GitExecutionService") {
+>()("@ftrdotdev/pi-tui/commands/git-execution/GitExecutionService") {
   /**
    * The real execution service over the platform
    * `ChildProcessSpawner.ChildProcessSpawner`.
@@ -92,7 +92,7 @@ export class GitExecutionService extends Context.Service<
           const commandEffect = Effect.scoped(
             Effect.gen(function* () {
               const handle = yield* spawner.spawn(CP.ChildProcess.make(command, args, { cwd }));
-              const stdout = yield* Stream.mkString(Stream.decodeText(handle.stdout));
+              const stdout = yield* Stream.decodeText(handle.stdout).pipe(Stream.mkString);
               const exitCode = yield* handle.exitCode;
               return { stdout, exitCode };
             }),
@@ -101,9 +101,8 @@ export class GitExecutionService extends Context.Service<
             cap,
             command,
             commandEffect.pipe(
-              Effect.mapError(
-                (err: PlatformError.PlatformError) =>
-                  new GitSpawnError({ command, message: err.message }),
+              Effect.mapError((err: PlatformError.PlatformError) =>
+                GitSpawnError.make({ command, message: err.message }),
               ),
             ),
           );
@@ -187,7 +186,7 @@ export const makeStubLayer = (
       ) {
         const entry = lookup(command, args);
         if (entry === undefined) {
-          return yield* new GitSpawnError({
+          return yield* GitSpawnError.make({
             command,
             message: `no stub response for ${command} ${args.join(" ")}`,
           });

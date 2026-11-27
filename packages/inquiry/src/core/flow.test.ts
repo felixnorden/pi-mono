@@ -7,11 +7,11 @@ import { KeyEvent } from "./keyboard.ts";
 import type { MachineState } from "./machine.ts";
 
 const question = (over: Partial<QuestionType> = {}): QuestionType =>
-  new Question({
+  Question.make({
     id: "q1",
     label: "Q1",
     prompt: "Pick one?",
-    options: [new Option({ label: "Yes" }), new Option({ label: "No" })],
+    options: [Option.make({ label: "Yes" }), Option.make({ label: "No" })],
     allowOther: true,
     multiple: false,
     ...over,
@@ -124,7 +124,10 @@ describe("runQuestionnaire", () => {
       const harness = yield* run(
         [
           question({
-            options: [new Option({ label: "Yes", recommended: true }), new Option({ label: "No" })],
+            options: [
+              Option.make({ label: "Yes", recommended: true }),
+              Option.make({ label: "No" }),
+            ],
           }),
         ],
         [KeyEvent.enter],

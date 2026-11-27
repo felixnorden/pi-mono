@@ -23,7 +23,7 @@ export const FanoutRequest = Schema.Struct({
   /** Absent: `allSettled`. */
   policy: Schema.optional(Schema.Literals(["failFast", "allSettled"])),
 });
-export type FanoutRequest = Schema.Schema.Type<typeof FanoutRequest>;
+export type FanoutRequest = typeof FanoutRequest.Type;
 
 export interface FanoutChild {
   readonly agent: string;
@@ -57,11 +57,11 @@ export const FanoutInputSchema = Schema.Struct({
   /** A resumed fanout uses fresh child submission keys while keeping the conversations. */
   submissionKeyPrefix: Schema.optional(Schema.String),
   /** A resumed fanout keeps these children's committed answers instead of replaying them. */
-  answeredChildren: Schema.optional(
-    Schema.Array(Schema.Struct({ child: Schema.Finite, taskId: Schema.Finite })),
-  ),
+  answeredChildren: Schema.Array(
+    Schema.Struct({ child: Schema.Finite, taskId: Schema.Finite }),
+  ).pipe(Schema.optional),
 });
-export type FanoutInput = Schema.Schema.Type<typeof FanoutInputSchema>;
+export type FanoutInput = typeof FanoutInputSchema.Type;
 export type FanoutState =
   | {
       readonly phase: "admit";

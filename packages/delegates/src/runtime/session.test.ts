@@ -158,7 +158,7 @@ it("a failing storage ends the runtime with its reason", async () => {
   assert.strictEqual(runtime.state.kind, "closed");
   assert.ok(runtime.state.kind === "closed" && runtime.state.reason?.includes("storage failed"));
 
-  const failure = await Effect.runPromise(Effect.flip(runtime.bridge.call(async () => 1)));
+  const failure = await runtime.bridge.call(async () => 1).pipe(Effect.flip, Effect.runPromise);
   assert.ok(failure instanceof HarnessClosed);
   assert.ok(failure.reason.includes("storage failed"));
   unsubscribe();
@@ -273,10 +273,10 @@ it("the caller signal reaches the harness call", async () => {
     const pending = runtime.run(async (context) => {
       entered();
       await new Promise<void>((resolve) => {
-        if (context.abortSignal?.aborted === true) resolve();
+        if (context.abortSignal?.aborted ?? false) resolve();
         else context.abortSignal?.addEventListener("abort", () => resolve(), { once: true });
       });
-      abortedDuring = context.abortSignal?.aborted === true;
+      abortedDuring = context.abortSignal?.aborted ?? false;
       return abortedDuring;
     }, controller.signal);
     await started;

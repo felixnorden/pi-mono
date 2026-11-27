@@ -47,7 +47,7 @@ export const runQuestionnaire = Effect.fn("inquiry.core.runQuestionnaire")(funct
       const suggestion = state.suggestions;
       const item =
         suggestion?.items[Math.min(suggestion.selectedIndex, suggestion.items.length - 1)];
-      if (suggestion && item) {
+      if (suggestion !== null && item !== undefined) {
         const applied = yield* fileSuggestions.apply(
           state.editor.text,
           state.editor.cursor,
@@ -87,7 +87,11 @@ const refreshSuggestions = Effect.fn("inquiry.core.refreshSuggestions")(function
   fileSuggestions: FileSuggestions["Service"],
   force: boolean,
 ): Effect.fn.Return<MachineState> {
-  if (!force && !state.suggestions && !isAtCompletionContext(textBeforeCursor(state.editor))) {
+  if (
+    !force &&
+    state.suggestions === null &&
+    !isAtCompletionContext(textBeforeCursor(state.editor))
+  ) {
     return state;
   }
   const result = yield* fileSuggestions.query(state.editor.text, state.editor.cursor, force);

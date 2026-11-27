@@ -31,7 +31,7 @@ export const ChildOutcome = Schema.Struct({
   answer: Schema.String,
   status: RunStatus,
 });
-export type ChildOutcome = Schema.Schema.Type<typeof ChildOutcome>;
+export type ChildOutcome = typeof ChildOutcome.Type;
 
 export const ChildOutcomes = Schema.Struct({ runs: Schema.Array(ChildOutcome) });
 
@@ -59,7 +59,7 @@ export type GateOutcome =
   | { readonly kind: "pending"; readonly key: string; readonly until: number }
   | {
       readonly kind: "decided";
-      readonly decision: Schema.Schema.Type<typeof GateDecisionOut>["decision"];
+      readonly decision: (typeof GateDecisionOut.Type)["decision"];
     };
 
 const LaunchArgs = Schema.Struct({
@@ -120,31 +120,25 @@ export interface WorkflowDeps {
 
 export interface WorkflowServiceShape {
   launch(
-    args: Schema.Schema.Type<typeof LaunchArgs>,
+    args: typeof LaunchArgs.Type,
     api: ToolExecutionApi,
     context: Context,
   ): Effect.Effect<ChildOutcome, WorkflowError>;
   launchMany(
-    args: Schema.Schema.Type<typeof ManyArgs>,
+    args: typeof ManyArgs.Type,
     api: ToolExecutionApi,
     context: Context,
-  ): Effect.Effect<Schema.Schema.Type<typeof ChildOutcomes>, WorkflowError>;
-  lane(
-    args: Schema.Schema.Type<typeof LaneArgs>,
-  ): Effect.Effect<Schema.Schema.Type<typeof LaneView>, WorkflowError>;
-  status(
-    args: Schema.Schema.Type<typeof StatusArgs>,
-  ): Effect.Effect<Schema.Schema.Type<typeof StatusProjection>, WorkflowError>;
-  ref(
-    args: Schema.Schema.Type<typeof RefArgs>,
-  ): Effect.Effect<Schema.Schema.Type<typeof RunRef>, WorkflowError>;
+  ): Effect.Effect<typeof ChildOutcomes.Type, WorkflowError>;
+  lane(args: typeof LaneArgs.Type): Effect.Effect<LaneView, WorkflowError>;
+  status(args: typeof StatusArgs.Type): Effect.Effect<typeof StatusProjection.Type, WorkflowError>;
+  ref(args: typeof RefArgs.Type): Effect.Effect<typeof RunRef.Type, WorkflowError>;
   steer(
-    args: Schema.Schema.Type<typeof SteerArgs>,
+    args: typeof SteerArgs.Type,
     api: ToolExecutionApi,
     context: Context,
   ): Effect.Effect<void, WorkflowError>;
   stop(
-    args: Schema.Schema.Type<typeof StopArgs>,
+    args: typeof StopArgs.Type,
     api: ToolExecutionApi,
     context: Context,
   ): Effect.Effect<void, WorkflowError>;
@@ -153,7 +147,7 @@ export interface WorkflowServiceShape {
    * decision, so the service never waits. A gate of another workflow is refused.
    */
   gate(
-    args: Schema.Schema.Type<typeof GateArgs>,
+    args: typeof GateArgs.Type,
     api: ToolExecutionApi,
     context: Context,
   ): Effect.Effect<GateOutcome, WorkflowError>;
@@ -164,7 +158,7 @@ export interface WorkflowServiceShape {
  * layer captures only the lazy runtime getter, so it holds no state.
  */
 export class WorkflowService extends EffectContext.Service<WorkflowService, WorkflowServiceShape>()(
-  "pi-delegates/orchestration/WorkflowService",
+  "pi-delegates/domain/orchestration/workflow/WorkflowService",
 ) {
   static layer = (deps: WorkflowDeps) =>
     Layer.sync(WorkflowService, () => WorkflowService.of(workflowMethods(deps)));
@@ -182,7 +176,7 @@ const toolkitOf = async (
 ): Promise<WorkflowToolkit> => {
   const toolkit = await api.snapshot(ToolkitDoc, api.conversationId, context);
   if (toolkit === undefined || toolkit.runId === "" || toolkit.runTaskId === 0) {
-    throw new WorkflowRefused({
+    throw WorkflowRefused.make({
       reason,
       message:
         "This conversation is not a workflow run; the run tools need a workflow's child conversation.",
@@ -194,7 +188,7 @@ const toolkitOf = async (
 const workflowDocOf = async (runtime: SessionRuntime, runId: string) => {
   const doc = await runtime.snapshot(RunDoc, runId);
   if (doc === undefined) {
-    throw new RunNotFound({ message: `Run ${runId} not found.` });
+    throw RunNotFound.make({ message: `Run ${runId} not found.` });
   }
   return doc;
 };
@@ -210,7 +204,7 @@ const planChild = async (
     planLaunch({ kind: "single", agent, task }, runtime.catalogue, runtime.host()),
   );
   if (plan.definition.codemode === "runs") {
-    throw new WorkflowOnly({
+    throw WorkflowOnly.make({
       message: `Definition "${agent}" runs workflows only; a script cannot start another workflow.`,
     });
   }
@@ -236,7 +230,7 @@ const childOutcome = async (runtime: SessionRuntime, runId: string): Promise<Chi
 const ownerConversation = async (api: ToolExecutionApi, runTaskId: number, context: Context) => {
   const owner = await api.getTask(toTaskId(runTaskId), context);
   if (owner === undefined) {
-    throw new WorkflowRefused({
+    throw WorkflowRefused.make({
       reason: "not-running",
       message: "The workflow run task is not open; this script cannot start a child.",
     });
@@ -246,7 +240,7 @@ const ownerConversation = async (api: ToolExecutionApi, runTaskId: number, conte
 
 const launchChild = async (
   deps: WorkflowDeps,
-  args: Schema.Schema.Type<typeof LaunchArgs>,
+  args: typeof LaunchArgs.Type,
   api: ToolExecutionApi,
   context: Context,
 ): Promise<ChildOutcome> => {
@@ -295,7 +289,7 @@ type ClaimedChild = LaunchClaim & { readonly createdTaskId?: number };
 
 const launchGroup = async (
   deps: WorkflowDeps,
-  args: Schema.Schema.Type<typeof ManyArgs>,
+  args: typeof ManyArgs.Type,
   api: ToolExecutionApi,
   context: Context,
 ): Promise<{ readonly childRunIds: readonly string[] }> => {
@@ -393,7 +387,7 @@ const laneView = async (runtime: SessionRuntime, name: string) => {
 const statusProjection = async (
   runtime: SessionRuntime,
   run: string | undefined,
-): Promise<Schema.Schema.Type<typeof StatusProjection>> => {
+): Promise<typeof StatusProjection.Type> => {
   const index = await runtime.snapshot(RunIndexDoc);
   const runIds = run === undefined ? (index?.runIds ?? []) : [run];
   const runs: { run: string; definition: string; lane: string; status: RunStatus }[] = [];
@@ -414,10 +408,7 @@ const statusProjection = async (
   return { runs };
 };
 
-const runRef = async (
-  runtime: SessionRuntime,
-  run: string,
-): Promise<Schema.Schema.Type<typeof RunRef>> => {
+const runRef = async (runtime: SessionRuntime, run: string): Promise<typeof RunRef.Type> => {
   const doc = await workflowDocOf(runtime, run);
   return {
     run,
@@ -428,7 +419,7 @@ const runRef = async (
 
 const refuseOwnRun = (toolkit: WorkflowToolkit, run: string, verb: string): void => {
   if (toolkit.runId === run) {
-    throw new WorkflowRefused({
+    throw WorkflowRefused.make({
       reason: "own-run",
       message: `Run ${run} is this script's own run; a script cannot ${verb} it.`,
     });
@@ -442,7 +433,7 @@ const scriptGateName = (name: string): string => `script:${name}`;
  * repeated name from another call of the same run is refused.
  */
 const gateOfWorkflow = async (
-  args: Schema.Schema.Type<typeof GateArgs>,
+  args: typeof GateArgs.Type,
   api: ToolExecutionApi,
   context: Context,
 ): Promise<GateOutcome> => {
@@ -453,7 +444,7 @@ const gateOfWorkflow = async (
   const existing = await api.snapshot(GateDoc, key, context);
   if (existing !== undefined && existing.status !== "expired") {
     if (!existing.taskIds.includes(ownTaskId)) {
-      throw new WorkflowRefused({
+      throw WorkflowRefused.make({
         reason: "duplicate-gate",
         message: `Gate ${name} already exists for run ${toolkit.runId}.`,
       });
@@ -508,7 +499,11 @@ const workflowMethods = (deps: WorkflowDeps): WorkflowServiceShape => ({
   gate: (args, api, context) => step(() => gateOfWorkflow(args, api, context)),
 });
 
-/** The service as one program, its layer built per call. */
+/**
+ * The service as one program, its layer built per call. This is the tool entry
+ * point: each execute builds a layer that captures only the lazy runtime getter,
+ * and nothing above this function can provide it.
+ */
 const call = <A>(
   deps: WorkflowDeps,
   use: (service: WorkflowServiceShape) => Effect.Effect<A, WorkflowError>,
@@ -516,6 +511,7 @@ const call = <A>(
   Effect.gen(function* () {
     const service = yield* WorkflowService;
     return yield* use(service);
+    // oxlint-disable-next-line effecttsgo/strict-effect-provide -- entry point
   }).pipe(Effect.provide(WorkflowService.layer(deps)));
 
 /** A refusal is a value the script can branch on; a mistake throws, so code mode raises. */

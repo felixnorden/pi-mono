@@ -17,6 +17,7 @@ import {
   fmtTokens,
   formatCost,
   formatDuration,
+  isNonEmptyString,
   sanitizeStatus,
   stressColor,
   truncatePath,
@@ -98,10 +99,10 @@ export function renderGitBranchSegment(
   maxBranchLen = 20,
 ): string {
   if (!segments.gitBranch) return "";
-  if (git.branch) {
+  if (isNonEmptyString(git.branch)) {
     return `${theme.fg("mdLink", glyphs.git)} ${theme.fg("mdLink", truncatePath(git.branch, maxBranchLen))}`;
   }
-  if (git.commit?.detached) {
+  if (git.commit?.detached ?? false) {
     return `${theme.fg("warning", glyphs.git)} ${theme.fg("warning", "HEAD")}`;
   }
   return "";
@@ -113,9 +114,11 @@ export function renderGitCommitSegment(
   git: GitStatus,
   segments: TuiConfig["footerSegments"],
 ): string {
-  if (!segments.gitCommit || !git.commit?.detached || !git.commit.oid) return "";
+  if (!segments.gitCommit || git.commit === null) return "";
+  if (!(git.commit.detached ?? false) || git.commit.oid === null || git.commit.oid === "")
+    return "";
   const shortHash = git.commit.oid.slice(0, 7);
-  const tag = git.commit.tag ? ` ${git.commit.tag}` : "";
+  const tag = git.commit.tag !== null && git.commit.tag !== "" ? ` ${git.commit.tag}` : "";
   return theme.fg("dim", `${shortHash}${tag}`);
 }
 
@@ -150,7 +153,7 @@ export function renderGitStatusSegment(
   }
 
   const statusBlock = statusIcons.join(" ");
-  if (!statusBlock) return "";
+  if (statusBlock === "") return "";
   return `${theme.fg("dim", "[")}${statusBlock}${theme.fg("dim", "]")}`;
 }
 
@@ -167,7 +170,7 @@ export function renderRuntimeSegment(
   return runtimes
     .map((runtime) => {
       const symbol = theme.fg("success", runtimeSymbol(runtime.name, iconMode));
-      const version = runtime.version ? theme.fg("muted", runtime.version) : "";
+      const version = isNonEmptyString(runtime.version) ? theme.fg("muted", runtime.version) : "";
       return [symbol, version].filter(Boolean).join(" ");
     })
     .join(theme.fg("dim", " · "));

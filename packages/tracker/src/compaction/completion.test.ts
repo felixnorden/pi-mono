@@ -1,3 +1,6 @@
+// Each test is its own entry point: it builds a fresh layer for one scenario and
+// runs its effects inside it, so providing there is the pattern the rule allows.
+/* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it } from "@effect/vitest";
 import { Effect, Option } from "effect";
 import { CompletionObserver, completedInActiveList } from "./completion.ts";
@@ -10,17 +13,16 @@ interface ItemSpec {
 }
 
 const list = (id: number, name: string, items: readonly ItemSpec[]): TodoList =>
-  new TodoList({
+  TodoList.make({
     id,
     name,
-    items: items.map(
-      (item) =>
-        new TodoItem({
-          id: item.id,
-          title: `item ${item.id}`,
-          done: item.done,
-          deps: [...(item.deps ?? [])],
-        }),
+    items: items.map((item) =>
+      TodoItem.make({
+        id: item.id,
+        title: `item ${item.id}`,
+        done: item.done,
+        deps: [...(item.deps ?? [])],
+      }),
     ),
     nextItemId: items.reduce((max, item) => Math.max(max, item.id), 0) + 1,
   });
@@ -29,7 +31,7 @@ const state = (
   lists: readonly TodoList[],
   activeListId: number | null,
   nextListId = lists.length + 1,
-): TrackerState => new TrackerState({ lists: [...lists], activeListId, nextListId });
+): TrackerState => TrackerState.make({ lists: [...lists], activeListId, nextListId });
 
 // ---------------------------------------------------------------------------
 // completedInActiveList
@@ -122,7 +124,8 @@ it.effect("CompletionObserver record folds successive mutations into one batch",
       );
       yield* observer.record(s0, s1);
       yield* observer.record(s1, s2);
-      const batch = Option.getOrThrow(yield* observer.consume);
+      const pending = yield* observer.consume;
+      const batch = Option.getOrThrow(pending);
       assert.deepStrictEqual(batch.completedItemIds, [1, 3]);
       assert.deepStrictEqual(
         batch.list.items.map((item) => item.done),
@@ -151,7 +154,8 @@ it.effect(
         );
         yield* observer.record(s0, s1);
         yield* observer.record(s1, s2);
-        const batch = Option.getOrThrow(yield* observer.consume);
+        const pending = yield* observer.consume;
+        const batch = Option.getOrThrow(pending);
         assert.deepStrictEqual(batch.completedItemIds, [1]);
         assert.deepStrictEqual(
           batch.list.items.map((item) => item.id),
@@ -170,7 +174,8 @@ it.effect("CompletionObserver record drops a completed item that was reopened be
       const s2 = state([list(1, "Work", [{ id: 1, done: false }])], 1);
       yield* observer.record(s0, s1);
       yield* observer.record(s1, s2);
-      assert.strictEqual(Option.isNone(yield* observer.consume), true);
+      const pending = yield* observer.consume;
+      assert.strictEqual(Option.isNone(pending), true);
     }),
   ),
 );
@@ -184,7 +189,8 @@ it.effect("CompletionObserver record drops a completed item that was removed bef
       const s2 = state([list(1, "Work", [])], 1);
       yield* observer.record(s0, s1);
       yield* observer.record(s1, s2);
-      assert.strictEqual(Option.isNone(yield* observer.consume), true);
+      const pending = yield* observer.consume;
+      assert.strictEqual(Option.isNone(pending), true);
     }),
   ),
 );
@@ -209,7 +215,8 @@ it.effect(
         );
         yield* observer.record(s0, s1);
         yield* observer.record(s1, s2);
-        assert.strictEqual(Option.isNone(yield* observer.consume), true);
+        const pending = yield* observer.consume;
+        assert.strictEqual(Option.isNone(pending), true);
       }),
     ),
 );
@@ -234,7 +241,8 @@ it.effect(
         );
         yield* observer.record(s0, s1);
         yield* observer.record(s1, s2);
-        const batch = Option.getOrThrow(yield* observer.consume);
+        const pending = yield* observer.consume;
+        const batch = Option.getOrThrow(pending);
         assert.deepStrictEqual(batch.completedItemIds, [1]);
         assert.strictEqual(batch.list.name, "Other");
       }),

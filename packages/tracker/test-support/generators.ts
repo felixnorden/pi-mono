@@ -39,7 +39,7 @@ const canonicalReference = (reference: DeclaredReference): DeclaredReference =>
       };
 
 const canonicalItem = (item: TodoItem): TodoItem =>
-  new TodoItem({
+  TodoItem.make({
     id: canonical(item.id),
     title: item.title,
     description: item.description,
@@ -50,7 +50,7 @@ const canonicalItem = (item: TodoItem): TodoItem =>
   });
 
 const canonicalList = (list: TodoList): TodoList =>
-  new TodoList({
+  TodoList.make({
     id: canonical(list.id),
     name: list.name,
     nextItemId: canonical(list.nextItemId),
@@ -61,7 +61,7 @@ const canonicalList = (list: TodoList): TodoList =>
 export const trackerStateArbitrary: Arbitrary.Arbitrary<TrackerState> = Arbitrary.map(
   Arbitrary.schema(TrackerState),
   (state) =>
-    new TrackerState({
+    TrackerState.make({
       lists: state.lists.map(canonicalList),
       activeListId: state.activeListId === null ? null : canonical(state.activeListId),
       nextListId: canonical(state.nextListId),
@@ -70,7 +70,7 @@ export const trackerStateArbitrary: Arbitrary.Arbitrary<TrackerState> = Arbitrar
 
 /** A copy of `item` with a replaced id. */
 const withItemId = (item: TodoItem, id: number): TodoItem =>
-  new TodoItem({
+  TodoItem.make({
     id,
     title: item.title,
     description: item.description,
@@ -97,7 +97,7 @@ const constrainList = (list: TodoList): TodoList => {
     sentinelUsed = true;
     return item;
   });
-  return new TodoList({
+  return TodoList.make({
     id: Math.max(0, list.id),
     name: list.name,
     nextItemId: Math.max(0, list.nextItemId),
@@ -109,7 +109,7 @@ const constrainList = (list: TodoList): TodoList => {
 export const migrationStateArbitrary: Arbitrary.Arbitrary<TrackerState> = Arbitrary.map(
   trackerStateArbitrary,
   (state) =>
-    new TrackerState({
+    TrackerState.make({
       lists: state.lists.map(constrainList),
       activeListId: state.activeListId === null ? null : Math.max(0, state.activeListId),
       nextListId: Math.max(0, state.nextListId),
@@ -165,18 +165,17 @@ interface ItemSpec {
 
 /** A single-list fixture: item ids are the positions 1..n, as the store assigns them. */
 const makeList = (name: string, specs: readonly ItemSpec[]): TodoList =>
-  new TodoList({
+  TodoList.make({
     id: 1,
     name,
     nextItemId: specs.length + 1,
-    items: specs.map(
-      (spec, index) =>
-        new TodoItem({
-          id: index + 1,
-          title: `item ${index + 1}`,
-          done: spec.done,
-          deps: spec.deps,
-        }),
+    items: specs.map((spec, index) =>
+      TodoItem.make({
+        id: index + 1,
+        title: `item ${index + 1}`,
+        done: spec.done,
+        deps: spec.deps,
+      }),
     ),
   });
 
@@ -317,7 +316,7 @@ export const pendingCompletionArbitrary: Arbitrary.Arbitrary<PendingCompletion> 
     }
     const list = makeList("Work", specs);
     const doneIds = list.items.filter((item) => item.done).map((item) => item.id);
-    const picked = doneIds.filter((_, at) => picks.at(at) === true);
+    const picked = doneIds.filter((_, at) => picks.at(at) ?? false);
     return { list, completedItemIds: picked.length > 0 ? picked : [doneIds[0]!] };
   },
 );

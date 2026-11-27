@@ -45,6 +45,13 @@ const graphemeWidth = (segment: string): number => {
 const isEmoji = (segment: string): boolean => couldBeEmoji(segment) && rgiEmojiRegex.test(segment);
 
 /** Width in terminal columns of a single character (code point). */
+/**
+ * True when a string carries text. A decoded optional field is
+ * `string | undefined`, and the empty string means the same thing: absent.
+ */
+export const isNonEmptyString = (value: string | undefined): value is string =>
+  value !== undefined && value !== "";
+
 export const charWidth = (ch: string): number => {
   const cp = ch.codePointAt(0) ?? 0;
   if (cp === 0x09) return 3; // tab

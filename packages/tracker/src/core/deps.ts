@@ -178,7 +178,7 @@ export const unsatisfiedDeps = (list: DependencyList, index: number): readonly s
  * fact for a done row.
  */
 export const blockersOf = (list: DependencyList, index: number): readonly string[] =>
-  list.items[index]?.done === true ? [] : unsatisfiedDeps(list, index);
+  (list.items[index]?.done ?? false) ? [] : unsatisfiedDeps(list, index);
 
 /** Derived readiness of one item. `ready` means "open and unblocked". */
 export interface ItemReadiness {
@@ -246,5 +246,6 @@ export const orderedItems = <T extends DependencyItem>(
     });
   });
   if (!Graph.isAcyclic(graph)) return list.items;
-  return [...Graph.indices(Graph.topo(graph))].map((index) => list.items[index]!);
+  const order = Graph.topo(graph);
+  return [...Graph.indices(order)].map((index) => list.items[index]!);
 };

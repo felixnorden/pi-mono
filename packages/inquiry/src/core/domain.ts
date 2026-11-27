@@ -7,7 +7,7 @@
  */
 
 import { Effect, Schema } from "effect";
-import { stripLeadingEmoji } from "./text.ts";
+import { isNonEmptyString, stripLeadingEmoji } from "./text.ts";
 
 // ---------------------------------------------------------------------------
 // Wire schemas (tool parameters) — the single source of truth. The tool's
@@ -69,9 +69,9 @@ export type QuestionParams = typeof QuestionParamsStruct.Type;
  * appends the pointer.
  */
 const atMostOneRecommendation = Schema.makeFilter((q: QuestionParams): Schema.FilterOutput => {
-  if (q.multiple === true) return undefined;
+  if (q.multiple ?? false) return undefined;
   const recommended = q.options.flatMap((option, index) =>
-    option.recommended === true ? [index] : [],
+    (option.recommended ?? false) ? [index] : [],
   );
   if (recommended.length <= 1) return undefined;
   const name = q.label ?? q.id;
@@ -117,7 +117,7 @@ export const decodeParams = (input: unknown): QuestionListParams =>
  * the tool's `prepareArguments` before schema validation.
  */
 export const prepareQuestionArgs = (args: unknown): unknown => {
-  if (args && typeof args === "object") {
+  if (typeof args === "object" && args !== null) {
     const legacy = args as { question?: unknown; options?: unknown; questions?: unknown };
     if (!Array.isArray(legacy.questions) && typeof legacy.question === "string") {
       return {
@@ -193,22 +193,21 @@ export class QuestionResult extends Schema.Class<QuestionResult, { readonly bran
  * markers duplicate.
  */
 export const normalizeQuestions = (params: QuestionListParams): readonly Question[] =>
-  params.questions.map(
-    (q, i) =>
-      new Question({
-        id: q.id ?? `q${i + 1}`,
-        label: stripLeadingEmoji(q.label ?? `Q${i + 1}`),
-        prompt: stripLeadingEmoji(q.prompt),
-        options: q.options.map((o) => {
-          const label = stripLeadingEmoji(o.label);
-          const description =
-            o.description === undefined ? undefined : stripLeadingEmoji(o.description);
-          const recommended = o.recommended === true;
-          return description
-            ? new Option({ label, description, recommended })
-            : new Option({ label, recommended });
-        }),
-        allowOther: q.allowOther !== false,
-        multiple: q.multiple === true,
+  params.questions.map((q, i) =>
+    Question.make({
+      id: q.id ?? `q${i + 1}`,
+      label: stripLeadingEmoji(q.label ?? `Q${i + 1}`),
+      prompt: stripLeadingEmoji(q.prompt),
+      options: q.options.map((o) => {
+        const label = stripLeadingEmoji(o.label);
+        const description =
+          o.description === undefined ? undefined : stripLeadingEmoji(o.description);
+        const recommended = o.recommended ?? false;
+        return isNonEmptyString(description)
+          ? Option.make({ label, description, recommended })
+          : Option.make({ label, recommended });
       }),
+      allowOther: q.allowOther !== false,
+      multiple: q.multiple ?? false,
+    }),
   );

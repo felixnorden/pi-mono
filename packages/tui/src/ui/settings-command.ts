@@ -508,7 +508,7 @@ export const makeSettingsUi = (
     const nextIndex = (currentIndex + offset + items.length) % items.length;
     selectList.setSelectedIndex(nextIndex);
     const item = items[nextIndex];
-    if (item) selectedItemByTab[tab] = item.id;
+    if (item !== undefined) selectedItemByTab[tab] = item.id;
   };
 
   const handleInput = (data: string): void => {
@@ -537,7 +537,7 @@ export const makeSettingsUi = (
     }
     if (matchesKey(data, Key.space) || data === " ") {
       const selected = selectList.getSelectedItem();
-      if (selected) applySetting(selected.value);
+      if (selected !== null) applySetting(selected.value);
     } else if (data === "+" || data === "=" || data === "-" || data === "_") {
       const selected = selectList.getSelectedItem()?.value;
       const sign = data === "+" || data === "=" ? 1 : -1;
@@ -564,7 +564,7 @@ export const makeSettingsUi = (
       compact = widthCompact;
       rebuild();
     }
-    if (cachedLines && cachedWidth === width) return cachedLines;
+    if (cachedLines !== undefined && cachedWidth === width) return cachedLines;
     cachedWidth = width;
     cachedLines = bordered.render(width);
     return cachedLines;

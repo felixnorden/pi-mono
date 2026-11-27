@@ -97,7 +97,7 @@ const skillFile = (name: string, options: { readonly hidden?: boolean } = {}): s
     "---",
     `name: ${name}`,
     `description: The ${name} skill`,
-    ...(options.hidden === true ? ["disable-model-invocation: true"] : []),
+    ...((options.hidden ?? false) ? ["disable-model-invocation: true"] : []),
     "---",
     "",
     `${name.toUpperCase()}_BODY_MARKER`,
@@ -265,22 +265,18 @@ it("an empty catalogue names no available skills", async () => {
     unconnected: undefined,
     matchTools: () => [],
   };
-  const failure = await Effect.runPromise(
-    Effect.flip(
-      bindToolkit(
-        defineAgent({
-          name: "tester",
-          role: "Test agent",
-          prompt: { role: "You test." },
-          tools: [],
-          extensions: [],
-          approval: { gates: [] },
-          skills: ["alpha"],
-        }),
-        resolver,
-      ),
-    ),
-  );
+  const failure = await bindToolkit(
+    defineAgent({
+      name: "tester",
+      role: "Test agent",
+      prompt: { role: "You test." },
+      tools: [],
+      extensions: [],
+      approval: { gates: [] },
+      skills: ["alpha"],
+    }),
+    resolver,
+  ).pipe(Effect.flip, Effect.runPromise);
   assert.ok(failure instanceof ToolkitUnresolved);
   assert.ok(failure.message.endsWith("Available skills: (none)."), failure.message);
 });

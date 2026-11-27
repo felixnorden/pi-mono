@@ -1,3 +1,6 @@
+// Each test is its own entry point: it builds a fresh layer for one scenario and
+// runs its effects inside it, so providing there is the pattern the rule allows.
+/* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it, vi } from "@effect/vitest";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import { headerCtxDouble, stubChromePort } from "../../test-support/doubles.ts";
@@ -128,7 +131,8 @@ for (const width of WIDTHS) {
   it.effect(`renders the boxed header identically at width ${width}`, () =>
     Effect.gen(function* () {
       const svc = yield* HeaderRenderService;
-      assert.deepStrictEqual(yield* svc.render(width), EXPECTED[String(width)]);
+      const rendered = yield* svc.render(width);
+      assert.deepStrictEqual(rendered, EXPECTED[String(width)]);
     }).pipe(Effect.provide(HeaderRenderService.make(headerPort(plainTheme)))),
   );
 }

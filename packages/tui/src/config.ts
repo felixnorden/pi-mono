@@ -167,7 +167,7 @@ const FileSchema = Schema.fromJsonString(
     smartCompaction: Schema.optional(
       Schema.Struct({
         enabled: OptionalBoolean,
-        classifier: Schema.optional(Schema.NullOr(Schema.String)),
+        classifier: Schema.NullOr(Schema.String).pipe(Schema.optional),
         needsContextProbabilityThreshold: Schema.optional(Schema.Finite),
         minAnswerConfidence: Schema.optional(Schema.Finite),
         // Pre-rename names. They stay declared and read as aliases, so an
@@ -287,7 +287,7 @@ export class TuiConfigService extends Context.Service<
     readonly loadOrDefault: Effect.Effect<TuiConfig, never, never>;
     readonly save: (config: TuiConfig) => Effect.Effect<void, ConfigWriteError>;
   }
->()("tui/config/TuiConfigService") {
+>()("@ftrdotdev/pi-tui/config/TuiConfigService") {
   static make(path: string): Layer.Layer<TuiConfigService, never, FileSystem.FileSystem> {
     return Layer.effect(
       TuiConfigService,
@@ -298,18 +298,16 @@ export class TuiConfigService extends Context.Service<
           const exists = yield* fs
             .exists(path)
             .pipe(
-              Effect.catch(
-                (err: PlatformError.PlatformError) =>
-                  new ConfigReadError({ path, message: err.message }),
+              Effect.catch((err: PlatformError.PlatformError) =>
+                ConfigReadError.make({ path, message: err.message }),
               ),
             );
 
           if (!exists) {
             yield* fs.makeDirectory(dirname(path), { recursive: true }).pipe(
               Effect.andThen(() => fs.writeFileString(path, encodeConfig(DEFAULT_CONFIG) + "\n")),
-              Effect.catch(
-                (err: PlatformError.PlatformError) =>
-                  new ConfigWriteError({ path, message: err.message }),
+              Effect.catch((err: PlatformError.PlatformError) =>
+                ConfigWriteError.make({ path, message: err.message }),
               ),
             );
             return applyDefaults({});
@@ -318,8 +316,8 @@ export class TuiConfigService extends Context.Service<
           const config = yield* fs.readFileString(path).pipe(
             Effect.flatMap(decodeConfigEffect),
             Effect.catchTags({
-              SchemaError: (err) => new ConfigParseError({ path, message: err.message }),
-              PlatformError: (err) => new ConfigReadError({ path, message: err.message }),
+              SchemaError: (err) => ConfigParseError.make({ path, message: err.message }),
+              PlatformError: (err) => ConfigReadError.make({ path, message: err.message }),
             }),
           );
 
@@ -339,17 +337,15 @@ export class TuiConfigService extends Context.Service<
           yield* fs
             .makeDirectory(dirname(path), { recursive: true })
             .pipe(
-              Effect.catch(
-                (err: PlatformError.PlatformError) =>
-                  new ConfigWriteError({ path, message: err.message }),
+              Effect.catch((err: PlatformError.PlatformError) =>
+                ConfigWriteError.make({ path, message: err.message }),
               ),
             );
           yield* fs
             .writeFileString(path, JSON.stringify(config, null, 2) + "\n")
             .pipe(
-              Effect.catch(
-                (err: PlatformError.PlatformError) =>
-                  new ConfigWriteError({ path, message: err.message }),
+              Effect.catch((err: PlatformError.PlatformError) =>
+                ConfigWriteError.make({ path, message: err.message }),
               ),
             );
         });

@@ -128,7 +128,7 @@ const main = async (): Promise<void> => {
     readonly caseId: string;
     readonly key: string;
     readonly pilot?: boolean;
-  }>(join(options.out, "labels.jsonl")).filter((row) => row.pilot !== true);
+  }>(join(options.out, "labels.jsonl")).filter((row) => !(row.pilot ?? false));
   const labeled = new Set(labels.map((row) => `${row.caseId}\u0000${row.key}`));
   const facts = new Map(
     readJsonl<CaseFacts>(join(options.out, "facts.jsonl")).map((entry) => [entry.caseId, entry]),

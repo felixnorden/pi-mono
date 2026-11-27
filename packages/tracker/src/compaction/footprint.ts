@@ -293,7 +293,7 @@ export class FootprintRecorder extends Context.Service<
     readonly snapshot: Effect.Effect<BatchFootprint>;
     readonly consume: Effect.Effect<BatchFootprint>;
   }
->()("tracker/FootprintRecorder") {
+>()("@ftrdotdev/pi-tracker/compaction/footprint/FootprintRecorder") {
   static readonly layer = (probe: FileProbe): Layer.Layer<FootprintRecorder> =>
     Layer.effect(
       FootprintRecorder,

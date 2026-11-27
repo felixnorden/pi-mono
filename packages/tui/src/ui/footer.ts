@@ -2,7 +2,7 @@ import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { Context, Effect, Layer } from "effect";
 import { resolveGlyphs } from "../icons.ts";
-import { effortColor, formatCwd, providerColor, truncatePath } from "../utils.ts";
+import { effortColor, formatCwd, isNonEmptyString, providerColor, truncatePath } from "../utils.ts";
 import type { ModelMeta, UsageTotals } from "../state.ts";
 import { defineComponent } from "../components/define-component.ts";
 import { DECLARATIONS, narrowCap } from "../chrome/declarations.ts";
@@ -47,7 +47,7 @@ function renderModelIdentity(
   glyphs: ReturnType<typeof resolveGlyphs>,
 ): string {
   const provider =
-    meta.provider && meta.provider !== "Unknown"
+    meta.provider !== "" && meta.provider !== "Unknown"
       ? ` ${theme.fg(providerColor(meta.provider), meta.provider)}`
       : "";
   return `${theme.fg("mdLink", glyphs.model)}${provider}${theme.fg("dim", " · ")}${theme.fg("text", meta.model)}`;
@@ -85,7 +85,7 @@ export function planFooterLine1(port: ChromePort, width: number): readonly Decis
     glyphs,
     port.facts.now(),
   );
-  if (timer) {
+  if (timer !== undefined) {
     push("workTimer", timer.total);
     push("workSplit", timer.split);
   }
@@ -121,7 +121,7 @@ export function planFooterLine2(port: ChromePort, width: number): readonly Decis
     {
       id: "thinking",
       text:
-        meta.effort && meta.effort !== "off"
+        isNonEmptyString(meta.effort) && meta.effort !== "off"
           ? theme.fg(effortColor(meta.effort), `${glyphs.thinking} ${meta.effort}`)
           : "",
     },
@@ -152,7 +152,7 @@ export function planFooter(port: ChromePort, width: number): readonly Decision[]
 export class FooterRenderService extends Context.Service<
   FooterRenderService,
   { readonly render: (width: number) => Effect.Effect<string[]> }
->()("tui/footer/FooterRenderService") {
+>()("@ftrdotdev/pi-tui/ui/footer/FooterRenderService") {
   static make(port: ChromePort): Layer.Layer<FooterRenderService> {
     return Layer.effect(
       FooterRenderService,

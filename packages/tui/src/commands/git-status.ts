@@ -4,6 +4,7 @@ import {
   type CommandResult,
   type GitExecutionError,
 } from "./git-execution.ts";
+import { isNonEmptyString } from "../utils.ts";
 
 // ---------------------------------------------------------------------------
 // Domain records
@@ -14,7 +15,7 @@ import {
  * exact-matching tag when one exists (each degraded to `null` on read failure).
  */
 export class GitCommitInfo extends Schema.Class<GitCommitInfo, { readonly brand: unique symbol }>(
-  "tui/git/GitCommitInfo",
+  "@ftrdotdev/pi-tui/git/GitCommitInfo",
 )({
   oid: Schema.NullOr(Schema.String),
   detached: Schema.Boolean,
@@ -26,7 +27,7 @@ export class GitCommitInfo extends Schema.Class<GitCommitInfo, { readonly brand:
  * working-tree counts, stash count, and detached-HEAD commit info.
  */
 export class GitStatus extends Schema.Class<GitStatus, { readonly brand: unique symbol }>(
-  "tui/git/GitStatus",
+  "@ftrdotdev/pi-tui/git/GitStatus",
 )({
   branch: Schema.optional(Schema.String),
   ahead: Schema.Finite,
@@ -60,7 +61,7 @@ export class GitStatus extends Schema.Class<GitStatus, { readonly brand: unique 
 
 /** A parsed `## ...` branch header from porcelain v1 output. */
 export class ParsedBranch extends Schema.Class<ParsedBranch, { readonly brand: unique symbol }>(
-  "tui/git/ParsedBranch",
+  "@ftrdotdev/pi-tui/git/ParsedBranch",
 )({
   detached: Schema.Boolean,
   name: Schema.optional(Schema.String), // undefined when detached
@@ -88,8 +89,8 @@ export function parseBranchLine(line: string): ParsedBranch {
   return ParsedBranch.make({
     detached: false,
     name: nameMatch?.[1] ?? undefined,
-    ahead: aheadMatch ? Number(aheadMatch[1]) : 0,
-    behind: behindMatch ? Number(behindMatch[1]) : 0,
+    ahead: aheadMatch !== null ? Number(aheadMatch[1]) : 0,
+    behind: behindMatch !== null ? Number(behindMatch[1]) : 0,
   });
 }
 
@@ -100,7 +101,7 @@ export function parseBranchLine(line: string): ParsedBranch {
  * each status line increments one or two of the six buckets.
  */
 export class FileCounts extends Schema.Class<FileCounts, { readonly brand: unique symbol }>(
-  "tui/git/FileCounts",
+  "@ftrdotdev/pi-tui/git/FileCounts",
 )({
   modified: Schema.mutableKey(Schema.Finite),
   untracked: Schema.mutableKey(Schema.Finite),
@@ -256,7 +257,7 @@ export class GitStatusService extends Context.Service<
       options?: GitStatusOptions,
     ) => Effect.Effect<GitStatus, GitError, GitExecutionService>;
   }
->()("tui/git/GitStatusService") {
+>()("@ftrdotdev/pi-tui/commands/git-status/GitStatusService") {
   /** The status service over the execution service. */
   static readonly layer = Layer.effect(
     GitStatusService,
@@ -280,7 +281,7 @@ export class GitStatusService extends Context.Service<
             // Not a repository / no output: silent empty status.
             return TerminalOutcome.make({ status: GitStatus.empty() });
           }
-          return yield* new GitStatusError({
+          return yield* GitStatusError.make({
             cwd,
             command: PRIMARY_COMMAND,
             exitCode: primary.exitCode,
@@ -291,7 +292,7 @@ export class GitStatusService extends Context.Service<
         let status = GitStatus.empty();
         const lines = primary.stdout.split("\n");
         const branchLine = lines.find((line) => line.startsWith("## "));
-        if (branchLine) {
+        if (isNonEmptyString(branchLine)) {
           const parsed = parseBranchLine(branchLine);
           if (parsed.detached) {
             status = withStatus(status, {
@@ -351,10 +352,10 @@ export class GitStatusService extends Context.Service<
             Continue: Effect.fnUntraced(function* () {
               const stashed = yield* readStash(cwd);
               const base = withStatus(outcome.status, { stashed });
-              if (!base.commit?.detached) return base;
+              if (!(base.commit?.detached ?? false)) return base;
 
               const oid = yield* readCommitOid(cwd);
-              const tag = options.readTag === true ? yield* readCommitTag(cwd) : null;
+              const tag = (options.readTag ?? false) ? yield* readCommitTag(cwd) : null;
               return withStatus(base, {
                 commit: GitCommitInfo.make({ oid, detached: true, tag }),
               });

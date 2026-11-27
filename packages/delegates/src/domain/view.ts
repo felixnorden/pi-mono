@@ -55,7 +55,7 @@ export const RunStatus = Schema.Literals([
   "stopped",
   "denied",
 ]);
-export type RunStatus = Schema.Schema.Type<typeof RunStatus>;
+export type RunStatus = typeof RunStatus.Type;
 
 export const ChildView = Schema.Struct({
   child: Schema.Finite,
@@ -71,7 +71,7 @@ export const ChildView = Schema.Struct({
   /** `endedAt - startedAt` once terminal; null while live or without timestamps. */
   durationMs: Schema.NullOr(Schema.Finite),
 });
-export type ChildView = Schema.Schema.Type<typeof ChildView>;
+export type ChildView = typeof ChildView.Type;
 
 export const LaneView = Schema.Struct({
   name: Schema.String,
@@ -79,7 +79,7 @@ export const LaneView = Schema.Struct({
   queued: Schema.Finite,
   answered: Schema.Finite,
 });
-export type LaneView = Schema.Schema.Type<typeof LaneView>;
+export type LaneView = typeof LaneView.Type;
 
 export const RunView = Schema.Struct({
   runId: Schema.String,
@@ -100,7 +100,7 @@ export const RunView = Schema.Struct({
   gates: Schema.Array(Schema.String),
   diagnostic: Schema.NullOr(Schema.String),
 });
-export type RunView = Schema.Schema.Type<typeof RunView>;
+export type RunView = typeof RunView.Type;
 
 export const SessionView = Schema.Struct({
   runs: Schema.Array(RunView),
@@ -110,7 +110,7 @@ export const SessionView = Schema.Struct({
   /** Runs a session view left out; absent means none. */
   omitted: Schema.optional(Schema.Finite),
 });
-export type SessionView = Schema.Schema.Type<typeof SessionView>;
+export type SessionView = typeof SessionView.Type;
 
 const resultOf = (
   task: TaskRecord<unknown, unknown, unknown> | undefined,

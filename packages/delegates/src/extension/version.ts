@@ -18,7 +18,7 @@ const ManifestSchema = Schema.Struct({
   dependencies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   peerDependencies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 });
-type Manifest = Schema.Schema.Type<typeof ManifestSchema>;
+type Manifest = typeof ManifestSchema.Type;
 
 /** The nearest `package.json` above a resolved entry. Node blocks most `./package.json` subpaths. */
 const manifestPathFor = (entry: string): string | undefined => {

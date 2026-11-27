@@ -2,7 +2,7 @@ import { Context, Effect, Layer, Schema } from "effect";
 import { TrackerState, decodeStateEffect, encodeStateEffect, migrateState } from "./domain.ts";
 
 /** The plain JSON shape of a `TrackerState` (what goes into the session). */
-export type EncodedState = Schema.Codec.Encoded<typeof TrackerState>;
+export type EncodedState = typeof TrackerState.Encoded;
 
 /**
  * Persistence boundary for the tracker state.
@@ -27,7 +27,7 @@ export class TrackerPersistence extends Context.Service<
     readonly save: (state: TrackerState) => Effect.Effect<void, Schema.SchemaError>;
     readonly restore: (snapshot: unknown) => Effect.Effect<TrackerState, Schema.SchemaError>;
   }
->()("tracker/TrackerPersistence") {
+>()("@ftrdotdev/pi-tracker/core/persistence/TrackerPersistence") {
   static readonly layer = (
     append: (encoded: EncodedState) => void,
   ): Layer.Layer<TrackerPersistence> =>
@@ -41,7 +41,8 @@ export class TrackerPersistence extends Context.Service<
       });
 
       const restore = Effect.fn("TrackerPersistence.restore")(function* (snapshot: unknown) {
-        return migrateState(yield* decodeStateEffect(snapshot));
+        const decoded = yield* decodeStateEffect(snapshot);
+        return migrateState(decoded);
       });
 
       return TrackerPersistence.of({ save, restore });

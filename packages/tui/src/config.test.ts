@@ -1,3 +1,6 @@
+// Each test is its own entry point: it builds a fresh layer for one scenario and
+// runs its effects inside it, so providing there is the pattern the rule allows.
+/* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it } from "@effect/vitest";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { Effect, PlatformError, Schema } from "effect";
@@ -142,7 +145,7 @@ function makeMemFs(init: Record<string, string> = {}, dirs: ReadonlyArray<string
       }),
     makeDirectory: (path, options) =>
       Effect.sync(() => {
-        if (options?.recursive) {
+        if (options?.recursive ?? false) {
           let current = path;
           while (current !== "/" && current !== ".") {
             dirSet.add(current);
@@ -552,13 +555,13 @@ it("applyDefaults fills in every field from a partial file", () => {
 });
 
 it("ConfigParseError carries the expected tag", () => {
-  const err = new ConfigParseError({ path: "x", message: "bad" });
+  const err = ConfigParseError.make({ path: "x", message: "bad" });
   assert.strictEqual(err._tag, "ConfigParseError");
   assert.instanceOf(err, ConfigParseError);
 });
 
 it("ConfigWriteError carries the expected tag", () => {
-  const err = new ConfigWriteError({ path: "x", message: "bad" });
+  const err = ConfigWriteError.make({ path: "x", message: "bad" });
   assert.strictEqual(err._tag, "ConfigWriteError");
   assert.instanceOf(err, ConfigWriteError);
 });

@@ -48,7 +48,7 @@ export const ControlRequest = Schema.Union([
     note: Schema.optional(Schema.String),
   }),
 ]);
-export type ControlRequest = Schema.Schema.Type<typeof ControlRequest>;
+export type ControlRequest = typeof ControlRequest.Type;
 
 const missingFieldFor = (input: unknown): string | undefined => {
   const record = Predicate.isObject(input) ? input : {};
@@ -70,7 +70,7 @@ export const decodeControl = (input: unknown): ControlRequest => {
   const record = Predicate.isObject(input) ? input : {};
   const action = typeof record.action === "string" ? record.action : "unknown";
   const missing = missingFieldFor(input);
-  throw new InvalidControlRequest({
+  throw InvalidControlRequest.make({
     message:
       `Control action "${action}" is invalid: ` +
       (missing === undefined ? "check its fields." : `${missing} is required.`),
@@ -107,7 +107,7 @@ export interface ControlResult {
 const load = async (request: ControlRequest, runtime: SessionRuntime) => {
   const doc = await runtime.snapshot(RunDoc, request.run);
   if (doc === undefined) {
-    throw new RunNotFound({ message: `Run ${request.run} not found.` });
+    throw RunNotFound.make({ message: `Run ${request.run} not found.` });
   }
   const taskNumber = doc.taskId;
   const task =
@@ -195,7 +195,7 @@ const recordMissing = async (
 
 /** Three user verbs over durable primitives. */
 const unresumable = (run: string): RunNotResumable =>
-  new RunNotResumable({ message: `Run ${run} has a stored input this version cannot resume.` });
+  RunNotResumable.make({ message: `Run ${run} has a stored input this version cannot resume.` });
 
 /** Decode at the resume boundary: a stored input the current build cannot read is a refusal. */
 export const decodeStoredInput = <A>(
@@ -218,17 +218,17 @@ export const control = async (input: unknown, deps: ControlDeps): Promise<Contro
     const missing = await missingFor(request.run, runtime);
     if (missing.missing.length > 0) {
       await recordMissing(request.run, doc, missing.missing, runtime);
-      throw new RunNotRunning({
+      throw RunNotRunning.make({
         message: `Run ${request.run} is missing ${missing.missing.join(", ")}; ${missing.available}.`,
       });
     }
     if (status !== "running" && status !== "waiting") {
-      throw new RunNotRunning({
+      throw RunNotRunning.make({
         message: `Run ${request.run} is ${status}, not running; nothing to steer.`,
       });
     }
     if (doc.childConversationId === null) {
-      throw new RunNotRunning({
+      throw RunNotRunning.make({
         message: `Run ${request.run} has no child conversation to steer.`,
       });
     }
@@ -237,7 +237,7 @@ export const control = async (input: unknown, deps: ControlDeps): Promise<Contro
       runtime.harness.conversation(conversationId(childNumber), context),
     );
     if (conversation === undefined) {
-      throw new RunNotRunning({
+      throw RunNotRunning.make({
         message: `Run ${request.run}: child conversation is missing.`,
       });
     }
@@ -278,7 +278,7 @@ export const control = async (input: unknown, deps: ControlDeps): Promise<Contro
   }
 
   if (doc.mode === "workflow") {
-    throw new RunNotResumable({
+    throw RunNotResumable.make({
       message:
         `Run ${request.run} is a workflow; a script cannot resume. ` +
         `Launch a new workflow to run it again.`,
@@ -286,7 +286,7 @@ export const control = async (input: unknown, deps: ControlDeps): Promise<Contro
   }
 
   if (status !== "failed" && status !== "stopped") {
-    throw new RunNotResumable({
+    throw RunNotResumable.make({
       message: `Run ${request.run} is ${status}; only a failed or stopped run can resume.`,
     });
   }
@@ -294,13 +294,13 @@ export const control = async (input: unknown, deps: ControlDeps): Promise<Contro
   const missing = await missingFor(request.run, runtime);
   if (missing.missing.length > 0) {
     await recordMissing(request.run, doc, missing.missing, runtime);
-    throw new RunNotResumable({
+    throw RunNotResumable.make({
       message: `Run ${request.run} is missing ${missing.missing.join(", ")}; ${missing.available}.`,
     });
   }
   const previousTask = task;
   if (previousTask === undefined) {
-    throw new RunNotResumable({
+    throw RunNotResumable.make({
       message: `Run ${request.run} has no recorded input to resume.`,
     });
   }

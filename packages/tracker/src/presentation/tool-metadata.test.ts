@@ -488,20 +488,19 @@ describe("blockedDoneNote (advisory done-blocked guard)", () => {
     deps: ReadonlyArray<readonly string[]>,
     done: readonly number[],
   ): TrackerState =>
-    new TrackerState({
+    TrackerState.make({
       lists: [
-        new TodoList({
+        TodoList.make({
           id: 1,
           name: "Work",
           nextItemId: deps.length + 1,
-          items: deps.map(
-            (itemDeps, index) =>
-              new TodoItem({
-                id: index + 1,
-                title: `item ${index + 1}`,
-                done: done.includes(index),
-                deps: itemDeps,
-              }),
+          items: deps.map((itemDeps, index) =>
+            TodoItem.make({
+              id: index + 1,
+              title: `item ${index + 1}`,
+              done: done.includes(index),
+              deps: itemDeps,
+            }),
           ),
         }),
       ],

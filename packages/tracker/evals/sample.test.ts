@@ -216,7 +216,7 @@ describe("drawSample", () => {
       let run = 0;
       let last: boolean | undefined;
       for (const id of cards) {
-        const declared = factsById.get(id)?.declaredHead === true;
+        const declared = factsById.get(id)?.declaredHead ?? false;
         if (declared === last) run += 1;
         else {
           run = 1;

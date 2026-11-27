@@ -1,3 +1,6 @@
+// Each test is its own entry point: it builds a fresh layer for one scenario and
+// runs its effects inside it, so providing there is the pattern the rule allows.
+/* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it, vi } from "@effect/vitest";
 import { join } from "node:path";
 import { Effect, Layer, Path, PlatformError } from "effect";
@@ -52,7 +55,8 @@ const discoverIn = (dir: string): Effect.Effect<readonly RuntimeInfo[], never, P
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const spawner = yield* CP.ChildProcessSpawner.ChildProcessSpawner;
-    return yield* discoverRuntimes(dir, yield* platformEnv(fs, spawner));
+    const env = yield* platformEnv(fs, spawner);
+    return yield* discoverRuntimes(dir, env);
   });
 
 /** One real temp directory per test, removed when its scope closes. */
@@ -84,7 +88,8 @@ it.effect("returns an empty list when no marker matches", () =>
   withTempDir((_fs, dir) =>
     Effect.gen(function* () {
       for (const key of ENV_KEYS) vi.stubEnv(key, undefined);
-      assert.deepStrictEqual(yield* discoverIn(dir), []);
+      const found = yield* discoverIn(dir);
+      assert.deepStrictEqual(found, []);
     }),
   ),
 );

@@ -9,11 +9,11 @@ const PROMPTS_DIR = join(PACKAGE_ROOT, "prompts");
 /** Replicates pi's frontmatter parsing for prompt templates. */
 function parseFrontmatter(raw: string) {
   const m = raw.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
-  if (!m) return null;
+  if (m === null) return null;
   const fm: Record<string, string> = {};
   for (const line of m[1]!.split("\n")) {
     const kv = line.match(/^([a-z-]+):\s*(.*)$/);
-    if (kv) fm[kv[1]!] = kv[2]!;
+    if (kv !== null) fm[kv[1]!] = kv[2]!;
   }
   return { fm, body: m[2]! };
 }
@@ -24,12 +24,12 @@ function substitute(content: string, args: string[]) {
   return content.replace(
     /\$\{(\d+|ARGUMENTS|@):-([^}]*)\}|\$\{@:(\d+)(?::(\d+))?\}|\$(ARGUMENTS|@|\d+)/g,
     (_m, dt, dv, ss, sl, s) => {
-      if (dt)
+      if (dt !== undefined)
         return (dt === "@" || dt === "ARGUMENTS" ? allArgs : args[parseInt(dt, 10) - 1]) || dv;
-      if (ss) {
+      if (ss !== undefined) {
         let start = parseInt(ss, 10) - 1;
         if (start < 0) start = 0;
-        return sl
+        return sl !== undefined
           ? args.slice(start, start + parseInt(sl, 10)).join(" ")
           : args.slice(start).join(" ");
       }

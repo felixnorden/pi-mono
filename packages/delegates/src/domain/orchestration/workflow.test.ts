@@ -65,7 +65,7 @@ const open = async (options: {
   openSessionRuntime({
     identity: await identityFor(options.sessionId ?? "s-1"),
     models: new HostModelAdapter(options.source),
-    ...(options.store === true ? {} : { storage: options.storage ?? new MemoryStorage() }),
+    ...((options.store ?? false) ? {} : { storage: options.storage ?? new MemoryStorage() }),
     catalogue: options.catalogue ?? catalogue,
     host: () => host,
     ...(options.sandbox === undefined ? {} : { sandbox: options.sandbox }),
@@ -545,7 +545,7 @@ it("status refuses an unknown run", async () => {
     const result = await launch({ kind: "workflow", agent: "composer", script }, deps(runtime));
     assert.strictEqual(result.view.status, "answered", result.view.diagnostic ?? "");
     assert.ok(result.view.answer?.includes("run:missing#1"), result.view.answer ?? "");
-    assert.ok(!result.view.answer?.includes("listed"), result.view.answer ?? "");
+    assert.ok(!(result.view.answer?.includes("listed") ?? false), result.view.answer ?? "");
   } finally {
     await runtime.close();
   }

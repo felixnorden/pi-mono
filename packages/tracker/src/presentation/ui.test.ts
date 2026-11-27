@@ -23,20 +23,20 @@ const identityTheme = themeDouble();
 
 /** A realistic two-list state: Work is the active list. */
 const twoListState = (): TrackerState =>
-  new TrackerState({
+  TrackerState.make({
     lists: [
-      new TodoList({
+      TodoList.make({
         id: 1,
         name: "Work",
         items: [
-          new TodoItem({ title: "write plan", done: true }),
-          new TodoItem({ title: "implement tracker", done: false }),
+          TodoItem.make({ title: "write plan", done: true }),
+          TodoItem.make({ title: "implement tracker", done: false }),
         ],
       }),
-      new TodoList({
+      TodoList.make({
         id: 2,
         name: "Home",
-        items: [new TodoItem({ title: "water plants", done: false })],
+        items: [TodoItem.make({ title: "water plants", done: false })],
       }),
     ],
     activeListId: 1,
@@ -59,7 +59,7 @@ interface OverlayHarness {
 
 /** Build a real `VimRouter` service gated on `enabled`. */
 const vimRouter = (enabled: boolean): VimRouter["Service"] =>
-  Effect.runSync(Effect.service(VimRouter).pipe(Effect.provide(VimRouter.make(() => enabled))));
+  Effect.service(VimRouter).pipe(Effect.provide(VimRouter.make(() => enabled)), Effect.runSync);
 
 /**
  * Build an overlay over a scripted state. `onAction` mirrors the real
@@ -80,7 +80,7 @@ const makeOverlay = (
     onAction: async (action) => {
       actions.push(action);
       if (action.type === "setActive") {
-        current = new TrackerState({
+        current = TrackerState.make({
           lists: current.lists,
           activeListId: action.listId,
           nextListId: current.nextListId,
@@ -99,14 +99,14 @@ const makeOverlay = (
 // --------------------------------------------------------------------------
 
 it("overlay renders a multi-line description as separate lines", () => {
-  const list = new TodoList({
+  const list = TodoList.make({
     id: 1,
     name: "Work",
     items: [
-      new TodoItem({ id: 1, title: "multi", description: "first line\nsecond line", done: false }),
+      TodoItem.make({ id: 1, title: "multi", description: "first line\nsecond line", done: false }),
     ],
   });
-  const h = makeOverlay(new TrackerState({ lists: [list], activeListId: 1, nextListId: 2 }));
+  const h = makeOverlay(TrackerState.make({ lists: [list], activeListId: 1, nextListId: 2 }));
   const lines = h.overlay.render(80);
   assert.equal(
     lines.some((line) => line.includes("\n")),
@@ -264,7 +264,7 @@ it("widget renders the active list's items", () => {
 });
 
 it("widget renders nothing when no list is active (bridge hides it)", () => {
-  const state = new TrackerState({
+  const state = TrackerState.make({
     lists: twoListState().lists,
     activeListId: null,
     nextListId: twoListState().nextListId,
@@ -274,12 +274,12 @@ it("widget renders nothing when no list is active (bridge hides it)", () => {
 
 it("widget shows a dimmed description line truncated to the width", () => {
   const description = "x".repeat(120);
-  const list = new TodoList({
+  const list = TodoList.make({
     id: 1,
     name: "Work",
-    items: [new TodoItem({ id: 1, title: "long item", description, done: false })],
+    items: [TodoItem.make({ id: 1, title: "long item", description, done: false })],
   });
-  const state = new TrackerState({ lists: [list], activeListId: 1, nextListId: 2 });
+  const state = TrackerState.make({ lists: [list], activeListId: 1, nextListId: 2 });
   const width = 40;
   const lines = renderTrackerWidget(state, identityTheme, width);
   const text = lines.join("\n");
@@ -291,14 +291,14 @@ it("widget shows a dimmed description line truncated to the width", () => {
 });
 
 it("widget collapses a multi-line description into one line", () => {
-  const list = new TodoList({
+  const list = TodoList.make({
     id: 1,
     name: "Work",
     items: [
-      new TodoItem({ id: 1, title: "multi", description: "first line\nsecond line", done: false }),
+      TodoItem.make({ id: 1, title: "multi", description: "first line\nsecond line", done: false }),
     ],
   });
-  const state = new TrackerState({ lists: [list], activeListId: 1, nextListId: 2 });
+  const state = TrackerState.make({ lists: [list], activeListId: 1, nextListId: 2 });
   const lines = renderTrackerWidget(state, identityTheme, 60);
   assert.equal(
     lines.some((line) => line.includes("\n")),
@@ -329,13 +329,12 @@ it("widget survives the setWidget bridge wrapper (render/invalidate handed off b
 
 /** A list of `count` items; the first `done` items are done. */
 const listOfCount = (count: number, done: number): TodoList =>
-  new TodoList({
+  TodoList.make({
     id: 1,
     name: "Work",
     nextItemId: count + 1,
-    items: Array.from(
-      { length: count },
-      (_, index) => new TodoItem({ id: index + 1, title: `item ${index + 1}`, done: index < done }),
+    items: Array.from({ length: count }, (_, index) =>
+      TodoItem.make({ id: index + 1, title: `item ${index + 1}`, done: index < done }),
     ),
   });
 
@@ -347,23 +346,22 @@ const listWithDeps = (
   deps: ReadonlyArray<readonly string[]>,
   done: readonly number[] = [],
 ): TodoList =>
-  new TodoList({
+  TodoList.make({
     id: 1,
     name: "Work",
     nextItemId: deps.length + 1,
-    items: deps.map(
-      (itemDeps, index) =>
-        new TodoItem({
-          id: index + 1,
-          title: `item ${index + 1}`,
-          done: done.includes(index),
-          deps: itemDeps,
-        }),
+    items: deps.map((itemDeps, index) =>
+      TodoItem.make({
+        id: index + 1,
+        title: `item ${index + 1}`,
+        done: done.includes(index),
+        deps: itemDeps,
+      }),
     ),
   });
 
 const stateWith = (list: TodoList): TrackerState =>
-  new TrackerState({ lists: [list], activeListId: list.id, nextListId: 2 });
+  TrackerState.make({ lists: [list], activeListId: list.id, nextListId: 2 });
 
 const shownIndexes = (rows: readonly WidgetRow[]): number[] =>
   rows.flatMap((row) => (row.kind === "item" ? [row.index] : []));
@@ -537,19 +535,17 @@ it("a dependency-free list renders exactly as before", () => {
 it("planner anchors on the first ready item, not the first open item", () => {
   // Item 1 is done; item 2 waits for item 30. The first open item is item 2
   // and the first ready item is item 3.
-  const list = new TodoList({
+  const list = TodoList.make({
     id: 1,
     name: "Work",
     nextItemId: 31,
-    items: Array.from(
-      { length: 30 },
-      (_, index) =>
-        new TodoItem({
-          id: index + 1,
-          title: `item ${index + 1}`,
-          done: index === 0,
-          deps: index === 1 ? ["Work:30"] : [],
-        }),
+    items: Array.from({ length: 30 }, (_, index) =>
+      TodoItem.make({
+        id: index + 1,
+        title: `item ${index + 1}`,
+        done: index === 0,
+        deps: index === 1 ? ["Work:30"] : [],
+      }),
     ),
   });
   // Item 2 sits last in the derived order, after everything it waits for.

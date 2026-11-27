@@ -17,17 +17,16 @@ const completion = (
   items: readonly ItemSpec[],
   completedItemIds: readonly number[],
 ): PendingCompletion => {
-  const list = new TodoList({
+  const list = TodoList.make({
     id: 1,
     name: "Work",
-    items: items.map(
-      (item) =>
-        new TodoItem({
-          id: item.id,
-          title: item.title ?? `item ${item.id}`,
-          done: item.done,
-          deps: [...(item.deps ?? [])],
-        }),
+    items: items.map((item) =>
+      TodoItem.make({
+        id: item.id,
+        title: item.title ?? `item ${item.id}`,
+        done: item.done,
+        deps: [...(item.deps ?? [])],
+      }),
     ),
     nextItemId: items.reduce((max, item) => Math.max(max, item.id), 0) + 1,
   });

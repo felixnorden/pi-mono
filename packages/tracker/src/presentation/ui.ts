@@ -232,7 +232,7 @@ const widgetRows =
  */
 export const makeTrackerWidget = (state: TrackerState, theme: Theme): Component => {
   const list = activeList(state);
-  if (!list) {
+  if (list === undefined) {
     // No list is active: render nothing. The bridge hides the widget in this
     // case; an empty component keeps the seam safe regardless.
     return { render: () => [], invalidate: () => {} };
@@ -333,7 +333,7 @@ export const makeTrackerOverlay = (options: TrackerOverlayOptions): TrackerOverl
   let cachedSignature: string | undefined;
 
   const handleInput = (data: string): void => {
-    if (input) {
+    if (input !== null) {
       handleInputMode(data);
       return;
     }
@@ -369,7 +369,7 @@ export const makeTrackerOverlay = (options: TrackerOverlayOptions): TrackerOverl
   const handleMouse = (event: TuiMouseEvent): { handled: boolean } | undefined => {
     if (event.type !== "wheel") return undefined;
     const delta = event.wheelDelta ?? 0;
-    if (delta === 0 || input) return { handled: delta !== 0 };
+    if (delta === 0 || input !== null) return { handled: delta !== 0 };
     // pi normalizes wheel events to logical lines (the renderer applies
     // `WheelScrollAccelerator`), so the delta is the step count directly.
     const step = Math.abs(delta);
@@ -380,7 +380,7 @@ export const makeTrackerOverlay = (options: TrackerOverlayOptions): TrackerOverl
       if (count > 0) listIndex = wrap(listIndex + direction, count);
     } else {
       const list = activeList(state);
-      const count = list ? orderedItems(list).length : 0;
+      const count = list !== undefined ? orderedItems(list).length : 0;
       if (count > 0) itemIndex = wrap(itemIndex + direction, count);
     }
     options.requestRender();
@@ -456,7 +456,7 @@ export const makeTrackerOverlay = (options: TrackerOverlayOptions): TrackerOverl
     });
     lines.push(truncateToWidth(`  ${itemsHeader}`, width));
 
-    if (!activeListFor) {
+    if (activeListFor === undefined) {
       const hint =
         state.lists.length === 0
           ? "No lists yet — press n to create one"
@@ -495,7 +495,7 @@ export const makeTrackerOverlay = (options: TrackerOverlayOptions): TrackerOverl
     }
 
     // Input prompt / error line
-    if (input) {
+    if (input !== null) {
       lines.push("");
       const prompt =
         input.kind === "newList"
@@ -505,17 +505,17 @@ export const makeTrackerOverlay = (options: TrackerOverlayOptions): TrackerOverl
             : "Edit item title";
       lines.push(truncateToWidth(`  ${theme.fg("accent", `${prompt}:`)} ${input.buffer}▌`, width));
       lines.push(truncateToWidth(`  ${theme.fg("dim", "enter confirm · esc cancel")}`, width));
-    } else if (error) {
+    } else if (error !== null && error !== "") {
       lines.push("");
       lines.push(truncateToWidth(`  ${theme.fg("warning", `! ${error}`)}`, width));
-    } else if (notice) {
+    } else if (notice !== null && notice !== "") {
       lines.push("");
       lines.push(truncateToWidth(`  ${theme.fg("success", `✓ ${notice}`)}`, width));
     }
 
     // Help
     lines.push("");
-    const move = options.vim?.enabled ? "[↑↓←→/hjkl] move" : "[↑↓←→] move";
+    const move = (options.vim?.enabled ?? false) ? "[↑↓←→/hjkl] move" : "[↑↓←→] move";
     const help =
       mode === "lists"
         ? `[tab] items · [n] new · [d] delete · [c] copy · [space] toggle · ${move} · [enter] active · [esc] close`
@@ -581,7 +581,7 @@ export const makeTrackerOverlay = (options: TrackerOverlayOptions): TrackerOverl
         if (count > 0) listIndex = wrap(listIndex + step, count);
       } else {
         const list = activeList(state);
-        const count = list ? orderedItems(list).length : 0;
+        const count = list !== undefined ? orderedItems(list).length : 0;
         if (count > 0) itemIndex = wrap(itemIndex + step, count);
       }
       return;
@@ -647,7 +647,7 @@ export const makeTrackerOverlay = (options: TrackerOverlayOptions): TrackerOverl
 
   const handleItemsKey = (data: string, state: TrackerState): boolean => {
     const list = activeList(state);
-    if (!list) {
+    if (list === undefined) {
       if (data === "n") {
         input = { kind: "newList", buffer: "" };
         return true;
@@ -672,7 +672,7 @@ export const makeTrackerOverlay = (options: TrackerOverlayOptions): TrackerOverl
     }
     if (matchesKey(data, Key.enter) || data === "x") {
       const item = items[itemIndex];
-      if (!item) return true;
+      if (item === undefined) return true;
       void runAction({
         type: "updateItem",
         itemId: `${list.name}:${item.id}`,
@@ -686,7 +686,7 @@ export const makeTrackerOverlay = (options: TrackerOverlayOptions): TrackerOverl
     }
     if (data === "e") {
       const item = items[itemIndex];
-      if (!item) return true;
+      if (item === undefined) return true;
       input = {
         kind: "editItem",
         itemId: `${list.name}:${item.id}`,
@@ -696,7 +696,7 @@ export const makeTrackerOverlay = (options: TrackerOverlayOptions): TrackerOverl
     }
     if (data === "r") {
       const item = items[itemIndex];
-      if (!item) return true;
+      if (item === undefined) return true;
       void runAction({ type: "removeItem", itemId: `${list.name}:${item.id}` });
       return true;
     }
@@ -706,7 +706,7 @@ export const makeTrackerOverlay = (options: TrackerOverlayOptions): TrackerOverl
     }
     if (data === "c") {
       const item = items[itemIndex];
-      if (!item) return true;
+      if (item === undefined) return true;
       copyText(`${list.name}:${item.id} ${item.title}`, `item "${item.title}"`);
       return true;
     }
@@ -715,7 +715,7 @@ export const makeTrackerOverlay = (options: TrackerOverlayOptions): TrackerOverl
 
   const handleInputMode = (data: string): void => {
     const current = input;
-    if (!current) return;
+    if (current === null) return;
     if (matchesKey(data, Key.escape)) {
       input = null;
       error = null;
@@ -743,7 +743,7 @@ export const makeTrackerOverlay = (options: TrackerOverlayOptions): TrackerOverl
 
   const runAction = async (action: TrackerUiAction, afterSuccess?: () => void): Promise<void> => {
     const actionError = await options.onAction(action);
-    if (actionError) {
+    if (actionError !== null && actionError !== "") {
       error = actionError;
     } else {
       error = null;

@@ -36,7 +36,7 @@ export class EditorTintService extends Context.Service<
     ) => void;
     readonly getTint: () => ThemeColor | Color | undefined;
   }
->()("tui/editor/EditorTintService") {
+>()("@ftrdotdev/pi-tui/ui/editor-tint/EditorTintService") {
   static readonly layer = Layer.sync(EditorTintService, () => {
     let providers: readonly BorderTintProvider[] = [];
 

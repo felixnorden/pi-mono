@@ -1,3 +1,6 @@
+// Each test is its own entry point: it builds a fresh layer for one scenario and
+// runs its effects inside it, so providing there is the pattern the rule allows.
+/* oxlint-disable effecttsgo/strict-effect-provide */
 import { afterEach, assert, beforeEach, it, vi } from "@effect/vitest";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import { footerCtxDouble, stubChromePort } from "../../test-support/doubles.ts";
@@ -521,7 +524,8 @@ it.effect(
     Effect.gen(function* () {
       const svc = yield* FooterRenderService;
       for (const w of WIDTHS) {
-        assert.deepStrictEqual(yield* svc.render(w), FOOTER_EXPECTED[String(w)]);
+        const rendered = yield* svc.render(w);
+        assert.deepStrictEqual(rendered, FOOTER_EXPECTED[String(w)]);
       }
     }).pipe(Effect.provide(footerLayer())),
 );
@@ -529,8 +533,10 @@ it.effect(
 it.effect("FooterRenderService.render returns a single empty line for non-positive widths", () =>
   Effect.gen(function* () {
     const svc = yield* FooterRenderService;
-    assert.deepStrictEqual(yield* svc.render(0), [""]);
-    assert.deepStrictEqual(yield* svc.render(-1), [""]);
+    const zero = yield* svc.render(0);
+    assert.deepStrictEqual(zero, [""]);
+    const negative = yield* svc.render(-1);
+    assert.deepStrictEqual(negative, [""]);
   }).pipe(Effect.provide(footerLayer())),
 );
 

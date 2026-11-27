@@ -274,7 +274,7 @@ it("toTrackerEvent feeds the tracker a live inference/tool script", () => {
   ];
   for (const event of script) {
     const mapped = toTrackerEvent(event);
-    if (mapped) tracker.handle(mapped);
+    if (mapped !== undefined) tracker.handle(mapped);
   }
   const breakdown = tracker.breakdown(6000);
   // tool 2000..4000 = 2s; inference 1000..2000 + 4000..5000 = 2s.

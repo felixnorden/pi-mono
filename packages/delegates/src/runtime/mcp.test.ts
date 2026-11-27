@@ -1287,7 +1287,7 @@ it("a command substitution is refused", async () => {
     assert.strictEqual(host.diagnostics.length, 1);
     assert.strictEqual(host.diagnostics[0]?.code, "mcp.env_unsupported");
     assert.ok(host.diagnostics[0]?.detail.includes("demo"));
-    assert.ok(!host.diagnostics[0]?.detail.includes("op://vault/token"));
+    assert.ok(!(host.diagnostics[0]?.detail.includes("op://vault/token") ?? false));
   } finally {
     await host.close();
   }

@@ -1,3 +1,6 @@
+// Each test is its own entry point: it builds a fresh layer for one scenario and
+// runs its effects inside it, so providing there is the pattern the rule allows.
+/* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
 import type { ClassifierApi, ClassifierModel, ClassifierResult } from "@earendil-works/pi-ai";
@@ -107,7 +110,7 @@ const item = (spec: {
   readonly refs?: TodoItem["refs"];
   readonly produces?: TodoItem["produces"];
 }): TodoItem =>
-  new TodoItem({
+  TodoItem.make({
     id: spec.id,
     title: spec.title,
     description: spec.description ?? "",
@@ -120,7 +123,7 @@ const item = (spec: {
 /** A copy of `item` with only `done` changed. Fields stay explicit so the class
  * prototype survives; spreading the instance would drop it. */
 const withDone = (item: TodoItem, done: boolean): TodoItem =>
-  new TodoItem({
+  TodoItem.make({
     id: item.id,
     title: item.title,
     description: item.description,
@@ -131,9 +134,9 @@ const withDone = (item: TodoItem, done: boolean): TodoItem =>
   });
 
 const stateOf = (first: TodoItem, candidate: TodoItem, firstDone: boolean): TrackerState =>
-  new TrackerState({
+  TrackerState.make({
     lists: [
-      new TodoList({
+      TodoList.make({
         id: 1,
         name: "Work",
         items: [withDone(first, firstDone), withDone(candidate, false)],

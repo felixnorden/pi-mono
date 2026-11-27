@@ -151,7 +151,7 @@ export default function question(pi: ExtensionAPI) {
       let text =
         theme.style("question ", { fg: "toolTitle", bold: true }) +
         theme.fg("muted", `${qs.length} questions`);
-      if (labels) {
+      if (labels !== "") {
         text += theme.fg("dim", ` (${labels})`);
       }
       return new Text(text, 0, 0);
@@ -165,11 +165,11 @@ export default function question(pi: ExtensionAPI) {
             cancelled?: boolean;
           }
         | undefined;
-      if (!details || !Array.isArray(details.answers)) {
+      if (details === undefined || !Array.isArray(details.answers)) {
         const text = result.content[0];
         return new Text(text?.type === "text" ? text.text : "", 0, 0);
       }
-      if (details.cancelled) {
+      if (details.cancelled ?? false) {
         return new Text(theme.fg("warning", "Cancelled"), 0, 0);
       }
       // Group by question so a multi-select answer renders as one line.
@@ -183,7 +183,7 @@ export default function question(pi: ExtensionAPI) {
         const parts = ans.map((a) =>
           a.wasCustom
             ? `${theme.fg("muted", "(wrote) ")}${a.label}`
-            : `${a.index ? `${a.index}. ` : ""}${a.label}`,
+            : `${a.index !== undefined ? `${a.index}. ` : ""}${a.label}`,
         );
         return `${theme.fg("success", "✓ ")}${theme.fg("accent", id)}: ${parts.join(", ")}`;
       });

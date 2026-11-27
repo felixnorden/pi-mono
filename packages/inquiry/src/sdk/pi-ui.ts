@@ -10,7 +10,7 @@
  * core is pi-free.
  */
 
-import { Effect, Fiber, Queue } from "effect";
+import { Effect, Fiber, Queue, Schema } from "effect";
 import { existsSync } from "fs";
 import { homedir } from "os";
 import { delimiter, join } from "path";
@@ -27,6 +27,7 @@ import { FileSuggestions, Keyboard, Renderer } from "../core/services.ts";
 import { runQuestionnaire } from "../core/flow.ts";
 import type { KeyEvent } from "../core/keyboard.ts";
 import { parseKey } from "./keys.ts";
+import { isNonEmptyString } from "../core/text.ts";
 import { paintScene } from "./painter.ts";
 
 /**
@@ -36,7 +37,7 @@ import { paintScene } from "./painter.ts";
  */
 export const questionClipboardText = (state: MachineState): string => {
   const question = state.questions[state.currentTab];
-  if (!question) return "";
+  if (question === undefined) return "";
   const lines = [question.prompt, ...question.options.map((o, i) => `${i + 1}. ${o.label}`)];
   if (question.allowOther) lines.push(`${question.options.length + 1}. Type something.`);
   return lines.join("\n");
@@ -83,7 +84,9 @@ export const runQuestionUi = (
           Effect.catchCause((cause) =>
             Effect.sync(() => {
               console.error("question flow failed", cause);
-              done(new QuestionResult({ questions: [...questions], answers: [], cancelled: true }));
+              done(
+                QuestionResult.make({ questions: [...questions], answers: [], cancelled: true }),
+              );
             }),
           ),
         ),
@@ -121,7 +124,7 @@ export const runQuestionUi = (
           return;
         }
         const key = parseKey(data);
-        if (key) Effect.runSync(Queue.offer(keys, key));
+        if (key !== null) Effect.runSync(Queue.offer(keys, key));
       };
 
       return {
@@ -143,7 +146,7 @@ export const runQuestionUi = (
           return { handled: true };
         },
         dispose: () => {
-          Effect.runSync(Fiber.interrupt(fiber));
+          Fiber.interrupt(fiber).pipe(Effect.runSync);
         },
       };
     },
@@ -187,6 +190,15 @@ export const makeSceneRenderer = (
 };
 
 /**
+ * A failed completion lookup. The popup closes on any failure, so the error
+ * carries the cause for tracing only; it never reaches the user.
+ */
+class CompletionLookupError extends Schema.TaggedError<
+  CompletionLookupError,
+  { readonly brand: unique symbol }
+>()("CompletionLookupError", { cause: Schema.Unknown }) {}
+
+/**
  * File completion for the inline editor, backed by pi-tui's
  * `CombinedAutocompleteProvider` — the same machinery the main editor uses —
  * so `@` suggestions (fuzzy search, `~` expansion, quoted prefixes, directory
@@ -200,12 +212,14 @@ const makeFileSuggestions = (cwd: string): FileSuggestions["Service"] => {
   const provider = new CombinedAutocompleteProvider([], cwd, resolveFdPath());
   return {
     query: (text, cursor, force) =>
-      Effect.tryPromise(() =>
-        provider.getSuggestions([text], 0, codePointToUtf16(text, cursor), {
-          signal: new AbortController().signal,
-          force: force ?? false,
-        }),
-      ).pipe(
+      Effect.tryPromise({
+        try: () =>
+          provider.getSuggestions([text], 0, codePointToUtf16(text, cursor), {
+            signal: new AbortController().signal,
+            force: force ?? false,
+          }),
+        catch: (cause) => CompletionLookupError.make({ cause }),
+      }).pipe(
         Effect.map((result) =>
           result === null ? null : { prefix: result.prefix, items: result.items },
         ),
@@ -258,7 +272,7 @@ const resolveFdPath = (): string | undefined => {
     join(homedir(), ".config", "pi", "agent"),
   ];
   for (const dir of agentDirs) {
-    if (!dir) continue;
+    if (!isNonEmptyString(dir)) continue;
     for (const name of ["fd", "fdfind"]) {
       const candidate = join(dir, "bin", name);
       if (existsSync(candidate)) return candidate;

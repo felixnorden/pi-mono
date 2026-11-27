@@ -19,26 +19,25 @@ interface ItemSpec {
 }
 
 const listWith = (items: readonly ItemSpec[], name = "Work", id = 1): TodoList =>
-  new TodoList({
+  TodoList.make({
     id,
     name,
     nextItemId: items.length + 1,
-    items: items.map(
-      (item) =>
-        new TodoItem({
-          id: item.id,
-          title: item.title,
-          description: item.description ?? "",
-          refs: item.refs ?? [],
-          produces: item.produces ?? [],
-          done: item.done,
-          deps: item.deps ?? [],
-        }),
+    items: items.map((item) =>
+      TodoItem.make({
+        id: item.id,
+        title: item.title,
+        description: item.description ?? "",
+        refs: item.refs ?? [],
+        produces: item.produces ?? [],
+        done: item.done,
+        deps: item.deps ?? [],
+      }),
     ),
   });
 
 const stateOf = (lists: readonly TodoList[], activeListId: number | null = 1): TrackerState =>
-  new TrackerState({ lists: [...lists], activeListId, nextListId: lists.length + 1 });
+  TrackerState.make({ lists: [...lists], activeListId, nextListId: lists.length + 1 });
 
 const at = (snapshot: TrackerState, time: string): TimedSnapshot => ({ at: time, state: snapshot });
 

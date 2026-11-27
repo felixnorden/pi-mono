@@ -1,3 +1,6 @@
+// Each test is its own entry point: it builds a fresh layer for one scenario and
+// runs its effects inside it, so providing there is the pattern the rule allows.
+/* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { ActivityService } from "./activity.ts";
@@ -37,7 +40,8 @@ it.effect("every stateful service resolves from one build", () =>
       const runtime = yield* RuntimeInfoService;
 
       // Assert: one instance per tag, writing the snapshot the port reads.
-      assert.strictEqual(yield* SessionLifecycleService, lifecycle);
+      const lifecycleService = yield* SessionLifecycleService;
+      assert.strictEqual(lifecycleService, lifecycle);
       activity.handle({ type: "run_start", now: 0 });
       assert.strictEqual(activity.tracker(), host.state.tracker);
       assert.strictEqual(activity.tracker().isRunOpen(), true);
@@ -48,7 +52,8 @@ it.effect("every stateful service resolves from one build", () =>
 
       // The injected home directory reaches the consumer through the graph.
       const preview = yield* PreviewService;
-      assert.strictEqual(yield* preview.resolveFileRef("~", platform.homeDir), platform.homeDir);
+      const resolved = yield* preview.resolveFileRef("~", platform.homeDir);
+      assert.strictEqual(resolved, platform.homeDir);
 
       // The injected env read does too: one env-based runtime matches.
       yield* runtime.refresh(platform.homeDir);

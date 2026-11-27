@@ -24,7 +24,7 @@ const register = (): ToolDefinition<any, unknown, any> => {
     },
   });
   question(fakeApi);
-  if (!captured) throw new Error("registerTool was not called");
+  if (captured === undefined) throw new Error("registerTool was not called");
   return captured;
 };
 
@@ -131,17 +131,17 @@ describe("question tool renderers and execute (unchanged surfaces)", () => {
 
   it("execute keeps the marker out of the answer text", async () => {
     const tool = register();
-    const recorded = new Question({
+    const recorded = Question.make({
       id: "q1",
       label: "Q1",
       prompt: "Pick one?",
-      options: [new Option({ label: "First", recommended: true })],
+      options: [Option.make({ label: "First", recommended: true })],
       allowOther: false,
       multiple: false,
     });
-    const result = new QuestionResult({
+    const result = QuestionResult.make({
       questions: [recorded],
-      answers: [new Answer({ id: "q1", label: "First", wasCustom: false, index: 1 })],
+      answers: [Answer.make({ id: "q1", label: "First", wasCustom: false, index: 1 })],
       cancelled: false,
     });
     const custom = vi.fn(() => Promise.resolve(result));

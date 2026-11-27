@@ -39,6 +39,7 @@ import {
   type ImageDimensions,
 } from "@earendil-works/pi-tui";
 import { makeBorderedBox } from "../components/bordered-box.ts";
+import { isNonEmptyString } from "../utils.ts";
 import { obj, str, type Static } from "@earendil-works/pi-schema";
 
 export const MAX_BYTES = 50 * 1024; // 50KB, matching the built-in read limits
@@ -152,7 +153,7 @@ function findIspe(
       // FullBox children skip their 4-byte version/flags header.
       const childStart = FULLBOX_CONTAINERS.has(type) ? payloadStart + 4 : payloadStart;
       const found = findIspe(bytes, childStart, payloadEnd);
-      if (found) return found;
+      if (found !== null) return found;
     }
     if (payloadEnd <= offset) break;
     offset = payloadEnd;
@@ -167,7 +168,7 @@ function findIspe(
  */
 export function getAvifDimensions(bytes: Uint8Array): ImageDimensions | null {
   const ispe = findIspe(bytes, 0, bytes.length);
-  if (!ispe || ispe.length < 12) return null;
+  if (ispe === null || ispe.length < 12) return null;
   // ispe payload: version/flags (4) + width (4) + height (4).
   const width = readU32BE(bytes, ispe.offset + 4);
   const height = readU32BE(bytes, ispe.offset + 8);
@@ -254,7 +255,7 @@ export class PreviewService extends Context.Service<
     ) => Effect.Effect<string, PlatformError.BadArgument>;
     readonly read: (absPath: string) => Effect.Effect<PreviewData, PreviewReadError>;
   }
->()("tui/preview/PreviewService") {
+>()("@ftrdotdev/pi-tui/ui/preview/PreviewService") {
   /**
    * @param homedir - provider for the user's home directory (`~` expansion).
    *   Effect has no home-directory service, so the platform implementation is
@@ -313,7 +314,7 @@ export class PreviewService extends Context.Service<
           absPath: string,
         ): Effect.fn.Return<PreviewData, PreviewReadError> {
           const mime = mimeFromPath(absPath);
-          if (mime) {
+          if (isNonEmptyString(mime)) {
             // Image: read raw bytes (no string decoding, no byte/line capping), then
             // base64-encode and dimension-detect for pi-tui's Image component. The
             // base64 only lives in `details` for TUI rendering — it never reaches the
@@ -321,9 +322,8 @@ export class PreviewService extends Context.Service<
             const bytes = yield* fs
               .readFile(absPath)
               .pipe(
-                Effect.catch(
-                  (err: PlatformError.PlatformError) =>
-                    new PreviewReadError({ path: absPath, message: err.message }),
+                Effect.catch((err: PlatformError.PlatformError) =>
+                  PreviewReadError.make({ path: absPath, message: err.message }),
                 ),
               );
             const base64 = bytesToBase64(bytes);
@@ -345,9 +345,8 @@ export class PreviewService extends Context.Service<
           const raw = yield* fs
             .readFileString(absPath)
             .pipe(
-              Effect.catch(
-                (err: PlatformError.PlatformError) =>
-                  new PreviewReadError({ path: absPath, message: err.message }),
+              Effect.catch((err: PlatformError.PlatformError) =>
+                PreviewReadError.make({ path: absPath, message: err.message }),
               ),
             );
           const { content, truncated } = capContent(raw, maxBytes, maxLines);
@@ -421,7 +420,9 @@ export function renderBodyComponent(
     return new Markdown(content + note, 0, 0, getMarkdownTheme());
   }
 
-  const lines = data.lang ? highlightCode(data.content, data.lang) : data.content.split("\n");
+  const lines = isNonEmptyString(data.lang)
+    ? highlightCode(data.content, data.lang)
+    : data.content.split("\n");
   const max = expanded ? lines.length : Math.min(collapsedLines, lines.length);
   const out = lines.slice(0, max);
   if (max < lines.length || data.truncated) {
@@ -440,9 +441,10 @@ export function renderBodyComponent(
  */
 function makePreviewComponent(data: PreviewData, expanded: boolean, theme: Theme): Component {
   if (data.kind === "image") {
-    const caption = data.dimensions
-      ? `${data.path} (${data.dimensions.widthPx}x${data.dimensions.heightPx})`
-      : data.path;
+    const caption =
+      data.dimensions !== undefined
+        ? `${data.path} (${data.dimensions.widthPx}x${data.dimensions.heightPx})`
+        : data.path;
     return makeBorderedBox(new Text(theme.fg("accent", caption), 0, 0), theme, {
       label: theme.style("preview", { fg: "accent", bold: true }),
       bg: "customMessageBg",
@@ -543,8 +545,8 @@ export function registerPreview(
     // What the TUI renders — the full highlighted file.
     renderResult(result, options, theme, context) {
       const data = result.details as (PreviewData & { error?: string }) | undefined;
-      if (!data) return context.lastComponent ?? new Text("", 0, 0);
-      if (data.error) {
+      if (data === undefined) return context.lastComponent ?? new Text("", 0, 0);
+      if (isNonEmptyString(data.error)) {
         return makeBorderedBox(new Text(`preview failed: ${data.error}`, 0, 0), theme, {
           label: theme.style("preview", { fg: "warning", bold: true }),
           color: "warning",
@@ -560,7 +562,7 @@ export function registerPreview(
   // =========================================================================
   pi.registerEntryRenderer("preview", (entry, { expanded }, theme) => {
     const data = entry.data as PreviewData | undefined;
-    if (!data) {
+    if (data === undefined) {
       const noData = new Container();
       noData.addChild(new Text(theme.fg("warning", "[preview] no data"), 0, 0));
       return makeBorderedBox(noData, theme, {
@@ -605,11 +607,16 @@ export function registerPreview(
   // shows only the text call-row. Mirror the `/preview` command and append the
   // display record as a custom entry so the entry renderer above draws it.
   pi.on("tool_execution_end", (event, ctx) => {
-    if (!event.parentToolCallId || event.toolName !== "preview") return;
+    if (
+      event.parentToolCallId === undefined ||
+      event.parentToolCallId === "" ||
+      event.toolName !== "preview"
+    )
+      return;
     if (ctx.mode !== "tui") return;
     const data = (event.result as { details?: PreviewData | PreviewDataError } | undefined)
       ?.details;
-    if (!data || "error" in data) return;
+    if (data === undefined || "error" in data) return;
     pi.appendEntry("preview", data);
   });
 
@@ -618,7 +625,7 @@ export function registerPreview(
       "Display a file in the chat for the user to read (TUI only, not sent to the model).",
     handler: async (args, ctx) => {
       const path = args.trim();
-      if (!path) {
+      if (path === "") {
         ctx.ui.notify("usage: /preview <path>", "warning");
         return;
       }

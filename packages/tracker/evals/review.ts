@@ -152,7 +152,7 @@ const evidenceSection = (evidence: StoredEvidence | undefined): string => {
   const lines = evidence.entries.map((entry, index) => {
     const clockText = clock(entry.at);
     const name = entry.name === undefined ? "" : ` \`${entry.name}\``;
-    const error = entry.isError === true ? " **error**" : "";
+    const error = (entry.isError ?? false) ? " **error**" : "";
     return `${index + 1}. [${clockText}] **${entry.kind}**${name}${error} ${entry.text.replace(/\n+/g, " ")}`;
   });
   const omitted =

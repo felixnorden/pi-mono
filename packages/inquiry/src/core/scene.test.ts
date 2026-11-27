@@ -24,11 +24,11 @@ import {
 import { emptyEditor } from "./editor.ts";
 
 const question = (over: Partial<QuestionType> = {}): QuestionType =>
-  new Question({
+  Question.make({
     id: "q1",
     label: "Q1",
     prompt: "Pick one?",
-    options: [new Option({ label: "Yes" }), new Option({ label: "No" })],
+    options: [Option.make({ label: "Yes" }), Option.make({ label: "No" })],
     allowOther: true,
     multiple: false,
     ...over,
@@ -88,7 +88,10 @@ describe("buildScene: single question", () => {
 
   it("shows descriptions indented under options", () => {
     const q = question({
-      options: [new Option({ label: "Yes", description: "Go ahead" }), new Option({ label: "No" })],
+      options: [
+        Option.make({ label: "Yes", description: "Go ahead" }),
+        Option.make({ label: "No" }),
+      ],
     });
     const scene = buildScene(initialMachineState([q]), 40);
     const lines = plainLines(scene);
@@ -108,7 +111,7 @@ describe("buildScene: single question", () => {
 describe("buildScene: recommended options", () => {
   const recommended = (over: Partial<QuestionType> = {}): QuestionType =>
     question({
-      options: [new Option({ label: "Yes", recommended: true }), new Option({ label: "No" })],
+      options: [Option.make({ label: "Yes", recommended: true }), Option.make({ label: "No" })],
       ...over,
     });
 
@@ -139,7 +142,7 @@ describe("buildScene: recommended options", () => {
 
   it("wraps a marked long label past the marker", () => {
     const q = question({
-      options: [new Option({ label: "Document the deployment guard", recommended: true })],
+      options: [Option.make({ label: "Document the deployment guard", recommended: true })],
     });
     const lines = plainLines(buildScene(initialMachineState([q]), 26));
     expect(lines[3]).toBe(boxed("→ ✓ 1. Document the", 26));
@@ -209,7 +212,10 @@ describe("buildScene: multi question", () => {
 
   it("indents the custom answer subtitle like option descriptions", () => {
     const q = question({
-      options: [new Option({ label: "Yes", description: "Go ahead" }), new Option({ label: "No" })],
+      options: [
+        Option.make({ label: "Yes", description: "Go ahead" }),
+        Option.make({ label: "No" }),
+      ],
     });
     let state = initialMachineState([q, question({ id: "q2", label: "Q2", prompt: "Second?" })]);
     state = step(state, KeyEvent.down).state;

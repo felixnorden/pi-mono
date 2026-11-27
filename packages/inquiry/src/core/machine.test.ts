@@ -15,11 +15,11 @@ import {
 } from "./machine.ts";
 
 const question = (over: Partial<QuestionType> = {}): QuestionType =>
-  new Question({
+  Question.make({
     id: "q1",
     label: "Q1",
     prompt: "Pick one?",
-    options: [new Option({ label: "Yes" }), new Option({ label: "No" })],
+    options: [Option.make({ label: "Yes" }), Option.make({ label: "No" })],
     allowOther: true,
     multiple: false,
     ...over,
@@ -261,7 +261,7 @@ describe("multi question", () => {
   it("carries the recommendation on every option row and false on 'Type something.'", () => {
     const state = initialMachineState([
       question({
-        options: [new Option({ label: "Yes", recommended: true }), new Option({ label: "No" })],
+        options: [Option.make({ label: "Yes", recommended: true }), Option.make({ label: "No" })],
       }),
     ]);
     expect(currentOptions(state).map((o) => o.recommended)).toEqual([true, false, false]);
@@ -361,7 +361,7 @@ describe("multi-select question", () => {
     const state = initialMachineState([
       question({
         multiple: true,
-        options: [new Option({ label: "Yes", recommended: true }), new Option({ label: "No" })],
+        options: [Option.make({ label: "Yes", recommended: true }), Option.make({ label: "No" })],
       }),
     ]);
     const entries = multiEntries(state);

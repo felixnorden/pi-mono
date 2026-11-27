@@ -106,5 +106,5 @@ it("the command lists the full registry", async () => {
 
   const sections = await sectionAfter(stub, ["delegate_launch"]);
   assert.ok(sections[DELEGATES_SECTION]?.includes("scout"));
-  assert.ok(!sections[DELEGATES_SECTION]?.includes("auditor"));
+  assert.ok(!(sections[DELEGATES_SECTION]?.includes("auditor") ?? false));
 });

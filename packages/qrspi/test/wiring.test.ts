@@ -22,7 +22,7 @@ function stubPi() {
   return {
     fire: (event: Record<string, unknown>, cwd: string) => {
       const handler = handlers.get("tool_call");
-      if (!handler) throw new Error("tool_call handler not registered");
+      if (handler === undefined) throw new Error("tool_call handler not registered");
       return handler(event, { cwd, hasUI: false, ui: { notify: () => {} } });
     },
   };

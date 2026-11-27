@@ -39,7 +39,7 @@ const neverRuntime = (state: { aborted: boolean }): SessionRuntime =>
           state.aborted = true;
           reject(new Error("aborted"));
         };
-        if (signal?.aborted === true) abort();
+        if (signal?.aborted ?? false) abort();
         else signal?.addEventListener("abort", abort, { once: true });
       }),
     harness: { waitForTask: () => new Promise(() => {}) },

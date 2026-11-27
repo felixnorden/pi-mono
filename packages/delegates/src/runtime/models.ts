@@ -73,7 +73,7 @@ export const UnsupportedCapability = Schema.Union([
   Schema.Literal("deferredCancel"),
   Schema.Literal("providerEnumeration"),
 ]);
-export type UnsupportedCapability = Schema.Schema.Type<typeof UnsupportedCapability>;
+export type UnsupportedCapability = typeof UnsupportedCapability.Type;
 
 export class UnsupportedModelCapability extends Schema.TaggedError<
   UnsupportedModelCapability,
@@ -84,7 +84,7 @@ const unsupported = (
   capability: UnsupportedCapability,
   provider: string | undefined,
 ): UnsupportedModelCapability =>
-  new UnsupportedModelCapability({
+  UnsupportedModelCapability.make({
     capability,
     message:
       `The host's model registry cannot serve ${capability}` +

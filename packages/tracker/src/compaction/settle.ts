@@ -50,7 +50,7 @@ export class SettleDecider extends Context.Service<
       readonly signal?: AbortSignal | undefined;
     }) => Effect.Effect<SettleDecision>;
   }
->()("tracker/SettleDecider") {
+>()("@ftrdotdev/pi-tracker/compaction/settle/SettleDecider") {
   static readonly layer = (
     probe: FileProbe,
   ): Layer.Layer<

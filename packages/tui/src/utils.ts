@@ -11,6 +11,14 @@ import {
 export { truncateToWidth, visibleWidth };
 
 /**
+ * True when a string carries text. Optional strings read from JSON, the
+ * environment, and pi context are `string | undefined`, and the empty string
+ * means the same thing: absent.
+ */
+export const isNonEmptyString = (value: string | undefined): value is string =>
+  value !== undefined && value !== "";
+
+/**
  * Strip ANSI, OSC, and APC terminal sequences from a themed string. Used for
  * plain-text comparisons and for measuring content without styling noise.
  */
@@ -25,7 +33,7 @@ export function stripAnsi(text: string): string {
  */
 export function formatCwd(cwd: string): string {
   const home = process.env.HOME || process.env.USERPROFILE;
-  if (!home) return cwd;
+  if (!isNonEmptyString(home)) return cwd;
   const resolvedCwd = resolve(cwd);
   const resolvedHome = resolve(home);
   const rel = relative(resolvedHome, resolvedCwd);
@@ -107,15 +115,15 @@ export function formatDuration(ms: number): string {
 export function formatModelLabel(
   model: { provider?: string; id?: string } | null | undefined,
 ): string {
-  if (!model?.id) return "no-model";
-  return model.provider ? `${model.provider}/${model.id}` : model.id;
+  if (!isNonEmptyString(model?.id)) return "no-model";
+  return isNonEmptyString(model.provider) ? `${model.provider}/${model.id}` : model.id;
 }
 
 /**
  * Capitalized provider display label; `Unknown` when absent.
  */
 export function formatProviderLabel(provider: string | undefined): string {
-  if (!provider) return "Unknown";
+  if (!isNonEmptyString(provider)) return "Unknown";
   return provider.charAt(0).toUpperCase() + provider.slice(1);
 }
 

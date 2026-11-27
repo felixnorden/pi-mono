@@ -98,7 +98,7 @@ const windowOf = (entries: readonly Entry[], maxLines: number | undefined): read
   const selectedEntry = entries[selectedLine];
   let first = selectedLine;
   let anchor = selectedLine;
-  while (entries[anchor + 1]?.continuation === true) anchor += 1;
+  while (entries[anchor + 1]?.continuation ?? false) anchor += 1;
   if (selectedEntry !== undefined) {
     while (entries[anchor + 1]?.follows === selectedEntry.id) anchor += 1;
   }

@@ -37,7 +37,7 @@ export const SingleRequest = Schema.Struct({
   task: Schema.String,
   definition: Schema.optional(InlineDefinition),
 });
-export type SingleRequest = Schema.Schema.Type<typeof SingleRequest>;
+export type SingleRequest = typeof SingleRequest.Type;
 
 export const ReviewRequest = Schema.Struct({
   kind: Schema.Literal("review"),
@@ -45,7 +45,7 @@ export const ReviewRequest = Schema.Struct({
   reviewers: Schema.Array(Schema.Struct({ agent: Schema.String })),
   lane: Schema.optional(Schema.String),
 });
-export type ReviewRequest = Schema.Schema.Type<typeof ReviewRequest>;
+export type ReviewRequest = typeof ReviewRequest.Type;
 
 export const WorkflowRequest = Schema.Struct({
   kind: Schema.Literal("workflow"),
@@ -53,7 +53,7 @@ export const WorkflowRequest = Schema.Struct({
   script: Schema.String,
   lane: Schema.optional(Schema.String),
 });
-export type WorkflowRequest = Schema.Schema.Type<typeof WorkflowRequest>;
+export type WorkflowRequest = typeof WorkflowRequest.Type;
 
 /** The largest script a workflow launch accepts, in UTF-8 bytes. */
 export const MAX_SCRIPT_BYTES = 65_536;
@@ -144,7 +144,7 @@ const planned = (
   const model = definition.model;
   if (model === undefined || model.provider === "" || model.modelId === "") {
     return Effect.fail(
-      new HostModelMissing({
+      HostModelMissing.make({
         message:
           `Definition "${definition.name}" has no host model: model.provider and ` +
           `model.modelId are empty. Select a model in the session or set both on the definition.`,
@@ -170,7 +170,7 @@ export const planLaunch = (
   if (inline === undefined) {
     if (registered === undefined) {
       return Effect.fail(
-        new DefinitionNotFound({
+        DefinitionNotFound.make({
           message: `Definition "${request.agent}" not found. Available: ${availableDefinitionNames(catalogue)}.`,
         }),
       );
@@ -195,7 +195,7 @@ export const planLaunch = (
   const widened = inline.tools.filter((name) => !registered.tools.includes(name));
   if (widened.length > 0) {
     return Effect.fail(
-      new DefinitionWidened({
+      DefinitionWidened.make({
         message:
           `Inline definition "${inline.name}" adds tools the registered definition ` +
           `"${registered.name}" does not allow: ${widened.join(", ")}.`,
@@ -287,7 +287,7 @@ const finish = async (
 /** A codemode definition accepts workflow launches only. */
 const assertWorkflowOnly = (agent: string, definition: AgentDefinition): void => {
   if (definition.codemode === "runs") {
-    throw new WorkflowOnly({
+    throw WorkflowOnly.make({
       message: `Definition "${agent}" runs workflows only; launch it with kind: "workflow".`,
     });
   }
@@ -296,7 +296,7 @@ const assertWorkflowOnly = (agent: string, definition: AgentDefinition): void =>
 /** A workflow needs the definition's `codemode: "runs"`; without it, no run is claimed. */
 const assertWorkflowEnabled = (agent: string, definition: AgentDefinition): void => {
   if (definition.codemode !== "runs") {
-    throw new WorkflowNotEnabled({
+    throw WorkflowNotEnabled.make({
       message:
         `Definition "${agent}" does not enable code mode; a workflow launch needs ` +
         `codemode: "runs" on the registered definition.`,
@@ -307,7 +307,7 @@ const assertWorkflowEnabled = (agent: string, definition: AgentDefinition): void
 const assertScriptSize = (script: string): void => {
   const bytes = Buffer.byteLength(script, "utf8");
   if (bytes > MAX_SCRIPT_BYTES) {
-    throw new WorkflowTooLarge({
+    throw WorkflowTooLarge.make({
       message: `The script is ${bytes} bytes; a workflow script may be at most ${MAX_SCRIPT_BYTES} bytes.`,
     });
   }

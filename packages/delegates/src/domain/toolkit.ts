@@ -50,7 +50,7 @@ export const ApprovalRule = Schema.Struct({
    */
   match: Schema.optional(Schema.String),
 });
-export type ApprovalRule = Schema.Schema.Type<typeof ApprovalRule>;
+export type ApprovalRule = typeof ApprovalRule.Type;
 
 /** A `Schema.Struct`, so the type, the document encoding and the arbitrary have one source. */
 export const ToolkitRecord = Schema.Struct({
@@ -65,7 +65,7 @@ export const ToolkitRecord = Schema.Struct({
   /** The registered definition's declared skills, which the prompt section renders. */
   skills: Schema.Array(Schema.String),
 });
-export type ToolkitRecord = Schema.Schema.Type<typeof ToolkitRecord>;
+export type ToolkitRecord = typeof ToolkitRecord.Type;
 
 const VERSION_WITH_SKILLS = 2;
 const VERSION_WITH_RUN_TASK = 3;
@@ -158,7 +158,7 @@ const namespacesOf = (resolver: ToolkitResolver): string =>
 
 /** A pattern outside the grammar is refused before anything is resolved. */
 const grammarFailure = (pattern: string, resolver: ToolkitResolver): ToolkitUnresolved =>
-  new ToolkitUnresolved({
+  ToolkitUnresolved.make({
     message:
       `Only "mcp__<server>__*" patterns are allowed: ${pattern}. ` +
       `Available namespaces: ${namespacesOf(resolver)}.`,
@@ -203,7 +203,7 @@ const expandToolNames = (
     if (matched.length === 0) {
       return {
         kind: "failed",
-        error: new ToolkitUnresolved({ message: patternMessage(name, resolver) }),
+        error: ToolkitUnresolved.make({ message: patternMessage(name, resolver) }),
       };
     }
     expanded.push(...matched);
@@ -227,7 +227,7 @@ export const bindToolkit = (
   );
   if (reserved.length > 0) {
     return Effect.fail(
-      new ToolkitUnresolved({
+      ToolkitUnresolved.make({
         message: `Extension "${reserved[0]}" is reserved; set codemode: "runs" on the definition instead.`,
       }),
     );
@@ -237,7 +237,7 @@ export const bindToolkit = (
   const expanded = expansion.names;
   // A codemode-exposed tool needs the codemode extension; a deferred one needs `tool_search`.
   const needsCodemode = expanded.some((name) => resolver.codemodeTools.includes(name));
-  const needsToolSearch = expanded.some((name) => resolver.tool(name)?.deferred === true);
+  const needsToolSearch = expanded.some((name) => resolver.tool(name)?.deferred ?? false);
   const mcpExtensions = resolver.mcpServers
     .filter((server) => server.tools.some((tool) => expanded.includes(tool)))
     .map((server) => server.extension);
@@ -272,7 +272,7 @@ export const bindToolkit = (
   const missingSkills = skills.filter((name) => resolver.skill(name) === undefined);
   if (missingExtensions.length > 0 || missingTools.length > 0 || missingSkills.length > 0) {
     return Effect.fail(
-      new ToolkitUnresolved({
+      ToolkitUnresolved.make({
         message: [
           sentence("Unresolved extensions", missingExtensions),
           sentence("Unresolved tools", missingTools),
@@ -343,7 +343,10 @@ export const resolveStoredToolkit = (
   skills: readonly string[] = [],
 ): {
   readonly missing: readonly string[];
-  readonly available: { readonly extensions: readonly string[]; readonly tools: readonly string[] };
+  readonly available: {
+    readonly extensions: readonly string[];
+    readonly tools: readonly string[];
+  };
 } => {
   const missing: string[] = [];
   // A read-only runtime connects to nothing, so it cannot verify an MCP name.

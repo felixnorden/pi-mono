@@ -243,8 +243,9 @@
 - Make `update_item` batching per-list and mirror `add_item`.
 
   - `update_item`'s batch form changed from `items=[{item_id, text?, done?}, ...]`
-    (each id naming its own list) to `list_id` (required) + `items=[{index, text?,
-    done?}, ...]`, where `index` is the item's 1-based position in that list.
+    (each id naming its own list) to `list_id` (required) plus
+    `items=[{index, text?, done?}, ...]`, where `index` is the item's 1-based
+    position in that list.
     This mirrors `add_item`'s `list_id + text[]` shape, so one batch stays within
     a single list.
   - The scalar `item_id` + `text`/`done` form is unchanged.

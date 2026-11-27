@@ -1,6 +1,7 @@
 import { Duration, Effect, Fiber, Option, Path, Stream } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import * as CP from "effect/process";
+import { isNonEmptyString } from "./utils.ts";
 
 /** The version probe's fixed time cap (parity with the old `execFile` call). */
 const VERSION_TIMEOUT_MS = Duration.millis(2500);
@@ -195,14 +196,16 @@ export const platformRuntimeEnv = (
   getEnv: (name: string) => string | undefined,
 ): RuntimeEnv => ({
   matches: Effect.fnUntraced(function* (cwd: string, def: RuntimeDef) {
-    if (def.env && getEnv(def.env)) return true;
+    // One env read: an empty name means "no environment marker" either way.
+    const envValue = isNonEmptyString(def.env) ? getEnv(def.env) : undefined;
+    if (isNonEmptyString(envValue)) return true;
     for (const file of def.files) {
       if (yield* exists(fs, path.join(cwd, file))) return true;
     }
     for (const folder of def.folders ?? []) {
       if (yield* exists(fs, path.join(cwd, folder))) return true;
     }
-    if (def.extensions) {
+    if (def.extensions !== undefined && def.extensions.length > 0) {
       const entries = yield* readDirectory(fs, cwd);
       if (entries.some((entry) => def.extensions!.some((ext) => entry.endsWith(ext)))) {
         return true;
@@ -223,18 +226,23 @@ export const platformRuntimeEnv = (
       });
       parts.push(`${file}:${mtime}`);
     }
-    if (def.extensions || def.folders) {
+    // A present-but-empty list matches nothing, so only a non-empty one makes the
+    // directory listing part of the fingerprint.
+    if (
+      (def.extensions !== undefined && def.extensions.length > 0) ||
+      (def.folders !== undefined && def.folders.length > 0)
+    ) {
       const entries = yield* readDirectory(fs, cwd);
       parts.push(...entries.slice().sort());
     }
     const envValue = def.env === undefined ? undefined : getEnv(def.env);
-    if (envValue) parts.push(`${def.env}=${envValue}`);
+    if (isNonEmptyString(envValue)) parts.push(`${def.env}=${envValue}`);
     return parts.join("\0");
   }),
   version: Effect.fnUntraced(
     function* (def: RuntimeDef, cwd: string) {
       const command = def.versionCommand;
-      if (!command) return undefined;
+      if (command === undefined) return undefined;
       // One run: drain both pipes (an unread pipe blocks a chatty child), keep
       // the head of stdout, then read the exit code. `execFile` rejected on a
       // non-zero exit and the old `catch` made that "no version"; the platform
@@ -244,7 +252,7 @@ export const platformRuntimeEnv = (
           const handle = yield* spawner.spawn(
             CP.ChildProcess.make(command.cmd, command.args ?? [], { cwd }),
           );
-          const stderrDrain = yield* Effect.forkChild(Stream.runDrain(handle.stderr));
+          const stderrDrain = yield* Stream.runDrain(handle.stderr).pipe(Effect.forkChild);
           const kept: Uint8Array[] = [];
           let keptBytes = 0;
           yield* Stream.runForEach(handle.stdout, (chunk) =>
@@ -269,7 +277,7 @@ export const platformRuntimeEnv = (
         }),
       );
       if (output === undefined) return undefined;
-      if (command.pattern) return output.match(command.pattern)?.[1];
+      if (command.pattern !== undefined) return output.match(command.pattern)?.[1];
       return output.trim() || undefined;
     },
     Effect.timeoutOption(VERSION_TIMEOUT_MS),

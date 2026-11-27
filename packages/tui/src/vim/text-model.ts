@@ -67,7 +67,7 @@ export interface VimTextModelShape {
  * through the session's effect context.
  */
 export class VimTextModel extends Context.Service<VimTextModel, VimTextModelShape>()(
-  "tui/vim/VimTextModel",
+  "@ftrdotdev/pi-tui/vim/text-model/VimTextModel",
 ) {
   static layerFrom(model: VimTextModelShape): Layer.Layer<VimTextModel> {
     return Layer.succeed(VimTextModel, VimTextModel.of(model));

@@ -22,7 +22,7 @@ const withCache = (env: RuntimeEnv): RuntimeEnv => {
       const fingerprint = yield* env.fingerprint(cwd, def);
       const key = `${cwd}\0${def.name}`;
       const cached = cache.get(key);
-      if (cached && cached.fingerprint === fingerprint) return cached.version;
+      if (cached !== undefined && cached.fingerprint === fingerprint) return cached.version;
       const version = yield* env.version(def, cwd);
       cache.set(key, { fingerprint, version });
       while (cache.size > CACHE_MAX) {
@@ -64,7 +64,7 @@ export class RuntimeInfoService extends Context.Service<
     /** Asynchronous probe; publishes only if the session generation is unchanged. */
     readonly refresh: (cwd: string) => Effect.Effect<void>;
   }
->()("tui/runtime/RuntimeInfoService") {
+>()("@ftrdotdev/pi-tui/runtime-service/RuntimeInfoService") {
   /** Real layer: platform services + the injected env read + the lifecycle generation. */
   static layer(
     getState: () => FooterState,

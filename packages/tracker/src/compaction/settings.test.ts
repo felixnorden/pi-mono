@@ -1,3 +1,6 @@
+// Each test is its own entry point: it builds a fresh layer for one scenario and
+// runs its effects inside it, so providing there is the pattern the rule allows.
+/* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it } from "@effect/vitest";
 import { Effect, Option, PlatformError } from "effect";
 import * as FileSystem from "effect/FileSystem";
@@ -272,7 +275,8 @@ it.effect("load resolves every value from the shared contract fixture", () =>
 
 it.effect("load reads the enabled, classifier, and probability keys the contract names", () =>
   Effect.gen(function* () {
-    const parsed = JSON.parse(yield* readFixture) as {
+    const fixtureText = yield* readFixture;
+    const parsed = JSON.parse(fixtureText) as {
       smartCompaction: Record<string, unknown>;
     };
     assert.strictEqual(SMART_COMPACTION_KEY in parsed, true);

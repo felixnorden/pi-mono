@@ -67,8 +67,8 @@ const itemProduces = Schema.Array(declaredProduct).pipe(
   Schema.withConstructorDefault(Effect.succeed([])),
 );
 
-export type DeclaredReference = Schema.Schema.Type<typeof declaredReference>;
-export type DeclaredProduct = Schema.Schema.Type<typeof declaredProduct>;
+export type DeclaredReference = typeof declaredReference.Type;
+export type DeclaredProduct = typeof declaredProduct.Type;
 
 /**
  * Sentinel for a list that stored no item id counter, which means the snapshot
@@ -123,7 +123,7 @@ export class TrackerState extends Schema.Class<TrackerState, { readonly brand: u
  * constructors validate their input (`new TodoItem({ text: 42, ... })` throws).
  */
 export const emptyState = (): TrackerState =>
-  new TrackerState({ lists: [], activeListId: null, nextListId: 1 });
+  TrackerState.make({ lists: [], activeListId: null, nextListId: 1 });
 
 // --------------------------------------------------------------------------
 // Legacy snapshot tolerance
@@ -131,7 +131,7 @@ export const emptyState = (): TrackerState =>
 
 /** A copy of `item` with a replaced id. */
 const withId = (item: TodoItem, id: number): TodoItem =>
-  new TodoItem({
+  TodoItem.make({
     id,
     title: item.title,
     description: item.description,
@@ -152,7 +152,7 @@ const withId = (item: TodoItem, id: number): TodoItem =>
  */
 const migrateList = (list: TodoList): TodoList => {
   if (list.nextItemId === LEGACY_ITEM_COUNTER) {
-    return new TodoList({
+    return TodoList.make({
       id: list.id,
       name: list.name,
       items: list.items.map((item, index) => withId(item, index + 1)),
@@ -169,7 +169,7 @@ const migrateList = (list: TodoList): TodoList => {
     counter += 1;
     return assigned;
   });
-  return new TodoList({ id: list.id, name: list.name, items, nextItemId: counter });
+  return TodoList.make({ id: list.id, name: list.name, items, nextItemId: counter });
 };
 
 /**
@@ -177,7 +177,7 @@ const migrateList = (list: TodoList): TodoList => {
  * every list has a counter above its ids. Pure; called once per restore.
  */
 export const migrateState = (state: TrackerState): TrackerState =>
-  new TrackerState({
+  TrackerState.make({
     lists: state.lists.map(migrateList),
     activeListId: state.activeListId,
     nextListId: state.nextListId,

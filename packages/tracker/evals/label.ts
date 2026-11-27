@@ -200,7 +200,7 @@ const ttySession = (): LabelSession => {
   process.stdin.on("keypress", (str: string | undefined, key: Key) => {
     // Raw mode delivers Ctrl-C as a key, not as a signal.
     const value =
-      key.ctrl && (key.name === "c" || key.name === "d") ? "q" : (str ?? key.name ?? "");
+      (key.ctrl ?? false) && (key.name === "c" || key.name === "d") ? "q" : (str ?? key.name ?? "");
     if (resolveNext === undefined) {
       pending.push(value);
       return;
@@ -260,7 +260,7 @@ const main = async (): Promise<void> => {
     if (sample !== undefined) process.stdout.write(`${formatSampleSplit(sample, cases)}\n`);
     return;
   }
-  if (process.stdin.isTTY !== true || typeof process.stdin.setRawMode !== "function") {
+  if (!(process.stdin.isTTY ?? false) || typeof process.stdin.setRawMode !== "function") {
     process.stderr.write(
       "this labeler needs an interactive terminal.\nsplit a terminal and run: cd packages/tracker && bun run eval:label\nuse --report for the counts without a terminal.\n",
     );

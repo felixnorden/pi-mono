@@ -16,7 +16,7 @@ import {
   multiEntries,
   type SuggestionState,
 } from "./machine.ts";
-import { truncateToWidth, visibleWidth } from "./text.ts";
+import { isNonEmptyString, truncateToWidth, visibleWidth } from "./text.ts";
 import type { EditorState } from "./editor.ts";
 
 export type Style =
@@ -42,7 +42,7 @@ export interface Scene {
   readonly lines: readonly SceneLine[];
 }
 
-export const span = (text: string, style?: Style, bold = false): Span => ({
+export const span = (text: string, style?: Style, bold: boolean = false): Span => ({
   text,
   ...(style === undefined ? {} : { style }),
   ...(bold ? { bold: true } : {}),
@@ -198,7 +198,7 @@ const optionRowPrefix = (selected: boolean, recommended: boolean): SceneLine => 
 export const buildScene = (state: MachineState, width: number): Scene => {
   const renderWidth = Math.max(1, width);
   const frame = buildBoxFrame(renderWidth, { paddingX: 0 });
-  if (!frame) return { lines: [] };
+  if (frame === null) return { lines: [] };
   const contentWidth = frame.contentWidth;
   const lines: SceneLine[] = [];
   const question = state.questions[state.currentTab];
@@ -219,7 +219,7 @@ export const buildScene = (state: MachineState, width: number): Scene => {
   };
 
   const renderOptions = (): void => {
-    if (question?.multiple) {
+    if (question?.multiple ?? false) {
       renderMultiOptions();
       return;
     }
@@ -230,12 +230,14 @@ export const buildScene = (state: MachineState, width: number): Scene => {
       const labelText = `${i + 1}. ${option.label}${isOther && state.inputMode ? " ✎" : ""}`;
       const color = selected || (isOther && state.inputMode) ? "accent" : "text";
       pushWrapped(optionRowPrefix(selected, option.recommended), [span(labelText, color)]);
-      if (option.description) {
+      if (isNonEmptyString(option.description)) {
         pushWrapped([span(OPTION_TEXT_INDENT)], [span(option.description, "muted")]);
-      } else if (option.isOther && !state.inputMode && question) {
+      } else if (option.isOther && !state.inputMode && question !== undefined) {
         // Show an existing custom answer as a subtitle under "Type something".
+        // The strict comparison, rather than `?? false`, is what narrows
+        // `answer` for the label read below.
         const answer = state.answers.get(question.id)?.[0];
-        if (answer?.wasCustom) {
+        if (answer?.wasCustom === true) {
           pushWrapped(
             [span(OPTION_TEXT_INDENT)],
             [span(`Current answer: ${answer.label}`, "muted")],
@@ -270,7 +272,7 @@ export const buildScene = (state: MachineState, width: number): Scene => {
       pushWrapped(optionRowPrefix(selected, entry.kind === "option" && entry.recommended), [
         span(labelText, selected ? "accent" : "text"),
       ]);
-      if (description) {
+      if (isNonEmptyString(description)) {
         pushWrapped([span(OPTION_TEXT_INDENT)], [span(description, "muted")]);
       }
     }
@@ -303,7 +305,7 @@ export const buildScene = (state: MachineState, width: number): Scene => {
   }
 
   // Content
-  if (state.inputMode && question) {
+  if (state.inputMode && question !== undefined) {
     pushWrapped([span(" ")], [span(question.prompt, "text")]);
     lines.push([]);
     renderOptions();
@@ -314,7 +316,7 @@ export const buildScene = (state: MachineState, width: number): Scene => {
     for (const editorLine of buildEditorBox(state.editor, Math.max(1, contentWidth - 1))) {
       lines.push([span(" "), ...editorLine]);
     }
-    if (state.suggestions) {
+    if (state.suggestions !== null) {
       for (const popupLine of buildSuggestionPopup(
         state.suggestions,
         Math.max(1, contentWidth - 4),
@@ -323,7 +325,7 @@ export const buildScene = (state: MachineState, width: number): Scene => {
       }
     }
     lines.push([]);
-    if (state.suggestions) {
+    if (state.suggestions !== null) {
       pushWrapped([span(" ")], [span("↑↓ pick • Enter/Tab complete • Esc close", "dim")]);
     } else {
       pushWrapped(
@@ -336,7 +338,7 @@ export const buildScene = (state: MachineState, width: number): Scene => {
     lines.push([]);
     for (const q of state.questions) {
       const answers = state.answers.get(q.id);
-      if (answers && answers.length > 0) {
+      if (answers !== undefined && answers.length > 0) {
         // A single answer keeps the legacy bare label; a multi-select answer
         // lists each chosen option/alternative with its index.
         const rendered =
@@ -360,7 +362,7 @@ export const buildScene = (state: MachineState, width: number): Scene => {
         .join(", ");
       pushWrapped([span(" ")], [span(`Unanswered: ${missing}`, "warning")]);
     }
-  } else if (question) {
+  } else if (question !== undefined) {
     pushWrapped([span(" ")], [span(question.prompt, "text")]);
     lines.push([]);
     renderOptions();
@@ -368,7 +370,7 @@ export const buildScene = (state: MachineState, width: number): Scene => {
 
   lines.push([]);
   if (!state.inputMode) {
-    const isMultiSelect = question?.multiple === true;
+    const isMultiSelect = question?.multiple ?? false;
     const help =
       state.mode === "multi"
         ? isMultiSelect
@@ -435,7 +437,7 @@ export const clampLine = (content: SceneLine, width: number): SceneLine => {
 export const buildEditorBox = (editor: EditorState, boxWidth: number): readonly SceneLine[] => {
   const box = Math.max(4, boxWidth);
   const frame = buildBoxFrame(box, { paddingX: 1 });
-  if (!frame) return [];
+  if (frame === null) return [];
   const border = (text: string): Span => span(text, "border");
   const rows = buildEditorRows(editor, frame.contentWidth);
   return [
@@ -519,7 +521,7 @@ export const buildEditorRows = (
     // cell counts toward the width).
     const renderedWidth = visibleWidth(plain(spans));
     const padding = " ".repeat(Math.max(0, contentWidth - renderedWidth));
-    if (padding) spans.push(span(padding));
+    if (padding !== "") spans.push(span(padding));
     out.push(spans);
   }
   return out;
@@ -560,7 +562,7 @@ export const buildSuggestionPopup = (
     const marker = isSelected ? "→ " : "  ";
     const label = item.label;
     const description = item.description?.replace(/\r\n|\r|\n/g, " ");
-    if (description && renderWidth > 40) {
+    if (isNonEmptyString(description) && renderWidth > 40) {
       const primary = Math.max(1, Math.min(32, renderWidth - 6));
       const maxPrimary = Math.max(1, primary - 2);
       const truncatedLabel = truncateToWidth(label, maxPrimary);

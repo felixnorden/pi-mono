@@ -364,8 +364,8 @@ describe("normalizeQuestions", () => {
 
 describe("Option", () => {
   it("defaults recommended to false when constructed without it", () => {
-    expect(new Option({ label: "Yes" }).recommended).toBe(false);
-    expect(new Option({ label: "Yes", recommended: true }).recommended).toBe(true);
+    expect(Option.make({ label: "Yes" }).recommended).toBe(false);
+    expect(Option.make({ label: "Yes", recommended: true }).recommended).toBe(true);
   });
 });
 

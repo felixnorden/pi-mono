@@ -125,7 +125,7 @@ export class TurnTelemetryTracker {
   }
 
   private startMessage(message: AgentMessage): void {
-    if (!this.turn || !isAssistantMessage(message)) return;
+    if (this.turn === undefined || !isAssistantMessage(message)) return;
     const now = this.now();
     this.turn.currentMessage = {
       lastUpdateMs: now,
@@ -146,7 +146,13 @@ export class TurnTelemetryTracker {
       return;
     if (streamEvent.delta.length === 0) return;
     const message = event.message;
-    if (!turn || !current || !isAssistantMessage(message)) return;
+    if (
+      turn === undefined ||
+      current === undefined ||
+      current === null ||
+      !isAssistantMessage(message)
+    )
+      return;
 
     const now = this.now();
     if (current.firstOutputMs === null) {
@@ -169,10 +175,10 @@ export class TurnTelemetryTracker {
 
   private endMessage(message: AgentMessage): void {
     const turn = this.turn;
-    if (!turn || !isAssistantMessage(message)) return;
+    if (turn === undefined || !isAssistantMessage(message)) return;
 
     const current = turn.currentMessage;
-    if (current) {
+    if (current !== null) {
       const endMs = this.now();
       turn.generationMs = endMs - turn.startMs;
       if (current.firstOutputMs === null && message.usage.output > 0) {
@@ -185,14 +191,14 @@ export class TurnTelemetryTracker {
 
   private endTurnAndCollect(): TurnTelemetry | undefined {
     const telemetry = this.endTurn();
-    if (telemetry && this.agentStartMs !== null) this.agentTurns.push(telemetry);
+    if (telemetry !== undefined && this.agentStartMs !== null) this.agentTurns.push(telemetry);
     return telemetry;
   }
 
   private endTurn(): TurnTelemetry | undefined {
     const turn = this.turn;
     this.turn = undefined;
-    if (!turn || turn.firstTokenMs === null || turn.messages.length === 0) return;
+    if (turn === undefined || turn.firstTokenMs === null || turn.messages.length === 0) return;
 
     const endMs = this.now();
     let inputTokens = 0;
@@ -384,7 +390,7 @@ export class TurnTelemetryService extends Context.Service<
     /** Session boundary: drop the open turn and the agent window (D6). */
     readonly reset: () => void;
   }
->()("tui/telemetry/TurnTelemetryService") {
+>()("@ftrdotdev/pi-tui/telemetry/TurnTelemetryService") {
   static make(now: () => number = () => performance.now()): Layer.Layer<TurnTelemetryService> {
     return Layer.sync(TurnTelemetryService, () => {
       let tracker = new TurnTelemetryTracker(now);

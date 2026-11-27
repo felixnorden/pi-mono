@@ -25,7 +25,7 @@ const Reason = Schema.Union([
   Schema.Literal("ItemDependedOn"),
 ]);
 
-export type TrackerErrorReason = Schema.Schema.Type<typeof Reason>;
+export type TrackerErrorReason = typeof Reason.Type;
 
 export class TrackerError extends Schema.TaggedError<
   TrackerError,
@@ -68,12 +68,12 @@ type ResolvedItem =
  */
 const resolveItem = (s: TrackerState, itemId: string): ResolvedItem => {
   const parsed = parseItemRef(itemId);
-  if (!parsed) return { kind: "malformed" };
+  if (parsed === null) return { kind: "malformed" };
   const list = s.lists.find((l) => l.name === parsed.name);
-  if (!list) return { kind: "noList", listName: parsed.name };
+  if (list === undefined) return { kind: "noList", listName: parsed.name };
   const index = list.items.findIndex((item) => item.id === parsed.id);
   const item = index === -1 ? undefined : list.items[index];
-  if (!item) return { kind: "noItem", list };
+  if (item === undefined) return { kind: "noItem", list };
   return { kind: "ok", list, item, index };
 };
 
@@ -93,7 +93,7 @@ const resolveItemOrError = (
     case "malformed":
       return {
         ok: false,
-        error: new TrackerError({
+        error: TrackerError.make({
           reason: "ItemNotFound",
           message: `Item "${itemId}" must look like "listName:id" (e.g. "Work:2")`,
           itemId,
@@ -103,7 +103,7 @@ const resolveItemOrError = (
       const available = s.lists.map((list) => `[${list.id}] ${list.name}`).join(", ");
       return {
         ok: false,
-        error: new TrackerError({
+        error: TrackerError.make({
           reason: "ItemNotFound",
           message:
             available === ""
@@ -116,7 +116,7 @@ const resolveItemOrError = (
     case "noItem":
       return {
         ok: false,
-        error: new TrackerError({
+        error: TrackerError.make({
           reason: "ItemNotFound",
           message: itemNotFoundMessage(resolved.list, itemId),
           listId: resolved.list.id,
@@ -156,7 +156,7 @@ const nextItemIdFor = (items: readonly TodoItem[], counter: number): number =>
 
 /** A copy of `list` with a replaced item array and a counter above its ids. */
 const withItems = (list: TodoList, items: readonly TodoItem[]): TodoList =>
-  new TodoList({
+  TodoList.make({
     id: list.id,
     name: list.name,
     items: [...items],
@@ -176,7 +176,7 @@ const withState = (
     readonly nextListId?: number;
   },
 ): TrackerState =>
-  new TrackerState({
+  TrackerState.make({
     lists: change.lists ?? s.lists,
     activeListId: change.activeListId === undefined ? s.activeListId : change.activeListId,
     nextListId: change.nextListId ?? s.nextListId,
@@ -240,13 +240,13 @@ const firstDependencyError = (
   for (const ref of deps) {
     const parsed = parseItemRef(ref);
     if (parsed === null) {
-      return new TrackerError({
+      return TrackerError.make({
         reason: "DependencyNotFound",
         message: `Dependency "${ref}" must look like "listName:id" (e.g. "Work:2")`,
       });
     }
     if (parsed.name !== list.name) {
-      return new TrackerError({
+      return TrackerError.make({
         reason: "CrossListDependency",
         message:
           `Dependency "${ref}" is in another list. Dependencies must be in "${list.name}" ` +
@@ -254,13 +254,13 @@ const firstDependencyError = (
       });
     }
     if (!list.items.some((item) => item.id === parsed.id)) {
-      return new TrackerError({
+      return TrackerError.make({
         reason: "DependencyNotFound",
         message: notFoundMessage(ref, "Dependency", list),
       });
     }
     if (target !== undefined && target.id === parsed.id) {
-      return new TrackerError({
+      return TrackerError.make({
         reason: "DependencyCycle",
         message: `Item "${ref}" cannot depend on itself`,
       });
@@ -272,7 +272,7 @@ const firstDependencyError = (
     cycle.length === 0
       ? `involving "${list.name}:${target?.id ?? targetIndex + 1}"`
       : `: ${cycle.join(" → ")}`;
-  return new TrackerError({
+  return TrackerError.make({
     reason: "DependencyCycle",
     message: `Dependency cycle${where}. Change or clear one of these dependencies`,
   });
@@ -287,7 +287,7 @@ const blockedError = (list: TodoList, index: number): TrackerError | null => {
   const blockers = blockersOf(list, index);
   if (blockers.length === 0) return null;
   const subject = formatItemRef(list.name, list.items[index]!.id);
-  return new TrackerError({
+  return TrackerError.make({
     reason: "ItemBlocked",
     message:
       `Item "${subject}" is blocked by ${blockers.join(", ")}. ` +
@@ -303,7 +303,7 @@ const dependedOnError = (list: TodoList, index: number, itemId: string): Tracker
   const names = dependents
     .map((dependent) => formatItemRef(list.name, list.items[dependent]!.id))
     .join(", ");
-  return new TrackerError({
+  return TrackerError.make({
     reason: "ItemDependedOn",
     message:
       `Item "${itemId}" has dependents: ${names}. ` + "Remove or change those dependencies first",
@@ -371,7 +371,7 @@ export class TrackerStore extends Context.Service<
     ) => Effect.Effect<TodoItem[], TrackerError>;
     readonly removeItem: (itemId: string) => Effect.Effect<void, TrackerError>;
   }
->()("tracker/TrackerStore") {
+>()("@ftrdotdev/pi-tracker/core/store/TrackerStore") {
   static readonly layer: Layer.Layer<TrackerStore> = Layer.effect(
     TrackerStore,
     Effect.gen(function* () {
@@ -399,14 +399,14 @@ export class TrackerStore extends Context.Service<
       ) {
         const trimmed = name.trim();
         if (trimmed === "") {
-          return yield* new TrackerError({
+          return yield* TrackerError.make({
             reason: "EmptyText",
             message: "List name must not be empty",
           });
         }
         const initialSpecs = (options.initialItems ?? []).map(normalizeSpec);
         if (initialSpecs.some((spec) => spec.title === "")) {
-          return yield* new TrackerError({
+          return yield* TrackerError.make({
             reason: "EmptyText",
             message: "Item title must not be empty",
           });
@@ -417,7 +417,7 @@ export class TrackerStore extends Context.Service<
             if (s.lists.some((list) => list.name === trimmed)) {
               return [
                 Result.fail(
-                  new TrackerError({
+                  TrackerError.make({
                     reason: "DuplicateListName",
                     message: `List "${trimmed}" already exists`,
                   }),
@@ -425,19 +425,18 @@ export class TrackerStore extends Context.Service<
                 s,
               ];
             }
-            const items = initialSpecs.map(
-              (spec, index) =>
-                new TodoItem({
-                  id: index + 1,
-                  title: spec.title,
-                  description: spec.description,
-                  refs: [...spec.refs],
-                  produces: [...spec.produces],
-                  done: false,
-                  deps: [...spec.deps],
-                }),
+            const items = initialSpecs.map((spec, index) =>
+              TodoItem.make({
+                id: index + 1,
+                title: spec.title,
+                description: spec.description,
+                refs: [...spec.refs],
+                produces: [...spec.produces],
+                done: false,
+                deps: [...spec.deps],
+              }),
             );
-            const list = new TodoList({
+            const list = TodoList.make({
               id: s.nextListId,
               name: trimmed,
               items,
@@ -469,7 +468,7 @@ export class TrackerStore extends Context.Service<
           if (!s.lists.some((list) => list.id === listId)) {
             return [
               Result.fail(
-                new TrackerError({
+                TrackerError.make({
                   reason: "ListNotFound",
                   message: listNotFoundMessage(s, listId),
                   listId,
@@ -494,7 +493,7 @@ export class TrackerStore extends Context.Service<
           if (!s.lists.some((list) => list.id === listId)) {
             return [
               Result.fail(
-                new TrackerError({
+                TrackerError.make({
                   reason: "ListNotFound",
                   message: listNotFoundMessage(s, listId),
                   listId,
@@ -518,7 +517,7 @@ export class TrackerStore extends Context.Service<
       ) {
         const specs = items.map(normalizeSpec);
         if (specs.some((spec) => spec.title === "")) {
-          return yield* new TrackerError({
+          return yield* TrackerError.make({
             reason: "EmptyText",
             message: "Item title must not be empty",
           });
@@ -526,10 +525,10 @@ export class TrackerStore extends Context.Service<
         return yield* mutate(
           (s): readonly [Result.Result<TodoItem[], TrackerError>, TrackerState] => {
             const list = s.lists.find((l) => l.id === listId);
-            if (!list) {
+            if (list === undefined) {
               return [
                 Result.fail(
-                  new TrackerError({
+                  TrackerError.make({
                     reason: "ListNotFound",
                     message: listNotFoundMessage(s, listId),
                     listId,
@@ -540,7 +539,7 @@ export class TrackerStore extends Context.Service<
             }
             let nextId = nextItemIdFor(list.items, list.nextItemId);
             const added = specs.map((spec) => {
-              const item = new TodoItem({
+              const item = TodoItem.make({
                 id: nextId,
                 title: spec.title,
                 description: spec.description,
@@ -581,7 +580,7 @@ export class TrackerStore extends Context.Service<
       ) {
         const trimmed = patch.title === undefined ? undefined : patch.title.trim();
         if (patch.title !== undefined && trimmed === "") {
-          return yield* new TrackerError({
+          return yield* TrackerError.make({
             reason: "EmptyText",
             message: "Item title must not be empty",
           });
@@ -596,7 +595,7 @@ export class TrackerStore extends Context.Service<
             // Completion is gated on the list as it stands: an item may only be
             // completed once its dependencies are done. Reopening and text or
             // dependency edits stay open, so a blocked item can be repaired.
-            if (patch.done === true) {
+            if (patch.done ?? false) {
               const blocked = blockedError(list, resolved.index);
               if (blocked !== null) return [Result.fail(blocked), s];
             }
@@ -611,7 +610,7 @@ export class TrackerStore extends Context.Service<
               // No-op patch: return the current item, leave state untouched.
               return [Result.succeed(item), s];
             }
-            const next = new TodoItem({
+            const next = TodoItem.make({
               id: item.id,
               title: trimmed ?? item.title,
               description: patch.description ?? item.description,
@@ -649,7 +648,7 @@ export class TrackerStore extends Context.Service<
         // before touching the state (atomicity).
         for (const patch of patches) {
           if (patch.title !== undefined && patch.title.trim() === "") {
-            return yield* new TrackerError({
+            return yield* TrackerError.make({
               reason: "EmptyText",
               message: "Item title must not be empty",
             });
@@ -658,10 +657,10 @@ export class TrackerStore extends Context.Service<
         return yield* mutate(
           (s): readonly [Result.Result<TodoItem[], TrackerError>, TrackerState] => {
             const list = s.lists.find((l) => l.id === listId);
-            if (!list) {
+            if (list === undefined) {
               return [
                 Result.fail(
-                  new TrackerError({
+                  TrackerError.make({
                     reason: "ListNotFound",
                     message: listNotFoundMessage(s, listId),
                     listId,
@@ -679,7 +678,7 @@ export class TrackerStore extends Context.Service<
               if (parsed === null) {
                 return [
                   Result.fail(
-                    new TrackerError({
+                    TrackerError.make({
                       reason: "ItemNotFound",
                       message: `Item "${patch.itemId}" must look like "listName:id" (e.g. "Work:2")`,
                       listId,
@@ -696,7 +695,7 @@ export class TrackerStore extends Context.Service<
               if (index === -1) {
                 return [
                   Result.fail(
-                    new TrackerError({
+                    TrackerError.make({
                       reason: "ItemNotFound",
                       message: itemNotFoundMessage(list, patch.itemId),
                       listId,
@@ -718,14 +717,14 @@ export class TrackerStore extends Context.Service<
             let items = [...list.items];
             for (const [index, patch] of patches.entries()) {
               const target = targets[index]!;
-              if (patch.done === true) {
+              if (patch.done ?? false) {
                 const blocked = blockedError(withItems(list, items), target);
                 if (blocked !== null) return [Result.fail(blocked), s];
               }
               const current = items[target]!;
               items = items.map((item, at) =>
                 at === target
-                  ? new TodoItem({
+                  ? TodoItem.make({
                       id: current.id,
                       title: patch.title === undefined ? current.title : patch.title.trim(),
                       description: patch.description ?? current.description,

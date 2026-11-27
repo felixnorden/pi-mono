@@ -20,22 +20,22 @@ layer(
   }),
 )("TrackerPersistence", (it) => {
   const sampleState = (): TrackerState =>
-    new TrackerState({
+    TrackerState.make({
       lists: [
-        new TodoList({
+        TodoList.make({
           id: 1,
           name: "Work",
           nextItemId: 3,
           items: [
-            new TodoItem({ id: 1, title: "write plan", done: true }),
-            new TodoItem({ id: 2, title: "implement tracker", done: false }),
+            TodoItem.make({ id: 1, title: "write plan", done: true }),
+            TodoItem.make({ id: 2, title: "implement tracker", done: false }),
           ],
         }),
-        new TodoList({
+        TodoList.make({
           id: 2,
           name: "Home",
           nextItemId: 2,
-          items: [new TodoItem({ id: 1, title: "water plants", done: false })],
+          items: [TodoItem.make({ id: 1, title: "water plants", done: false })],
         }),
       ],
       activeListId: 1,
@@ -45,8 +45,8 @@ layer(
   const decodeFailureOf = Effect.fnUntraced(function* (snapshot: unknown) {
     const persistence = yield* TrackerPersistence;
     const result = yield* Effect.result(persistence.restore(snapshot));
-    assert(Result.isFailure(result), `expected ${JSON.stringify(snapshot)} to fail`);
-    const failure = Option.getOrThrow(Result.getFailure(result));
+    if (!Result.isFailure(result)) assert.fail(`expected ${JSON.stringify(snapshot)} to fail`);
+    const failure = Result.getFailure(result).pipe(Option.getOrThrow);
     assert.strictEqual(failure._tag, "SchemaError");
     return failure.message;
   });
@@ -161,13 +161,13 @@ layer(
       };
 
       const restored = yield* persistence.restore(legacy);
-      const expected = new TrackerState({
+      const expected = TrackerState.make({
         lists: [
-          new TodoList({
+          TodoList.make({
             id: 1,
             name: "Work",
             nextItemId: 2,
-            items: [new TodoItem({ id: 1, title: "a", done: false })],
+            items: [TodoItem.make({ id: 1, title: "a", done: false })],
           }),
         ],
         activeListId: 1,
@@ -175,7 +175,7 @@ layer(
       });
       assert.deepStrictEqual(encodeState(restored), encodeState(expected));
       assert.deepStrictEqual(restored.lists[0]?.items, [
-        new TodoItem({ id: 1, title: "a", done: false }),
+        TodoItem.make({ id: 1, title: "a", done: false }),
       ]);
     }),
   );

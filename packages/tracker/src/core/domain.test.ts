@@ -25,22 +25,22 @@ const decodeOrThrow = (snapshot: unknown): TrackerState =>
 
 /** A realistic two-list state used by several tests. */
 const sampleState = (): TrackerState =>
-  new TrackerState({
+  TrackerState.make({
     lists: [
-      new TodoList({
+      TodoList.make({
         id: 1,
         name: "Work",
         nextItemId: 3,
         items: [
-          new TodoItem({ id: 1, title: "write plan", done: true }),
-          new TodoItem({ id: 2, title: "implement tracker", done: false }),
+          TodoItem.make({ id: 1, title: "write plan", done: true }),
+          TodoItem.make({ id: 2, title: "implement tracker", done: false }),
         ],
       }),
-      new TodoList({
+      TodoList.make({
         id: 2,
         name: "Home",
         nextItemId: 2,
-        items: [new TodoItem({ id: 1, title: "water plants", done: false })],
+        items: [TodoItem.make({ id: 1, title: "water plants", done: false })],
       }),
     ],
     activeListId: 1,
@@ -99,9 +99,9 @@ it("decoded values are real class instances", () => {
 it("constructors validate their input", () => {
   // Invalid types / missing fields throw at construction time. (The invalid
   // inputs are cast because the constructor signature is already typed.)
-  assert.throws(() => new TodoItem({ title: 42, done: false } as never));
-  assert.throws(() => new TodoItem({ title: "x" } as never));
-  assert.throws(() => new TrackerState({} as never));
+  assert.throws(() => TodoItem.make({ title: 42, done: false } as never));
+  assert.throws(() => TodoItem.make({ title: "x" } as never));
+  assert.throws(() => TrackerState.make({} as never));
 });
 
 it("activeListId: null round-trips as null (not undefined)", () => {
@@ -123,9 +123,9 @@ it("unknown extra keys are ignored (forward compatibility)", () => {
 });
 
 it("rejects a snapshot with the wrong field type", () => {
-  const result = Effect.runSync(Effect.result(decodeStateEffect({ lists: 42 })));
-  assert(Result.isFailure(result));
-  const failure = Option.getOrThrow(Result.getFailure(result));
+  const result = Effect.result(decodeStateEffect({ lists: 42 })).pipe(Effect.runSync);
+  if (!Result.isFailure(result)) assert.fail("expected a failure");
+  const failure = Result.getFailure(result).pipe(Option.getOrThrow);
   assert.strictEqual(failure._tag, "SchemaError");
   assert.match(failure.message, /lists/i);
 });
@@ -136,8 +136,8 @@ it("rejects a snapshot with an invalid item field", () => {
     activeListId: null,
     nextListId: 2,
   };
-  const result = Effect.runSync(Effect.result(decodeStateEffect(bad)));
-  assert(Result.isFailure(result));
+  const result = Effect.result(decodeStateEffect(bad)).pipe(Effect.runSync);
+  if (!Result.isFailure(result)) assert.fail("expected a failure");
 });
 
 it("drops a legacy string item id so old sessions stay loadable", () => {
@@ -151,7 +151,7 @@ it("drops a legacy string item id so old sessions stay loadable", () => {
     nextItemId: 9,
   };
   const decoded = decodeOrThrow(legacy);
-  assert.deepStrictEqual(decoded.lists[0]?.items, [new TodoItem({ title: "x", done: false })]);
+  assert.deepStrictEqual(decoded.lists[0]?.items, [TodoItem.make({ title: "x", done: false })]);
 });
 
 it("splits a legacy text item into a title and a description", () => {
@@ -192,19 +192,19 @@ it("enforces Int list ids (fractional ids are rejected)", () => {
     activeListId: null,
     nextListId: 2,
   };
-  const result = Effect.runSync(Effect.result(decodeStateEffect(bad)));
-  assert(Result.isFailure(result));
+  const result = Effect.result(decodeStateEffect(bad)).pipe(Effect.runSync);
+  if (!Result.isFailure(result)) assert.fail("expected a failure");
 });
 
 it("rejects a snapshot missing required fields", () => {
-  const result = Effect.runSync(Effect.result(decodeStateEffect({ lists: [] })));
-  assert(Result.isFailure(result));
+  const result = Effect.result(decodeStateEffect({ lists: [] })).pipe(Effect.runSync);
+  if (!Result.isFailure(result)) assert.fail("expected a failure");
 });
 
 it("rejects non-object input", () => {
   for (const bad of ["not json", 42, null, undefined, [1, 2]]) {
-    const result = Effect.runSync(Effect.result(decodeStateEffect(bad)));
-    assert(Result.isFailure(result), `expected ${JSON.stringify(bad)} to fail`);
+    const result = Effect.result(decodeStateEffect(bad)).pipe(Effect.runSync);
+    if (!Result.isFailure(result)) assert.fail(`expected ${JSON.stringify(bad)} to fail`);
   }
 });
 

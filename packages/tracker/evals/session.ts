@@ -136,7 +136,7 @@ export const parseSession = (text: string, onSkipped: () => void): ParsedSession
         at: typeof entry.timestamp === "string" ? entry.timestamp : "",
         // Decode then migrate, exactly as `TrackerPersistence.restore` does, so
         // every item carries a real id before the transition is computed.
-        state: migrateState(Effect.runSync(decodeStateEffect(entry.data))),
+        state: Effect.map(decodeStateEffect(entry.data), migrateState).pipe(Effect.runSync),
       });
       snapshotLines.push(index);
       // The format is a property of the raw snapshot: read it before the schema

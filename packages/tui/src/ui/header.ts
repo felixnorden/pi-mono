@@ -33,7 +33,7 @@ export function resetScreenClearMemory(): void {
 function clearVisibleScreenOnce(): void {
   if (!process.stdout.isTTY) return;
   const globals = globalThis as ScreenClearedGlobal;
-  if (globals[SCREEN_CLEARED_KEY]) return;
+  if (globals[SCREEN_CLEARED_KEY] ?? false) return;
   globals[SCREEN_CLEARED_KEY] = true;
   process.stdout.write("\x1b[2J\x1b[H");
 }
@@ -54,7 +54,7 @@ function clearVisibleScreenOnce(): void {
 export class HeaderRenderService extends Context.Service<
   HeaderRenderService,
   { readonly render: (width: number) => Effect.Effect<readonly string[]> }
->()("tui/header/HeaderRenderService") {
+>()("@ftrdotdev/pi-tui/ui/header/HeaderRenderService") {
   static make(port: ChromePort): Layer.Layer<HeaderRenderService> {
     return Layer.effect(
       HeaderRenderService,
@@ -115,7 +115,7 @@ export function installHeader(ctx: ExtensionContext, port: ChromePort): () => vo
     // re-mount from desyncing pi-tui's differential renderer.
     if (tui.mode === "regular") clearVisibleScreenOnce();
     // Re-mount: dispose the previous instance before building the new one.
-    if (header?.dispose) header.dispose();
+    if (header?.dispose !== undefined) header.dispose();
     // Build the service layer and run construction synchronously at mount.
     const svc = Context.get(
       Effect.runSync(
@@ -131,7 +131,7 @@ export function installHeader(ctx: ExtensionContext, port: ChromePort): () => vo
     return header;
   });
   return () => {
-    if (header?.dispose) header.dispose();
+    if (header?.dispose !== undefined) header.dispose();
     header = undefined;
     ctx.ui.setHeader(undefined);
   };

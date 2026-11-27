@@ -29,7 +29,7 @@ export const InlineDefinition = Schema.Struct({
   /** Omitted: the host session's working directory at launch. */
   cwd: Schema.optional(Schema.String),
 });
-export type InlineDefinition = Schema.Schema.Type<typeof InlineDefinition>;
+export type InlineDefinition = typeof InlineDefinition.Type;
 
 /**
  * A definition registered by an extension and passed to
@@ -50,11 +50,11 @@ export const AgentDefinition = Schema.Struct({
    * declares skills needs the `read` tool: the prompt section tells the model
    * to load a body with it.
    */
-  skills: Schema.optional(Schema.Array(Schema.String)),
+  skills: Schema.Array(Schema.String).pipe(Schema.optional),
   /** Set to `runs` to let a workflow launch run a script in this definition's conversation. */
   codemode: Schema.optional(Schema.Literal("runs")),
 });
-export type AgentDefinition = Schema.Schema.Type<typeof AgentDefinition>;
+export type AgentDefinition = typeof AgentDefinition.Type;
 
 export class DefinitionNotFound extends Schema.TaggedError<
   DefinitionNotFound,
@@ -78,7 +78,7 @@ export const assertInlineDefinition = (input: unknown): void => {
   if (typeof input !== "object" || input === null) return;
   for (const field of OWNER_ONLY_FIELDS) {
     if (field in input) {
-      throw new DefinitionFieldNotAllowed({
+      throw DefinitionFieldNotAllowed.make({
         field,
         message: `An inline definition cannot set "${field}"; only a registered definition owns it.`,
       });

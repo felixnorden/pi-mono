@@ -31,7 +31,7 @@ export type NavigationIntent = {
 export class VimRouter extends Context.Service<
   VimRouter,
   { readonly decodeNavigation: (data: string) => NavigationIntent | undefined }
->()("tui/vim/VimRouter") {
+>()("@ftrdotdev/pi-tui/vim/vim-router/VimRouter") {
   static make(getVimEnabled: () => boolean): Layer.Layer<VimRouter> {
     return Layer.succeed(
       VimRouter,

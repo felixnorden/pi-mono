@@ -18,13 +18,13 @@ function escapeLength(line: string, i: number): number {
   // The escape patterns below match ESC/BEL by design.
   // eslint-disable-next-line no-control-regex
   const csi = rest.match(/^\x1b\[[0-9;?]*[A-Za-z]/);
-  if (csi) return csi[0].length;
+  if (csi !== null) return csi[0].length;
   // eslint-disable-next-line no-control-regex
   const osc = rest.match(/^\x1b\][^\x07]*(?:\x07|\x1b\\)/);
-  if (osc) return osc[0].length;
+  if (osc !== null) return osc[0].length;
   // eslint-disable-next-line no-control-regex
   const oscu = rest.match(/^\x1b_[^\x07]*(?:\x07|\x1b\\)/);
-  if (oscu) return oscu[0].length;
+  if (oscu !== null) return oscu[0].length;
   return 0;
 }
 
@@ -78,7 +78,7 @@ export interface SelectionRenderInput {
 }
 
 export function renderSelection({ lines, selection, paint }: SelectionRenderInput): string[] {
-  if (!selection) return lines; // inert with no selection
+  if (selection === undefined) return lines; // inert with no selection
   const { start, end } = selection;
   return lines.map((line, i) => {
     if (i < start.line || i > end.line) return line; // outside the range

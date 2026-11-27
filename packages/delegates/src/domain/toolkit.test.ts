@@ -116,11 +116,11 @@ it("an omitted model takes the host's current model and thinking level", async (
 });
 
 it("an unknown definition name fails and lists the presets", async () => {
-  const failure = await Effect.runPromise(
-    Effect.flip(
-      planLaunch({ kind: "single", agent: "nope", task: "look" }, createCatalogue(), host),
-    ),
-  );
+  const failure = await planLaunch(
+    { kind: "single", agent: "nope", task: "look" },
+    createCatalogue(),
+    host,
+  ).pipe(Effect.flip, Effect.runPromise);
   for (const part of ["nope", "scout", "builder", "reviewer"]) {
     assert.ok(failure.message.includes(part), failure.message);
   }
@@ -132,15 +132,11 @@ it.prop(
   ({ pair }) => {
     const catalogue = createCatalogue([pair.registered]);
     const widening = pair.inline.tools.filter((name) => !pair.registered.tools.includes(name));
-    const outcome = Effect.runSync(
-      Effect.result(
-        planLaunch(
-          { kind: "single", agent: pair.registered.name, task: "look", definition: pair.inline },
-          catalogue,
-          host,
-        ),
-      ),
-    );
+    const outcome = planLaunch(
+      { kind: "single", agent: pair.registered.name, task: "look", definition: pair.inline },
+      catalogue,
+      host,
+    ).pipe(Effect.result, Effect.runSync);
     if (widening.length > 0) {
       assert.ok(Result.isFailure(outcome), "an inline definition with extra tools must be refused");
       assert.ok(outcome.failure instanceof DefinitionWidened);
@@ -157,25 +153,21 @@ it.prop(
 );
 
 it("an inline definition that adds a registered tool is refused", async () => {
-  const failure = await Effect.runPromise(
-    Effect.flip(
-      planLaunch(
-        {
-          kind: "single",
-          agent: "scout",
-          task: "look",
-          definition: {
-            name: "scout",
-            role: "audit",
-            prompt: { role: "audit" },
-            tools: ["read", "bash"],
-          },
-        },
-        createCatalogue(),
-        host,
-      ),
-    ),
-  );
+  const failure = await planLaunch(
+    {
+      kind: "single",
+      agent: "scout",
+      task: "look",
+      definition: {
+        name: "scout",
+        role: "audit",
+        prompt: { role: "audit" },
+        tools: ["read", "bash"],
+      },
+    },
+    createCatalogue(),
+    host,
+  ).pipe(Effect.flip, Effect.runPromise);
   assert.ok(failure instanceof DefinitionWidened);
   assert.ok(failure.message.includes("bash"), failure.message);
 });

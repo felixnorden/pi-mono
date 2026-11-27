@@ -133,13 +133,13 @@ export const selfAgreement = (
 ): { readonly pairs: number; readonly agreed: number } => {
   const answered = new Map<string, string>();
   for (const record of labels) {
-    if (record.pilot === true) continue;
+    if (record.pilot ?? false) continue;
     answered.set(`${record.caseId}\u0000${record.key}`, record.label);
   }
   let pairs = 0;
   let agreed = 0;
   for (const record of labels) {
-    if (record.pilot !== true) continue;
+    if (!(record.pilot ?? false)) continue;
     const ordinary = answered.get(`${record.caseId}\u0000${record.key}`);
     if (ordinary === undefined) continue;
     pairs += 1;
@@ -223,7 +223,7 @@ export const buildReport = (dir: string, evidence: string = dir): string => {
   lines.push("");
 
   lines.push("## Labels", "");
-  const ordinary = labels.filter((record) => record.pilot !== true);
+  const ordinary = labels.filter((record) => !(record.pilot ?? false));
   lines.push(`- total: ${ordinary.length}`);
   const byPass = new Map<string, number>();
   for (const record of ordinary) {

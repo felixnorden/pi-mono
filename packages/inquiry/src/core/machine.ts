@@ -63,7 +63,7 @@ export type MultiEntry =
  */
 export const multiEntries = (state: MachineState): readonly MultiEntry[] => {
   const question = state.questions[state.currentTab];
-  if (!question?.multiple) return [];
+  if (question === undefined || question.multiple !== true) return [];
   const answers = state.answers.get(question.id) ?? [];
   const entries: MultiEntry[] = question.options.map((o, i) => ({
     kind: "option",
@@ -82,7 +82,7 @@ export const multiEntries = (state: MachineState): readonly MultiEntry[] => {
 /** Whether a multi-select checkbox row is currently selected. */
 export const isMultiEntrySelected = (state: MachineState, entry: MultiEntry): boolean => {
   const question = state.questions[state.currentTab];
-  if (!question) return false;
+  if (question === undefined) return false;
   const answers = state.answers.get(question.id) ?? [];
   if (entry.kind === "option") return isOptionSelected(answers, entry.index);
   return false;
@@ -146,7 +146,7 @@ export const optionsForTab = (
   tab: number,
 ): readonly OptionChoice[] => {
   const question = questions[tab];
-  if (!question) return [];
+  if (question === undefined) return [];
   const options: OptionChoice[] = question.options.map((o) => ({
     label: o.label,
     ...(o.description === undefined ? {} : { description: o.description }),
@@ -230,11 +230,13 @@ const stepInOptions = (state: MachineState, event: KeyEvent): StepResult => {
     up: () => (onQuestion ? moveSelection(state, -1) : ignore(state)),
     down: () => (onQuestion ? moveSelection(state, 1) : ignore(state)),
     // Enter confirms the choice: a single-select question records and advances;
-    // a multi-select question confirms the selection and moves on.
+    // a multi-select question confirms the selection and moves on. The strict
+    // comparison, rather than `?? false`, is what narrows `question` for the
+    // handler arguments here and below.
     enter: () =>
       !onQuestion
         ? maybeSubmit(state)
-        : question?.multiple
+        : question?.multiple === true
           ? confirmMultiple(state, question)
           : chooseOption(state),
     escape: () => complete(state, true),
@@ -243,7 +245,7 @@ const stepInOptions = (state: MachineState, event: KeyEvent): StepResult => {
     // ignored while navigating options.
     char: (event) =>
       onQuestion && event.char === " "
-        ? question?.multiple
+        ? question?.multiple === true
           ? toggleMultiEntry(state, question)
           : chooseOption(state)
         : ignore(state),
@@ -278,10 +280,10 @@ const enterTab = (state: MachineState): MachineState => ({
 /** Option index that reflects the existing answer on the current tab, if any. */
 const answeredOptionIndex = (state: MachineState): number | undefined => {
   const question = state.questions[state.currentTab];
-  if (!question) return undefined;
+  if (question === undefined) return undefined;
   if (question.multiple) return undefined; // no single "current answer" to highlight
   const answer = state.answers.get(question.id)?.[0];
-  if (!answer) return undefined;
+  if (answer === undefined) return undefined;
   const options = optionsForTab(state.questions, state.currentTab);
   if (answer.wasCustom) return options.length - 1; // the "Type something" entry
   if (answer.index === undefined) return undefined;
@@ -291,7 +293,7 @@ const answeredOptionIndex = (state: MachineState): number | undefined => {
 /** Number of rows the user can navigate on the active tab. */
 const navigableCount = (state: MachineState): number => {
   const question = state.questions[state.currentTab];
-  return question?.multiple ? multiEntries(state).length : currentOptions(state).length;
+  return (question?.multiple ?? false) ? multiEntries(state).length : currentOptions(state).length;
 };
 
 const moveSelection = (state: MachineState, dir: -1 | 1): StepResult => {
@@ -307,16 +309,16 @@ const maybeSubmit = (state: MachineState): StepResult =>
 /** Enter on a question tab: pick the highlighted option, or open the editor. */
 const chooseOption = (state: MachineState): StepResult => {
   const question = state.questions[state.currentTab];
-  if (!question) return ignore(state);
+  if (question === undefined) return ignore(state);
   const option = currentOptions(state)[state.optionIndex];
-  if (!option) return ignore(state);
+  if (option === undefined) return ignore(state);
   if (option.isOther) {
     const existing = state.answers.get(question.id)?.[0];
     return {
       state: {
         ...state,
         inputMode: true,
-        editor: existing?.wasCustom ? editorFromText(existing.label) : emptyEditor(),
+        editor: existing?.wasCustom === true ? editorFromText(existing.label) : emptyEditor(),
         suggestions: null,
       },
       action: { type: "none" },
@@ -330,7 +332,7 @@ const chooseOption = (state: MachineState): StepResult => {
 /** Space on a multi-select row: toggle an option, remove a chip, or open the editor. */
 const toggleMultiEntry = (state: MachineState, question: Question): StepResult => {
   const entry = multiEntries(state)[state.optionIndex];
-  if (!entry) return ignore(state);
+  if (entry === undefined) return ignore(state);
   switch (entry.kind) {
     case "option":
       return { state: toggleOption(state, question, entry.index), action: { type: "none" } };
@@ -358,7 +360,9 @@ const confirmMultiple = (state: MachineState, question: Question): StepResult =>
 };
 
 const stepInEditor = (state: MachineState, event: KeyEvent): StepResult =>
-  state.suggestions ? stepInEditorWithSuggestions(state, event) : stepInEditorPlain(state, event);
+  state.suggestions !== null
+    ? stepInEditorWithSuggestions(state, event)
+    : stepInEditorPlain(state, event);
 
 /**
  * Key handling while the completion popup is open. Navigation and selection
@@ -433,7 +437,7 @@ const exitEditor = (state: MachineState): StepResult => ({
 /** Enter in the editor: submit the typed answer. */
 const submitEditor = (state: MachineState): StepResult => {
   const question = state.questions[state.currentTab];
-  if (!question) return ignore(state);
+  if (question === undefined) return ignore(state);
   const label = state.editor.text.trim() || "(no response)";
   const closed = { inputMode: false, editor: emptyEditor(), suggestions: null } as const;
   if (question.multiple) {
@@ -464,7 +468,7 @@ const toggleOption = (
     if (next.length === 0) answers.delete(question.id);
     else answers.set(question.id, next);
   } else {
-    const answer = new Answer({
+    const answer = Answer.make({
       id: question.id,
       label: question.options[optionIndex]!.label,
       wasCustom: false,
@@ -487,7 +491,7 @@ const removeCustom = (state: MachineState, question: Question, label: string): M
 /** Append a newly typed custom alternative to the question's answers. */
 const addCustom = (state: MachineState, question: Question, label: string): MachineState => {
   const answers = new Map(state.answers);
-  const answer = new Answer({ id: question.id, label, wasCustom: true });
+  const answer = Answer.make({ id: question.id, label, wasCustom: true });
   answers.set(question.id, [...answersFor(state, question), answer]);
   return { ...state, answers };
 };
@@ -503,8 +507,8 @@ const withAnswer = (
   answers.set(
     question.id,
     index === undefined
-      ? [new Answer({ id: question.id, label, wasCustom })]
-      : [new Answer({ id: question.id, label, wasCustom, index })],
+      ? [Answer.make({ id: question.id, label, wasCustom })]
+      : [Answer.make({ id: question.id, label, wasCustom, index })],
   );
   return { ...state, answers };
 };
@@ -520,7 +524,7 @@ const complete = (state: MachineState, cancelled: boolean): StepResult => ({
   state,
   action: {
     type: "complete",
-    result: new QuestionResult({
+    result: QuestionResult.make({
       questions: [...state.questions],
       answers: [...state.answers.values()].flatMap((group) => group),
       cancelled,

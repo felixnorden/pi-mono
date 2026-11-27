@@ -35,7 +35,7 @@ export const InspectorRow = Schema.Struct({
   durationMs: Schema.NullOr(Schema.Finite),
   diagnostic: Schema.NullOr(Schema.String),
 });
-export type InspectorRow = Schema.Schema.Type<typeof InspectorRow>;
+export type InspectorRow = typeof InspectorRow.Type;
 
 export const GateRow = Schema.Struct({
   /** `gate:<runId>:<gate>`: the gate's selection identity. */
@@ -50,7 +50,7 @@ export const GateRow = Schema.Struct({
   /** `now - requestedAt`: the gate age, and the expansion block's only clock reading. */
   idleMs: Schema.Finite,
 });
-export type GateRow = Schema.Schema.Type<typeof GateRow>;
+export type GateRow = typeof GateRow.Type;
 
 /**
  * The snapshot's content, without the revision. The equivalence is derived
@@ -74,7 +74,7 @@ export const InspectorSnapshot = Schema.Struct({
   revision: Schema.Finite,
   ...InspectorContent.fields,
 });
-export type InspectorSnapshot = Schema.Schema.Type<typeof InspectorSnapshot>;
+export type InspectorSnapshot = typeof InspectorSnapshot.Type;
 
 /** Derived, not hand-written: the owner's only change detector. */
 export const InspectorSnapshotEquivalence = Schema.toEquivalence(InspectorContent);

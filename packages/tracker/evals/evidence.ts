@@ -12,6 +12,8 @@
  * completion is what the batch produced.
  */
 
+import { readFlag } from "./flag.ts";
+
 /** The tool-call fields the work signals read. A bounded projection, so a
  *  whole argument object never enters the corpus. */
 export interface EvidenceArgs {
@@ -164,7 +166,7 @@ export const renderEntry = (raw: unknown): readonly EvidenceEntry[] => {
         at,
         name: textOf(message.toolName),
         text: cut(text),
-        isError: message.isError === true,
+        isError: readFlag(message.isError),
         ...(callId.length === 0 ? {} : { callId }),
         ...(lines === undefined ? {} : { lines }),
       },

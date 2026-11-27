@@ -145,7 +145,7 @@ export const useColor = (
 ): boolean => {
   if (env.FORCE_COLOR !== undefined && env.FORCE_COLOR !== "0") return true;
   if (env.NO_COLOR !== undefined) return false;
-  return isTTY === true;
+  return isTTY ?? false;
 };
 
 /** Drop escape codes. Used by tests and to measure a rendered line. */

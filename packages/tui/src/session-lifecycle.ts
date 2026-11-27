@@ -33,7 +33,7 @@ export class SessionLifecycle {
 export class SessionLifecycleService extends Context.Service<
   SessionLifecycleService,
   Pick<SessionLifecycle, "start" | "shutdown" | "isCurrent" | "currentGeneration">
->()("tui/session/SessionLifecycleService") {
+>()("@ftrdotdev/pi-tui/session-lifecycle/SessionLifecycleService") {
   static readonly layer: Layer.Layer<SessionLifecycleService> = Layer.sync(
     SessionLifecycleService,
     () => SessionLifecycleService.of(new SessionLifecycle()),

@@ -319,7 +319,7 @@ export const harvestSession = (
   ).length;
   const completedItemRuleDeclared = storedEvents.filter((event) =>
     event.completedItemIds.every(
-      (id) => parsed.snapshotDeclaredIds[event.snapshotIndex]?.has(id) === true,
+      (id) => parsed.snapshotDeclaredIds[event.snapshotIndex]?.has(id) ?? false,
     ),
   ).length;
   return {
@@ -409,7 +409,7 @@ const trackerVersion = (): string => {
 
 /** Scan the root, store the matching cases, and return the manifest. */
 export const runHarvest = (options: HarvestRunOptions): { readonly manifest: HarvestManifest } => {
-  const refusal = options.force === true ? null : freezeRefusal(options.out);
+  const refusal = (options.force ?? false) ? null : freezeRefusal(options.out);
   if (refusal !== null) throw new Error(refusal);
 
   const tally = makeRedactionTally();
@@ -496,7 +496,7 @@ export const runHarvest = (options: HarvestRunOptions): { readonly manifest: Har
     },
     excluded: { legacy: excludedLegacy, declared: excludedDeclared },
     source: { from: from ?? null, to: to ?? null },
-    ...(options.force === true ? { forced: true as const } : {}),
+    ...((options.force ?? false) ? { forced: true as const } : {}),
     sessions: {
       filesScanned: files.length,
       withTrackerState: sessionsWithTracker,

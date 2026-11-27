@@ -317,7 +317,7 @@ export default function (pi: ExtensionAPI): void {
           ctx.ui.notify("tracker: saved state could not be decoded — starting empty", "warning");
           state = emptyState();
         } else {
-          state = Option.getOrThrow(Result.getSuccess(result));
+          state = Result.getSuccess(result).pipe(Option.getOrThrow);
         }
       }
       await runtime.runPromise(withStore((store) => store.reset(state)));
@@ -401,7 +401,7 @@ export default function (pi: ExtensionAPI): void {
     if (decision.kind !== "compact") return;
     // The run signal can fire after the verdict, while the classifier is the
     // last thing between here and compaction. An abort keeps the context.
-    if (ctx.signal?.aborted) return;
+    if (ctx.signal?.aborted ?? false) return;
     const pointer = decision.pointer;
     // Delivery comes from pi's completion contract, which fires only after
     // compaction has finished. `deliver` is idempotent, so a double callback
@@ -543,7 +543,7 @@ export default function (pi: ExtensionAPI): void {
           text = "Active list cleared (widget hidden)";
         } else {
           const list = current.lists.find((l) => l.id === params.list_id);
-          text = `Active list: ${list ? list.name : `#${params.list_id}`}`;
+          text = `Active list: ${list !== undefined ? list.name : `#${params.list_id}`}`;
         }
         break;
       }
@@ -552,7 +552,7 @@ export default function (pi: ExtensionAPI): void {
         const list = current.lists.find((l) => l.id === params.list_id);
         details.list = list;
         details.items = items;
-        const listName = list ? list.name : `#${params.list_id}`;
+        const listName = list !== undefined ? list.name : `#${params.list_id}`;
         // The store assigned each new item its id; report those.
         const ids = items.map((item) => `${listName}:${item.id}`);
         text =
@@ -665,10 +665,10 @@ export default function (pi: ExtensionAPI): void {
 
       const result = await runtime.runPromise(Effect.result(program));
       if (Result.isFailure(result)) {
-        const failure = Option.getOrThrow(Result.getFailure(result));
+        const failure = Result.getFailure(result).pipe(Option.getOrThrow);
         return toolError(action, failure.message);
       }
-      const value = Option.getOrThrow(Result.getSuccess(result));
+      const value = Result.getSuccess(result).pipe(Option.getOrThrow);
       // `list` reports the store state it just read; a mutation reports the
       // state it persisted. Both are authoritative, so no result depends on
       // the widget mirror.
@@ -703,16 +703,16 @@ export default function (pi: ExtensionAPI): void {
 
     renderResult(result, { expanded }, theme, _context) {
       const details = result.details as TrackerToolDetails | undefined;
-      if (!details) {
+      if (details === undefined) {
         const text = result.content[0];
         return new Text(text?.type === "text" ? text.text : "", 0, 0);
       }
-      if (details.error) {
+      if (details.error !== undefined && details.error !== "") {
         return new Text(theme.fg("error", `Error: ${details.error}`), 0, 0);
       }
       if (details.action === "list") {
         const snapshot = details.snapshot;
-        if (!snapshot || snapshot.lists.length === 0) {
+        if (snapshot === undefined || snapshot.lists.length === 0) {
           return new Text(theme.fg("dim", "No lists"), 0, 0);
         }
         const parts: string[] = [];
@@ -759,7 +759,7 @@ export default function (pi: ExtensionAPI): void {
   ): Promise<string | null> => {
     const result = await runtime.runPromise(Effect.result(uiActionProgram(action)));
     if (Result.isFailure(result)) {
-      return Option.getOrThrow(Result.getFailure(result)).message;
+      return Result.getFailure(result).pipe(Option.getOrThrow).message;
     }
     await applyMutation(ctx);
     return null;
@@ -777,8 +777,9 @@ export default function (pi: ExtensionAPI): void {
       // overlay's help line reports which keys are live.
       const vimEnabled = await runtime.runPromise(withVimSettings((settings) => settings.load));
       const vim = {
-        router: Effect.runSync(
-          Effect.service(VimRouter).pipe(Effect.provide(VimRouter.make(() => vimEnabled))),
+        router: Effect.service(VimRouter).pipe(
+          Effect.provide(VimRouter.make(() => vimEnabled)),
+          Effect.runSync,
         ),
         enabled: vimEnabled,
       };

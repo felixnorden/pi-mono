@@ -36,7 +36,7 @@ export class UsageTotalsService extends Context.Service<
     /** Session boundary (session_start only, D5): drop the cached fold. */
     readonly reset: () => void;
   }
->()("tui/state/UsageTotalsService") {
+>()("@ftrdotdev/pi-tui/usage-totals-service/UsageTotalsService") {
   /** Production layer: the generation is the lifecycle counter, resolved as a dependency (D4). */
   static layer(
     getEntries: () => readonly SessionEntry[],

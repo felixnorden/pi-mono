@@ -680,7 +680,7 @@ describe("a sampled queue", () => {
     };
     const queue = buildQueue(cases, new Map(), { answered: new Map(), sample: withSeed });
     assert.deepStrictEqual(
-      queue.map((entry) => [entry.entry.caseId, entry.pilot === true]),
+      queue.map((entry) => [entry.entry.caseId, entry.pilot ?? false]),
       [
         ["p1", true],
         ["c1", false],
@@ -966,7 +966,7 @@ describe("the pilot sitting", () => {
     ];
     const queue = buildQueue(cases, new Map(), { answered: new Map(), sample, pilot: true });
     assert.deepStrictEqual(
-      queue.map((entry) => [entry.entry.caseId, entry.pilot === true]),
+      queue.map((entry) => [entry.entry.caseId, entry.pilot ?? false]),
       [
         ["p1", false],
         ["p2", false],

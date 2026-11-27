@@ -113,7 +113,7 @@ it.effect("a closed runtime completes one end event", () =>
       view: async () => oneRunningView(),
       timers: clock,
     });
-    const ends = yield* Effect.forkChild(Stream.runCollect(built.inspector.end));
+    const ends = yield* Stream.runCollect(built.inspector.end).pipe(Effect.forkChild);
     yield* Effect.promise(() => runtime.close());
     const collected = yield* Fiber.join(ends);
     assert.deepStrictEqual([...collected], [{ kind: "runtime-ended" }]);
@@ -131,7 +131,7 @@ it.effect("failing then closed still completes one end event", () =>
       view: async () => oneRunningView(),
       timers: inspectorClock(),
     });
-    const ends = yield* Effect.forkChild(Stream.runCollect(built.inspector.end));
+    const ends = yield* Stream.runCollect(built.inspector.end).pipe(Effect.forkChild);
 
     failNext();
     yield* Effect.promise(() =>
@@ -331,7 +331,7 @@ it.effect("a user shutdown completes the end event as stopped and writes no noti
       view: async () => oneRunningView(),
       timers: inspectorClock(),
     });
-    const ends = yield* Effect.forkChild(Stream.runCollect(built.inspector.end));
+    const ends = yield* Stream.runCollect(built.inspector.end).pipe(Effect.forkChild);
     yield* close(built);
     const collected = yield* Fiber.join(ends);
     assert.deepStrictEqual([...collected], [{ kind: "stopped" }]);

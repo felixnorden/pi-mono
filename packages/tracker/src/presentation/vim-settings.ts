@@ -30,7 +30,7 @@ export class VimSettingsService extends Context.Service<
     /** Never fails: every read, parse, or shape problem yields `false` (off). */
     readonly load: Effect.Effect<boolean>;
   }
->()("tracker/VimSettings") {
+>()("@ftrdotdev/pi-tracker/presentation/vim-settings/VimSettingsService") {
   static make(path: string): Layer.Layer<VimSettingsService, never, FileSystem.FileSystem> {
     return Layer.effect(
       VimSettingsService,

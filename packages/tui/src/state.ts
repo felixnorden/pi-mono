@@ -46,7 +46,7 @@ export const foldUsageTotals = (entries: readonly SessionEntry[]): UsageTotals =
     if (entry.type === "message" && entry.message?.role === "assistant") {
       const m = entry.message as AssistantMessage;
       const u = m.usage;
-      if (!u) continue;
+      if (u === undefined) continue;
       totals.input += u.input ?? 0;
       totals.output += u.output ?? 0;
       totals.cacheRead += u.cacheRead ?? 0;
@@ -66,7 +66,7 @@ export const createUsageCache = (): UsageCache => {
   let cached: { key: string; totals: UsageTotals } | undefined;
   return {
     totals: (key, entries) => {
-      if (cached && cached.key === key) return cached.totals;
+      if (cached !== undefined && cached.key === key) return cached.totals;
       const totals = foldUsageTotals(entries);
       cached = { key, totals };
       return totals;

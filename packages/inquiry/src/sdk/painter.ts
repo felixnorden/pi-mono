@@ -30,5 +30,5 @@ const paintSpan = (span: Span, theme: Theme): string => {
   if (span.style !== undefined) {
     return theme.style(span.text, { fg: span.style, bold: span.bold ?? false });
   }
-  return span.bold ? theme.bold(span.text) : span.text;
+  return (span.bold ?? false) ? theme.bold(span.text) : span.text;
 };

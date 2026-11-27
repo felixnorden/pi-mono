@@ -516,7 +516,7 @@ export const mcpTool = (
   ...(tool.exposure === "deferred" ? { deferred: true as const } : {}),
   replay: "unsafe",
   execute: async (args: Record<string, unknown>, _api: unknown, context: Context) => {
-    if (context.abortSignal?.aborted === true) {
+    if (context.abortSignal?.aborted ?? false) {
       return errorResult(`MCP server "${connection.server}" was not called: the run was aborted.`);
     }
     const outcome = await boundedCall(
@@ -564,7 +564,7 @@ const resultOf = async (
   }
   return {
     output: limited.content,
-    ...(result.isError === true ? { isError: true } : {}),
+    ...((result.isError ?? false) ? { isError: true } : {}),
     ...(limited.fullOutputPath === undefined
       ? {}
       : {
@@ -922,7 +922,7 @@ export const connectServers = async (
         return entries
           .filter((entry) => {
             if (!connected.has(entry.name)) return true;
-            return livenessOf.get(entry.name)?.lost === true;
+            return livenessOf.get(entry.name)?.lost ?? false;
           })
           .map((entry) => entry.name);
       },

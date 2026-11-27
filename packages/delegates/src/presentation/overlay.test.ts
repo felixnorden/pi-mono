@@ -15,7 +15,7 @@ const plainTheme = {
 } as unknown as Theme;
 
 const vimRouter = (enabled: boolean): VimRouter["Service"] =>
-  Effect.runSync(Effect.service(VimRouter).pipe(Effect.provide(VimRouter.make(() => enabled))));
+  Effect.service(VimRouter).pipe(Effect.provide(VimRouter.make(() => enabled)), Effect.runSync);
 
 const row = (input: Partial<InspectorRow> & { readonly id: string }): InspectorRow => ({
   runId: input.id,

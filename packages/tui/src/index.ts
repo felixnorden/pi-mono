@@ -1,3 +1,6 @@
+// This module is the application entry point: it composes the TUI layers and
+// provides them once here, which is the pattern the rule asks for.
+/* oxlint-disable effecttsgo/strict-effect-provide */
 import { homedir } from "node:os";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { type TuiConfig, DEFAULT_CONFIG, TuiConfigService } from "./config.ts";
@@ -169,7 +172,7 @@ const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI, host: TuiSession
   };
 
   const stopWorkingTimer = () => {
-    if (workingTimer) {
+    if (workingTimer !== undefined) {
       clearInterval(workingTimer);
       workingTimer = undefined;
     }
@@ -257,7 +260,7 @@ const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI, host: TuiSession
   // event outside the current session is harmless.
   const track = (source: TrackerEventSource) => {
     const mapped = toTrackerEvent(source);
-    if (mapped) activity.handle(mapped);
+    if (mapped !== undefined) activity.handle(mapped);
   };
 
   pi.on("message_start", (event) => {
@@ -281,11 +284,11 @@ const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI, host: TuiSession
   pi.on("agent_settled", (event, ctx) => {
     const measured = telemetry.handle(event);
     if (
-      measured &&
+      measured !== undefined &&
       config.enabled &&
       config.telemetry.enabled &&
       isTuiContext(ctx) &&
-      mountedPort
+      mountedPort !== undefined
     ) {
       const message = composeNotifyLine(measured, {
         theme: ctx.ui.theme,
@@ -293,7 +296,7 @@ const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI, host: TuiSession
         iconMode: mountedPort.facts.config().icons.mode,
         width: mountedPort.facts.notifyWidth(),
       });
-      if (message) ctx.ui.notify(message, "info");
+      if (message !== "") ctx.ui.notify(message, "info");
     }
   });
 
@@ -353,7 +356,7 @@ const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI, host: TuiSession
               const wasEnabled = config.enabled;
               yield* conf.save(newConfig);
               config = newConfig;
-              if (host.ctx && wasEnabled !== newConfig.enabled) {
+              if (host.ctx !== undefined && wasEnabled !== newConfig.enabled) {
                 if (newConfig.enabled) {
                   applyUi(host.ctx);
                 } else {

@@ -31,7 +31,7 @@ import type { McpPresence } from "../runtime/mcp.ts";
 import { GateDoc, GateIndexDoc, type GateRecord } from "./orchestration/gates.ts";
 
 export const RunMode = Schema.Literals(["single", "fanout", "review", "workflow"]);
-export type RunMode = Schema.Schema.Type<typeof RunMode>;
+export type RunMode = typeof RunMode.Type;
 
 export const RunMetadata = Schema.Struct({
   definition: Schema.String,
@@ -49,7 +49,7 @@ export const RunMetadata = Schema.Struct({
   childRunIds: Schema.Array(Schema.String),
   diagnostics: Schema.Array(Schema.String),
 });
-export type RunMetadata = Schema.Schema.Type<typeof RunMetadata>;
+export type RunMetadata = typeof RunMetadata.Type;
 
 export interface RunDocSeed {
   readonly definition: string;
@@ -124,7 +124,7 @@ export const RunInputSchema = Schema.Struct({
   /** The key of this task's submission; a resume uses a fresh one so it continues the child. */
   submissionKey: Schema.String,
 });
-export type RunInput = Schema.Schema.Type<typeof RunInputSchema>;
+export type RunInput = typeof RunInputSchema.Type;
 
 export const RunResultSchema = Schema.Union([
   Schema.Struct({ status: Schema.Literal("answered"), answer: Schema.String }),
@@ -132,7 +132,7 @@ export const RunResultSchema = Schema.Union([
   Schema.Struct({ status: Schema.Literal("denied") }),
   Schema.Struct({ status: Schema.Literal("stopped") }),
 ]);
-export type RunResult = Schema.Schema.Type<typeof RunResultSchema>;
+export type RunResult = typeof RunResultSchema.Type;
 
 /** A stored outcome result as the run result it claims to be; a malformed value reads as absent. */
 export const runResultOf = (value: unknown): RunResult | undefined =>

@@ -179,7 +179,7 @@ export class VimEditorState {
     }
     if (printable === "d" || printable === "c" || printable === "y") {
       const sel = this.selection;
-      if (sel) {
+      if (sel !== undefined) {
         if (printable === "d") {
           this.yankBuffer = this.model.yankRange(sel);
           this.model.deleteRange(sel);
@@ -196,7 +196,7 @@ export class VimEditorState {
     }
     if (MOTIONS.has(printable)) {
       this.moveCursorByMotion(printable);
-      if (this.selection) {
+      if (this.selection !== undefined) {
         // Extend the selection: the anchor stays fixed, the active end moves.
         this.selection = makeRange(this.selection.anchor, this.model.getCursor());
       }

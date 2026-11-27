@@ -30,7 +30,7 @@ export const KeyEventSchema = Schema.TaggedUnion({
   paste: { text: Schema.String },
 });
 
-export type KeyEvent = Schema.Schema.Type<typeof KeyEventSchema>;
+export type KeyEvent = typeof KeyEventSchema.Type;
 
 /**
  * Canonical event instances, plus factories for the data-carrying variants.
