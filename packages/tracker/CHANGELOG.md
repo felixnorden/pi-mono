@@ -27,6 +27,16 @@
     hashes and drop real list names, and `evals/privacy.test.ts` guards the
     ignore rules.
 
+### Patch Changes
+
+- Compact while the agent streams. The classifier gateway asked
+  `signal?.aborted !== undefined`, which is true for every live signal, and
+  `agent_before_settle` runs while the agent still streams, so every settle
+  answered `disabled` and the classifier never decided. It asks
+  `signal?.aborted ?? false` now, so only an aborted run holds the context. The
+  rule-table rows compacted all along; the candidates that abstain and wait for
+  the classifier were the ones kept.
+
 ## 0.8.0
 
 ### Minor Changes
