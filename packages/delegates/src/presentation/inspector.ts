@@ -72,13 +72,23 @@ export class InspectorReadFailed extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("InspectorReadFailed", { cause: Schema.Defect() }) {}
 
+/** An attachment failed; the row keeps its previous state and the run continues. */
+export class InspectorAttachFailed extends Schema.TaggedError<
+  InspectorAttachFailed,
+  { readonly brand: unique symbol }
+>()("InspectorAttachFailed", { address: Schema.String, cause: Schema.Defect() }) {}
+
 /**
  * One field set per cause. A tagged failure keeps its text in the cause, and
  * `errorFields` reads only the message, so unwrap it before logging.
  */
 const describeFailure = (cause: Cause.Cause<unknown>): LogFields => {
   const failure = Cause.squash(cause);
-  return errorFields(failure instanceof InspectorReadFailed ? failure.cause : failure);
+  return errorFields(
+    failure instanceof InspectorReadFailed || failure instanceof InspectorAttachFailed
+      ? failure.cause
+      : failure,
+  );
 };
 
 export interface InspectorDeps {
@@ -142,7 +152,7 @@ const sleepFor = (timers: Timers, ms: number): Effect.Effect<void> =>
  * nothing. It never writes.
  */
 export class Inspector extends Context.Service<Inspector, InspectorService>()(
-  "delegates/Inspector",
+  "pi-delegates/presentation/inspector",
 ) {
   static readonly layer = (deps: InspectorDeps): Layer.Layer<Inspector, InspectorReadFailed> =>
     Layer.effect(
@@ -256,7 +266,12 @@ export class Inspector extends Context.Service<Inspector, InspectorService>()(
           }
           for (const [address, attach] of targets) {
             if (attached.has(address)) continue;
-            const exit = yield* Effect.exit(Effect.tryPromise(() => attach()));
+            const exit = yield* Effect.exit(
+              Effect.tryPromise({
+                try: () => attach(),
+                catch: (cause) => InspectorAttachFailed.make({ address, cause }),
+              }),
+            );
             if (Exit.isSuccess(exit)) {
               if (exit.value !== undefined) attached.set(address, exit.value);
               continue;
@@ -283,7 +298,7 @@ export class Inspector extends Context.Service<Inspector, InspectorService>()(
           if (yield* Ref.get(closed)) return;
           const view = yield* Effect.tryPromise({
             try: () => readView(),
-            catch: (cause) => new InspectorReadFailed({ cause }),
+            catch: (cause) => InspectorReadFailed.make({ cause }),
           });
           yield* Ref.set(viewRef, view);
           const activityByRun = yield* Ref.get(activity);
@@ -345,20 +360,21 @@ export class Inspector extends Context.Service<Inspector, InspectorService>()(
           );
         });
 
-        const repaintFiber = yield* Effect.forkScoped(
-          Effect.forever(Effect.andThen(sleepFor(timers, REPAINT_INTERVAL_MS), repaint)),
-        );
+        const repaintFiber = yield* Effect.andThen(
+          sleepFor(timers, REPAINT_INTERVAL_MS),
+          repaint,
+        ).pipe(Effect.forever, Effect.forkScoped);
         // The clock arms its first interval before the build returns, so a
         // caller that reads the snapshot can rely on the cadence existing.
         yield* Effect.yieldNow;
-        const consumerFiber = yield* Effect.forkScoped(
-          Effect.forever(
-            Effect.flatMap(Queue.take(pending), (signal) =>
-              Effect.catchCause(signal.kind === "doc" ? refresh : foldActivity(signal), (cause) =>
-                logRefreshFailure(cause),
-              ),
+        const consumerFiber = yield* Queue.take(pending).pipe(
+          Effect.flatMap((signal) =>
+            Effect.catchCause(signal.kind === "doc" ? refresh : foldActivity(signal), (cause) =>
+              logRefreshFailure(cause),
             ),
           ),
+          Effect.forever,
+          Effect.forkScoped,
         );
 
         const endSignal = yield* Deferred.make<InspectorEnd>();
@@ -389,8 +405,9 @@ export class Inspector extends Context.Service<Inspector, InspectorService>()(
         });
         yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
         yield* Effect.addFinalizer(() => finish({ kind: "stopped" }));
-        const endFiber = yield* Effect.forkScoped(
-          Effect.flatMap(Deferred.await(endSignal), (end) => finish(end)),
+        const endFiber = yield* Deferred.await(endSignal).pipe(
+          Effect.flatMap((end) => finish(end)),
+          Effect.forkScoped,
         );
         deps.onEndFiber?.(endFiber);
 
@@ -403,7 +420,7 @@ export class Inspector extends Context.Service<Inspector, InspectorService>()(
           changes: SubscriptionRef.changes(current),
           refresh,
           repaint,
-          end: Stream.fromEffect(Deferred.await(endSignal)),
+          end: Deferred.await(endSignal).pipe(Stream.fromEffect),
         });
       }),
     );

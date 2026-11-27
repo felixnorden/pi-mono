@@ -1,3 +1,6 @@
+// Each test is its own entry point: it builds a fresh layer for one scenario and
+// runs its effects inside it, so providing there is the pattern the rule allows.
+/* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it } from "@effect/vitest";
 import { Effect, Fiber, Option } from "effect";
 import { TestClock } from "effect/testing";
@@ -351,6 +354,23 @@ it.effect(
       }),
     ),
 );
+
+it.effect("gateway keeps the verdict when the run signal is live and never aborted", () => {
+  // Constructed outside the Effect program so the run signal is a plain value.
+  const signal = new AbortController().signal;
+  return withGateway(
+    Effect.gen(function* () {
+      const gateway = yield* ClassifierGateway;
+      const registry: ClassifierRegistry = {
+        getAvailableOfType: async () => [clefFlash, jev],
+        classify: async () => choiceResult(0.1, 0.9),
+      };
+      // A live signal must not discard a verdict: only an aborted one does.
+      const result = yield* gateway.verdict(input(registry, { signal }));
+      assert.deepStrictEqual(result, { kind: "compact" });
+    }),
+  );
+});
 
 it.effect(
   "gateway forwards the run signal to the classifier call and returns disabled on abort",

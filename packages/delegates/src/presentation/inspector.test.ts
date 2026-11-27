@@ -466,6 +466,8 @@ it.effect("a failed attach does not fail the layer", () => {
             entry.fields.address === "gate:run:one:deploy",
         );
         assert.strictEqual(entries.length, 1);
+        // The warn entry keeps the thrown text, not just the tag name.
+        assert.strictEqual(entries[0]?.fields.detail, "attach refused");
         yield* close(built);
       }),
     log.sink,

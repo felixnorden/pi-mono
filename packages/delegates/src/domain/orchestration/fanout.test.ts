@@ -95,7 +95,9 @@ it("the session ceiling throttles two concurrent fanouts", async () => {
   } finally {
     await runtime.close();
   }
-}, 20_000);
+  // Both launches share one budget of `waitMs`, so the wall must outlast that
+  // budget: a stall then fails on the launch result, not as a bare timeout.
+}, 40_000);
 
 it("fail-fast aborts the other children and reports the failing child", async () => {
   const source = stubHostSource({ failAt: [2], delayAt: { 1: 0, 2: 0, 3: 2_000, 4: 2_000 } });

@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Option } from "effect";
+import { Context, Effect, Layer, Option, Schema } from "effect";
 import type {
   ClassifierApi,
   ClassifierModel,
@@ -6,6 +6,12 @@ import type {
   ClassifierResult,
   JsonObject,
 } from "@earendil-works/pi-ai";
+
+/** A classifier call the registry rejected; the gateway turns it into "disabled". */
+export class ClassifierCallFailed extends Schema.TaggedError<
+  ClassifierCallFailed,
+  { readonly brand: unique symbol }
+>()("ClassifierCallFailed", { cause: Schema.Defect() }) {}
 
 /**
  * One question the gateway asks a classifier about a candidate. Built by
@@ -150,7 +156,7 @@ export class ClassifierGateway extends Context.Service<
       readonly signal?: AbortSignal | undefined;
     }) => Effect.Effect<ClassificationVerdict>;
   }
->()("tracker/ClassifierGateway") {
+>()("@ftrdotdev/pi-tracker/compaction/classifier/ClassifierGateway") {
   static readonly layer: Layer.Layer<ClassifierGateway> = Layer.sync(ClassifierGateway, () => {
     const verdict = Effect.fn("ClassifierGateway.verdict")(function* (input: {
       readonly registry: ClassifierRegistry;
@@ -162,31 +168,35 @@ export class ClassifierGateway extends Context.Service<
       readonly questions: readonly CompactionQuestion[];
       readonly signal?: AbortSignal | undefined;
     }) {
-      if (!input.enabled || input.signal?.aborted) return CLASSIFICATION_VERDICT.disabled;
+      if (!input.enabled || (input.signal?.aborted ?? false))
+        return CLASSIFICATION_VERDICT.disabled;
 
-      const available = yield* Effect.tryPromise(() =>
-        input.registry.getAvailableOfType("classifier"),
-      ).pipe(Effect.catchCause(() => Effect.succeed([])));
+      const available = yield* Effect.tryPromise({
+        try: () => input.registry.getAvailableOfType("classifier"),
+        catch: (cause) => ClassifierCallFailed.make({ cause }),
+      }).pipe(Effect.catchCause(() => Effect.succeed([])));
       const model = resolveClassifier(available, input.chosen);
       if (Option.isNone(model)) return CLASSIFICATION_VERDICT.disabled;
-      const result = yield* Effect.tryPromise((signal) =>
-        input.registry.classify(
-          model.value,
-          {
-            state: input.digest,
-            questions: Object.fromEntries(
-              input.questions.map((question) => [question.key, question.question]),
-            ),
-          },
-          {
-            signal: input.signal === undefined ? signal : AbortSignal.any([signal, input.signal]),
-          },
-        ),
-      ).pipe(
+      const result = yield* Effect.tryPromise({
+        try: (signal) =>
+          input.registry.classify(
+            model.value,
+            {
+              state: input.digest,
+              questions: Object.fromEntries(
+                input.questions.map((question) => [question.key, question.question]),
+              ),
+            },
+            {
+              signal: input.signal === undefined ? signal : AbortSignal.any([signal, input.signal]),
+            },
+          ),
+        catch: (cause) => ClassifierCallFailed.make({ cause }),
+      }).pipe(
         Effect.timeoutOption(CLASSIFY_TIMEOUT_MILLIS),
         Effect.catchCause(() => Effect.succeedNone),
       );
-      if (input.signal?.aborted) return CLASSIFICATION_VERDICT.disabled;
+      if (input.signal?.aborted ?? false) return CLASSIFICATION_VERDICT.disabled;
       return Option.isNone(result)
         ? CLASSIFICATION_VERDICT.disabled
         : classifyVerdict(
