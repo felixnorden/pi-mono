@@ -17,10 +17,12 @@ guide doesn't cover, search through the source code in `node_modules/effect/src`
   `Effect.trySync`, `Effect.catchAll`, `Schema.parseJson`, `Schema.optionalWith`,
   or decode-time schema defaults).
 - Effect 4.1.1 marks `effect/FileSystem`, `effect/Path`, `effect/PlatformError`,
-  `effect/Graph`, `@effect/platform-node`, and `@effect/vitest` as unstable. Each
-  package `tsconfig.json` lists them under the language-service plugin option
-  `allowedUnstableApis`; add a module there instead of using per-file
-  `@effect-diagnostics unstableApiUsage:off` directives.
+  `effect/Graph`, `@effect/platform-node`, and `@effect/vitest` as unstable. The
+  root `tsconfig.json` lists them under the language-service plugin option
+  `allowedUnstableApis`; oxlint reads that list for
+  `effecttsgo/unstable-api-usage`, which takes no allow-list argument of its own.
+  Add a module there instead of using per-file `@effect-diagnostics` directives,
+  which only the disabled `tsc` channel would read.
 - `PLAN.md` documents the planned Effect rewrite of `src/config.ts` (Schema-first
   domain model, `TuiConfigService` with a `FileSystem` layer, tagged errors,
   `@effect/vitest` tests) and the beta-specific API facts verified during

@@ -62,8 +62,11 @@ chose to test, not a failure, and adding a threshold is a separate decision with
 its own design.
 
 The compiler options and the `@effect/language-service` plugin live in the root
-`tsconfig.json`; the root `oxlint.config.ts` extends the Effect recommended
-preset. Packages inherit both and override only what they must — `pi-qrspi`
+`tsconfig.json`. The plugin runs with `diagnostics: false`: it keeps its
+refactors and `Effect.fn` rewrites only. The root `oxlint.config.ts` extends the
+Effect `style`, `correctness` and `antipattern` presets, with `recommended` last
+so its 13 error severities survive, and it is the sole owner of the Effect
+diagnostics. Packages inherit both and override only what they must — `pi-qrspi`
 sets Node ESM resolution.
 
 The packages share a dev toolchain via the `catalogs` in the root
