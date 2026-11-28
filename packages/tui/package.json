@@ -24,6 +24,7 @@
     "directory": "packages/tui"
   },
   "files": [
+    "CHANGELOG.md",
     "index.ts",
     "src",
     "README.md",

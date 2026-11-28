@@ -25,6 +25,7 @@
     "path": "packages/qrspi"
   },
   "files": [
+    "CHANGELOG.md",
     "prompts",
     "extensions",
     "skills/planning-workflow",

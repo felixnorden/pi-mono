@@ -127,7 +127,10 @@ version bump would put the tags on the previous commit. The one-shot
 `bun run release` script skips the commit and the `bun install` step; run the
 steps above for a real release.
 
-Each published package gets its own `CHANGELOG.md`.
+Each published package gets its own `CHANGELOG.md`. Keep `"CHANGELOG.md"` in
+the package `files` array. Pi reads the package changelog after an update and
+lists the new entries under "Extension Updates" on the next fresh launch, so a
+tarball without the file never shows release notes.
 
 > `@ftrdotdev/pi-qrspi` ships skills fetched at `prepack` time
 > (`bun run fetch:skills`), so `publish:qrspi` runs the fetch before
