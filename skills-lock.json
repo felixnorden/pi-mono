@@ -10,7 +10,7 @@
     },
     "vitest": {
       "source": "felixnorden/skills",
-      "commit": "f49a3c25b036d69a34b60ec1d2548b2d9ff947c8",
+      "commit": "c06c085bf70b0b1bf97e924473281ca8d14ce471",
       "sourceType": "github",
       "skillPath": "skills/vitest/SKILL.md",
       "computedHash": "b4eff8bb49dbd1ebc3572cb4660bcc0f4b46b48fade5ff3466f55951ffb3ce28"
