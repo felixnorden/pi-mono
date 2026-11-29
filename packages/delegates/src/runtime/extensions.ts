@@ -13,10 +13,12 @@ import type { CodemodeSandboxBase } from "@earendil-works/pi-codemode/portable";
 import {
   CODEMODE_EXTENSION,
   GATE_GUARD_EXTENSION,
+  QUESTIONS_EXTENSION,
   RUN_TASK_EXTENSION,
   SKILLS_EXTENSION,
 } from "../domain/names.ts";
 import { gatedTool } from "../domain/orchestration/gates.ts";
+import { askTool } from "../domain/orchestration/requests.ts";
 import { createRunsExtension, diagnosticSandbox } from "../domain/orchestration/workflow.ts";
 import { ToolkitDoc } from "../domain/toolkit.ts";
 import type { SkillsService } from "../domain/skills.ts";
@@ -131,5 +133,8 @@ export const createDelegatesRegistry = (deps: RegistryDeps): DelegatesInstallati
   );
   registry.install(createRunsExtension(deps.runtime));
   registry.install(defineExtension({ name: RUN_TASK_EXTENSION, tasks: [run, fanout] }));
+  registry.install(
+    defineExtension({ name: QUESTIONS_EXTENSION, tools: [askTool(deps.log ?? nullLogSink)] }),
+  );
   return { registry, tasks: { run, fanout }, sandbox };
 };

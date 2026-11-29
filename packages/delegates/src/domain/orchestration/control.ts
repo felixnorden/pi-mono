@@ -7,7 +7,8 @@ import { resolverFor } from "../run-records.ts";
 import { resolveStoredToolkit } from "../toolkit.ts";
 import { AgentDoc, type TaskId, type Tx } from "@earendil-works/pi-durable";
 import { decideGate } from "./gates.ts";
-import { waitForTask } from "./run-wait.ts";
+import { answerRequest, cancelRequests, declineRequest } from "./requests.ts";
+import { waitForRun, waitForTask } from "./run-wait.ts";
 import { conversationId, taskId } from "../ids.ts";
 
 export class RunNotFound extends Schema.TaggedError<
@@ -47,6 +48,17 @@ export const ControlRequest = Schema.Union([
     gate: Schema.String,
     note: Schema.optional(Schema.String),
   }),
+  Schema.Struct({
+    action: Schema.Literal("answer"),
+    run: Schema.String,
+    request: Schema.String,
+    answer: Schema.String,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("decline"),
+    run: Schema.String,
+    request: Schema.String,
+  }),
 ]);
 export type ControlRequest = typeof ControlRequest.Type;
 
@@ -59,6 +71,13 @@ const missingFieldFor = (input: unknown): string | undefined => {
   ) {
     return "gate";
   }
+  if (
+    (record.action === "answer" || record.action === "decline") &&
+    typeof record.request !== "string"
+  ) {
+    return "request";
+  }
+  if (record.action === "answer" && typeof record.answer !== "string") return "answer";
   if (typeof record.run !== "string") return "run";
   return undefined;
 };
@@ -102,6 +121,8 @@ export interface ControlResult {
   /** Absent under the `commit` policy, which performs no post-write read. */
   readonly view?: RunView;
   readonly gate?: GateOutcome;
+  /** The line a surface prints; absent means the caller builds it from the view. */
+  readonly text?: string;
 }
 
 const load = async (request: ControlRequest, runtime: SessionRuntime) => {
@@ -131,6 +152,16 @@ const awaitSettled = async (runId: string, taskId: number, deps: ControlDeps): P
     deps.runtime.log.write("info", `wait.${outcome}`, { runId });
   }
 };
+
+/** The answer line: the run's status, or its next request when one waits. */
+export const answerText = (
+  run: string,
+  status: RunView["status"],
+  requests: readonly string[],
+): string =>
+  requests.length === 0
+    ? `answer ${run}: ${status}`
+    : `answer ${run}: waits for request ${requests.join(", ")}`;
 
 /** The settle policy's view; the commit policy performs no post-write read. */
 const resultOf = async (
@@ -251,8 +282,11 @@ export const control = async (input: unknown, deps: ControlDeps): Promise<Contro
     if (doc.taskId !== null) {
       const ownTask = taskId(doc.taskId);
       await runtime.run((context) => runtime.harness.abortTask(ownTask, context));
-      await awaitSettled(request.run, doc.taskId, deps);
     }
+    // The cancel hook and the sweep are idempotent; cancel before the settling read so no
+    // request stays pending after the abort.
+    await cancelRequests(request.run, runtime);
+    if (doc.taskId !== null) await awaitSettled(request.run, doc.taskId, deps);
     return resultOf(request.run, deps);
   }
 
@@ -275,6 +309,46 @@ export const control = async (input: unknown, deps: ControlDeps): Promise<Contro
       deliveredTaskIds: decided.deliveredTaskIds,
       endedTaskIds: decided.endedTaskIds,
     });
+  }
+
+  if (request.action === "answer") {
+    const decided = await answerRequest(
+      {
+        run: request.run,
+        request: request.request,
+        answer: request.answer,
+        sessionId: runtime.sessionId,
+      },
+      runtime,
+    );
+    // The commit policy performs no post-write read; the caller builds its own text.
+    if (deps.wait.policy === "commit") return {};
+    if (doc.taskId === null) {
+      const view = await viewRun(request.run, runtime);
+      return { view, text: `answer ${request.run}: ${view.status}` };
+    }
+    // A request records the run that owns its gates; a child id addresses the child, so the
+    // attention watch reads the owner while the settling watch keeps the addressed task.
+    const outcome = await waitForRun(
+      { runtime, timers: runtime.timers },
+      {
+        runId: decided.record.runId,
+        taskId: doc.taskId,
+        waitMs: deps.wait.waitMs,
+        ...(deps.signal === undefined ? {} : { signal: deps.signal }),
+      },
+    );
+    if (outcome !== "settled") runtime.log.write("info", `wait.${outcome}`, { runId: request.run });
+    const view = await viewRun(request.run, runtime);
+    return { view, text: answerText(request.run, view.status, view.requests) };
+  }
+
+  if (request.action === "decline") {
+    await declineRequest(
+      { run: request.run, request: request.request, sessionId: runtime.sessionId },
+      runtime,
+    );
+    return { text: `decline ${request.run}: cancelled` };
   }
 
   if (doc.mode === "workflow") {

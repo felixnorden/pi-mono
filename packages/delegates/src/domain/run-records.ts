@@ -29,6 +29,7 @@ import { reasonOf } from "../runtime/log.ts";
 import type { SkillsService } from "./skills.ts";
 import type { McpPresence } from "../runtime/mcp.ts";
 import { GateDoc, GateIndexDoc, type GateRecord } from "./orchestration/gates.ts";
+import { RequestDoc, RequestIndexDoc, type RequestRecord } from "./orchestration/requests.ts";
 
 export const RunMode = Schema.Literals(["single", "fanout", "review", "workflow"]);
 export type RunMode = typeof RunMode.Type;
@@ -129,7 +130,11 @@ export type RunInput = typeof RunInputSchema.Type;
 export const RunResultSchema = Schema.Union([
   Schema.Struct({ status: Schema.Literal("answered"), answer: Schema.String }),
   Schema.Struct({ status: Schema.Literal("failed"), diagnostic: Schema.String }),
-  Schema.Struct({ status: Schema.Literal("denied") }),
+  Schema.Struct({
+    status: Schema.Literal("denied"),
+    /** Names the request or gate that was refused, when one is known. */
+    diagnostic: Schema.optional(Schema.String),
+  }),
   Schema.Struct({ status: Schema.Literal("stopped") }),
 ]);
 export type RunResult = typeof RunResultSchema.Type;
@@ -334,6 +339,38 @@ const submit = async (
   );
 };
 
+/**
+ * The newest request of one run, from the index. The `ask` tool wakes on a
+ * decline with an error; a child that then finishes would settle `answered`
+ * and hide the refusal, so a run whose newest request is declined settles
+ * `denied` with the request named, like a denied gate.
+ */
+const newestRequest = async (
+  runtime: TaskRuntime<RunInput, RunState, RunResult, RunHooks>,
+  runId: string,
+  context: Context,
+): Promise<RequestRecord | undefined> => {
+  const index = await runtime.snapshot(RequestIndexDoc, context);
+  let newest: RequestRecord | undefined;
+  for (const row of index?.rows ?? []) {
+    if (row.runId !== runId) continue;
+    const record = await runtime.snapshot(RequestDoc, row.key, context);
+    if (record === undefined) continue;
+    if (record.runId !== runId && record.childRunId !== runId) continue;
+    if (newest === undefined || record.requestedAt >= newest.requestedAt) newest = record;
+  }
+  return newest;
+};
+
+const declinedAtSettle = async (
+  runtime: TaskRuntime<RunInput, RunState, RunResult, RunHooks>,
+  runId: string,
+  context: Context,
+): Promise<boolean> => {
+  const newest = await newestRequest(runtime, runId, context);
+  return newest?.status === "cancelled" && newest.reason === "declined";
+};
+
 const settle = async (
   task: RunningTask<RunInput, Extract<RunState, { phase: "settle" }>, RunResult>,
   runtime: TaskRuntime<RunInput, RunState, RunResult, RunHooks>,
@@ -346,8 +383,18 @@ const settle = async (
   } else {
     const record = signal.value;
     if (record.status === "done") {
-      const view = await runtime.context(conversationId(task.state.checkpoint.childId), context);
-      result = { status: "answered", answer: answerText(view.messages) };
+      if (await declinedAtSettle(runtime, task.input.runId, context)) {
+        const declined = await newestRequest(runtime, task.input.runId, context);
+        result = {
+          status: "denied",
+          ...(declined === undefined
+            ? {}
+            : { diagnostic: `request ${declined.requestId} was declined` }),
+        };
+      } else {
+        const view = await runtime.context(conversationId(task.state.checkpoint.childId), context);
+        result = { status: "answered", answer: answerText(view.messages) };
+      }
     } else {
       const gateIndex = await runtime.snapshot(GateIndexDoc, context);
       const gates: GateRecord[] = [];

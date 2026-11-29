@@ -81,11 +81,18 @@ it("the view shapes decode their values", () => {
     children: [child],
     missing: [],
     gates: [],
+    requests: [],
     diagnostic: null,
   });
   assert.deepStrictEqual(
-    Schema.decodeSync(SessionView)({ runs: [run], lanes: [lane], gates: [], reviews: [] }),
-    { runs: [run], lanes: [lane], gates: [], reviews: [] },
+    Schema.decodeSync(SessionView)({
+      runs: [run],
+      lanes: [lane],
+      gates: [],
+      requests: [],
+      reviews: [],
+    }),
+    { runs: [run], lanes: [lane], gates: [], requests: [], reviews: [] },
   );
 });
 

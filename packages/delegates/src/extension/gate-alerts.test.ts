@@ -172,7 +172,7 @@ it("the active inspector does not duplicate the watcher's alert", async () => {
     shortcut: "ctrl+space",
     inspector: {
       observe: fake,
-      view: async () => ({ runs: [], lanes: [], gates: [], reviews: [] }),
+      view: async () => ({ runs: [], lanes: [], gates: [], requests: [], reviews: [] }),
       now: () => 4_000,
       timers: inspectorClock(),
     },

@@ -10,6 +10,7 @@ import {
   RUN_TASK_EXTENSION,
   RUNS_EXTENSION,
   SKILLS_EXTENSION,
+  QUESTIONS_EXTENSION,
 } from "../domain/names.ts";
 import type { SkillsService } from "../domain/skills.ts";
 import { createDelegatesRegistry } from "./extensions.ts";
@@ -32,7 +33,7 @@ const admission: AdmissionHost = {
 /** One installation over the refusing sandbox, so no worker starts. */
 const install = () => createDelegatesRegistry({ admission, skills, sandbox: refusingSandbox() });
 
-it("the registry installs the seven extensions in contract order", () => {
+it("the registry installs the eight extensions in contract order", () => {
   const installed = install()
     .registry.snapshot()
     .installed()
@@ -46,6 +47,7 @@ it("the registry installs the seven extensions in contract order", () => {
     CODEMODE_EXTENSION,
     RUNS_EXTENSION,
     RUN_TASK_EXTENSION,
+    QUESTIONS_EXTENSION,
   ]);
 });
 

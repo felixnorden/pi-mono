@@ -35,3 +35,12 @@ streamable HTTP transports expand `${NAME}` in `env` and `headers` and never run
 that fails to connect degrades with one diagnostic and one warning; calls race the server's
 `timeout` and the run's cancellation, and a result over 20 KiB is cut with the full text saved
 under the session directory.
+
+Add questions from a delegate: a definition that selects `questions` in `extensions` and `ask` in
+`tools` gets a tool that commits one request document and parks. `delegate_control answer` and
+`decline` answer it, `/delegates:answer` does the same without the model, and `question` is optional
+because the injected message degrades to plain text. A request also ends the parent's wait: one
+attention racer over the gate index and the request index resolves on the commit, so a 600-second
+block becomes a follow-up turn. A request expires after 24 hours, `stop` cancels it, and a decided
+record is pruned 7 days after it was requested. The inspector, the overlay and `/delegates:list`
+name it; the log keeps ids only.

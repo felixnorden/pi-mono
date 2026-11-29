@@ -68,6 +68,7 @@ const runView = (
   children: [],
   missing: [],
   gates: [],
+  requests: [],
   diagnostic: null,
   ...input,
 });
@@ -89,6 +90,7 @@ const view = (runs: readonly RunView[]): SessionView => ({
   lanes: [],
   gates: [],
   reviews: [],
+  requests: [],
 });
 
 const oneRunningView = (): SessionView =>

@@ -53,6 +53,8 @@ child, and one message enters the parent session. The message tells the agent to
 ask you for the decision; it does not approve or deny the gate. These alerts run
 with the session, not with the inspector: turning `/delegates` off does not
 silence them. An alert is not repeated after an inspector toggle or a reload.
+The same alert path announces a delegate's question with one warning and one
+parent message. See [Questions from a delegate](#questions-from-a-delegate).
 
 `/delegates` toggles the inspector. The first delegate launch in a TUI session
 turns it on automatically. An explicit off stays off for later launches, and
@@ -66,11 +68,11 @@ loads it when a task matches, or run `/skill:pi-delegates`.
 
 ## Tools
 
-| Tool               | Purpose                                                                  |
-| ------------------ | ------------------------------------------------------------------------ |
-| `delegate_launch`  | Start a single agent, a fanout in a lane, or a panel of reviewers        |
-| `delegate_control` | `steer`, `stop`, `resume`, `approve` or `deny` a run                     |
-| `delegate_status`  | Show runs, lanes and pending gates; with no argument, the newest 50 runs |
+| Tool               | Purpose                                                                   |
+| ------------------ | ------------------------------------------------------------------------- |
+| `delegate_launch`  | Start a single agent, a fanout in a lane, or a panel of reviewers         |
+| `delegate_control` | `steer`, `stop`, `resume`, `approve`, `deny`, `answer` or `decline` a run |
+| `delegate_status`  | Show runs, lanes, pending gates and requests; with no argument, newest 50 |
 
 `delegate_status` accepts `run` or `lane` to narrow the view. With `run` it
 reads only that run, prints what it waits on and its review rows, and prints no
@@ -232,12 +234,92 @@ refuses a workflow run; reopen the session instead. `tools.gate` parks the
 workflow on `script:<name>` until `delegate_control approve` or `deny` releases
 it.
 
+## Questions from a delegate
+
+A delegate can put one question to you. The child needs the `questions`
+extension and the `ask` tool in its definition:
+
+```ts
+const envScout = defineAgent({
+  name: "env-scout",
+  role: "Environment scout",
+  prompt: { role: "Ask which environment to inspect, then inspect it." },
+  tools: ["read", "ask"],
+  extensions: ["coding-tools", "questions"],
+  approval: { gates: [] },
+});
+```
+
+`ask` takes `{ prompt, options?, allowOther? }`. With two to five options it
+asks for a choice; with none it asks for free text. `allowOther` defaults to
+true, and a request with no options must allow free text, so `allowOther: false`
+needs at least two options. A prompt is at most 4 KiB, a label at most 128
+characters, a description at most 1 KiB, and an answer at most 4 KiB; a refusal
+names the field and its bound. At most one option may be recommended.
+
+The child commits the request and parks its tool call. The child never opens a
+socket or runs a command for IPC: the durable store is the channel, as it is for
+gates, so an answer survives a restart.
+
+In Pi, one warning reads `request <id> asks: <prompt>`, truncated to 120
+characters, and one message enters the parent session with the exact `questions`
+parameter. The message tells the model to ask you with the `question` tool when
+that tool exists, and in plain text otherwise; there is no dependency on
+`@ftrdotdev/pi-inquiry`. The model answers with:
+
+```json
+{ "action": "answer", "run": "<run id>", "request": "<request id>", "answer": "staging" },
+```
+
+and declines a cancelled dialog with:
+
+```json
+{ "action": "decline", "run": "<run id>", "request": "<request id>" }
+```
+
+`answer` accepts either the run id or a fanout child's run id. The answer is
+normalized before it is stored: ignore case, trim, strip a leading `N. `, accept
+an in-range option number, and store the canonical label. An answer outside the
+options is refused and names the labels. A second answer, an unknown request, a
+wrong run, a declined request and an expired request are refused. `decline`
+cancels the request with reason `declined`; the child gets an error naming the
+reason. A declined request settles the run `denied`, not `answered`: the row and
+the lane counts read denied, and the wait text names it, `Run <id> was denied:
+request <request id> was declined.`
+
+After an answer the verb waits like a launch: the run settles, or it asks its
+next request. `delegate_launch` and `delegate_control answer` return at a
+request instead of blocking. `approve` and `deny` still wait for the task, so a
+question that follows a decision reaches you through the alert or
+`/delegates:answer`. A run that waits on a gate and a request names both: `Run
+<id> waits for gate <gates> and request <requests>.`
+
+`/delegates:answer` answers without the model. With no arguments it lists the
+pending requests, then asks for a label or free text; cancelling the answer
+dialog declines the request, and cancelling the request picker leaves every
+request pending. With `<run> <request> <answer…>` it answers directly. A
+request that is no longer pending is refused.
+
+The deadline is 24 hours from the first call. A record past its deadline reads
+as `expired` without a write, the child's `ask` returns an error, and a late
+answer is refused. `stop` cancels the run's pending requests with reason
+`stopped`; a resume does not resurrect one. Seven days after a request is
+made, the next live start retires the record and its index row. A read-only
+viewer lists pending requests and never announces, answers or prunes.
+
+A headless or sandboxed host starts `startRequestAlerts` with its own
+`RequestAlertHost`, or reads the same records with `requestRecords` from the
+store. Without that watcher a request stays pending and the store still lists
+it. The package default, `logOnlyRequestHost`, writes one id-only log line per
+request; the prompt and the answer never enter the log.
+
 ## `/delegates`
 
 `/delegates` toggles the live inspector in a TUI session. `/delegates:list`
-prints the registered agents, the session's runs, the lane counts and the
-pending gates. Each agent line names its tools and gates. The command only
-reads. The three tools are the only writers.
+prints the registered agents, the session's runs, the lane counts, the pending
+gates and the pending requests. Each agent line names its tools and gates.
+`/delegates` and `/delegates:list` only read. The three tools and
+`/delegates:answer` are the writers.
 
 ## Register an agent with a gate
 
@@ -305,6 +387,10 @@ Call `delegate_launch`:
 ```json
 { "request": { "kind": "single", "agent": "deployer", "task": "deploy the service" } }
 ```
+
+Repeating the same request in one session returns the run that request already
+started. The run id covers the session and the request content, so a retried
+tool call never spawns a second run. Change the task text to launch again.
 
 `match` is a case-sensitive substring of the raw `bash` command and applies to
 `bash` only. A rule with `match` on `read` never parks; omit `match` to park

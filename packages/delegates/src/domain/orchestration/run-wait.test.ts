@@ -1,8 +1,12 @@
 import { assert, it } from "@effect/vitest";
 import type { SessionRuntime } from "../../runtime/session.ts";
-import { systemTimers, type Timers } from "../../runtime/timers.ts";
+import type { Timers } from "../../runtime/timers.ts";
+import { fakeDocRuntime } from "../../../test-support/fake-doc-runtime.ts";
+import { textFor } from "./launch.ts";
+import { ATTENTION_BACKSTOP_MS, ATTENTION_RETRY_MS, waitForRun, waitForTask } from "./run-wait.ts";
 import { gateKey } from "./gates.ts";
-import { waitForRun, waitForTask } from "./run-wait.ts";
+import type { RequestIndexRow } from "./requests.ts";
+import type { RunView } from "../view.ts";
 
 const fakeTimers = () => {
   const armed = new Map<number, () => void>();
@@ -45,38 +49,39 @@ const neverRuntime = (state: { aborted: boolean }): SessionRuntime =>
     harness: { waitForTask: () => new Promise(() => {}) },
   }) as unknown as SessionRuntime;
 
-const gateRuntime = (gateAfter: number) => {
-  let indexReads = 0;
-  const key = gateKey("run:abc", "approve-deploy");
-  const record = {
-    runId: "run:abc",
-    gate: "approve-deploy",
-    status: "pending",
-    tool: null,
-    taskId: 7,
-    taskIds: [7],
-    childRunIds: ["run:abc"],
-    requestedAt: 0,
-    deadline: Number.MAX_SAFE_INTEGER,
-    decision: null,
-    decidedBy: null,
-    reason: null,
-  };
-  const runtime = {
-    snapshot: (token: { readonly definition: { readonly kind: string } }) => {
-      if (token.definition.kind === "delegates.gate-index") {
-        indexReads += 1;
-        return Promise.resolve(indexReads > gateAfter ? { keys: [key] } : { keys: [] });
-      }
-      return Promise.resolve(record);
-    },
-    run: <A>(_operation: unknown, signal?: AbortSignal): Promise<A> =>
-      new Promise<A>((_resolve, reject) => {
-        signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
-      }),
-    harness: { waitForTask: () => new Promise(() => {}) },
-  };
-  return { runtime: runtime as unknown as SessionRuntime, reads: () => indexReads };
+const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+const requestRow = (input: Partial<RequestIndexRow> = {}): RequestIndexRow => ({
+  key: "12:c1",
+  runId: "run:abc",
+  requestId: "12:c1",
+  requestedAt: 1_000,
+  deadline: 2_000,
+  status: "pending",
+  ...input,
+});
+
+const waitingView = (input: Partial<RunView> = {}): RunView => ({
+  runId: "run:abc",
+  definition: "scout",
+  mode: "single",
+  lane: "default",
+  conversationId: null,
+  taskId: 7,
+  status: "waiting",
+  answer: null,
+  durationMs: null,
+  children: [],
+  missing: [],
+  gates: [],
+  requests: [],
+  diagnostic: null,
+  ...input,
+});
+
+const emptyIndexes = {
+  "delegates.gate-index": { keys: [] },
+  "delegates.request-index": { rows: [] },
 };
 
 it("a timeout returns and cancels the harness wait", async () => {
@@ -109,13 +114,149 @@ it("the caller signal ends the wait as aborted", async () => {
   assert.strictEqual(fake.size(), 0);
 });
 
+it("a waiting parent returns on the commit, not on a poll", async () => {
+  const fake = fakeDocRuntime({ now: () => 1_500, docs: emptyIndexes });
+  const pending = waitForRun(
+    { runtime: fake.runtime, timers: fake.timers },
+    { runId: "run:abc", taskId: 7, waitMs: 5_000 },
+  );
+  await flush();
+  fake.commitDoc("delegates.request-index", { rows: [requestRow()] });
+
+  assert.strictEqual(await pending, "request");
+  assert.ok(!fake.delays().includes(50), fake.delays().join(","));
+  assert.strictEqual(
+    textFor(waitingView({ requests: ["12:c1"] })),
+    "Run run:abc waits for request 12:c1.",
+  );
+});
+
+it("a spurious advance re-checks instead of returning", async () => {
+  const fake = fakeDocRuntime({ now: () => 1_500, docs: emptyIndexes });
+  let outcome: string | undefined;
+  const pending = waitForRun(
+    { runtime: fake.runtime, timers: fake.timers },
+    { runId: "run:abc", taskId: 7, waitMs: 5_000 },
+  ).then((value) => {
+    outcome = value;
+    return value;
+  });
+  await flush();
+  const other = requestRow({ key: "12:c2", requestId: "12:c2", runId: "run:other" });
+  fake.commitDoc("delegates.request-index", { rows: [other] });
+  await flush();
+  assert.strictEqual(outcome, undefined);
+  fake.commitDoc("delegates.request-index", { rows: [other, requestRow()] });
+
+  assert.strictEqual(await pending, "request");
+});
+
+it("the backstop re-checks after a missed push", async () => {
+  const fake = fakeDocRuntime({ now: () => 1_500, docs: emptyIndexes });
+  const pending = waitForRun(
+    { runtime: fake.runtime, timers: fake.timers },
+    { runId: "run:abc", taskId: 7, waitMs: 60_000 },
+  );
+  await flush();
+  // A commit whose push is lost: the document moves and no observer hears it.
+  fake.setDoc("delegates.request-index", { rows: [requestRow()] });
+  fake.fireDelay(ATTENTION_BACKSTOP_MS);
+
+  assert.strictEqual(await pending, "request");
+});
+
+it("an absent index attaches on a retry, not a read loop", async () => {
+  const fake = fakeDocRuntime({
+    now: () => 1_500,
+    docs: { "delegates.gate-index": { keys: [] } },
+  });
+  const pending = waitForRun(
+    { runtime: fake.runtime, timers: fake.timers },
+    { runId: "run:abc", taskId: 7, waitMs: 60_000 },
+  );
+  await flush();
+  fake.setDoc("delegates.request-index", { rows: [requestRow()] });
+  fake.fireDelay(ATTENTION_RETRY_MS);
+
+  assert.strictEqual(await pending, "request");
+  assert.strictEqual(
+    fake.delays().filter((delay) => delay === ATTENTION_RETRY_MS).length,
+    1,
+    fake.delays().join(","),
+  );
+  assert.ok(!fake.delays().includes(50), fake.delays().join(","));
+});
+
 it("a gate wakes the wait and stops the poll", async () => {
-  const gates = gateRuntime(1);
+  const key = gateKey("run:abc", "approve-deploy");
+  const fake = fakeDocRuntime({
+    now: () => 1_500,
+    docs: {
+      "delegates.gate-index": { keys: [] },
+      "delegates.request-index": { rows: [] },
+      [`delegates.gate:${key}`]: {
+        runId: "run:abc",
+        gate: "approve-deploy",
+        status: "pending",
+        tool: null,
+        taskId: 7,
+        taskIds: [7],
+        childRunIds: ["run:abc"],
+        requestedAt: 0,
+        deadline: Number.MAX_SAFE_INTEGER,
+        decision: null,
+        decidedBy: null,
+        reason: null,
+      },
+    },
+  });
+  const pending = waitForRun(
+    { runtime: fake.runtime, timers: fake.timers },
+    { runId: "run:abc", taskId: 7, waitMs: 5_000 },
+  );
+  await flush();
+  fake.commitDoc("delegates.gate-index", { keys: [key] });
+
+  assert.strictEqual(await pending, "gate");
+  await flush();
+  assert.deepStrictEqual([...fake.detaches].sort(), [
+    "delegates.gate-index",
+    "delegates.request-index",
+  ]);
+  assert.ok(!fake.delays().includes(50), fake.delays().join(","));
+});
+
+it("a run waiting on a gate and a request names both", async () => {
+  const key = gateKey("run:abc", "deploy");
+  const fake = fakeDocRuntime({
+    now: () => 1_500,
+    docs: {
+      "delegates.gate-index": { keys: [key] },
+      "delegates.request-index": { rows: [requestRow()] },
+      [`delegates.gate:${key}`]: {
+        runId: "run:abc",
+        gate: "deploy",
+        status: "pending",
+        tool: "bash",
+        taskId: 7,
+        taskIds: [7],
+        childRunIds: ["run:abc"],
+        requestedAt: 0,
+        deadline: Number.MAX_SAFE_INTEGER,
+        decision: null,
+        decidedBy: null,
+        reason: null,
+      },
+    },
+  });
   const outcome = await waitForRun(
-    { runtime: gates.runtime, timers: systemTimers },
+    { runtime: fake.runtime, timers: fake.timers },
     { runId: "run:abc", taskId: 7, waitMs: 5_000 },
   );
 
   assert.strictEqual(outcome, "gate");
-  assert.strictEqual(gates.reads(), 2);
+  assert.strictEqual(
+    textFor(waitingView({ gates: ["deploy"], requests: ["12:c1"] })),
+    "Run run:abc waits for gate deploy and request 12:c1.",
+  );
 });

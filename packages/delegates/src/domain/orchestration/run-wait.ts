@@ -1,11 +1,14 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { SessionRuntime } from "../../runtime/session.ts";
 import type { Timers } from "../../runtime/timers.ts";
-import { pendingGates } from "./gates.ts";
+import { observeSessionDoc, type Detach } from "../../runtime/observe.ts";
+import { errorFields } from "../../runtime/log.ts";
+import { GateIndexDoc, pendingGates } from "./gates.ts";
+import { RequestIndexDoc } from "./requests.ts";
 import { taskId as toTaskId } from "../ids.ts";
 
-export type WaitOutcome = "settled" | "timeout" | "aborted" | "gate";
-export type TaskWaitOutcome = Exclude<WaitOutcome, "gate">;
+export type WaitOutcome = "settled" | "timeout" | "aborted" | "gate" | "request";
+export type TaskWaitOutcome = Exclude<WaitOutcome, "gate" | "request">;
 
 export interface WaitDeps {
   readonly runtime: SessionRuntime;
@@ -22,8 +25,10 @@ export interface RunWaitInput extends TaskWaitInput {
   readonly runId: string;
 }
 
-/** The gate poll interval the launch and the control wait share. */
-export const GATE_POLL_MS = 50;
+/** One retry while an index is absent; a present index pushes its changes instead. */
+export const ATTENTION_RETRY_MS = 1_000;
+/** The backstop that guards a missed push, so a wait cannot reintroduce the long block. */
+export const ATTENTION_BACKSTOP_MS = 5_000;
 
 interface Racer<A> {
   readonly promise: Promise<A>;
@@ -64,54 +69,143 @@ const abortRacer = (signal: AbortSignal | undefined): Racer<"aborted"> => {
   };
 };
 
-/** A cancellable sleep: `cancel` clears the timer and resolves `done`. */
-const sleepUntilNextPoll = (timers: Timers, ms: number) => {
-  let handle: unknown;
-  let wake: (() => void) | undefined;
-  let live = true;
-  const done = new Promise<void>((resolve) => {
-    const settle = (): void => {
-      if (!live) return;
-      live = false;
-      resolve();
-    };
-    wake = settle;
-    handle = timers.setTimeout(settle, ms);
-  });
-  return {
-    done,
-    cancel: () => {
-      if (handle !== undefined) timers.clearTimeout(handle);
-      wake?.();
-    },
-  };
-};
-
 /**
- * Polls the run's pending gates every `GATE_POLL_MS`. Only a found gate resolves
- * the racer; `cancel` stops the loop and leaves no armed timer.
+ * One racer over both indexes. It attaches to the gate index and the request
+ * index; an advance only records, and one check outside the sink resolves when
+ * this run has a pending gate or request. A retry attaches again while an index
+ * is absent, and a backstop re-checks after a missed push. Only a found gate or
+ * request resolves the racer; `cancel` clears both timers and detaches both
+ * observations.
  */
-const gatePoll = (runtime: SessionRuntime, runId: string, timers: Timers): Racer<"gate"> => {
+const attention = (
+  runtime: SessionRuntime,
+  runId: string,
+  timers: Timers,
+): Racer<"gate" | "request"> => {
   let cancelled = false;
-  let sleep: ReturnType<typeof sleepUntilNextPoll> | undefined;
-  const promise = (async (): Promise<"gate"> => {
-    while (!cancelled) {
-      if ((await pendingGates(runtime, runId)).length > 0) return "gate";
-      if (cancelled) break;
-      sleep = sleepUntilNextPoll(timers, GATE_POLL_MS);
-      await sleep.done;
-      sleep = undefined;
-    }
-    // Cancelled: the race is already decided, so this racer must not settle it.
-    return new Promise<never>(() => {});
-  })();
-  return {
-    promise,
-    cancel: () => {
-      cancelled = true;
-      sleep?.cancel();
-    },
+  let settled = false;
+  let generation = 0;
+  let detachGates: Detach | undefined;
+  let detachRequests: Detach | undefined;
+  let retry: unknown;
+  let backstop: unknown;
+  let chain: Promise<void> = Promise.resolve();
+  let resolveOutcome: ((outcome: "gate" | "request") => void) | undefined;
+  const promise = new Promise<"gate" | "request">((resolve) => {
+    resolveOutcome = resolve;
+  });
+
+  const log = (error: unknown): void => {
+    runtime.log.write("warn", "wait.check_failed", errorFields(error));
   };
+
+  const settle = (outcome: "gate" | "request"): void => {
+    if (cancelled || settled) return;
+    settled = true;
+    resolveOutcome?.(outcome);
+  };
+
+  const check = (): Promise<void> => {
+    chain = chain
+      .then(async () => {
+        if (cancelled || settled) return;
+        const index = await runtime.snapshot(RequestIndexDoc);
+        if (cancelled || settled) return;
+        const now = runtime.now();
+        const waiting = (index?.rows ?? []).some(
+          (row) =>
+            row.runId === runId &&
+            row.status === "pending" &&
+            (row.deadline <= 0 || now < row.deadline),
+        );
+        const gates = await pendingGates(runtime, runId);
+        if (cancelled || settled) return;
+        // A pending gate keeps precedence over a request, so approve/deny ordering is unchanged.
+        if (gates.length > 0) settle("gate");
+        else if (waiting) settle("request");
+      })
+      .catch(log);
+    return chain;
+  };
+
+  const armBackstop = (): void => {
+    if (cancelled || settled || backstop !== undefined) return;
+    backstop = timers.setTimeout(() => {
+      backstop = undefined;
+      void check().then(armBackstop);
+    }, ATTENTION_BACKSTOP_MS);
+  };
+
+  const scheduleAttach = (): void => {
+    if (cancelled || settled || retry !== undefined) return;
+    retry = timers.setTimeout(() => {
+      retry = undefined;
+      void attach();
+    }, ATTENTION_RETRY_MS);
+  };
+
+  const dropAll = (): void => {
+    detachGates?.();
+    detachGates = undefined;
+    detachRequests?.();
+    detachRequests = undefined;
+  };
+
+  const sinkFor = () => ({
+    advance: () => {
+      void check();
+    },
+    end: () => {
+      if (cancelled) return;
+      generation += 1;
+      dropAll();
+      scheduleAttach();
+    },
+  });
+
+  const attach = async (): Promise<void> => {
+    if (cancelled || settled) return;
+    const mine = generation;
+    let gates: Detach | undefined;
+    let requests: Detach | undefined;
+    try {
+      gates = await observeSessionDoc(runtime, GateIndexDoc, sinkFor());
+      requests = await observeSessionDoc(runtime, RequestIndexDoc, sinkFor());
+    } catch (error) {
+      log(error);
+      gates?.();
+      requests?.();
+      scheduleAttach();
+      return;
+    }
+    if (cancelled || settled || generation !== mine) {
+      gates?.();
+      requests?.();
+      return;
+    }
+    if (gates === undefined || requests === undefined) {
+      gates?.();
+      requests?.();
+      scheduleAttach();
+      return;
+    }
+    detachGates = gates;
+    detachRequests = requests;
+  };
+
+  const cancel = (): void => {
+    cancelled = true;
+    generation += 1;
+    if (retry !== undefined) timers.clearTimeout(retry);
+    retry = undefined;
+    if (backstop !== undefined) timers.clearTimeout(backstop);
+    backstop = undefined;
+    dropAll();
+  };
+
+  void attach();
+  armBackstop();
+  return { promise, cancel };
 };
 
 const race = async <A extends WaitOutcome = never>(
@@ -133,7 +227,7 @@ const race = async <A extends WaitOutcome = never>(
     .then(
       (): "settled" => "settled",
       (error: unknown) => {
-        // A cancelled wait is not a failure: the timeout, gate or abort racer decided.
+        // A cancelled wait is not a failure: the timeout, gate, request or abort racer decided.
         if (!decided && input.signal?.aborted !== true) throw error;
         return "settled" as const;
       },
@@ -157,6 +251,6 @@ const race = async <A extends WaitOutcome = never>(
 export const waitForTask = (deps: WaitDeps, input: TaskWaitInput): Promise<TaskWaitOutcome> =>
   race(deps, input);
 
-/** Waits for the task, the deadline, the caller's signal or a pending gate. */
+/** Waits for the task, the deadline, the caller's signal, a pending gate or a pending request. */
 export const waitForRun = (deps: WaitDeps, input: RunWaitInput): Promise<WaitOutcome> =>
-  race(deps, input, gatePoll(deps.runtime, input.runId, deps.timers));
+  race(deps, input, attention(deps.runtime, input.runId, deps.timers));

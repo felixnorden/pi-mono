@@ -49,8 +49,12 @@ it("a first-start conflict registers only the commands", async () => {
   await stub.fire("session_start", { type: "session_start", reason: "startup" });
 
   assert.deepStrictEqual(stub.registrations.tools, []);
-  assert.deepStrictEqual(stub.registrations.commands, ["delegates", "delegates:list"]);
-  assert.ok(!stub.registrations.handlers.has("before_agent_start"));
+  assert.deepStrictEqual(stub.registrations.commands, [
+    "delegates",
+    "delegates:list",
+    "delegates:answer",
+  ]);
+  assert.ok(stub.registrations.handlers.has("before_agent_start"));
   assert.deepStrictEqual(stub.activeTools, ["read", "bash"]);
   assert.strictEqual(stub.calls.setActiveTools, 1);
   assert.strictEqual(stub.notices.length, 1);
@@ -58,6 +62,30 @@ it("a first-start conflict registers only the commands", async () => {
   assert.ok(stub.notices[0]?.message.includes("pi remove npm:pi-subagents"));
   assert.ok(stub.notices[0]?.message.includes("resume"));
   assert.strictEqual(opened, 0);
+  await stub.fire("before_agent_start", { type: "before_agent_start", prompt: "hello" });
+  assert.strictEqual(stub.notices.length, 1);
+});
+
+it("a conflict that registers after the start is refused before the first turn", async () => {
+  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-entry-"));
+  const stub = makeStubPi({
+    sessionId: "s-1",
+    sessionDir,
+    modelRegistry: new HostModelAdapter(stubHostSource()),
+  });
+  createDelegatesExtension({ agentDir: await tempAgentDir() })(stub.api);
+  await stub.fire("session_start", { type: "session_start", reason: "startup" });
+  assert.ok(stub.registrations.tools.includes("delegate_launch"));
+
+  // A discovered package loads after the explicit extension, so its tools land late.
+  stub.addTool({ name: "delegate_launch", source: "npm:pi-subagents" });
+  await stub.fire("before_agent_start", { type: "before_agent_start", prompt: "hello" });
+
+  assert.ok(!stub.activeTools.includes("delegate_launch"));
+  assert.strictEqual(stub.notices.length, 1);
+  assert.strictEqual(stub.notices[0]?.severity, "error");
+  assert.ok(stub.notices[0]?.message.includes("pi remove npm:pi-subagents"));
+  await stub.fire("session_shutdown", { type: "session_shutdown" });
 });
 
 it("a later start re-filters without a second notice", async () => {
@@ -315,6 +343,7 @@ it("the first session start registers the command when clear", async () => {
   assert.deepStrictEqual(stub.registrations.commands, [
     "delegates",
     "delegates:list",
+    "delegates:answer",
     "delegates:overlay",
   ]);
   await stub.fire("session_shutdown", { type: "session_shutdown" });
@@ -502,12 +531,14 @@ const liveView = (): SessionView => ({
       ],
       missing: [],
       gates: [],
+      requests: [],
       diagnostic: null,
     },
   ],
   lanes: [],
   gates: [],
   reviews: [],
+  requests: [],
 });
 
 const marker = (active: boolean): SessionEntry =>

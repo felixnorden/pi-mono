@@ -113,7 +113,8 @@ export const matchRule = (
   });
 };
 
-const blockedResult = (text: string): ToolExecutionResult => ({
+/** The one blocking result: an `isError` whose text names the reason. */
+export const blockedResult = (text: string): ToolExecutionResult => ({
   output: [{ type: "text", text }],
   isError: true,
 });

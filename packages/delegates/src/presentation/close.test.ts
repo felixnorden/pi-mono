@@ -35,6 +35,7 @@ const runView = (input: Partial<RunView> & { readonly runId: string }): RunView 
   children: [],
   missing: [],
   gates: [],
+  requests: [],
   diagnostic: null,
   ...input,
 });
@@ -62,6 +63,7 @@ const oneRunningView = (): SessionView => ({
   lanes: [],
   gates: [],
   reviews: [],
+  requests: [],
 });
 
 const openRuntime = async (storage: Storage = new MemoryStorage()): Promise<SessionRuntime> => {
@@ -294,6 +296,7 @@ it.effect("an end stops the consumer before the detaches", () =>
       lanes: [],
       gates: [],
       reviews: [],
+      requests: [],
     });
     yield* Effect.yieldNow;
 

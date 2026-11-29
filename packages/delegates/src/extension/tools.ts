@@ -27,6 +27,7 @@ import {
 } from "../domain/view.ts";
 import { resolverFor, RunDoc } from "../domain/run-records.ts";
 import { gateRecords } from "../domain/orchestration/gates.ts";
+import { requestRecords } from "../domain/orchestration/requests.ts";
 import { ReviewDoc } from "../domain/orchestration/review.ts";
 import { control, decodeControl } from "../domain/orchestration/control.ts";
 
@@ -148,6 +149,7 @@ const statusParameters = obj({
 const runParameter = str({ description: "The run id." });
 const gateParameter = str({ description: "The gate name for approve or deny." });
 const noteParameter = opt(str({ description: "An optional note for a gate decision." }));
+const requestParameter = str({ description: "The request id, as the alert printed it." });
 
 const controlParameters = union([
   obj({
@@ -169,6 +171,17 @@ const controlParameters = union([
     gate: gateParameter,
     note: noteParameter,
   }),
+  obj({
+    action: lit("answer", { description: "The control verb to run." }),
+    run: runParameter,
+    request: requestParameter,
+    answer: str({ description: "The user's answer, as a label or free text." }),
+  }),
+  obj({
+    action: lit("decline", { description: "The control verb to run." }),
+    run: runParameter,
+    request: requestParameter,
+  }),
 ]);
 
 const lineComponent = (text: string) => ({
@@ -189,6 +202,14 @@ const StatusDetails = Schema.Struct({ runs: Schema.Array(RunView), lanes: Schema
 
 const detailsOf = <A>(schema: Schema.ConstraintDecoder<A>, value: unknown): A | undefined =>
   Option.getOrUndefined(Schema.decodeUnknownOption(schema)(value));
+
+/** A result's own line: a refusal or a decline carries it in content, never in details. */
+const resultText = (result: {
+  readonly content?: readonly { readonly type: string; readonly text?: string }[];
+}): string | undefined => {
+  const part = result.content?.[0];
+  return part?.type === "text" ? part.text : undefined;
+};
 
 const collapsedRow = (view: RunView | undefined, expanded: boolean): string => {
   if (view === undefined) return "Delegate launch: no run";
@@ -235,6 +256,7 @@ export const renderStatusText = (view: SessionView, lane?: string): string => {
     lines.push(
       `${run.runId} ${runStatusLine(run)}` +
         (run.gates.length > 0 ? ` waiting on gate ${run.gates.join(", ")}` : "") +
+        (run.requests.length > 0 ? ` waiting on request ${run.requests.join(", ")}` : "") +
         (run.diagnostic === null ? "" : ` (${run.diagnostic})`) +
         (run.children.length > 1 ? ` · ${run.children.length} children` : "") +
         (!group && run.answer !== null ? `: ${run.answer}` : ""),
@@ -329,7 +351,8 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
   pi.registerTool({
     name: "delegate_control",
     label: "Delegate control",
-    description: "Steer, stop, resume, approve or deny a delegation run.",
+    description:
+      "Steer, stop, resume, approve or deny a delegation run, or answer or decline its request.",
     parameters: controlParameters,
     async execute(_toolCallId, rawParams, signal, _onUpdate, _ctx) {
       let action = "unknown";
@@ -342,15 +365,22 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
           wait: { policy: "settle", waitMs: deps.launchWaitMs() },
           ...(signal === undefined ? {} : { signal }),
         });
-        if (result.view === undefined) {
+        if (result.view === undefined && params.action !== "decline") {
           throw new Error("the settle policy returned no view");
         }
         return {
           content: [
-            { type: "text", text: `${params.action} ${params.run}: ${result.view.status}` },
+            {
+              type: "text",
+              text:
+                result.text ??
+                (result.view === undefined
+                  ? `${params.action} ${params.run}: done`
+                  : `${params.action} ${params.run}: ${result.view.status}`),
+            },
           ],
           details: {
-            run: result.view,
+            ...(result.view === undefined ? {} : { run: result.view }),
             ...(result.gate === undefined ? {} : { gate: result.gate }),
           },
         };
@@ -366,7 +396,12 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
     },
     renderResult(result, options) {
       const details = detailsOf(LaunchDetails, result.details);
-      return lineComponent(collapsedRow(details?.run, options.expanded));
+      // A decline and every refusal return text without a view, so the row reads that line.
+      return lineComponent(
+        details === undefined
+          ? (resultText(result) ?? "Delegate control: no run")
+          : collapsedRow(details.run, options.expanded),
+      );
     },
   });
 
@@ -374,9 +409,9 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
     name: "delegate_status",
     label: "Delegate status",
     description:
-      "Show delegation runs and pending gates. With `run`: one run's status, what it " +
-      "waits on, its children and its review rows, and no lane line. Without `run`: " +
-      "the newest 50 runs, the count of older runs, and the lanes last.",
+      "Show delegation runs, pending gates and pending requests. With `run`: one run's " +
+      "status, what it waits on, its children and its review rows, and no lane line. " +
+      "Without `run`: the newest 50 runs, the count of older runs, and the lanes last.",
     parameters: statusParameters,
     async execute(_toolCallId, rawParams, _signal, _onUpdate, _ctx) {
       try {
@@ -405,6 +440,7 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
             runs: [run],
             lanes: [],
             gates: gateList,
+            requests: await requestRecords(runtime, gateRunId),
             reviews: review === undefined ? [] : [review],
           };
           return {
@@ -426,6 +462,7 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
           runs,
           lanes,
           gates: session.gates.filter((gate) => runIds.has(gate.runId)),
+          requests: session.requests.filter((record) => runIds.has(record.runId)),
           reviews: session.reviews.filter((review) => runIds.has(review.runId)),
           ...(session.omitted === undefined ? {} : { omitted: session.omitted }),
         };

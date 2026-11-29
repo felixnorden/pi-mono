@@ -27,7 +27,7 @@ import type { HostDefaults } from "../domain/orchestration/launch.ts";
 import { refusingSandbox } from "../domain/orchestration/workflow.ts";
 import type { ViewPort } from "../domain/view.ts";
 import type { CodemodeSandboxBase } from "@earendil-works/pi-codemode/portable";
-import { logReport, nullLogSink, reasonOf, type LogSink } from "./log.ts";
+import { logReport, nullLogSink, errorFields, reasonOf, type LogSink } from "./log.ts";
 import {
   connectServers,
   readMcpConfig,
@@ -44,6 +44,7 @@ import {
 } from "../domain/skills.ts";
 import { systemTimers, type Timers } from "./timers.ts";
 import type { AdmissionHost } from "../domain/orchestration/admission.ts";
+import { pruneRequests } from "../domain/orchestration/requests.ts";
 
 export interface SessionIdentity {
   readonly sessionId: string;
@@ -352,6 +353,13 @@ export async function openSessionRuntime(deps: SessionRuntimeDeps): Promise<Sess
     },
   };
   runtimeRef.current = runtime;
+  try {
+    const pruned = await pruneRequests(runtime);
+    if (pruned > 0) log.write("info", "requests.pruned", { retired: pruned });
+  } catch (error) {
+    // A failed sweep must not stop the session; the next start retries it.
+    log.write("warn", "requests.prune_failed", errorFields(error));
+  }
   return runtime;
 }
 

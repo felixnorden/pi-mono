@@ -12,12 +12,15 @@ import type { InspectorRow, InspectorSnapshot } from "./snapshot.ts";
 import {
   GATES_HEADER,
   OVERLAY_FOOTER,
+  REQUESTS_HEADER,
   RUNS_HEADER,
   formatElapsed,
   gateDetailLine,
   gateRowLine,
   laneLine,
   omittedLine,
+  requestDetailLines,
+  requestRowLine,
   rowLine,
 } from "./wording.ts";
 
@@ -86,6 +89,14 @@ export const rowsOf = (
       header: GATES_HEADER,
       lines: [gateRowLine(gate), ...(gate.id === expandedId ? [gateDetailLine(gate)] : [])],
     })),
+  ...snapshot.requests.map((request) => ({
+    id: request.id,
+    header: REQUESTS_HEADER,
+    lines: [
+      requestRowLine(request),
+      ...(request.id === expandedId ? requestDetailLines(request) : []),
+    ],
+  })),
 ];
 
 /**
@@ -131,7 +142,8 @@ export const makeDelegatesOverlay = (
       if (
         expandedId !== undefined &&
         !current.rows.some((row) => row.id === expandedId) &&
-        !current.gates.some((gate) => gate.id === expandedId)
+        !current.gates.some((gate) => gate.id === expandedId) &&
+        !current.requests.some((request) => request.id === expandedId)
       ) {
         expandedId = undefined;
         list.invalidate();

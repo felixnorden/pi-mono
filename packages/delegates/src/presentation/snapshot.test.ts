@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import type { GateRecord } from "../domain/orchestration/gates.ts";
+import type { RequestRecord } from "../domain/orchestration/requests.ts";
 import {
   laneViews,
   STATUS_RUN_LIMIT,
@@ -24,6 +25,7 @@ const runView = (
   children: [],
   missing: [],
   gates: [],
+  requests: [],
   diagnostic: null,
   ...input,
 });
@@ -55,10 +57,15 @@ const gateRecord = (input: Partial<GateRecord> & { readonly gate: string }): Gat
   ...input,
 });
 
-const view = (runs: readonly RunView[], gates: readonly GateRecord[] = []): SessionView => ({
+const view = (
+  runs: readonly RunView[],
+  gates: readonly GateRecord[] = [],
+  requests: readonly RequestRecord[] = [],
+): SessionView => ({
   runs,
   lanes: laneViews(runs),
   gates,
+  requests,
   reviews: [],
 });
 
@@ -98,6 +105,7 @@ it("the projection lists one parent row and its children, newest run first", () 
     conversationId: null,
     taskId: null,
     gates: [],
+    requests: [],
     tool: null,
     slot: null,
     idleMs: null,
@@ -275,7 +283,13 @@ it("counters name running, queued, waiting and pending gates", () => {
     now: 4_000,
     revision: 1,
   });
-  assert.deepStrictEqual(snapshot.counts, { running: 1, queued: 1, waiting: 1, gates: 2 });
+  assert.deepStrictEqual(snapshot.counts, {
+    running: 1,
+    queued: 1,
+    waiting: 1,
+    gates: 2,
+    requests: 0,
+  });
   const visible = (counts: typeof snapshot.counts): boolean =>
     counts.running + counts.queued + counts.waiting + counts.gates > 0;
   assert.strictEqual(visible(snapshot.counts), true);
@@ -289,7 +303,13 @@ it("a terminal run stays a row and stops keeping the strip visible", () => {
     revision: 1,
   });
   assert.strictEqual(snapshot.rows.length, 1);
-  assert.deepStrictEqual(snapshot.counts, { running: 0, queued: 0, waiting: 0, gates: 0 });
+  assert.deepStrictEqual(snapshot.counts, {
+    running: 0,
+    queued: 0,
+    waiting: 0,
+    gates: 0,
+    requests: 0,
+  });
   const visible =
     snapshot.counts.running +
       snapshot.counts.queued +
@@ -420,4 +440,91 @@ it("a revision alone is not a change", () => {
     ),
     true,
   );
+});
+
+const requestRecord = (
+  input: Partial<RequestRecord> & { readonly requestId: string },
+): RequestRecord => ({
+  runId: "run:one",
+  childRunId: "run:one",
+  conversationId: 12,
+  prompt: "Which environment?",
+  options: [
+    { label: "staging", description: null, recommended: false },
+    { label: "production", description: null, recommended: false },
+  ],
+  allowOther: true,
+  status: "pending",
+  taskIds: [7],
+  requestedAt: 1_000,
+  deadline: 9_000,
+  answer: null,
+  answeredBy: null,
+  reason: null,
+  ...input,
+});
+
+it("the inspector lists a pending request", () => {
+  const record = requestRecord({ requestId: "12:c1" });
+  const snapshot = projectSnapshot({
+    view: view(
+      [runView({ runId: "run:one", status: "waiting", requests: ["12:c1"] })],
+      [],
+      [record],
+    ),
+    activity: noActivity,
+    now: 4_000,
+    revision: 1,
+  });
+
+  assert.deepStrictEqual(snapshot.rows[0]?.requests, ["12:c1"]);
+  assert.strictEqual(snapshot.requests.length, 1);
+  assert.strictEqual(snapshot.requests[0]?.prompt, "Which environment?");
+  assert.strictEqual(snapshot.requests[0]?.deadline, 9_000);
+  assert.deepStrictEqual(snapshot.requests[0]?.options, ["staging", "production"]);
+  assert.strictEqual(snapshot.counts.requests, 1);
+});
+
+it("a decided request leaves the fanout child row", () => {
+  const record = requestRecord({
+    requestId: "12:c1",
+    childRunId: "run:fanout:0",
+    status: "answered",
+    answer: "staging",
+  });
+  const snapshot = projectSnapshot({
+    view: view(
+      [
+        runView({
+          runId: "run:fanout",
+          definition: "fanout",
+          status: "running",
+          children: [childView({ child: 0, runId: "run:fanout:0", status: "running" })],
+        }),
+      ],
+      [],
+      [record],
+    ),
+    activity: noActivity,
+    now: 4_000,
+    revision: 1,
+  });
+
+  const child = snapshot.rows.find((row) => row.id === "child:run:fanout:0");
+  assert.deepStrictEqual(child?.requests, []);
+  assert.strictEqual(snapshot.requests.length, 0);
+});
+
+it("an expired request leaves the surfaces", () => {
+  const record = requestRecord({ requestId: "12:c1", deadline: 3_000 });
+  const snapshot = projectSnapshot({
+    view: view([runView({ runId: "run:one", status: "waiting" })], [], [record]),
+    activity: noActivity,
+    now: 4_000,
+    revision: 1,
+  });
+
+  assert.deepStrictEqual(snapshot.rows[0]?.requests, []);
+  assert.strictEqual(snapshot.requests.length, 0);
+  assert.strictEqual(snapshot.counts.requests, 0);
 });

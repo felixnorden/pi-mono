@@ -24,9 +24,12 @@ Each entry has `ts`, `level`, `code` and primitive fields. `level` is `debug`,
 - `report.<kind>` for a harness report.
 - `config.<problem>` for a configuration diagnostic.
 - `wait.<outcome>` for a launch wait that did not settle.
+- `request.<kind>` for a request that is announced or aborted (`request.pending`, `request.cancelled`).
+- `requests.<kind>` for the start-up prune (`requests.pruned`, `requests.prune_failed`).
 - `inspector.*` for inspector observations, actions and notifications.
 - `version.unverified`
 - `command.viewer_failed`
+- `command.answer_failed`
 - `tool.not_ready`
 - `launch.host_model_missing`
 - `control.missing_names`

@@ -14,6 +14,7 @@ import {
   SubscriptionRef,
 } from "effect";
 import { GateDoc, gateKey, GateIndexDoc } from "../domain/orchestration/gates.ts";
+import { RequestIndexDoc } from "../domain/orchestration/requests.ts";
 import { RunDoc, RunIndexDoc } from "../domain/run-records.ts";
 import { viewSession, type SessionView } from "../domain/view.ts";
 import { errorFields, type LogFields } from "../runtime/log.ts";
@@ -40,6 +41,7 @@ import {
 /** The owner's names for the addresses it attaches. */
 export const RUN_INDEX_ADDRESS = "index:runs";
 export const GATE_INDEX_ADDRESS = "index:gates";
+export const REQUEST_INDEX_ADDRESS = "index:requests";
 export const TASK_GRAPH_ADDRESS = "graph:tasks";
 export const runAddress = (runId: string): string => `run:${runId}`;
 export const liveAddress = (conversationId: number): string => `live:${conversationId}`;
@@ -220,6 +222,15 @@ export class Inspector extends Context.Service<Inspector, InspectorService>()(
               docSinkFor(GATE_INDEX_ADDRESS),
             ),
           );
+          // A pending request commits only its request doc and this index, so
+          // nothing else would repaint the row that names it.
+          targets.set(REQUEST_INDEX_ADDRESS, () =>
+            observe.observeSessionDoc(
+              REQUEST_INDEX_ADDRESS,
+              RequestIndexDoc,
+              docSinkFor(REQUEST_INDEX_ADDRESS),
+            ),
+          );
           targets.set(TASK_GRAPH_ADDRESS, () =>
             observe.observeTaskGraph(TASK_GRAPH_ADDRESS, docSinkFor<TaskGraph>(TASK_GRAPH_ADDRESS)),
           );
@@ -350,14 +361,16 @@ export class Inspector extends Context.Service<Inspector, InspectorService>()(
           if (view === undefined) return;
           const activityByRun = yield* Ref.get(activity);
           const previous = yield* SubscriptionRef.get(current);
-          yield* publishIfChanged(
-            projectSnapshot({
-              view,
-              activity: activityByRun,
-              now: now(),
-              revision: previous.revision,
-            }),
-          );
+          const next = projectSnapshot({
+            view,
+            activity: activityByRun,
+            now: now(),
+            revision: previous.revision,
+          });
+          yield* publishIfChanged(next);
+          // An address that did not exist at attach returns no detach; retry it here so a
+          // document created after the inspector started is still observed.
+          yield* reconcile(next);
         });
 
         const repaintFiber = yield* Effect.andThen(

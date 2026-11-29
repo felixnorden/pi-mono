@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import type { GateRecord } from "../domain/orchestration/gates.ts";
+import { requestState, type RequestRecord } from "../domain/orchestration/requests.ts";
 import {
   isTerminalStatus,
   laneViews,
@@ -28,6 +29,8 @@ export const InspectorRow = Schema.Struct({
   /** Observation address only; never rendered. */
   taskId: Schema.NullOr(Schema.Finite),
   gates: Schema.Array(Schema.String),
+  /** Request ids the run waits on; empty unless the run waits on a request. */
+  requests: Schema.Array(Schema.String),
   tool: Schema.NullOr(Schema.String),
   slot: Schema.NullOr(SlotStatus),
   idleMs: Schema.NullOr(Schema.Finite),
@@ -52,6 +55,19 @@ export const GateRow = Schema.Struct({
 });
 export type GateRow = typeof GateRow.Type;
 
+export const RequestRow = Schema.Struct({
+  /** `request:<runId>:<requestId>`: the request's selection identity. */
+  id: Schema.String,
+  runId: Schema.String,
+  requestId: Schema.String,
+  prompt: Schema.String,
+  /** The option labels, for the expansion block. */
+  options: Schema.Array(Schema.String),
+  /** The absolute deadline, in milliseconds. */
+  deadline: Schema.Finite,
+});
+export type RequestRow = typeof RequestRow.Type;
+
 /**
  * The snapshot's content, without the revision. The equivalence is derived
  * over this schema, so a revision alone is never a change: `revision` counts
@@ -60,12 +76,14 @@ export type GateRow = typeof GateRow.Type;
 const InspectorContent = Schema.Struct({
   rows: Schema.Array(InspectorRow),
   gates: Schema.Array(GateRow),
+  requests: Schema.Array(RequestRow),
   lanes: Schema.Array(LaneView),
   counts: Schema.Struct({
     running: Schema.Finite,
     queued: Schema.Finite,
     waiting: Schema.Finite,
     gates: Schema.Finite,
+    requests: Schema.Finite,
   }),
   omitted: Schema.Finite,
 });
@@ -84,8 +102,9 @@ export const emptySnapshot = (): InspectorSnapshot => ({
   revision: 0,
   rows: [],
   gates: [],
+  requests: [],
   lanes: [],
-  counts: { running: 0, queued: 0, waiting: 0, gates: 0 },
+  counts: { running: 0, queued: 0, waiting: 0, gates: 0, requests: 0 },
   omitted: 0,
 });
 
@@ -113,6 +132,7 @@ const rowOf = (input: {
   readonly conversationId: number | null;
   readonly taskId: number | null;
   readonly gates: readonly string[];
+  readonly requests: readonly string[];
   readonly diagnostic: string | null;
   readonly durationMs: number | null;
   readonly activity: RunActivity | undefined;
@@ -128,6 +148,7 @@ const rowOf = (input: {
   conversationId: input.conversationId,
   taskId: input.taskId,
   gates: [...input.gates],
+  requests: [...input.requests],
   diagnostic: input.diagnostic,
   durationMs: input.durationMs,
   ...idleOf(input.activity, input.now, input.status),
@@ -142,6 +163,20 @@ const gatesForChild = (gates: readonly GateRecord[], childRunId: string): string
   gates
     .filter((gate) => gate.runId === childRunId || gate.childRunIds.includes(childRunId))
     .map((gate) => gate.gate);
+
+/** Pending request ids whose record names this child run, directly or as the owner. */
+const requestsForChild = (
+  requests: readonly RequestRecord[],
+  childRunId: string,
+  now: number,
+): string[] =>
+  requests
+    .filter(
+      (record) =>
+        (record.runId === childRunId || record.childRunId === childRunId) &&
+        requestState(record, now) === "pending",
+    )
+    .map((record) => record.requestId);
 
 /** One row per run, then its child rows newest first; a single run is its own row. */
 const rowsOf = (
@@ -164,6 +199,7 @@ const rowsOf = (
         conversationId: run.conversationId,
         taskId: run.taskId,
         gates: run.gates,
+        requests: run.requests,
         diagnostic: run.diagnostic,
         durationMs: run.durationMs,
         activity: activity.get(run.runId),
@@ -184,6 +220,7 @@ const rowsOf = (
           conversationId: child.conversationId,
           taskId: child.taskId,
           gates: gatesForChild(view.gates, child.runId),
+          requests: requestsForChild(view.requests, child.runId, now),
           diagnostic: run.diagnostic,
           durationMs: child.durationMs,
           activity: activity.get(child.runId),
@@ -222,8 +259,9 @@ const gatesOf = (view: SessionView, rows: readonly InspectorRow[], now: number):
 const countsOf = (
   rows: readonly InspectorRow[],
   gateCount: number,
+  requestCount: number,
 ): InspectorSnapshot["counts"] => {
-  const counts = { running: 0, queued: 0, waiting: 0, gates: gateCount };
+  const counts = { running: 0, queued: 0, waiting: 0, gates: gateCount, requests: requestCount };
   for (const row of rows) {
     // A parent row is a container; its children carry the execution status.
     if (row.childCount > 0) continue;
@@ -234,6 +272,20 @@ const countsOf = (
   return counts;
 };
 
+/** Pending requests, oldest first: the oldest blocks the most. */
+const requestsOf = (view: SessionView, now: number): RequestRow[] =>
+  [...view.requests]
+    .filter((record) => requestState(record, now) === "pending")
+    .sort((left, right) => left.requestedAt - right.requestedAt)
+    .map((record) => ({
+      id: `request:${record.runId}:${record.requestId}`,
+      runId: record.runId,
+      requestId: record.requestId,
+      prompt: record.prompt,
+      options: record.options.map((option) => option.label),
+      deadline: record.deadline,
+    }));
+
 export const projectSnapshot = (input: {
   readonly view: SessionView;
   readonly activity: ReadonlyMap<string, RunActivity>;
@@ -241,12 +293,14 @@ export const projectSnapshot = (input: {
   readonly revision: number;
 }): InspectorSnapshot => {
   const rows = rowsOf(input.view, input.activity, input.now);
+  const requests = requestsOf(input.view, input.now);
   return {
     revision: input.revision,
     rows,
     gates: gatesOf(input.view, rows, input.now),
+    requests,
     lanes: laneViews(input.view.runs),
-    counts: countsOf(rows, input.view.gates.length),
+    counts: countsOf(rows, input.view.gates.length, requests.length),
     omitted: input.view.omitted ?? 0,
   };
 };

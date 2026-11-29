@@ -9,8 +9,11 @@ import { fakeObservations } from "../../test-support/fake-observations.ts";
 import { stubHostSource } from "../../test-support/stub-model-source.ts";
 import { createCatalogue } from "../domain/definitions.ts";
 import type { GateRecord } from "../domain/orchestration/gates.ts";
+import type { RequestRecord } from "../domain/orchestration/requests.ts";
+import { RequestDoc, RequestIndexDoc, requestKey } from "../domain/orchestration/requests.ts";
 import { launch } from "../domain/orchestration/launch.ts";
 import type { ChildView, RunStatus, RunView, SessionView } from "../domain/view.ts";
+import { viewSession } from "../domain/view.ts";
 import type { LogFields, LogLevel, LogSink } from "../runtime/log.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
 import { openSessionRuntime, type SessionRuntime } from "../runtime/session.ts";
@@ -18,6 +21,7 @@ import type { RunActivity } from "./activity.ts";
 import {
   GATE_INDEX_ADDRESS,
   Inspector,
+  REQUEST_INDEX_ADDRESS,
   RUN_INDEX_ADDRESS,
   TASK_GRAPH_ADDRESS,
   liveAddress,
@@ -78,6 +82,7 @@ const runView = (
   children: [],
   missing: [],
   gates: [],
+  requests: [],
   diagnostic: null,
   ...input,
 });
@@ -109,11 +114,16 @@ const gateRecord = (input: Partial<GateRecord> & { readonly gate: string }): Gat
   ...input,
 });
 
-const view = (runs: readonly RunView[], gates: readonly GateRecord[] = []): SessionView => ({
+const view = (
+  runs: readonly RunView[],
+  gates: readonly GateRecord[] = [],
+  requests: readonly RequestRecord[] = [],
+): SessionView => ({
   runs,
   lanes: [],
   gates,
   reviews: [],
+  requests,
 });
 
 const scriptedViews = (
@@ -322,6 +332,7 @@ it.effect("one observation per address the projection names", () => {
         [...fake.attaches].sort(),
         [
           GATE_INDEX_ADDRESS,
+          REQUEST_INDEX_ADDRESS,
           TASK_GRAPH_ADDRESS,
           RUN_INDEX_ADDRESS,
           liveAddress(100),
@@ -339,6 +350,110 @@ it.effect("one observation per address the projection names", () => {
     }),
   );
 });
+
+it.effect("a request index commit publishes the pending request", () => {
+  const record: RequestRecord = {
+    runId: "run:one",
+    childRunId: "run:one",
+    conversationId: 12,
+    requestId: "12:c1",
+    prompt: "Which environment?",
+    options: [{ label: "staging", description: null, recommended: false }],
+    allowOther: true,
+    status: "pending",
+    taskIds: [7],
+    requestedAt: 1_000,
+    deadline: 9_000,
+    answer: null,
+    answeredBy: null,
+    reason: null,
+  };
+  const run = runView({ runId: "run:one", status: "running", conversationId: 12 });
+  const views = scriptedViews([view([run]), view([run], [], [record])]);
+  const fake = fakeObservations();
+  return withRuntime((runtime) =>
+    Effect.gen(function* () {
+      const built = yield* build({
+        runtime,
+        observe: fake,
+        view: views.read,
+        now: () => 1_500,
+      });
+      fake.push(REQUEST_INDEX_ADDRESS);
+      yield* until(() => views.reads() >= 2, "the request index fold");
+      const snapshot = yield* built.inspector.snapshot;
+      assert.deepStrictEqual(
+        snapshot.requests.map((row) => row.requestId),
+        ["12:c1"],
+      );
+      assert.strictEqual(snapshot.counts.requests, 1);
+      yield* close(built);
+    }),
+  );
+});
+
+it.effect("a committed request reaches the inspector without a restart", () =>
+  withRuntime((runtime) =>
+    Effect.gen(function* () {
+      let reads = 0;
+      const existing = yield* Effect.promise(() => runtime.snapshot(RequestIndexDoc));
+      assert.strictEqual(existing, undefined, "the request index exists at open");
+      const built = yield* build({
+        runtime,
+        view: () => {
+          reads += 1;
+          return viewSession(runtime);
+        },
+        now: () => 1_500,
+      });
+      yield* until(() => reads >= 1, "the first read");
+      // Let every signal the build produced drain, so the commit is the only cause left.
+      let stable = reads;
+      for (;;) {
+        yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 50)));
+        if (reads === stable) break;
+        stable = reads;
+      }
+      const before = reads;
+      const key = requestKey(12, "call_1");
+      yield* Effect.promise(() =>
+        runtime.run((context) =>
+          runtime.harness.commit(async (tx) => {
+            const index = await tx.doc(RequestIndexDoc);
+            index.rows.push({
+              key,
+              runId: "run:one",
+              requestId: key,
+              requestedAt: 1_000,
+              deadline: 9_000,
+              status: "pending",
+            });
+            const doc = await tx.doc(RequestDoc, key, { requestId: key });
+            doc.runId = "run:one";
+            doc.childRunId = "run:one";
+            doc.conversationId = 12;
+            doc.requestId = key;
+            doc.prompt = "Which environment?";
+            doc.options = [{ label: "staging", description: null, recommended: false }];
+            doc.requestedAt = 1_000;
+            doc.deadline = 9_000;
+          }, context),
+        ),
+      );
+      let requests: readonly string[] = [];
+      for (let attempt = 0; attempt < 2_000 && requests.length === 0; attempt += 1) {
+        const snapshot = yield* built.inspector.snapshot;
+        requests = snapshot.requests.map((row) => row.requestId);
+        if (requests.length === 0) {
+          yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 1)));
+        }
+      }
+      assert.deepStrictEqual(requests, [key]);
+      assert.ok(reads > before, "the commit did not trigger a read");
+      yield* close(built);
+    }),
+  ),
+);
 
 it.effect("a row that turns terminal loses its run address and keeps its row", () => {
   const both = (aStatus: RunStatus, withA: boolean): SessionView =>

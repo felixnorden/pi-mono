@@ -5,6 +5,7 @@
 - Actions
 - Status
 - Resume
+- Questions
 - Gate decisions
 - Errors
 - Restart
@@ -20,6 +21,8 @@
 | `resume`  | `run`                          |
 | `approve` | `run`, `gate`, optional `note` |
 | `deny`    | `run`, `gate`, optional `note` |
+| `answer`  | `run`, `request`, `answer`     |
+| `decline` | `run`, `request`               |
 
 ```json
 { "action": "steer", "run": "<run id>", "message": "Also check the lockfile." }
@@ -30,6 +33,9 @@
 - `approve` and `deny` decide one gate. The call waits up to the launch wait
   for the run to settle, then returns the current view. The run can still be
   running when the call returns.
+- `answer` answers a delegate's question and then waits like a launch: the run
+  settles, or it asks its next question. `decline` cancels the question and
+  returns at once.
 
 ## Status
 
@@ -38,6 +44,7 @@
 - one line per run: run id, definition and status, with the diagnostic when the
   run failed.
 - `waiting on gate <name>` in the run line when the run waits on a gate.
+- `waiting on request <id>` in the run line when the run waits on a question.
 - a `missing:` line when the definition's tools or extensions cannot resolve.
 - one line per child for a fanout or review.
 - lane counts.
@@ -49,16 +56,18 @@ Status values:
 - `queued`: the task exists but no slot or child is active yet.
 - `running`: the child works.
 - `waiting`: the run waits. `waiting on gate` in the run line means a person
-  must decide. No gate name means it waits for children.
+  must decide, and `waiting on request` means a person must answer. No gate or
+  request name means it waits for children.
 - `answered`: the run has a result. The status line carries a single run's
   answer. Child answers appear on the child lines.
 - `failed`: the diagnostic follows the status.
 - `stopped`: a person or the fanout run aborted it.
 - `denied`: the last gate was denied and the child did not answer.
 
-Child run ids appear in the child lines. `steer` and `stop` accept a child run
-id. `resume`, `approve` and `deny` use the top-level run id. A fanout or review
-parent has no conversation, so `steer` on it fails; steer a child instead.
+Child run ids appear in the child lines. `steer`, `stop` and `answer` accept a
+child run id. `resume`, `approve` and `deny` use the top-level run id. A fanout
+or review parent has no conversation, so `steer` on it fails; steer a child
+instead.
 
 ## Resume
 
@@ -72,6 +81,28 @@ starts a new attempt that continues the same child conversation.
   definition owner must fix the registration.
 - Do not resume an `answered` run. It already has a result.
 - Do not resume a `running` run. Poll it.
+
+## Questions
+
+A definition that lists `questions` in `extensions` and `ask` in `tools` can put
+one question to the user. The launch returns `waiting` with the request id
+instead of blocking, and the parent message carries the exact `questions`
+parameter.
+
+1. Ask the user with the `question` tool when it exists, otherwise in plain
+   text. Never answer for them.
+2. Send `{ "action": "answer", "run": "<run id>", "request": "<request id>", "answer": "<label or text>" }`
+   with their answer. The answer is trimmed; an option number or the label in
+   any case stores the label as written.
+3. When the user cancels the dialog, send
+   `{ "action": "decline", "run": "<run id>", "request": "<request id>" }`.
+   The child gets an error naming the reason.
+4. The user can answer without you with `/delegates:answer`; with no argument it
+   opens a picker.
+
+A question expires 24 hours after it opens. A second answer and an answer
+outside the options are refused. A decided request is pruned seven days after
+it was requested.
 
 ## Gate decisions
 
@@ -105,16 +136,20 @@ These arrive as the tool text, not as an exception.
 | `Run ... is ...; only a failed or stopped run can resume` | The run is not resumable                                  | Read its status                              |
 | `Run ... is missing ...; extensions: ...; tools: ...`     | The definition cannot resolve now                         | Report the missing and available names       |
 | `Gate ... of run ... not found`                           | The run id and gate name do not match                     | List the pending gates                       |
+| `Request ... not found`                                   | The run id and request id do not match                    | List the pending requests                    |
+| `Request ... is already answered`                         | Another answer won                                        | Read status; do not answer again             |
+| `Request ... is cancelled: declined` or `... expired ...` | The user declined, or the deadline passed                 | Report it; do not answer again               |
+| `An answer must be one of: ...`                           | The text matches no label and free text is off            | Ask again, or use one of the labels          |
 | `Gate ... is already ...` or `Gate ... expired ...`       | Another decision won, or the gate expired                 | Read status; do not repeat the decision      |
 | `An inline definition cannot set "..."`                   | The inline definition used an owner-only field            | Remove `extensions` or `approval`            |
 | `Inline definition "..." adds tools ...`                  | The inline tools exceed the registered set                | Narrow `tools` to the registered set         |
 
 ## Restart
 
-Runs, gates, decisions and answers are durable. After a Pi restart:
+Runs, gates, decisions, questions and answers are durable. After a Pi restart:
 
 1. Call `delegate_status` with `{}`.
-2. For a `waiting` run, show its gate to the user.
+2. For a `waiting` run, show its gate or its question to the user.
 3. For a `running` run, poll until it settles.
 4. Resume a `failed` or `stopped` run only when the work still matters.
 5. Do not relaunch an `answered` run. Status shows a single answer, and child

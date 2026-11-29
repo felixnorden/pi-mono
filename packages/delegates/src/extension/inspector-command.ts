@@ -33,7 +33,14 @@ import {
   STRIP_PLACEMENT,
   stripVisible,
 } from "../presentation/strip.ts";
-import { gateAgentMessage, gateNotice, type GateNotice } from "../presentation/wording.ts";
+import {
+  gateAgentMessage,
+  gateNotice,
+  requestAgentMessage,
+  requestToastLine,
+  type GateNotice,
+  type RequestNotice,
+} from "../presentation/wording.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
 import { errorFields, nullLogSink, type LogSink } from "../runtime/log.ts";
 import { DEFAULT_INSPECT_SHORTCUT } from "../presentation/shortcut.ts";
@@ -41,12 +48,16 @@ import type { ObservationSeam } from "../runtime/observe.ts";
 import type { Timers } from "../runtime/timers.ts";
 import type { SessionView } from "../domain/view.ts";
 import type { GateAlertHost } from "./gate-alerts.ts";
+import type { RequestAlertHost } from "./request-alerts.ts";
 
 /** The session-metadata key. Entries are appended, never removed, so the **last** one wins. */
 export const ACTIVATION_ENTRY = "delegates.inspector";
 
 /** One announced gate id per entry; a reload reads them back before it starts the watcher. */
 export const GATE_ALERT_ENTRY = "delegates.gate-alert";
+
+/** One announced request id per entry, read back on a reload like the gate entries. */
+export const REQUEST_ALERT_ENTRY = "delegates.request-alert";
 
 /** The shared TUI settings file, owned by `packages/tui`. */
 const TUI_CONFIG_FILE = "tui.json";
@@ -84,7 +95,20 @@ export const readGateAlerts = (entries: readonly SessionEntry[]): ReadonlySet<st
   return ids;
 };
 
-export interface InspectorHost extends GateAlertHost {
+/** Request ids already announced through this session's metadata. */
+export const readRequestAlerts = (entries: readonly SessionEntry[]): ReadonlySet<string> => {
+  const ids = new Set<string>();
+  for (const entry of entries) {
+    if (entry.type !== "custom" || entry.customType !== REQUEST_ALERT_ENTRY) continue;
+    const data = entry.data;
+    if (Predicate.isObject(data) && typeof data.requestId === "string") {
+      ids.add(data.requestId);
+    }
+  }
+  return ids;
+};
+
+export interface InspectorHost extends GateAlertHost, RequestAlertHost {
   readonly ui: Pick<ExtensionUIContext, "setWidget" | "custom" | "notify">;
   readonly mode: ExtensionContext["mode"];
   readonly appendActivation: (active: boolean) => void;
@@ -156,6 +180,39 @@ export const hostFor = (
   readGateAlerts: () => readGateAlerts(ctx.sessionManager.getEntries()),
   appendGateAlert: (gateId) => {
     pi.appendEntry(GATE_ALERT_ENTRY, { gateId });
+  },
+  readRequestAlerts: () => readRequestAlerts(ctx.sessionManager.getEntries()),
+  appendRequestAlert: (requestId) => {
+    pi.appendEntry(REQUEST_ALERT_ENTRY, { requestId });
+  },
+  notifyRequest: (notice: RequestNotice) => {
+    try {
+      ctx.ui.notify(requestToastLine(notice), "warning");
+    } catch (error) {
+      log().write("warn", "inspector.notify_failed", {
+        requestId: notice.requestId,
+        surface: "ui",
+        ...errorFields(error),
+      });
+    }
+    try {
+      pi.sendMessage(
+        {
+          customType: "delegates.request",
+          content: requestAgentMessage(notice),
+          display: true,
+          details: { runId: notice.runId, requestId: notice.requestId },
+        },
+        { deliverAs: "followUp", triggerTurn: true },
+      );
+    } catch (error) {
+      // The toast already landed; a host that refuses messages must not fail the view.
+      log().write("warn", "inspector.notify_failed", {
+        requestId: notice.requestId,
+        surface: "agent",
+        ...errorFields(error),
+      });
+    }
   },
   notifyGate: (gate, shortcut) => {
     try {

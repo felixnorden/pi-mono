@@ -2,6 +2,13 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { join } from "node:path";
 import type { AgentDefinition } from "../domain/definitions.ts";
 import { viewSession, type RunView, type SessionView } from "../domain/view.ts";
+import {
+  answerRequest,
+  declineRequest,
+  pendingRequests,
+  requestState,
+  type RequestRecord,
+} from "../domain/orchestration/requests.ts";
 import { laneLine, runStatusLine } from "../presentation/wording.ts";
 import { errorFields, fileLogSink, type LogSink } from "../runtime/log.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
@@ -19,6 +26,96 @@ export interface CommandDeps {
   readonly reader?: (ctx: ExtensionContext) => Promise<SessionView | undefined>;
 }
 
+/** The direct form: `<run> <request> <answer…>`; fewer tokens open the picker instead. */
+export const parseAnswerArgs = (
+  text: string,
+): { readonly run: string; readonly request: string; readonly answer: string } | undefined => {
+  const tokens = text
+    .trim()
+    .split(/\s+/)
+    .filter((token) => token.length > 0);
+  if (tokens.length < 3) return undefined;
+  const [run, request, ...rest] = tokens;
+  if (run === undefined || request === undefined) return undefined;
+  return { run, request, answer: rest.join(" ") };
+};
+
+const TYPE_SOMETHING = "Type something.";
+
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
+/** The answer a chosen request takes: a label, free text, or `undefined` for a cancelled dialog. */
+const pickAnswer = async (
+  ctx: ExtensionContext,
+  record: RequestRecord,
+): Promise<string | undefined> => {
+  if (record.options.length === 0) {
+    return ctx.ui.input(`Answer request ${record.requestId}`, "Type the answer");
+  }
+  const labels = record.options.map((option) => option.label);
+  const chosen = await ctx.ui.select(`Answer request ${record.requestId}`, [
+    ...labels,
+    ...(record.allowOther ? [TYPE_SOMETHING] : []),
+  ]);
+  if (chosen === undefined) return undefined;
+  if (chosen !== TYPE_SOMETHING) return chosen;
+  return ctx.ui.input(`Answer request ${record.requestId}`, "Type the answer");
+};
+
+/** Both paths call the same write: an answer, or a decline when the dialog is cancelled. */
+const answerFromCommand = async (
+  ctx: ExtensionContext,
+  deps: CommandDeps,
+  text: string,
+): Promise<void> => {
+  const runtime = deps.runtime?.();
+  if (runtime === undefined) {
+    ctx.ui.notify("The delegation runtime is not ready.", "error");
+    return;
+  }
+  const sessionId = runtime.sessionId;
+  const parsed = parseAnswerArgs(text);
+  if (parsed !== undefined) {
+    try {
+      await answerRequest({ ...parsed, sessionId }, runtime);
+      ctx.ui.notify(`answer ${parsed.run}: answered`, "info");
+    } catch (error) {
+      deps.log().write("warn", "command.answer_failed", errorFields(error));
+      ctx.ui.notify(messageOf(error), "error");
+    }
+    return;
+  }
+  try {
+    const pending = await pendingRequests(runtime);
+    if (pending.length === 0) {
+      ctx.ui.notify("No delegation request is waiting.", "info");
+      return;
+    }
+    const labels = pending.map(
+      (record) => `${record.runId} · ${record.requestId} · ${record.prompt}`,
+    );
+    const chosen = await ctx.ui.select("Answer which delegation request?", labels);
+    if (chosen === undefined) return;
+    const record = pending[labels.indexOf(chosen)];
+    if (record === undefined) return;
+    const answer = await pickAnswer(ctx, record);
+    if (answer === undefined) {
+      await declineRequest({ run: record.runId, request: record.requestId, sessionId }, runtime);
+      ctx.ui.notify(`decline ${record.runId}: cancelled`, "info");
+      return;
+    }
+    await answerRequest(
+      { run: record.runId, request: record.requestId, answer, sessionId },
+      runtime,
+    );
+    ctx.ui.notify(`answer ${record.runId}: answered`, "info");
+  } catch (error) {
+    deps.log().write("warn", "command.answer_failed", errorFields(error));
+    ctx.ui.notify(messageOf(error), "error");
+  }
+};
+
 /** The live text for one run; the refused listing prints the same lines. */
 const runLines = (runs: readonly RunView[]): string[] =>
   runs.map(
@@ -27,7 +124,14 @@ const runLines = (runs: readonly RunView[]): string[] =>
       (run.diagnostic === null ? "" : ` (${run.diagnostic})`),
   );
 
-/** The refusal message, then the runs committed before it; never throws. */
+/** Pending requests as list lines, oldest first; a viewer derives expiry from the deadline. */
+const requestLines = (requests: readonly RequestRecord[], now: number): string[] =>
+  requests
+    .filter((record) => requestState(record, now) === "pending")
+    .sort((left, right) => left.requestedAt - right.requestedAt)
+    .map((record) => `request ${record.requestId} pending for ${record.runId}`);
+
+/** The refusal message, then the runs and requests committed before it; never throws. */
 const printRefusedListing = async (
   ctx: ExtensionContext,
   deps: CommandDeps,
@@ -36,8 +140,9 @@ const printRefusedListing = async (
   const lines = [noticeFor(verdict)];
   try {
     const session = await deps.reader?.(ctx);
-    if (session !== undefined && session.runs.length > 0) {
-      lines.push("", ...runLines(session.runs));
+    if (session !== undefined) {
+      if (session.runs.length > 0) lines.push("", ...runLines(session.runs));
+      lines.push(...requestLines(session.requests, Date.now()));
     }
   } catch (error) {
     fileLogSink(join(ctx.sessionManager.getSessionDir(), "delegates.log")).write(
@@ -50,7 +155,7 @@ const printRefusedListing = async (
   ctx.ui.notify(lines.join("\n"), "error");
 };
 
-/** The catalogue, the session's runs, lanes and pending gates, in one text block. */
+/** The catalogue, the session's runs, lanes, pending gates and requests, in one text block. */
 export const printDelegatesListing = async (
   ctx: ExtensionContext,
   deps: CommandDeps,
@@ -75,6 +180,7 @@ export const printDelegatesListing = async (
       for (const gate of session.gates) {
         lines.push(`gate ${gate.gate} pending for ${gate.runId}`);
       }
+      lines.push(...requestLines(session.requests, runtime.now()));
       for (const diagnostic of runtime.skills.diagnostics()) {
         lines.push(`${diagnostic.code}: ${diagnostic.detail}`);
       }
@@ -107,9 +213,15 @@ export const registerDelegatesCommand = (pi: ExtensionAPI, deps: CommandDeps): v
     },
   });
   pi.registerCommand("delegates:list", {
-    description: "List delegation agents, runs, lanes and pending gates",
+    description: "List delegation agents, runs, lanes, pending gates and requests",
     handler: async (_args, ctx) => {
       await printDelegatesListing(ctx, deps);
+    },
+  });
+  pi.registerCommand("delegates:answer", {
+    description: "Answer a delegate's pending question, or open a picker",
+    handler: async (args, ctx) => {
+      await answerFromCommand(ctx, deps, args);
     },
   });
 };

@@ -43,6 +43,7 @@ import {
   type InspectorCommandDeps,
 } from "./inspector-command.ts";
 import { OVERLAY_OPTIONS } from "../presentation/overlay.ts";
+import type { RequestNotice } from "../presentation/wording.ts";
 import { DEFAULT_INSPECT_SHORTCUT } from "../presentation/shortcut.ts";
 
 const plainTheme = {
@@ -106,6 +107,7 @@ const runView = (
   children: [],
   missing: [],
   gates: [],
+  requests: [],
   diagnostic: null,
   ...input,
 });
@@ -127,6 +129,7 @@ const view = (runs: readonly RunView[], gates: SessionView["gates"] = []): Sessi
   lanes: [],
   gates,
   reviews: [],
+  requests: [],
 });
 
 const gateOf = (input: Partial<GateRecord> & { readonly gate: string }): GateRecord => ({
@@ -1130,4 +1133,59 @@ it("a forced close writes exactly one notice", async () => {
     await reset();
     await runtime.close();
   }
+});
+
+const requestNotice = (): RequestNotice => ({
+  id: "request:run:1:12:c1",
+  runId: "run:1",
+  childRunId: "run:1",
+  requestId: "12:c1",
+  prompt: "x".repeat(400),
+  options: [
+    { label: "staging", description: null, recommended: false },
+    { label: "production", description: null, recommended: false },
+  ],
+  allowOther: true,
+  deadline: 1_000,
+});
+
+it("the Pi surface posts one bounded toast and one follow-up message", () => {
+  const stub = makeStubPi();
+  stub.activate();
+  const host = hostFor(stub.api, ctxOf(stub));
+  host.notifyRequest(requestNotice());
+
+  assert.strictEqual(stub.notices.length, 1);
+  assert.deepStrictEqual(stub.notices[0], {
+    message: `request 12:c1 asks: ${"x".repeat(120)}`,
+    severity: "warning",
+  });
+
+  assert.strictEqual(stub.messages.length, 1);
+  const sent = stub.messages[0]?.message as {
+    readonly customType: string;
+    readonly content: string;
+    readonly details: unknown;
+  };
+  assert.strictEqual(sent.customType, "delegates.request");
+  assert.deepStrictEqual(sent.details, { runId: "run:1", requestId: "12:c1" });
+  assert.ok(sent.content.includes('"prompt":"'), sent.content);
+  assert.ok(sent.content.includes('"questions"'), sent.content);
+  assert.ok(sent.content.includes("question tool when it exists"), sent.content);
+  assert.ok(sent.content.includes("Do not answer for them"), sent.content);
+  assert.ok(sent.content.includes('"action":"decline"'), sent.content);
+  assert.ok(!sent.content.includes('"label":"staging"' + "x"), sent.content);
+  assert.deepStrictEqual(stub.messages[0]?.options, {
+    deliverAs: "followUp",
+    triggerTurn: true,
+  });
+});
+
+it("a request alert entry is read back on a reload", () => {
+  const stub = makeStubPi();
+  stub.activate();
+  const host = hostFor(stub.api, ctxOf(stub));
+  host.appendRequestAlert("request:run:1:12:c1");
+
+  assert.deepStrictEqual([...host.readRequestAlerts()], ["request:run:1:12:c1"]);
 });

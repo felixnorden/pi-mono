@@ -20,6 +20,12 @@ import {
 } from "./run-records.ts";
 import { resolveStoredToolkit, ToolkitDoc, type ToolkitResolver } from "./toolkit.ts";
 import { GateDecision, GateRecord, pendingGates } from "./orchestration/gates.ts";
+import {
+  pendingRequests,
+  requestRecords,
+  RequestDecided,
+  RequestRecord,
+} from "./orchestration/requests.ts";
 import { ReviewDoc, ReviewRecord } from "./orchestration/review.ts";
 import type { SkillsService } from "./skills.ts";
 import type { McpPresence } from "../runtime/mcp.ts";
@@ -35,6 +41,8 @@ export interface ViewPort {
   readonly skills: SkillsService;
   /** The live runtime's MCP presence; absent in a viewer, which connects to nothing. */
   readonly mcpPresence?: McpPresence;
+  /** The clock a derived deadline reads; a viewer without one falls back to the wall clock. */
+  readonly now?: () => number;
   snapshot<T extends JsonObject>(token: SessionDocToken<T>): Promise<Readonly<T> | undefined>;
   snapshot<T extends JsonObject, I extends JsonValue>(
     token: SessionDocFamilyToken<T, I>,
@@ -98,6 +106,8 @@ export const RunView = Schema.Struct({
   missing: Schema.Array(Schema.String),
   /** Gate names the run waits on; empty unless `status` is `waiting`. */
   gates: Schema.Array(Schema.String),
+  /** Request ids the run waits on, oldest first; empty unless `status` is `waiting`. */
+  requests: Schema.Array(Schema.String),
   diagnostic: Schema.NullOr(Schema.String),
 });
 export type RunView = typeof RunView.Type;
@@ -106,6 +116,8 @@ export const SessionView = Schema.Struct({
   runs: Schema.Array(RunView),
   lanes: Schema.Array(LaneView),
   gates: Schema.Array(GateRecord),
+  /** Every request record in the store; a reader derives the state from the deadline. */
+  requests: Schema.Array(RequestRecord),
   reviews: Schema.Array(ReviewRecord),
   /** Runs a session view left out; absent means none. */
   omitted: Schema.optional(Schema.Finite),
@@ -136,7 +148,11 @@ export const statusOf = (task: TaskRecord<unknown, unknown, unknown> | undefined
     case "sleeping": {
       const signals = state.signals ?? [];
       if (signals.length === 0) return "queued";
-      return signals.some((signal) => signal.signal === GateDecision.name) ? "waiting" : "running";
+      return signals.some(
+        (signal) => signal.signal === GateDecision.name || signal.signal === RequestDecided.name,
+      )
+        ? "waiting"
+        : "running";
     }
     case "terminal": {
       const outcome = state.outcome;
@@ -174,7 +190,9 @@ const diagnosticOf = (task: TaskRecord<unknown, unknown, unknown> | undefined): 
   }
   if (state.outcome.status === "orphaned") return state.outcome.reason;
   const result = runResultOf(state.outcome.result);
-  return result?.status === "failed" ? result.diagnostic : null;
+  return result?.status === "failed" || result?.status === "denied"
+    ? (result.diagnostic ?? null)
+    : null;
 };
 
 export const viewOf = (input: {
@@ -189,10 +207,11 @@ export const viewOf = (input: {
   readonly missing: readonly string[];
   readonly children?: readonly ChildView[];
   readonly gates?: readonly string[];
+  readonly requests?: readonly string[];
 }): RunView => {
   const recordedStatus = statusOf(input.task);
-  const status: RunStatus =
-    (input.gates?.length ?? 0) > 0 && recordedStatus === "running" ? "waiting" : recordedStatus;
+  const waiting = (input.gates?.length ?? 0) > 0 || (input.requests?.length ?? 0) > 0;
+  const status: RunStatus = waiting && recordedStatus === "running" ? "waiting" : recordedStatus;
   const result = resultOf(input.task);
   const answer = result?.status === "answered" ? result.answer : null;
   return {
@@ -219,6 +238,7 @@ export const viewOf = (input: {
     ],
     missing: input.missing,
     gates: input.gates ?? [],
+    requests: input.requests ?? [],
     diagnostic: diagnosticOf(input.task),
   };
 };
@@ -322,6 +342,7 @@ export const viewRun = async (
     }),
   };
   const gates = sharedData.gateNamesByRun.get(gateRunId) ?? [];
+  const requests = (await pendingRequests(runtime, gateRunId)).map((record) => record.requestId);
 
   if (doc.childRunIds.length > 0) {
     const children: ChildView[] = [];
@@ -349,6 +370,7 @@ export const viewRun = async (
       missing,
       children,
       gates,
+      requests,
     });
   }
 
@@ -375,6 +397,7 @@ export const viewRun = async (
     task,
     missing,
     gates,
+    requests,
   });
 };
 
@@ -422,7 +445,14 @@ export const viewSession = async (runtime: ViewPort): Promise<SessionView> => {
     const review = await runtime.snapshot(ReviewDoc, runId);
     if (review !== undefined) reviews.push(review);
   }
-  return { runs, lanes: laneViews(runs), gates: pending, reviews, omitted };
+  return {
+    runs,
+    lanes: laneViews(runs),
+    gates: pending,
+    requests: await requestRecords(runtime),
+    reviews,
+    omitted,
+  };
 };
 
 /** The text of a child's answer, for callers that read the transcript directly. */

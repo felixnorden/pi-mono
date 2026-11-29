@@ -6,21 +6,35 @@ import { join } from "node:path";
 import { assert, it } from "@effect/vitest";
 import { rejects, throws } from "../../../test-support/assertions.ts";
 import { Effect } from "effect";
-import { stubHostSource } from "../../../test-support/stub-model-source.ts";
+import { stubHostSource, type StubHostOptions } from "../../../test-support/stub-model-source.ts";
 import { createCatalogue, defineAgent } from "../definitions.ts";
 import { launch, type HostDefaults } from "./launch.ts";
-import { CODING_EXTENSION } from "../names.ts";
+import { CODING_EXTENSION, QUESTIONS_EXTENSION } from "../names.ts";
 import {
+  answerText,
   control,
+  decodeControl,
   decodeStoredInput,
   InvalidControlRequest,
   RunNotResumable,
   RunNotRunning,
 } from "./control.ts";
 import { FanoutInputSchema } from "./fanout.ts";
+import {
+  answerRequest,
+  InvalidRequestAnswer,
+  normalizeAnswer,
+  RequestAlreadyAnswered,
+  RequestAlreadyDecided,
+  RequestDoc,
+  RequestIndexDoc,
+  RequestNotFound,
+  type RequestRecord,
+} from "./requests.ts";
 import { RunDoc, RunInputSchema } from "../run-records.ts";
 import { ReviewDoc } from "./review.ts";
-import { viewRun, type RunStatus } from "../view.ts";
+import { laneViews, viewRun, type RunStatus } from "../view.ts";
+import { renderStatusText } from "../../extension/tools.ts";
 import type { LogFields, LogLevel, LogSink } from "../../runtime/log.ts";
 import { countingRuntime } from "../../../test-support/counting-runtime.ts";
 import { HostModelAdapter } from "../../runtime/models.ts";
@@ -736,3 +750,549 @@ it("a steer refuses a run whose declared skill was deleted", async () => {
     await runtime.close();
   }
 });
+
+const asker = defineAgent({
+  name: "asker",
+  role: "Asks the user",
+  prompt: { role: "Ask the user when the answer changes the next step." },
+  tools: ["ask"],
+  extensions: [QUESTIONS_EXTENSION],
+  approval: { gates: [] },
+});
+
+const askCatalogue = createCatalogue([asker]);
+
+const openAsker = async (
+  source: StubHostOptions,
+  now?: () => number,
+  log?: LogSink,
+): Promise<SessionRuntime> =>
+  openSessionRuntime({
+    identity: await identityFor("s-1"),
+    models: new HostModelAdapter(stubHostSource(source)),
+    ...(now === undefined ? {} : { now }),
+    ...(log === undefined ? {} : { log }),
+    catalogue: askCatalogue,
+  });
+
+const askOnce = {
+  respond: ({ messages }: { readonly messages: readonly { readonly role: string }[] }) =>
+    messages.some((message) => message.role === "toolResult")
+      ? { text: "done" }
+      : {
+          toolCall: {
+            name: "ask",
+            arguments: {
+              prompt: "Which environment?",
+              options: [{ label: "staging" }, { label: "production" }],
+            },
+          },
+        },
+};
+
+const askTwice = {
+  respond: ({ messages }: { readonly messages: readonly { readonly role: string }[] }) => {
+    const results = messages.filter((message) => message.role === "toolResult").length;
+    if (results === 0) {
+      return {
+        toolCall: {
+          name: "ask",
+          arguments: {
+            prompt: "Which environment?",
+            options: [{ label: "staging" }, { label: "production" }],
+          },
+        },
+      };
+    }
+    if (results === 1) {
+      return { toolCall: { name: "ask", arguments: { prompt: "Which region?" } } };
+    }
+    return { text: "done" };
+  },
+};
+
+it("answer commits the answer and wakes the parked call", async () => {
+  const runtime = await openAsker(askOnce);
+  try {
+    const launched = await launch(
+      { kind: "single", agent: "asker", task: "deploy it" },
+      { runtime, catalogue: askCatalogue, host, waitMs: 5_000 },
+    );
+    assert.strictEqual(launched.view.status, "waiting");
+    const request = launched.view.requests[0];
+    assert.ok(request !== undefined, JSON.stringify(launched.view));
+
+    const result = await control(
+      { action: "answer", run: launched.view.runId, request, answer: "staging" },
+      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    );
+
+    assert.strictEqual(result.text, `answer ${launched.view.runId}: answered`);
+    assert.strictEqual(result.view?.status, "answered");
+    const record = await runtime.snapshot(RequestDoc, request as string);
+    assert.strictEqual(record?.status, "answered");
+    assert.strictEqual(record?.answer, "staging");
+    assert.strictEqual(record?.answeredBy?.sessionId, runtime.sessionId);
+  } finally {
+    await runtime.close();
+  }
+}, 30_000);
+
+it("stop cancels the parked request and logs it once", async () => {
+  const entries: { level: LogLevel; code: string; fields: LogFields }[] = [];
+  const log: LogSink = {
+    write: (level, code, fields = {}) => {
+      entries.push({ level, code, fields });
+    },
+  };
+  const runtime = await openAsker(askOnce, undefined, log);
+  try {
+    const launched = await launch(
+      { kind: "single", agent: "asker", task: "deploy it" },
+      { runtime, catalogue: askCatalogue, host, waitMs: 5_000 },
+    );
+    assert.strictEqual(launched.view.status, "waiting");
+    const request = launched.view.requests[0];
+    assert.ok(request !== undefined, JSON.stringify(launched.view));
+
+    await control(
+      { action: "stop", run: launched.view.runId },
+      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    );
+
+    const record = await runtime.snapshot(RequestDoc, request as string);
+    assert.strictEqual(record?.status, "cancelled");
+    assert.strictEqual(record?.reason, "stopped");
+    assert.deepStrictEqual(
+      entries.filter((entry) => entry.code === "request.cancelled"),
+      [
+        {
+          level: "info",
+          code: "request.cancelled",
+          fields: { runId: launched.view.runId, requestId: request },
+        },
+      ],
+    );
+  } finally {
+    await runtime.close();
+  }
+}, 30_000);
+
+it("the answer returns the child's next request", async () => {
+  const runtime = await openAsker(askTwice);
+  try {
+    const launched = await launch(
+      { kind: "single", agent: "asker", task: "deploy it" },
+      { runtime, catalogue: askCatalogue, host, waitMs: 5_000 },
+    );
+    const first = launched.view.requests[0];
+    assert.ok(first !== undefined);
+
+    const result = await control(
+      { action: "answer", run: launched.view.runId, request: first, answer: "staging" },
+      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    );
+
+    const next = result.view?.requests[0];
+    assert.ok(next !== undefined, JSON.stringify(result.view));
+    assert.notStrictEqual(next, first);
+    assert.strictEqual(result.text, `answer ${launched.view.runId}: waits for request ${next}`);
+  } finally {
+    await runtime.close();
+  }
+}, 30_000);
+
+it("the answer addressed by a child run id returns at its next request", async () => {
+  const runtime = await openAsker(askTwice);
+  try {
+    const launched = await launch(
+      { kind: "fanout", lane: "default", agents: [{ agent: "asker", task: "deploy it" }] },
+      { runtime, catalogue: askCatalogue, host, waitMs: 5_000 },
+    );
+    const childRunId = launched.view.children[0]?.runId;
+    const first = launched.view.requests[0];
+    assert.ok(childRunId !== undefined, JSON.stringify(launched.view));
+    assert.ok(first !== undefined, JSON.stringify(launched.view));
+
+    const result = await control(
+      { action: "answer", run: childRunId, request: first, answer: "staging" },
+      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    );
+
+    const next = result.view?.requests[0];
+    assert.ok(next !== undefined, JSON.stringify(result.view));
+    assert.notStrictEqual(next, first);
+    assert.strictEqual(result.text, `answer ${childRunId}: waits for request ${next}`);
+  } finally {
+    await runtime.close();
+  }
+}, 30_000);
+
+it("the answer text names the next request or falls back to the status", () => {
+  assert.strictEqual(answerText("run:1", "answered", []), "answer run:1: answered");
+  assert.strictEqual(
+    answerText("run:1", "waiting", ["12:c1", "12:c2"]),
+    "answer run:1: waits for request 12:c1, 12:c2",
+  );
+});
+
+it("a second answer is refused", async () => {
+  const runtime = await openAsker(askOnce);
+  try {
+    const launched = await launch(
+      { kind: "single", agent: "asker", task: "deploy it" },
+      { runtime, catalogue: askCatalogue, host, waitMs: 5_000 },
+    );
+    const request = launched.view.requests[0] as string;
+    await answerRequest(
+      { run: launched.view.runId, request, answer: "staging", sessionId: runtime.sessionId },
+      runtime,
+    );
+    await rejects(
+      answerRequest(
+        { run: launched.view.runId, request, answer: "production", sessionId: runtime.sessionId },
+        runtime,
+      ),
+      (error) => error instanceof RequestAlreadyAnswered,
+    );
+    const record = await runtime.snapshot(RequestDoc, request);
+    assert.strictEqual(record?.answer, "staging");
+  } finally {
+    await runtime.close();
+  }
+}, 30_000);
+
+it("decline cancels the request without waiting", async () => {
+  const runtime = await openAsker(askOnce);
+  try {
+    const launched = await launch(
+      { kind: "single", agent: "asker", task: "deploy it" },
+      { runtime, catalogue: askCatalogue, host, waitMs: 5_000 },
+    );
+    const request = launched.view.requests[0] as string;
+
+    const result = await control(
+      { action: "decline", run: launched.view.runId, request },
+      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    );
+
+    assert.strictEqual(result.view, undefined);
+    assert.strictEqual(result.text, `decline ${launched.view.runId}: cancelled`);
+    const record = await runtime.snapshot(RequestDoc, request);
+    assert.strictEqual(record?.status, "cancelled");
+    assert.strictEqual(record?.reason, "declined");
+
+    // The child wakes with an error and finishes; the run reads denied, not answered.
+    let view = await viewRun(launched.view.runId, runtime);
+    for (let attempt = 0; attempt < 200 && view.status !== "denied"; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      view = await viewRun(launched.view.runId, runtime);
+    }
+    assert.strictEqual(view.status, "denied");
+    assert.strictEqual(view.answer, null);
+    assert.ok(view.diagnostic?.includes(request), view.diagnostic ?? "");
+    assert.deepStrictEqual(laneViews([view]), [
+      { name: view.lane, running: 0, queued: 0, answered: 0 },
+    ]);
+  } finally {
+    await runtime.close();
+  }
+}, 30_000);
+
+it("an unknown request is refused", async () => {
+  const runtime = await openAsker(askOnce);
+  try {
+    await rejects(
+      answerRequest(
+        { run: "run:9", request: "99:x", answer: "a", sessionId: runtime.sessionId },
+        runtime,
+      ),
+      (error) => error instanceof RequestNotFound,
+    );
+  } finally {
+    await runtime.close();
+  }
+});
+
+const seedRequest = async (
+  runtime: SessionRuntime,
+  input: {
+    readonly key: string;
+    readonly runId: string;
+    readonly childRunId?: string;
+    readonly status?: "pending" | "answered" | "cancelled";
+    readonly deadline?: number;
+    readonly reason?: string | null;
+    readonly allowOther?: boolean;
+  },
+): Promise<void> => {
+  const now = runtime.now();
+  await runtime.run((context) =>
+    runtime.harness.commit(async (tx) => {
+      const record = await tx.doc(RequestDoc, input.key, { requestId: input.key });
+      record.runId = input.runId;
+      record.childRunId = input.childRunId ?? input.runId;
+      record.conversationId = 12;
+      record.prompt = "Which environment?";
+      record.options = [
+        { label: "staging", description: null, recommended: false },
+        { label: "production", description: null, recommended: false },
+      ];
+      record.allowOther = input.allowOther ?? true;
+      record.status = input.status ?? "pending";
+      record.requestedAt = now;
+      record.deadline = input.deadline ?? now + 60_000;
+      record.reason = input.reason ?? null;
+      const index = await tx.doc(RequestIndexDoc);
+      index.rows.push({
+        key: input.key,
+        runId: input.runId,
+        requestId: input.key,
+        requestedAt: record.requestedAt,
+        deadline: record.deadline,
+        status: record.status,
+      });
+    }, context),
+  );
+};
+
+it("a run id or a child run id is accepted", async () => {
+  const runtime = await openAsker(askOnce);
+  try {
+    await seedRequest(runtime, {
+      key: "12:child",
+      runId: "run:1",
+      childRunId: "run:1:child:2",
+      allowOther: false,
+    });
+    const first = await answerRequest(
+      { run: "run:1:child:2", request: "12:child", answer: "1", sessionId: runtime.sessionId },
+      runtime,
+    );
+    assert.strictEqual(first.record.answer, "staging");
+
+    await seedRequest(runtime, { key: "12:parent", runId: "run:1", childRunId: "run:1:child:2" });
+    const second = await answerRequest(
+      { run: "run:1", request: "12:parent", answer: "production", sessionId: runtime.sessionId },
+      runtime,
+    );
+    assert.strictEqual(second.record.answer, "production");
+
+    await rejects(
+      answerRequest(
+        { run: "run:9", request: "12:parent", answer: "staging", sessionId: runtime.sessionId },
+        runtime,
+      ),
+      (error) => error instanceof RequestNotFound,
+    );
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("a pending record past its deadline is refused and recorded expired", async () => {
+  const runtime = await openAsker(askOnce, () => 1_000_000);
+  try {
+    await seedRequest(runtime, {
+      key: "12:late",
+      runId: "run:1",
+      deadline: 999_000,
+    });
+    await rejects(
+      answerRequest(
+        { run: "run:1", request: "12:late", answer: "staging", sessionId: runtime.sessionId },
+        runtime,
+      ),
+      (error) => error instanceof RequestAlreadyDecided,
+    );
+    const record = await runtime.snapshot(RequestDoc, "12:late");
+    assert.strictEqual(record?.status, "expired");
+    assert.strictEqual(record?.reason, "deadline");
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("a declined request refuses the answer", async () => {
+  const runtime = await openAsker(askOnce);
+  try {
+    await seedRequest(runtime, {
+      key: "12:declined",
+      runId: "run:1",
+      status: "cancelled",
+      reason: "declined",
+    });
+    await rejects(
+      answerRequest(
+        {
+          run: "run:1",
+          request: "12:declined",
+          answer: "staging",
+          sessionId: runtime.sessionId,
+        },
+        runtime,
+      ),
+      (error) =>
+        error instanceof RequestAlreadyDecided && error.message.includes("cancelled: declined"),
+    );
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("an answer outside the options leaves the request pending", async () => {
+  const strict = {
+    respond: ({ messages }: { readonly messages: readonly { readonly role: string }[] }) =>
+      messages.some((message) => message.role === "toolResult")
+        ? { text: "done" }
+        : {
+            toolCall: {
+              name: "ask",
+              arguments: {
+                prompt: "Which environment?",
+                options: [{ label: "staging" }, { label: "production" }],
+                allowOther: false,
+              },
+            },
+          },
+  };
+  const runtime = await openAsker(strict);
+  try {
+    const launched = await launch(
+      { kind: "single", agent: "asker", task: "deploy it" },
+      { runtime, catalogue: askCatalogue, host, waitMs: 5_000 },
+    );
+    const request = launched.view.requests[0];
+    assert.ok(request !== undefined, JSON.stringify(launched.view));
+
+    await rejects(
+      answerRequest(
+        { run: launched.view.runId, request, answer: "qa", sessionId: runtime.sessionId },
+        runtime,
+      ),
+      (error) =>
+        error instanceof InvalidRequestAnswer && error.message.includes("staging, production"),
+    );
+
+    const record = await runtime.snapshot(RequestDoc, request);
+    assert.strictEqual(record?.status, "pending");
+  } finally {
+    await runtime.close();
+  }
+}, 30_000);
+
+it("the answer is normalized to the canonical label", () => {
+  const record: RequestRecord = {
+    runId: "run:1",
+    childRunId: "run:1",
+    requestId: "12:c1",
+    conversationId: 12,
+    prompt: "Which environment?",
+    options: [
+      { label: "staging", description: null, recommended: false },
+      { label: "production", description: null, recommended: false },
+    ],
+    allowOther: false,
+    status: "pending",
+    taskIds: [],
+    requestedAt: 0,
+    deadline: 0,
+    answer: null,
+    answeredBy: null,
+    reason: null,
+  };
+  assert.strictEqual(normalizeAnswer(record, "1. STAGING"), "staging");
+  assert.strictEqual(normalizeAnswer(record, "staging "), "staging");
+  assert.strictEqual(normalizeAnswer(record, "2"), "production");
+  assert.strictEqual(normalizeAnswer(record, "Production"), "production");
+  assert.strictEqual(normalizeAnswer({ ...record, allowOther: true }, "  qa east  "), "qa east");
+  throws(
+    () => normalizeAnswer(record, "qa"),
+    (error) => {
+      assert.ok(error instanceof InvalidRequestAnswer, String(error));
+      assert.ok(error.message.includes("staging, production"), error.message);
+      return true;
+    },
+  );
+  throws(() => normalizeAnswer(record, "7"), /numbered 1-2/);
+  throws(() => normalizeAnswer({ ...record, allowOther: true }, "x".repeat(4_097)), /4096/);
+  throws(() => normalizeAnswer(record, "  "), /required/);
+});
+
+it("control decodes the new actions", () => {
+  throws(() => decodeControl({ action: "answer", run: "r1" }), /request is required/);
+  throws(
+    () => decodeControl({ action: "answer", run: "r1", request: "12:c1" }),
+    /answer is required/,
+  );
+  throws(() => decodeControl({ action: "decline", run: "r1" }), /request is required/);
+});
+
+it("stop cancels the run's pending requests", async () => {
+  const runtime = await openAsker(askOnce);
+  try {
+    const launched = await launch(
+      { kind: "single", agent: "asker", task: "deploy it" },
+      { runtime, catalogue: askCatalogue, host, waitMs: 5_000 },
+    );
+    const request = launched.view.requests[0] as string;
+
+    await control(
+      { action: "stop", run: launched.view.runId },
+      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    );
+
+    const record = await runtime.snapshot(RequestDoc, request);
+    assert.strictEqual(record?.status, "cancelled");
+    assert.strictEqual(record?.reason, "stopped");
+  } finally {
+    await runtime.close();
+  }
+}, 30_000);
+
+it("an expired request renders no waiting text", async () => {
+  let now = 1_000;
+  const runtime = await openAsker(askOnce, () => now);
+  try {
+    const launched = await launch(
+      { kind: "single", agent: "asker", task: "deploy it" },
+      { runtime, catalogue: askCatalogue, host, waitMs: 5_000 },
+    );
+    const request = launched.view.requests[0];
+    assert.ok(request !== undefined, JSON.stringify(launched.view));
+    const record = await runtime.snapshot(RequestDoc, request);
+    assert.ok(record !== undefined);
+    now = record.deadline + 1;
+
+    const run = await viewRun(launched.view.runId, runtime);
+    const text = renderStatusText({ runs: [run], lanes: [], gates: [], requests: [], reviews: [] });
+
+    assert.ok(!text.includes("waiting on request"), text);
+    assert.ok(run.requests.length === 0, JSON.stringify(run));
+  } finally {
+    await runtime.close();
+  }
+}, 30_000);
+
+it("status names the waiting request", async () => {
+  const runtime = await openAsker(askOnce);
+  try {
+    const launched = await launch(
+      { kind: "single", agent: "asker", task: "deploy it" },
+      { runtime, catalogue: askCatalogue, host, waitMs: 5_000 },
+    );
+    const request = launched.view.requests[0] as string;
+    const run = await viewRun(launched.view.runId, runtime);
+    const text = renderStatusText({
+      runs: [run],
+      lanes: [],
+      gates: [],
+      requests: [],
+      reviews: [],
+    });
+
+    assert.ok(text.includes(`waiting on request ${request}`), text);
+  } finally {
+    await runtime.close();
+  }
+}, 30_000);

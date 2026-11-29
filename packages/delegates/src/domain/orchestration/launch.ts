@@ -237,16 +237,22 @@ export interface LaunchResult {
   readonly text: string;
 }
 
-const textFor = (view: RunView): string => {
+/** The run text one tool returns: the answer, the waiting reason or the status. */
+export const textFor = (view: RunView): string => {
   switch (view.status) {
     case "answered":
       return view.mode === "fanout" || view.mode === "review"
         ? `Run ${view.runId}: ${view.answer ?? ""}`
         : (view.answer ?? "");
-    case "waiting":
-      return view.gates.length > 0
-        ? `Run ${view.runId} waits for gate ${view.gates.join(", ")}.`
+    case "waiting": {
+      const parts = [
+        ...(view.gates.length > 0 ? [`gate ${view.gates.join(", ")}`] : []),
+        ...(view.requests.length > 0 ? [`request ${view.requests.join(", ")}`] : []),
+      ];
+      return parts.length > 0
+        ? `Run ${view.runId} waits for ${parts.join(" and ")}.`
         : `Run ${view.runId} waits.`;
+    }
     case "running":
       return `Run ${view.runId} is running.`;
     case "queued":
@@ -254,7 +260,9 @@ const textFor = (view: RunView): string => {
     case "stopped":
       return `Run ${view.runId} is stopped. Resume it with delegate_control.`;
     case "denied":
-      return `Run ${view.runId} was denied.`;
+      return view.diagnostic === null
+        ? `Run ${view.runId} was denied.`
+        : `Run ${view.runId} was denied: ${view.diagnostic}.`;
     case "failed":
       return `Run ${view.runId} failed: ${view.diagnostic ?? "unknown reason"}.`;
   }

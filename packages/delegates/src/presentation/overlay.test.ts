@@ -3,9 +3,15 @@ import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { Effect } from "effect";
 import { VimRouter } from "@ftrdotdev/pi-tui";
-import type { GateRow, InspectorRow, InspectorSnapshot } from "./snapshot.ts";
-import { makeDelegatesOverlay } from "./overlay.ts";
-import { OVERLAY_FOOTER, laneLine } from "./wording.ts";
+import type { GateRow, InspectorRow, InspectorSnapshot, RequestRow } from "./snapshot.ts";
+import { makeDelegatesOverlay, rowsOf } from "./overlay.ts";
+import {
+  GATES_HEADER,
+  OVERLAY_FOOTER,
+  REQUESTS_HEADER,
+  REQUEST_DETAIL_WIDTH,
+  laneLine,
+} from "./wording.ts";
 
 const plainTheme = {
   fg: (_color: string, text: string): string => text,
@@ -27,6 +33,7 @@ const row = (input: Partial<InspectorRow> & { readonly id: string }): InspectorR
   conversationId: null,
   taskId: null,
   gates: [],
+  requests: [],
   tool: null,
   slot: null,
   idleMs: null,
@@ -50,8 +57,9 @@ const snapshot = (
 ): InspectorSnapshot => ({
   revision: 1,
   gates: [],
+  requests: [],
   lanes: [],
-  counts: { running: 0, queued: 0, waiting: 0, gates: 0 },
+  counts: { running: 0, queued: 0, waiting: 0, gates: 0, requests: 0 },
   omitted: 0,
   ...input,
 });
@@ -507,4 +515,41 @@ it("the expansion closes when its row leaves the snapshot", () => {
   const lines = overlay.render(80);
   assert.ok(!lines.some((line) => line.includes("definition ")), lines.join("\n"));
   assert.strictEqual(overlay.selectedId(), "child:r2");
+});
+
+const request = (input: Partial<RequestRow> & { readonly requestId: string }): RequestRow => ({
+  id: `request:run:one:${input.requestId}`,
+  runId: "run:one",
+  prompt: "Which environment?",
+  options: ["staging", "production"],
+  deadline: 9_000,
+  ...input,
+});
+
+it("the overlay names a request on its run row and in its own section", () => {
+  const current = snapshot({
+    rows: [row({ id: "run:run:one", requests: ["12:c1"] })],
+    requests: [request({ requestId: "12:c1" })],
+  });
+  const rows = rowsOf(current);
+  const run = rows.find((entry) => entry.id === "run:run:one");
+  assert.ok(run?.lines[0]?.endsWith("request 12:c1"), run?.lines[0] ?? "");
+  assert.strictEqual(rows.filter((entry) => entry.header === GATES_HEADER).length, 0);
+  assert.strictEqual(rows.filter((entry) => entry.header === REQUESTS_HEADER).length, 1);
+
+  const expanded = rowsOf(current, "request:run:one:12:c1");
+  const detail = expanded.find((entry) => entry.id === "request:run:one:12:c1")?.lines ?? [];
+  assert.ok(
+    detail.some((line) => line.includes("Which environment?")),
+    detail.join("\n"),
+  );
+  assert.ok(
+    detail.some((line) => line.includes(new Date(9_000).toISOString())),
+    detail.join("\n"),
+  );
+  assert.ok(
+    detail.some((line) => line.includes("staging, production")),
+    detail.join("\n"),
+  );
+  for (const line of detail.slice(1)) assert.ok(line.length <= REQUEST_DETAIL_WIDTH, line);
 });

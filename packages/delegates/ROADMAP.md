@@ -30,6 +30,19 @@ that work is not deferred.
   2), and the prompt section lists only the declared skills. A name that does
   not resolve fails the launch, and a stored name that stops resolving is
   refused with the missing list.
+- **Questions from a delegate.** A child whose definition selects `questions`
+  and `ask` can put one question to the user and park on the answer. The record
+  is a session document keyed by conversation and call, with one index row
+  written in the same commit. A wait attaches to both indexes and resolves on
+  the commit, so the parent turn ends at the question. `delegate_control`
+  `answer` and `decline`, and `/delegates:answer`, are the writes. A request
+  expires after 24 hours, and a decided record is pruned 7 days after it was
+  requested. What remains: a web control plane, `tools.ask` for workflow
+  scripts, multi-question calls and multi-select answers. `gatedTool` still has
+  the commit/park window that `ask` closes: a decision that lands between the
+  gate's read and `requestGate`'s commit is lost for that call. The fanout
+  admission loop still polls at 1000 ms; `docs/issues/fanout-latency.md`
+  records it and it is unrelated to the wait.
 
 ## Durability and hosts
 
@@ -109,8 +122,10 @@ that work is not deferred.
 - **One session runtime with logger, tracer, metrics and clock layers.** No
   domain code consumes Effect services, so a session `ManagedRuntime` would
   add a layer without a consumer. Cancellation needs a signal, not a runtime.
-- **A live task-graph watch.** The gate poll stays at 50 ms and is cancellable.
-  A stream lifecycle replaces it only when a measured need appears.
+- **A live task-graph watch.** The wait attaches to the gate index and the
+  request index and resolves on a commit; a 5 s backstop re-checks after a
+  missed push. A stream lifecycle replaces it only when a measured need
+  appears.
 - **`Effect.Semaphore` admission.** The durable task count is the correct
   source across restarts; a semaphore is process-local. Do not add it.
 - **A cumulative spawn budget.** The admission caps bound live runs per lane

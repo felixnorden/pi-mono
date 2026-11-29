@@ -20,6 +20,7 @@ forced by hand are in [Automated-only checks](#automated-only-checks).
 | `M`    | MCP servers                                   |
 | `R`    | Late revocation                               |
 | `L`    | Failure log                                   |
+| `Q`    | Questions from a delegate                     |
 
 ## Prerequisites
 
@@ -65,7 +66,7 @@ check never changes the repository.
 
 ### 2.1 The fixture package
 
-One local package registers the eight test agents. It depends on the checkout,
+One local package registers the nine test agents. It depends on the checkout,
 so no build or publish step is needed.
 
 Create `/tmp/pi-delegates-test/pi-delegates-local/package.json`:
@@ -167,8 +168,28 @@ const docsScout = defineAgent({
   approval: { gates: [] },
 });
 
+// Q1–Q9: asks the user one question and waits for the answer.
+const envScout = defineAgent({
+  name: "env-scout",
+  role: "Environment scout",
+  prompt: { role: "Ask which environment to inspect, then inspect it." },
+  tools: ["read", "ask"],
+  extensions: ["coding-tools", "questions"],
+  approval: { gates: [] },
+});
+
 export default createDelegatesExtension({
-  definitions: [vaultScout, composer, skilled, mcpScout, docsScout, broken, greedy, absentScout],
+  definitions: [
+    vaultScout,
+    composer,
+    skilled,
+    mcpScout,
+    docsScout,
+    broken,
+    greedy,
+    absentScout,
+    envScout,
+  ],
 });
 ```
 
@@ -318,10 +339,13 @@ Read the change's tests first. List what a user sees, not what the code does.
 cd /tmp/pi-delegates-test/repo
 pi -ne --session-dir /tmp/pi-delegates-test/sessions \
   -e /tmp/pi-delegates-test/pi-delegates-local \
+  -e <checkout>/packages/inquiry \
   --skill <checkout>/packages/delegates/skills/pi-delegates
 ```
 
 - `-e` loads the fixture package, which imports the checkout.
+- `-e <checkout>/packages/inquiry` loads the `question` tool the parent model
+  uses in `Q2`. `-ne` alone leaves it out, so `Q2` cannot test the dialog path.
 - `-ne` disables other extensions, so a globally installed copy cannot load
   twice and `pi-subagents` cannot block. `R1` removes `-ne` on purpose.
 - `--skill` loads the shipped agent skill. `-e` does not load it.
@@ -825,13 +849,15 @@ the codemode section shows.
 ## 11. Late revocation (`R`)
 
 **`R1` — `pi-subagents` blocks the start.** In the scratch project, install it
-locally, then start Pi **without `-ne`** and with `--continue` on the same
-session store:
+locally, then start Pi **without `-ne`** and with **`--session <id>`** on the
+same session store. Use the id of the session that launched the runs, not
+`--continue`: `--continue` picks the newest session file in the store, which in
+a shared store can be another session.
 
 ```bash
 cd /tmp/pi-delegates-test/repo
 pi install npm:pi-subagents --local
-pi --session-dir /tmp/pi-delegates-test/sessions --continue \
+pi --session-dir /tmp/pi-delegates-test/sessions --session <id> \
   -e /tmp/pi-delegates-test/pi-delegates-local \
   --skill <checkout>/packages/delegates/skills/pi-delegates
 ```
@@ -877,29 +903,122 @@ one line per problem: `mcp.connect_failed`, `mcp.env_missing`,
 `mcp.call_timeout`, `mcp.output_saved`. No line holds a header value or a
 secret.
 
+## 14. Questions from a delegate (`Q`)
+
+A launch is content-addressed by session and request: repeating the same task
+text returns the run it already started, not a new one. Give each `Q` case a
+distinct task text.
+
+**`Q1` — a child asks.** `delegate_launch` with:
+
+```json
+{
+  "request": {
+    "kind": "single",
+    "agent": "env-scout",
+    "task": "ask which environment to inspect, then reply with the chosen label"
+  }
+}
+```
+
+Expect `Run <run id> waits for request <request id>.` and a run id, not a
+600-second block. One warning reads `request <request id> asks: Which
+environment?`. One parent message carries the `questions` JSON. With the
+inquiry extension the model can answer in the same turn (`Q2`); without it the
+turn ends at the request and the parent asks in plain text (`Q3`).
+
+**`Q2` — answer with the `question` tool.** Let the model ask with its
+`question` tool (the start block loads the inquiry extension), choose `staging`,
+and let it call `delegate_control` with
+`{ "action": "answer", "run": "<run id>", "request": "<request id>", "answer": "staging" }`.
+Expect `answer <run id>: <status>` and `The user answered: staging` in the
+child's transcript.
+
+**`Q3` — answer without the `question` tool.** Turn the `question` tool off,
+repeat `Q1`, and answer in plain text. Expect the same verb to work and the same
+child result. The start block keeps the inquiry extension loaded, so the toggle
+removes only that tool.
+
+**`Q4` — the manual command.** With a request waiting, `/delegates:answer` with
+no arguments lists the request, then asks for a label or free text. Answer, and
+expect `answer <run id>: answered`. Repeat and use
+`/delegates:answer <run id> <request id> staging`; expect the same result.
+
+**`Q5` — a cancelled dialog declines.** Open `/delegates:answer`, pick a
+request, and press escape. Expect `decline <run id>: cancelled`, the child
+getting an error that names `declined`, and no pending request in
+`/delegates:list`. The run settles `denied`, not `answered`: the row reads
+denied, the lane's answered count does not grow, and the wait text reads
+`Run <run id> was denied: request <request id> was declined.`
+
+**`Q6` — a second answer is refused.** Answer a request, then repeat the same
+`delegate_control` call. Expect a refusal naming `answered` and no change.
+
+**`Q7` — a reload does not repeat.** While a request waits, run `/reload`.
+Expect no second warning. The session holds one `delegates.request-alert` entry
+for the request. The record still reads `pending`, and the strip and
+`/delegates:list` still name it: a reload closes the inspector, not the parked
+child. A `/quit` leaves it pending too; the store survives. `delegate_control
+stop` is the path that cancels: the record commits `cancelled` with reason
+`stopped`, and the log gains one `request.cancelled` line. With the headless
+default, the log also holds one `request.pending` line with the run and request
+ids and no prompt text.
+
+**`Q8` — the surfaces.** While a request waits, `/delegates:list` prints
+`request <request id> pending for <run id>`, the inspector row ends with
+`request <request id>`, and expanding the request shows the prompt, the labels
+and the deadline on wrapped lines inside the box.
+
+**`Q9` — the viewer is read-only.** From a refused session (see `R1`),
+`/delegates:list` prints the pending request and posts no message.
+
+**`Q10` — a late answer is refused as expired.** Leave a request unanswered past
+its 24-hour deadline (a test build with a short deadline is enough), then answer
+it with `delegate_control` or `/delegates:answer`. Expect a refusal naming
+`expired`, the record committed `expired` with reason `deadline`, and no answer
+in the child's transcript. Use a fresh task text, or the launch returns the
+earlier run and no new request appears.
+
 ## Automated-only checks
 
 These cases are proven by the suite, not by hand:
 
-| Case                                                                                         | Test                                        |
-| -------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| A storage failure logs `report.storage_failed` once and closes the runtime                   | `src/runtime/session.test.ts`               |
-| A stored toolkit name that no longer resolves is refused and written to `RunDoc.diagnostics` | `src/domain/orchestration/control.test.ts`  |
-| The session view returns the newest 50 runs and counts the rest                              | `src/domain/view.test.ts`                   |
-| A timeout leaves no armed timer; a gate ends the poll                                        | `src/domain/orchestration/run-wait.test.ts` |
-| The `failFast` policy aborts the other children                                              | `src/domain/orchestration/fanout.test.ts`   |
-| Every inspector string is exact, including the queued count and a gate's child count         | `src/presentation/wording.test.ts`          |
-| The timer adapter fires at the delay and `clearTimeout` cancels it                           | `src/runtime/timers.test.ts`                |
-| A registered definition overrides its preset and a new name joins the catalogue              | `src/domain/definitions.test.ts`            |
-| A version 1 toolkit document opens as version 2 with no skills                               | `src/domain/skills.test.ts`                 |
-| A child's prompt lists only its declared skills, and a dropped skill joins the missing list  | `src/domain/skills.test.ts`                 |
-| A script over 64 KiB is refused before a run exists                                          | `src/domain/orchestration/workflow.test.ts` |
-| A restart mid-script reattaches without duplicating or re-claiming children                  | `src/domain/orchestration/workflow.test.ts` |
-| A script cannot stop or steer its own run                                                    | `src/domain/orchestration/workflow.test.ts` |
-| A connect timeout, a dropped connection and a bounded result are one line and one file       | `src/runtime/mcp.test.ts`                   |
-| A viewer builds no MCP layer and reports no MCP name missing                                 | `src/runtime/mcp.test.ts`                   |
-| A conflict that appears mid-session withdraws the tools and closes the runtime               | `src/extension/entry.test.ts`               |
-| A refused `/delegates` reads the store read-only                                             | `src/extension/commands.test.ts`            |
+| Case                                                                                                        | Test                                                                    |
+| ----------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| A storage failure logs `report.storage_failed` once and closes the runtime                                  | `src/runtime/session.test.ts`                                           |
+| A stored toolkit name that no longer resolves is refused and written to `RunDoc.diagnostics`                | `src/domain/orchestration/control.test.ts`                              |
+| The session view returns the newest 50 runs and counts the rest                                             | `src/domain/view.test.ts`                                               |
+| A timeout leaves no armed timer; a gate wakes the wait                                                      | `src/domain/orchestration/run-wait.test.ts`                             |
+| A request wait resolves on a commit, a spurious advance re-checks, the backstop catches a lost push         | `src/domain/orchestration/run-wait.test.ts`                             |
+| An answer wakes the child, a second answer and an expired answer are refused, and `stop` cancels            | `src/domain/orchestration/control.test.ts`                              |
+| `stop` cancels the parked request and writes one `request.cancelled` line                                   | `src/domain/orchestration/control.test.ts`                              |
+| A declined request settles the run denied, names the request, and leaves the lane answered count            | `src/domain/orchestration/control.test.ts`                              |
+| The answer command declines only when the answer dialog is cancelled                                        | `src/extension/commands.test.ts`                                        |
+| The picker hides free text when the request forbids it, and a failed direct answer logs one line            | `src/extension/commands.test.ts`                                        |
+| A pending request past its deadline expires; the sweep retires old records, drops stray rows and counts one | `src/domain/orchestration/requests.test.ts`                             |
+| A request with no options must allow free text, or the tool refuses it                                      | `src/domain/orchestration/requests.test.ts`                             |
+| An aborted parked call cancels the record once and writes one `request.cancelled` line                      | `src/domain/orchestration/requests.test.ts`                             |
+| A reload announces nothing twice; the log-only host writes one id-only line                                 | `src/extension/request-alerts.test.ts`                                  |
+| A headless mode writes the id-only line; `tui` and `rpc` use the toast host                                 | `src/extension/request-alerts.test.ts`                                  |
+| A request index commit republishes the snapshot with the pending request                                    | `src/presentation/inspector.test.ts`                                    |
+| A request committed after the inspector attached reaches it without a restart (missing attachments retry)   | `src/presentation/inspector.test.ts`                                    |
+| The inspector and the overlay name a pending request, and an expired one leaves them                        | `src/presentation/snapshot.test.ts`, `src/presentation/overlay.test.ts` |
+| The request expansion wraps the prompt, labels and deadline to the box                                      | `src/presentation/wording.test.ts`                                      |
+| A decided request leaves the fanout child row                                                               | `src/presentation/snapshot.test.ts`                                     |
+| The `failFast` policy aborts the other children                                                             | `src/domain/orchestration/fanout.test.ts`                               |
+| Every inspector string is exact, including the queued count and a gate's child count                        | `src/presentation/wording.test.ts`                                      |
+| The timer adapter fires at the delay and `clearTimeout` cancels it                                          | `src/runtime/timers.test.ts`                                            |
+| A registered definition overrides its preset and a new name joins the catalogue                             | `src/domain/definitions.test.ts`                                        |
+| A version 1 toolkit document opens as version 2 with no skills                                              | `src/domain/skills.test.ts`                                             |
+| A child's prompt lists only its declared skills, and a dropped skill joins the missing list                 | `src/domain/skills.test.ts`                                             |
+| A script over 64 KiB is refused before a run exists                                                         | `src/domain/orchestration/workflow.test.ts`                             |
+| A restart mid-script reattaches without duplicating or re-claiming children                                 | `src/domain/orchestration/workflow.test.ts`                             |
+| A script cannot stop or steer its own run                                                                   | `src/domain/orchestration/workflow.test.ts`                             |
+| A connect timeout, a dropped connection and a bounded result are one line and one file                      | `src/runtime/mcp.test.ts`                                               |
+| A viewer builds no MCP layer and reports no MCP name missing                                                | `src/runtime/mcp.test.ts`                                               |
+| A conflict that appears mid-session withdraws the tools and closes the runtime                              | `src/extension/entry.test.ts`                                           |
+| A conflict that registers after the start is refused before the first turn                                  | `src/extension/entry.test.ts`                                           |
+| A refused `/delegates` reads the store read-only                                                            | `src/extension/commands.test.ts`                                        |
 
 Three modules have no test file of their own. The tests that pin them:
 

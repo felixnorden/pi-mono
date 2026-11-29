@@ -33,6 +33,7 @@ const runView = (
   children: [],
   missing: [],
   gates: [],
+  requests: [],
   diagnostic: null,
   ...input,
 });
@@ -72,7 +73,7 @@ const snapshotOf = (
     { tool: string | null; slot: "running" | null; turns: number; at: number }
   > = new Map(),
 ) => {
-  const view: SessionView = { runs, lanes: laneViews(runs), gates, reviews: [] };
+  const view: SessionView = { runs, lanes: laneViews(runs), gates, requests: [], reviews: [] };
   return projectSnapshot({ view, activity, now: 100_000, revision: 1 });
 };
 

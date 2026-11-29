@@ -149,6 +149,64 @@ it("the control parameters require the field of each action", async () => {
   }
 });
 
+it("the control card reads a decline or refusal line instead of a launch placeholder", async () => {
+  const runtime = await open();
+  try {
+    const tool = registeredTools(runtime).registrations.toolDefinitions.get("delegate_control") as {
+      renderResult: (
+        result: {
+          readonly content: readonly { readonly type: string; readonly text: string }[];
+          readonly details?: unknown;
+        },
+        options: { readonly expanded: boolean },
+      ) => { readonly render: () => string[] };
+    };
+    const run: RunView = {
+      runId: "run:1",
+      definition: "scout",
+      mode: "single",
+      lane: "default",
+      conversationId: null,
+      taskId: null,
+      status: "answered",
+      answer: "done",
+      durationMs: null,
+      children: [],
+      missing: [],
+      gates: [],
+      requests: [],
+      diagnostic: null,
+    };
+    assert.strictEqual(
+      tool.renderResult({ content: [], details: { run } }, { expanded: false }).render()[0],
+      "Delegate scout single answered: done",
+    );
+    assert.strictEqual(
+      tool
+        .renderResult(
+          { content: [{ type: "text", text: "decline run:1: cancelled" }], details: {} },
+          { expanded: false },
+        )
+        .render()[0],
+      "decline run:1: cancelled",
+    );
+    assert.strictEqual(
+      tool
+        .renderResult(
+          {
+            content: [{ type: "text", text: "Run r-1 not found." }],
+            details: { error: "Run r-1 not found." },
+          },
+          { expanded: false },
+        )
+        .render()[0],
+      "Run r-1 not found.",
+    );
+  } finally {
+    await runtime.close();
+  }
+});
+
 it("a refused control returns one error row and the status still reads", async () => {
   const runtime = await open({ text: "done" });
   try {
@@ -917,6 +975,7 @@ it("the launch card prints the run mode in both forms", async () => {
       children: [],
       missing: [],
       gates: [],
+      requests: [],
       diagnostic: null,
     };
     assert.strictEqual(

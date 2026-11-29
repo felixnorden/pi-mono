@@ -16,6 +16,7 @@ import { DEFAULTS } from "../runtime/config.ts";
 import { registerDelegatesCommand } from "./commands.ts";
 import { coexistenceVerdict } from "./guard.ts";
 import { startGateAlerts, type GateAlertWatch } from "./gate-alerts.ts";
+import { requestHostFor, startRequestAlerts, type RequestAlertWatch } from "./request-alerts.ts";
 import {
   ensureInspector,
   hostFor,
@@ -99,6 +100,7 @@ export const createDelegatesExtension =
     const inspectorShortcut = resolveInspectShortcut(options.inspectorShortcut);
     let runtime: SessionRuntime | undefined;
     let gateAlerts: GateAlertWatch | undefined;
+    let requestAlerts: RequestAlertWatch | undefined;
     const state: RevocationState = {};
     let surface: "none" | "commands" | "full" = "none";
     /** Runtimes whose close outlived the bound; `session_shutdown` drains them. */
@@ -114,6 +116,12 @@ export const createDelegatesExtension =
     const stopGateAlerts = async (): Promise<void> => {
       const current = gateAlerts;
       gateAlerts = undefined;
+      await current?.close();
+    };
+
+    const stopRequestAlerts = async (): Promise<void> => {
+      const current = requestAlerts;
+      requestAlerts = undefined;
       await current?.close();
     };
 
@@ -201,6 +209,7 @@ export const createDelegatesExtension =
         return;
       }
       await stopGateAlerts();
+      await stopRequestAlerts();
       await teardownInspector({ markOff: false });
       const previous = runtime;
       runtime = undefined;
@@ -239,6 +248,7 @@ export const createDelegatesExtension =
       // A second start without a shutdown (a reload the host did not announce)
       // must tear the previous activation down before its runtime closes.
       await stopGateAlerts();
+      await stopRequestAlerts();
       await teardownInspector({ markOff: false });
       currentHost = hostFrom(ctx, fallbackHost);
       const previous = runtime;
@@ -292,9 +302,27 @@ export const createDelegatesExtension =
           detail: error instanceof Error ? error.message : String(error),
         });
       }
+      try {
+        requestAlerts = startRequestAlerts({
+          runtime,
+          host: requestHostFor(ctx.mode, inspectorDeps().host(ctx), runtime.log),
+        });
+      } catch (error) {
+        runtime.log.write("warn", "inspector.request_alert_failed", {
+          detail: error instanceof Error ? error.message : String(error),
+        });
+      }
       await restoreInspector(inspectorDeps(), ctx, {
         reason: event.reason,
       });
+    });
+
+    // A discovered package can register its tools after the start event, so the
+    // guard reads the host once more before the first turn and refuses there.
+    pi.on("before_agent_start", async (_event, ctx) => {
+      if (state.verdict !== undefined) return;
+      const verdict = coexistenceVerdict(readHostSignals(pi));
+      if (verdict.kind === "refused") await refuse(ctx, verdict);
     });
 
     pi.on("session_tree", async (_event, ctx) => {
@@ -303,6 +331,7 @@ export const createDelegatesExtension =
 
     pi.on("session_shutdown", async () => {
       await stopGateAlerts();
+      await stopRequestAlerts();
       await teardownInspector({ markOff: false });
       await runtime?.close();
       runtime = undefined;

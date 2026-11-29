@@ -26,6 +26,12 @@ import {
   type SessionView,
 } from "./view.ts";
 import { RunDoc, RunIndexDoc } from "./run-records.ts";
+import {
+  RequestDecided,
+  RequestDoc,
+  RequestIndexDoc,
+  requestState,
+} from "./orchestration/requests.ts";
 import { RunDocV1, RunDocV1WithMode } from "../../test-support/run-doc-v1.ts";
 
 const host: HostDefaults = {
@@ -282,6 +288,7 @@ it("status text shows gates, missing names, children and reviews", () => {
     ],
     missing: ["coding-tools"],
     gates: ["deploy"],
+    requests: [],
     diagnostic: null,
   };
   const text = renderStatusText({
@@ -303,6 +310,7 @@ it("status text shows gates, missing names, children and reviews", () => {
         reason: null,
       },
     ],
+    requests: [],
     reviews: [
       {
         runId: "run-1",
@@ -528,6 +536,7 @@ const viewRow = (runId: string, status: RunStatus): RunView => ({
   children: [],
   missing: [],
   gates: [],
+  requests: [],
   diagnostic: null,
 });
 
@@ -541,6 +550,7 @@ it("status lists waiting runs before finished ones", () => {
     lanes: [{ name: "default", running: 1, queued: 0, answered: 1 }],
     gates: [],
     reviews: [],
+    requests: [],
   };
   const lines = renderStatusText(view).split("\n");
   assert.ok(lines[0]?.startsWith("run:waiting"), lines[0]);
@@ -555,6 +565,7 @@ it("a waiting row names the gate it waits on", () => {
     lanes: [],
     gates: [],
     reviews: [],
+    requests: [],
   };
   const text = renderStatusText(view);
   assert.ok(text.includes("waiting on gate approve-deploy"), text);
@@ -567,6 +578,7 @@ it("the status text reports omitted runs", () => {
     lanes: [],
     gates: [],
     reviews: [],
+    requests: [],
     omitted: 3,
   };
   const text = renderStatusText(view);
@@ -579,6 +591,7 @@ it("the status text shows a run's mode except for single", () => {
     lanes: [],
     gates: [],
     reviews: [],
+    requests: [],
   });
   assert.ok(single.includes("run:one scout · answered"), single);
   assert.ok(!single.includes("single"), single);
@@ -588,6 +601,7 @@ it("the status text shows a run's mode except for single", () => {
     lanes: [],
     gates: [],
     reviews: [],
+    requests: [],
   });
   assert.ok(workflow.includes("run:two composer · workflow · answered"), workflow);
 });
@@ -653,6 +667,72 @@ it("a run row names its task and a missing conversation stays nullable", async (
     assert.strictEqual(launched.taskId, doc?.taskId);
     assert.strictEqual(typeof launched.taskId, "number");
     assert.strictEqual(launched.children[0]?.taskId, doc?.taskId);
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("a request-parked run reads waiting", () => {
+  const task = {
+    id: 1,
+    kind: "delegates.run",
+    input: {},
+    state: {
+      status: "sleeping",
+      checkpoint: { phase: "settle" },
+      signals: [{ signal: RequestDecided.name, key: "12:c1" }],
+      until: 10,
+    },
+  } as unknown as TaskRecord<unknown, unknown, unknown>;
+  assert.strictEqual(statusOf(task), "waiting");
+
+  const view = viewOf({
+    runId: "run:r1",
+    definition: "scout",
+    mode: "single",
+    lane: "default",
+    requestedAgent: "scout",
+    conversationId: 12,
+    taskId: 1,
+    task,
+    missing: [],
+    gates: [],
+    requests: ["12:c1"],
+  });
+  assert.strictEqual(view.status, "waiting");
+  assert.deepStrictEqual(view.requests, ["12:c1"]);
+});
+
+it("the view lists a run's pending requests", async () => {
+  const runtime = await openView();
+  try {
+    const now = runtime.now();
+    await runtime.run((context) =>
+      runtime.harness.commit(async (tx) => {
+        await tx.doc(RunDoc, "run:r1", { definition: "scout", lane: "default" });
+        const record = await tx.doc(RequestDoc, "12:c1", { requestId: "12:c1" });
+        record.runId = "run:r1";
+        record.childRunId = "run:r1";
+        record.conversationId = 12;
+        record.prompt = "Which environment?";
+        record.status = "pending";
+        record.requestedAt = now;
+        record.deadline = now + 60_000;
+        const index = await tx.doc(RequestIndexDoc);
+        index.rows.push({
+          key: "12:c1",
+          runId: "run:r1",
+          requestId: "12:c1",
+          requestedAt: now,
+          deadline: now + 60_000,
+          status: "pending",
+        });
+      }, context),
+    );
+
+    const view = await viewRun("run:r1", runtime);
+    assert.deepStrictEqual(view.requests, ["12:c1"]);
+    assert.strictEqual(requestState({ status: "pending", deadline: now + 60_000 }, now), "pending");
   } finally {
     await runtime.close();
   }
