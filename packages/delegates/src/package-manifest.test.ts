@@ -36,7 +36,7 @@ const exists = async (path: string): Promise<boolean> =>
 it("the manifest points Pi at paths that exist", async () => {
   const manifest = await readManifest(PACKAGE_MANIFEST);
 
-  assert.strictEqual(manifest.name, "pi-delegates");
+  assert.strictEqual(manifest.name, "@ftrdotdev/pi-delegates");
   assert.strictEqual(manifest.publishConfig?.access, "public");
   assert.ok(manifest.files?.includes("examples"), "the package publishes examples");
   assert.ok(
@@ -136,13 +136,13 @@ it("the package ships at least one changeset and a grouped roadmap", async () =>
   for (const entry of entries.filter((name) => name.endsWith(".md"))) {
     const text = await readFile(join(changesetDir, entry), "utf8");
     const frontmatter = /^---\n([\s\S]*?)\n---/.exec(text)?.[1] ?? "";
-    if (!frontmatter.includes('"pi-delegates"')) continue;
+    if (!frontmatter.includes('"@ftrdotdev/pi-delegates"')) continue;
     namingDelegates.push(entry);
     for (const name of fixed) {
       assert.ok(!frontmatter.includes(`"${name}"`), `${entry} names ${name}`);
     }
   }
-  assert.ok(namingDelegates.length >= 1, "no pi-delegates changeset");
+  assert.ok(namingDelegates.length >= 1, "no @ftrdotdev/pi-delegates changeset");
 
   const roadmap = await readFile(join(PACKAGE_ROOT, "ROADMAP.md"), "utf8");
   for (const heading of [

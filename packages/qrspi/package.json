@@ -32,6 +32,9 @@
     "skills/tdd"
   ],
   "type": "module",
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "fetch:skills": "bun run scripts/fetch-skills.ts",
     "prepare": "[ -d skills/planning-workflow ] || bun run fetch:skills",

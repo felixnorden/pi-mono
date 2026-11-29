@@ -83,8 +83,8 @@ Create `/tmp/pi-delegates-test/pi-delegates-local/package.json`:
 Create `/tmp/pi-delegates-test/pi-delegates-local/delegates.ts`:
 
 ```ts
-import { createDelegatesExtension } from "pi-delegates";
-import { defineAgent } from "pi-delegates/agents";
+import { createDelegatesExtension } from "@ftrdotdev/pi-delegates";
+import { defineAgent } from "@ftrdotdev/pi-delegates/agents";
 
 // G1–G5: a bash call that mentions "vault" parks until a person decides.
 const vaultScout = defineAgent({
@@ -863,7 +863,7 @@ pi --session-dir /tmp/pi-delegates-test/sessions --session <id> \
 ```
 
 Expect one error notice that starts
-`pi-delegates cannot load while pi-subagents is enabled` and ends with
+`@ftrdotdev/pi-delegates cannot load while pi-subagents is enabled` and ends with
 `Delegates is shutting down.` No `delegate_launch` tool is offered.
 `/delegates:list` prints the same notice and the runs committed before the
 refusal. The log holds one `coexistence.revoked` line.

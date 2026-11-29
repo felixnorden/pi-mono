@@ -158,7 +158,7 @@ export interface WorkflowServiceShape {
  * layer captures only the lazy runtime getter, so it holds no state.
  */
 export class WorkflowService extends EffectContext.Service<WorkflowService, WorkflowServiceShape>()(
-  "pi-delegates/domain/orchestration/workflow/WorkflowService",
+  "@ftrdotdev/pi-delegates/domain/orchestration/workflow/WorkflowService",
 ) {
   static layer = (deps: WorkflowDeps) =>
     Layer.sync(WorkflowService, () => WorkflowService.of(workflowMethods(deps)));

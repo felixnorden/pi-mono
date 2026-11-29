@@ -7,7 +7,7 @@ export const readHostSignals = (pi: ExtensionAPI): HostInstallSignals => ({
   commands: pi
     .getCommands()
     // Skills and prompt templates also appear here; only an extension command
-    // can claim the same delegation surface as pi-delegates.
+    // can claim the same delegation surface as @ftrdotdev/pi-delegates.
     .filter((command) => command.source === "extension")
     .map((command) => ({ name: command.name, source: command.sourceInfo.source })),
 });

@@ -12,7 +12,7 @@ import {
 const refused: RefusedVerdict = {
   kind: "refused",
   conflict: "pi-subagents",
-  message: "pi-delegates cannot load while pi-subagents is enabled.",
+  message: "@ftrdotdev/pi-delegates cannot load while pi-subagents is enabled.",
 };
 
 it("the filter removes exactly the three own names", () => {

@@ -24,7 +24,7 @@ export const coexistenceVerdict = (signals: HostInstallSignals): CoexistenceVerd
     kind: "refused",
     conflict: CONFLICT,
     message:
-      `pi-delegates cannot load while ${CONFLICT} is enabled: both packages claim the same ` +
+      `@ftrdotdev/pi-delegates cannot load while ${CONFLICT} is enabled: both packages claim the same ` +
       `delegation surface. Disable it for this run, or remove it with pi remove npm:${CONFLICT}, ` +
       `then restart Pi.`,
   };

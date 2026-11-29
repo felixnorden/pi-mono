@@ -1,5 +1,5 @@
 /**
- * The `pi-delegates/agents` subpath: the declarative definition surface,
+ * The `@ftrdotdev/pi-delegates/agents` subpath: the declarative definition surface,
  * re-exported without the extension factory.
  */
 export { defineAgent, presets } from "./src/domain/definitions.ts";

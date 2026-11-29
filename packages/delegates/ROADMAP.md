@@ -49,8 +49,8 @@ that work is not deferred.
 - **Store retention and cleanup.** Stores live beside the session file and are
   never pruned. A later changeset adds a retention command.
 - **Store migration between package versions.** Durable task and document
-  migrations are supported today. A store migration between pi-delegates
-  versions is not.
+  migrations are supported today. A store migration between
+  `@ftrdotdev/pi-delegates` versions is not.
 - **A second writer.** One Pi process owns a store. Read-only open is
   supported. Multi-process writing, leases and store takeover wait for a
   durable coordination primitive.
@@ -90,7 +90,7 @@ that work is not deferred.
 - **A setup check.** `/delegates` lists runs and nothing else. No command
   reports the resolved registry, the config diagnostics, the store path and the
   version verdict together, though the runtime records each part.
-- **The CLI.** `pi-delegates runs|lanes|gates|reviews|spend|diagnostics` would
+- **The CLI.** `pi delegates runs|lanes|gates|reviews|spend|diagnostics` would
   open a store read-only, aggregate sessions and reject writes.
 - **Cross-session aggregation.** Every view reads one session's store. A merge
   across stores must decide its order, its bound, and where it finds the stores;

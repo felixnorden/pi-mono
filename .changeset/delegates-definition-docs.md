@@ -1,5 +1,5 @@
 ---
-"pi-delegates": patch
+"@ftrdotdev/pi-delegates": patch
 ---
 
 Document the declarative definition and gate contract in the shipped skill and

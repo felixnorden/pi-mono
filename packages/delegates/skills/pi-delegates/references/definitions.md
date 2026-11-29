@@ -25,7 +25,7 @@ model, working directory and approval rules.
 ## Registered definition fields
 
 ```ts
-import { defineAgent } from "pi-delegates/agents";
+import { defineAgent } from "@ftrdotdev/pi-delegates/agents";
 
 const deployer = defineAgent({
   name: "deployer",
@@ -88,9 +88,9 @@ and the fanout request.
 
 ### From a published package
 
-Create a local package that depends on `pi-delegates` and re-exports the
-factory. Follow "Register an agent with a gate" in the package README. Do not
-also load the package or the checkout: two copies register the tools twice.
+Create a local package that depends on `@ftrdotdev/pi-delegates` and re-exports
+the factory. Follow "Register an agent with a gate" in the package README. Do
+not also load the package or the checkout: two copies register the tools twice.
 
 ## Inline definition
 

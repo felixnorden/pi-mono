@@ -6,6 +6,13 @@ instructions, working directory and approval rules) is committed when the run
 starts. Close Pi, reopen the session, and the runs, conversations, checkpoints,
 gate decisions and dispositions are still there.
 
+Package: `@ftrdotdev/pi-delegates` · [MIT](LICENSE)
+
+<img src="https://raw.githubusercontent.com/felixnorden/pi-mono/main/docs/images/pi-delegates.png" width="880" alt="The Delegates inspector overlay: a fanout run with three children, one vault-scout waiting on the vault-access gate and two scouts answered after 5 and 12 seconds, the gate row, the lane counts, and the key line">
+
+The inspector overlay (`ctrl+space`): one fanout run, its three children, the
+gate one child is parked on, and the lane counts. Every row is live.
+
 ## Requirements
 
 - Pi `1.6.0`, declared as a peer dependency.
@@ -15,13 +22,13 @@ On load, the package checks that Pi resolved the same `@earendil-works/pi-ai`
 version that pi-durable pins. When the versions differ, it refuses to load and
 prints both versions.
 
-`pi-subagents` and `pi-delegates` both provide delegation tools, so
-`pi-delegates` refuses to start while the `pi-subagents` extension is loaded.
-Disable it for the run, or remove it:
+`pi-subagents` and `@ftrdotdev/pi-delegates` both provide delegation tools, so
+`@ftrdotdev/pi-delegates` refuses to start while the `pi-subagents` extension is
+loaded. Disable it for the run, or remove it:
 
 ```bash
 pi remove npm:pi-subagents
-pi install npm:pi-delegates
+pi install npm:@ftrdotdev/pi-delegates
 ```
 
 ## Inspector shortcut
@@ -327,16 +334,15 @@ Presets carry no gates. To gate a tool, register your own definition from a Pi
 extension. From a checkout, [examples/gated.ts](./examples/gated.ts) is a
 one-file version of this recipe; see [examples/README.md](./examples/README.md).
 
-Create a local package with a manifest at
-`./pi-delegates-local/package.json`:
+Create a local package with a manifest at `./delegates-local/package.json`:
 
 ```json
 {
-  "name": "pi-delegates-local",
+  "name": "delegates-local",
   "private": true,
   "keywords": ["pi-package"],
   "dependencies": {
-    "pi-delegates": "^0.1.0"
+    "@ftrdotdev/pi-delegates": "^0.1.0"
   },
   "pi": {
     "extensions": ["./deployer.ts"]
@@ -349,8 +355,8 @@ The `pi.extensions` field lists `./deployer.ts`. Pi loads that file.
 Build the definition and pass it to `createDelegatesExtension`:
 
 ```ts
-import { createDelegatesExtension } from "pi-delegates";
-import { defineAgent } from "pi-delegates/agents";
+import { createDelegatesExtension } from "@ftrdotdev/pi-delegates";
+import { defineAgent } from "@ftrdotdev/pi-delegates/agents";
 
 const deployer = defineAgent({
   name: "deployer",
@@ -371,12 +377,12 @@ release, the npm name does not resolve. After the release, install the npm
 name:
 
 ```bash
-cd ./pi-delegates-local
+cd ./delegates-local
 # Before the release is published:
 npm install <checkout>/packages/delegates
 # After the release:
-# npm install pi-delegates
-pi install ./pi-delegates-local
+# npm install @ftrdotdev/pi-delegates
+pi install ./delegates-local
 ```
 
 Do not also install the checkout as a Pi package. The local extension registers

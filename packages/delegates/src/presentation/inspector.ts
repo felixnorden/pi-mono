@@ -154,7 +154,7 @@ const sleepFor = (timers: Timers, ms: number): Effect.Effect<void> =>
  * nothing. It never writes.
  */
 export class Inspector extends Context.Service<Inspector, InspectorService>()(
-  "pi-delegates/presentation/inspector",
+  "@ftrdotdev/pi-delegates/presentation/inspector",
 ) {
   static readonly layer = (deps: InspectorDeps): Layer.Layer<Inspector, InspectorReadFailed> =>
     Layer.effect(

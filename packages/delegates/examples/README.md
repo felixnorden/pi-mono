@@ -28,8 +28,8 @@ pi -ne --session-dir /tmp/pi-delegates-example/sessions \
 
 - `-e` loads only the example file. It imports the factory and registers
   `vault-scout`.
-- `-ne` disables other extensions, so a globally installed `pi-delegates`
-  cannot load twice.
+- `-ne` disables other extensions, so a globally installed
+  `@ftrdotdev/pi-delegates` cannot load twice.
 - `--skill` loads the shipped skill. `-e` loads the extension only.
 - Do not also pass `-e <checkout>/packages/delegates`. Two copies register the
   tools twice.

@@ -58,7 +58,7 @@ export class DurableBridge extends EffectContext.Service<
     readonly closed: Effect.Effect<HarnessClosed | undefined>;
     readonly report: (error: unknown) => Effect.Effect<void>;
   }
->()("pi-delegates/runtime/bridge/DurableBridge") {
+>()("@ftrdotdev/pi-delegates/runtime/bridge/DurableBridge") {
   static readonly layer = (calls: HarnessCalls): Layer.Layer<DurableBridge> =>
     Layer.effect(
       DurableBridge,

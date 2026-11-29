@@ -1,5 +1,5 @@
 ---
-"pi-delegates": minor
+"@ftrdotdev/pi-delegates": minor
 ---
 
 Turn the inspector on automatically after the first delegate launch in a TUI

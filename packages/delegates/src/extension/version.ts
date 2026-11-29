@@ -77,9 +77,9 @@ export const versionVerdict = (signals: VersionSignals): VersionVerdict => {
   return {
     kind: "refused",
     message:
-      `pi-delegates needs @earendil-works/pi-ai ${signals.durablePin}, the version pi-durable ` +
+      `@ftrdotdev/pi-delegates needs @earendil-works/pi-ai ${signals.durablePin}, the version pi-durable ` +
       `pins, but the host resolved ${signals.hostResolved}. Run pi update, then reinstall ` +
-      `pi-delegates so both packages share one copy.`,
+      `@ftrdotdev/pi-delegates so both packages share one copy.`,
   };
 };
 

@@ -1,5 +1,5 @@
 {
-  "name": "pi-delegates",
+  "name": "@ftrdotdev/pi-delegates",
   "version": "0.0.0",
   "description": "Durable agent delegation for Pi",
   "keywords": [
@@ -11,7 +11,7 @@
     "pi-package",
     "subagents"
   ],
-  "homepage": "https://github.com/felixnorden/pi-mono#readme",
+  "homepage": "https://github.com/felixnorden/pi-mono/blob/main/packages/delegates/README.md",
   "bugs": {
     "url": "https://github.com/felixnorden/pi-mono/issues"
   },
@@ -23,6 +23,7 @@
     "directory": "packages/delegates"
   },
   "files": [
+    "CHANGELOG.md",
     "index.ts",
     "agents.ts",
     "src",
@@ -54,7 +55,6 @@
   },
   "dependencies": {
     "@earendil-works/chord": "catalog:pi",
-    "@earendil-works/pi-ai": "catalog:pi",
     "@earendil-works/pi-codemode": "catalog:pi",
     "@earendil-works/pi-durable": "1.6.0",
     "@earendil-works/pi-mcp": "catalog:pi",
@@ -63,6 +63,7 @@
     "effect": "catalog:effect"
   },
   "devDependencies": {
+    "@earendil-works/pi-ai": "catalog:pi",
     "@earendil-works/pi-coding-agent": "catalog:pi",
     "@earendil-works/pi-tui": "catalog:pi",
     "@effect/tsgo": "catalog:effect",
@@ -76,6 +77,7 @@
     "vitest": "catalog:tooling"
   },
   "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
     "@earendil-works/pi-coding-agent": "1.6.0",
     "@earendil-works/pi-tui": "*"
   },

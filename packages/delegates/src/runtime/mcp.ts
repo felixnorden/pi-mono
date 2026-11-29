@@ -600,7 +600,7 @@ const transportFor = (config: McpServerConfig): StdioTransport | StreamableHttpT
 /** The real factory: one pi-mcp client over the entry's transport. */
 const clientFactory = (): McpClientFactory => ({
   connect: async (entry) => {
-    const client = new McpClient({ name: "pi-delegates", version: "0.0.0" });
+    const client = new McpClient({ name: "@ftrdotdev/pi-delegates", version: "0.0.0" });
     await client.connect(transportFor(entry.config));
     return client;
   },
