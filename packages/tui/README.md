@@ -5,6 +5,11 @@ House TUI components and the pi interface extension, built on the
 
 Package: `@ftrdotdev/pi-tui` · [MIT](LICENSE)
 
+<img src="https://raw.githubusercontent.com/felixnorden/pi-mono/main/docs/images/pi-tui.png" width="880" alt="A pi session with the house header: a bordered box with the pi logo and the line Let's make some Pi(e), above the bordered editor and the two-line footer">
+
+The house chrome in a live session: the logo header, the bordered editor, and
+the footer that reports cwd, git state, runtime, context use, model and cost.
+
 ## What it is
 
 `pi-tui` has two sides:

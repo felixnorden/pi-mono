@@ -2,6 +2,11 @@
 
 pi-tracker is an extension for Pi. It manages todolists in your session.
 
+<img src="https://raw.githubusercontent.com/felixnorden/pi-mono/main/docs/images/pi-tracker.png" width="880" alt="The tracker widget above the editor: a bordered box titled TrackerWidgetFix (0/3) with three items, two of them blocked, then the editor and the pi footer">
+
+The widget above the editor shows the active list: counts in the border, one
+line per item, and a dimmed description line when the item carries one.
+
 ## Features
 
 - Create and delete todolists.

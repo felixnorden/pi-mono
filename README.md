@@ -1,16 +1,32 @@
 # pi-mono
 
 A monorepo of [pi](https://pi.dev) packages built with
-[Effect](https://effect.website). Each workspace package is a pi extension
-shipped on npm under the `@ftrdotdev` scope.
+[Effect](https://effect.website). Each published package is a pi extension under
+the `@ftrdotdev` scope.
+
+<img src="docs/images/demo.gif" width="880" alt="A pi session with all three packages loaded: the tracker widget lists three release steps above the editor, the model's question tool asks which changeset bump to use, and the answer closes the prompt">
+
+A session with `pi-tui`, `pi-tracker` and `pi-inquiry` loaded: the tracker
+widget above the editor, and the model's `question` tool waiting for an answer.
 
 ## Packages
 
-| Package                                  | npm                                                                            | What it does                                                                                                                                                    |
-| ---------------------------------------- | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [pi-tui](packages/tui/README.md)         | [`@ftrdotdev/pi-tui`](https://www.npmjs.com/package/@ftrdotdev/pi-tui)         | House TUI components (themed `BorderedBox`, the pure `box-frame` model) and the pi interface extension: header, footer, editor, `/settings`, preview, telemetry |
-| [pi-tracker](packages/tracker/README.md) | [`@ftrdotdev/pi-tracker`](https://www.npmjs.com/package/@ftrdotdev/pi-tracker) | Session-persistent todolists: `tracker` tool, `/tracker` command, live widget above the editor                                                                  |
-| [pi-inquiry](packages/inquiry/README.md) | [`@ftrdotdev/pi-inquiry`](https://www.npmjs.com/package/@ftrdotdev/pi-inquiry) | Interactive `question` tool: option lists, tabbed forms, free-text answers                                                                                      |
+| Package                                      | npm                                                                                | What it does                                                                                                                                                        |
+| -------------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [pi-tui](packages/tui/README.md)             | [`@ftrdotdev/pi-tui`](https://www.npmjs.com/package/@ftrdotdev/pi-tui)             | House TUI components (themed `BorderedBox`, the pure `box-frame` model) and the pi interface extension: header, footer, editor, `/settings`, preview, telemetry     |
+| [pi-tracker](packages/tracker/README.md)     | [`@ftrdotdev/pi-tracker`](https://www.npmjs.com/package/@ftrdotdev/pi-tracker)     | Session-persistent todolists: `tracker` tool, `/tracker` command, live widget above the editor                                                                      |
+| [pi-inquiry](packages/inquiry/README.md)     | [`@ftrdotdev/pi-inquiry`](https://www.npmjs.com/package/@ftrdotdev/pi-inquiry)     | Interactive `question` tool: option lists, tabbed forms, free-text answers                                                                                          |
+| [pi-delegates](packages/delegates/README.md) | [`@ftrdotdev/pi-delegates`](https://www.npmjs.com/package/@ftrdotdev/pi-delegates) | Durable agent delegation: `delegate_launch`, `delegate_control`, `delegate_status`, inspector strip and `ctrl+space` overlay, runs and gates that survive a restart |
+
+## How the packages fit
+
+<img src="docs/images/architecture.svg" width="880" alt="Diagram: pi-tui, pi-tracker, pi-inquiry and pi-delegates each register into the pi coding agent, while tracker, inquiry and delegates import the shared box frame from pi-tui">
+
+Each package is independent and publishes on its own. Every one registers its
+tools, commands, widgets and chrome through the `pi` field in its
+`package.json`. `pi-tracker`, `pi-inquiry` and `pi-delegates` render through the
+box frame that `pi-tui` exports, so every surface shares one theme and one
+border.
 
 ## Install
 
@@ -20,6 +36,7 @@ Each package is a pi extension. Install it with pi:
 pi install npm:@ftrdotdev/pi-tui
 pi install npm:@ftrdotdev/pi-tracker
 pi install npm:@ftrdotdev/pi-inquiry
+pi install npm:@ftrdotdev/pi-delegates
 ```
 
 To try one without installing it:
@@ -79,8 +96,8 @@ Packages are published with `bun publish` — npm cannot resolve the
 publish in dependency order (pi-tui first):
 
 ```bash
-bun run publish:packages        # tui -> tracker -> inquiry -> qrspi
-bun run publish:tui             # or publish one  (tracker, inquiry, qrspi)
+bun run publish:packages        # tui -> tracker -> inquiry -> qrspi -> delegates
+bun run publish:delegates       # or publish one  (tui, tracker, inquiry, qrspi, delegates)
 ```
 
 `--ignore-scripts` is used because `bun publish` runs lifecycle scripts
@@ -109,14 +126,14 @@ refresh the lockfile, then commit the bump before you publish:
 bun run version:packages
 bun install
 git add -A
-git commit -m "chore(release): pi-tui X.Y.Z, pi-tracker X.Y.Z, pi-inquiry X.Y.Z, pi-qrspi X.Y.Z"
+git commit -m "chore(release): pi-tui X.Y.Z, pi-tracker X.Y.Z, pi-inquiry X.Y.Z, pi-qrspi X.Y.Z, pi-delegates X.Y.Z"
 ```
 
 Publish the bumped packages in dependency order, then tag the bump commit and
 push:
 
 ```bash
-bun run publish:packages    # tui -> tracker -> inquiry -> qrspi
+bun run publish:packages    # tui -> tracker -> inquiry -> qrspi -> delegates
 bunx changeset git-tag
 git push -u origin HEAD
 git push --tags

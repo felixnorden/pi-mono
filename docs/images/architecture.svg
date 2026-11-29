@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="660" viewBox="0 0 1200 660" role="img" aria-labelledby="title desc">
+  <title id="title">pi-mono package layout</title>
+  <desc id="desc">Four pi extensions register into the pi coding agent host and share components from pi-tui.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#8087a2" />
+    </marker>
+    <style>
+      .sans { font-family: ui-sans-serif, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace; }
+      .title { font-size: 26px; font-weight: 700; fill: #cad3f5; }
+      .kicker { font-size: 13px; letter-spacing: 2px; fill: #8087a2; }
+      .host { font-size: 19px; font-weight: 600; fill: #cad3f5; }
+      .sub { font-size: 13.5px; fill: #a5adcb; }
+      .hint { font-size: 12.5px; fill: #8087a2; }
+      .pkg { font-size: 14.5px; font-weight: 600; }
+      .role { font-size: 12.5px; fill: #a5adcb; }
+      .item { font-size: 12px; fill: #b8c0e0; }
+      .node { fill: #2a2d42; stroke: #3b3f57; stroke-width: 1; }
+    </style>
+  </defs>
+
+  <rect x="8" y="8" width="1184" height="644" rx="18" fill="#24273a" stroke="#363a4f" stroke-width="1.5" />
+
+  <text class="sans kicker" x="48" y="58">HOW THE PIECES FIT</text>
+  <text class="sans title" x="48" y="90">pi-mono</text>
+  <text class="sans sub" x="176" y="90">a workspace of pi extensions, built with Effect</text>
+  <text class="mono hint" x="1152" y="58" text-anchor="end">bun workspace · published on npm</text>
+
+  <!-- host -->
+  <rect class="node" x="48" y="116" width="1104" height="88" rx="12" />
+  <rect x="48" y="116" width="6" height="88" rx="3" fill="#eed49f" />
+  <text class="sans host" x="76" y="152">pi coding agent</text>
+  <text class="sans sub" x="76" y="176">the host process: model loop, tool registry, session store, terminal UI</text>
+  <g class="mono hint" text-anchor="end">
+    <text x="1128" y="148">loads extensions from</text>
+    <text x="1128" y="168">each package.json "pi" field</text>
+    <text x="1128" y="188">at launch, from npm or a path</text>
+  </g>
+
+  <!-- registration arrows -->
+  <g stroke="#8087a2" stroke-width="1.5" marker-end="url(#arrow)">
+    <line x1="177" y1="262" x2="177" y2="214" />
+    <line x1="459" y1="262" x2="459" y2="214" />
+    <line x1="741" y1="262" x2="741" y2="214" />
+    <line x1="1023" y1="262" x2="1023" y2="214" />
+  </g>
+  <text class="sans hint" x="600" y="248" text-anchor="middle">each extension registers into the host</text>
+
+  <!-- extension cards -->
+  <g>
+    <rect class="node" x="48" y="276" width="258" height="216" rx="12" />
+    <rect x="60" y="277" width="234" height="4" rx="2" fill="#c6a0f6" />
+    <text class="mono pkg" x="72" y="312" fill="#c6a0f6">@ftrdotdev/pi-tui</text>
+    <text class="sans role" x="72" y="336">House components and chrome.</text>
+    <line x1="72" y1="352" x2="282" y2="352" stroke="#363a4f" />
+    <g class="sans item">
+      <rect x="72" y="368" width="6" height="6" rx="1.5" fill="#c6a0f6" />
+      <text x="88" y="378">header, footer, editor</text>
+      <rect x="72" y="394" width="6" height="6" rx="1.5" fill="#c6a0f6" />
+      <text x="88" y="404">/settings, preview</text>
+      <rect x="72" y="420" width="6" height="6" rx="1.5" fill="#c6a0f6" />
+      <text x="88" y="430">turn telemetry</text>
+    </g>
+    <text class="sans hint" x="72" y="462">exports: BorderedBox, box-frame</text>
+  </g>
+  <g>
+    <rect class="node" x="330" y="276" width="258" height="216" rx="12" />
+    <rect x="342" y="277" width="234" height="4" rx="2" fill="#8aadf4" />
+    <text class="mono pkg" x="354" y="312" fill="#8aadf4">@ftrdotdev/pi-tracker</text>
+    <text class="sans role" x="354" y="336">Session-persistent todolists.</text>
+    <line x1="354" y1="352" x2="564" y2="352" stroke="#363a4f" />
+    <g class="sans item">
+      <rect x="354" y="368" width="6" height="6" rx="1.5" fill="#8aadf4" />
+      <text x="370" y="378">tracker tool, /tracker</text>
+      <rect x="354" y="394" width="6" height="6" rx="1.5" fill="#8aadf4" />
+      <text x="370" y="404">live widget</text>
+      <rect x="354" y="420" width="6" height="6" rx="1.5" fill="#8aadf4" />
+      <text x="370" y="430">one list per session</text>
+    </g>
+    <text class="sans hint" x="354" y="462">frame: makeBorderedBox</text>
+  </g>
+  <g>
+    <rect class="node" x="612" y="276" width="258" height="216" rx="12" />
+    <rect x="624" y="277" width="234" height="4" rx="2" fill="#a6da95" />
+    <text class="mono pkg" x="636" y="312" fill="#a6da95">@ftrdotdev/pi-inquiry</text>
+    <text class="sans role" x="636" y="336">Interactive questions.</text>
+    <line x1="636" y1="352" x2="846" y2="352" stroke="#363a4f" />
+    <g class="sans item">
+      <rect x="636" y="368" width="6" height="6" rx="1.5" fill="#a6da95" />
+      <text x="652" y="378">question tool</text>
+      <rect x="636" y="394" width="6" height="6" rx="1.5" fill="#a6da95" />
+      <text x="652" y="404">option lists, tabbed forms</text>
+      <rect x="636" y="420" width="6" height="6" rx="1.5" fill="#a6da95" />
+      <text x="652" y="430">free-text answers</text>
+    </g>
+    <text class="sans hint" x="636" y="462">frame: box-frame model</text>
+  </g>
+  <g>
+    <rect class="node" x="894" y="276" width="258" height="216" rx="12" />
+    <rect x="906" y="277" width="234" height="4" rx="2" fill="#f5a97f" />
+    <text class="mono pkg" x="918" y="312" fill="#f5a97f">@ftrdotdev/pi-delegates</text>
+    <text class="sans role" x="918" y="336">Durable agent delegation.</text>
+    <line x1="918" y1="352" x2="1128" y2="352" stroke="#363a4f" />
+    <g class="sans item">
+      <rect x="918" y="368" width="6" height="6" rx="1.5" fill="#f5a97f" />
+      <text x="934" y="378">launch, control, status</text>
+      <rect x="918" y="394" width="6" height="6" rx="1.5" fill="#f5a97f" />
+      <text x="934" y="404">strip + ctrl+space overlay</text>
+      <rect x="918" y="420" width="6" height="6" rx="1.5" fill="#f5a97f" />
+      <text x="934" y="430">gates survive restarts</text>
+    </g>
+    <text class="sans hint" x="918" y="462">store: node:sqlite</text>
+  </g>
+
+  <!-- shared code band -->
+  <text class="sans hint" x="600" y="512" text-anchor="middle">tracker, inquiry and delegates import the house frame from pi-tui</text>
+  <rect class="node" x="48" y="526" width="1104" height="84" rx="12" />
+  <rect x="48" y="526" width="6" height="84" rx="3" fill="#c6a0f6" />
+  <text class="sans host" x="76" y="558">shared code</text>
+  <text class="mono sub" x="76" y="582">makeBorderedBox · defineComponent · box-frame · Effect services</text>
+  <text class="mono hint" x="1128" y="558" text-anchor="end">one frame, one theme, every surface</text>
+  <text class="mono hint" x="1128" y="582" text-anchor="end">published together as a fixed group</text>
+
+  <text class="sans hint" x="600" y="638" text-anchor="middle">one turn: prompt → model → tool call → extension UI → pi paints</text>
+</svg>

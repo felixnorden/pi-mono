@@ -9,6 +9,12 @@ out
 dist
 *.tgz
 
+# local scratch: captures and renders for docs/images
+.work/
+
+# delegate stores left by local runs in the repo root
+delegates-*.sqlite
+
 # code coverage
 coverage
 *.lcov
