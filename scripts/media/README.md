@@ -14,6 +14,10 @@ the notes to re-shoot the set after a UI change.
 | `docs/images/architecture.svg`   | Hand-authored diagram                                                |
 | `docs/images/social-preview.png` | `scripts/media/social-preview.html`, rendered at 2× and resized      |
 
+`@ftrdotdev/pi-qrspi` has no panel on purpose: it ships prompts and skills, not
+a rendered surface, so a capture would show a planning transcript and not a
+widget. Revisit that if it grows a UI.
+
 ## Capture a shot
 
 Rex owns the terminal, so the capture keeps the real colors and glyphs. A shot
