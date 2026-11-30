@@ -467,25 +467,24 @@ it("an activation whose last marker is already true appends nothing", async () =
   }
 });
 
-it("a strip that hides comes back on the next live push", async () => {
+it("the strip mounts once at activation and follows a live push", async () => {
   const stub = makeStubPi({ mode: "tui" });
   const runtime = await openRuntime();
   const fake = fakeObservations();
-  const views = sequence([answeredView(), liveView(), answeredView()]);
+  const views = sequence([answeredView(), liveView()]);
   try {
     await runDelegatesCommand(
       depsOf(stub, runtime, { observe: fake, view: views.read }),
       ctxOf(stub),
     );
-    assert.strictEqual(stub.widgetCalls.length, 0);
-
-    fake.push(RUN_INDEX_ADDRESS);
-    await waitFor(() => stub.widgetCalls.length === 1, "the live push registered the strip");
+    assert.strictEqual(stub.widgetCalls.length, 1);
     assert.strictEqual(typeof stub.widgetCalls[0]?.content, "function");
+    assert.strictEqual(stub.statusCalls[0]?.text, "delegates idle · ctrl+space");
 
     fake.push(RUN_INDEX_ADDRESS);
-    await waitFor(() => stub.widgetCalls.length === 2, "the terminal push hid the strip");
-    assert.strictEqual(stub.widgetCalls[1]?.content, undefined);
+    await waitFor(() => stub.statusCalls.length === 2, "the live push published");
+    assert.strictEqual(stub.widgetCalls.length, 1);
+    assert.strictEqual(stub.statusCalls[1]?.text, "delegates running 1 · ctrl+space");
   } finally {
     await reset();
     await runtime.close();

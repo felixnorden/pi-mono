@@ -10,7 +10,7 @@ import {
   type SessionView,
 } from "../domain/view.ts";
 import { projectSnapshot } from "./snapshot.ts";
-import { makeDelegatesStrip, stripLines, stripVisible } from "./strip.ts";
+import { makeDelegatesStrip, stripLines } from "./strip.ts";
 import { formatElapsed } from "./wording.ts";
 
 const plainTheme = {
@@ -158,7 +158,6 @@ it("the counter line names queued work only when non-zero", () => {
   ]);
   const line = stripLines(queued)[0];
   assert.ok(line?.includes("queued 1"), line);
-  assert.strictEqual(stripVisible(queued), true);
 });
 
 it("elapsed ages are pinned at seconds, minutes and hours", () => {
@@ -180,11 +179,14 @@ it("more running children than the budget renders the pinned overflow suffix", (
   assert.ok(lines.at(-1)?.endsWith("+3 more"), lines.at(-1));
 });
 
-it("a snapshot with no live work and no gates renders nothing", () => {
+it("a snapshot with no live work and no gates renders the idle line", () => {
   const snapshot = snapshotOf([runView({ runId: "run:answered", status: "answered" })]);
-  assert.strictEqual(stripVisible(snapshot), false);
+  assert.deepStrictEqual(stripLines(snapshot), ["idle — ctrl+space"]);
   const strip = makeDelegatesStrip({ getSnapshot: () => snapshot, theme: plainTheme });
-  assert.deepStrictEqual(strip.render(80), []);
+  const lines = strip.render(80);
+  assert.strictEqual(lines.length, 3);
+  assert.ok(lines[0]?.includes("Delegates"));
+  assert.ok(lines[1]?.includes("idle — ctrl+space"));
 });
 
 it("the strip never renders the selection marker", () => {

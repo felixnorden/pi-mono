@@ -10,3 +10,8 @@ the `/delegates` toggle, the restore at session start, and every publication.
 The inspector shortcut now refuses with the same hint the command prints when the
 inspector is off. A silent key read as a broken one, while the real answer is
 `/delegates`.
+
+The `Delegates` box above the editor now stays mounted from activation to
+teardown instead of appearing only while work runs. An idle box reads `idle —
+ctrl+space`, so the first delegate launch no longer changes whether the box
+exists, only what it says.

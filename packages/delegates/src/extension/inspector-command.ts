@@ -28,12 +28,7 @@ import {
 } from "../presentation/overlay.ts";
 import type { InspectorSnapshot } from "../presentation/snapshot.ts";
 import { activeStatus, offStatus, STATUS_KEY } from "../presentation/status.ts";
-import {
-  makeDelegatesStrip,
-  STRIP_KEY,
-  STRIP_PLACEMENT,
-  stripVisible,
-} from "../presentation/strip.ts";
+import { makeDelegatesStrip, STRIP_KEY, STRIP_PLACEMENT } from "../presentation/strip.ts";
 import {
   gateAgentMessage,
   gateNotice,
@@ -310,11 +305,6 @@ const mountStrip = (current: Activation): void => {
 const publish = (current: Activation, next: InspectorSnapshot): void => {
   current.latest = next;
   current.host.ui.setStatus(STATUS_KEY, activeStatus(next.counts, current.shortcut));
-  if (stripVisible(next)) {
-    if (!current.stripMounted) mountStrip(current);
-  } else if (current.stripMounted) {
-    unmountStrip(current);
-  }
   // A publication repaints mounted surfaces; it never runs the overlay's close handle.
   for (const [key, sink] of current.sinks) {
     if (key !== "overlay:close") sink();
@@ -363,7 +353,7 @@ const activate = async (
   activation = current;
   if (options.writeMarker && !alreadyMarked) host.appendActivation(true);
   host.ui.setStatus(STATUS_KEY, activeStatus(snapshot.counts, current.shortcut));
-  if (stripVisible(snapshot)) mountStrip(current);
+  mountStrip(current);
   current.subscription = layer.runFork(
     Stream.runForEach(Stream.drop(service.changes, 1), (next) =>
       Effect.sync(() => publish(current, next)),

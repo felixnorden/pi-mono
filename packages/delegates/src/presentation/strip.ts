@@ -13,28 +13,21 @@ export const STRIP_CHILD_LINES = 2;
 /** The strip sits above the editor, where the tracker widget sits. */
 export const STRIP_PLACEMENT = "aboveEditor" as const;
 
-/** Visible only while live work or a pending gate exists: terminal rows do not keep it alive. */
-export const stripVisible = (snapshot: InspectorSnapshot): boolean =>
-  snapshot.counts.running +
-    snapshot.counts.queued +
-    snapshot.counts.waiting +
-    snapshot.counts.gates >
-  0;
-
 /** Oldest first, running before waiting; queued children last. */
 const childOrder = (row: InspectorRow): number =>
   row.status === "running" ? 0 : row.status === "waiting" ? 1 : 2;
 
 /**
- * One to three content lines, never more and never blank. The candidates are
- * the live rows in reverse projection order (the projection is newest first),
- * so a newly launched child never evicts the oldest.
+ * One to three content lines, never more and never blank: the counters line, then
+ * at most two live child lines. Idle renders the counters line alone, so the box
+ * stays on screen from activation to teardown. The candidates are the live rows
+ * in reverse projection order (the projection is newest first), so a newly
+ * launched child never evicts the oldest.
  */
 export const stripLines = (
   snapshot: InspectorSnapshot,
   shortcut = DEFAULT_INSPECT_SHORTCUT,
 ): string[] => {
-  if (!stripVisible(snapshot)) return [];
   const live = snapshot.rows
     .filter((row) => row.childCount === 0 && isLiveStatus(row.status))
     .reverse()
@@ -68,7 +61,7 @@ export const makeDelegatesStrip = (options: {
     { label: "Delegates", color: "border", cache: false },
   );
   return defineComponent({
-    render: (width: number) => (stripVisible(options.getSnapshot()) ? box.render(width) : []),
+    render: (width: number) => box.render(width),
     invalidate: () => box.invalidate(),
   });
 };

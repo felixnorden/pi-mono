@@ -25,11 +25,13 @@ export const formatElapsed = (ms: number): string => {
   return `${hours}h ${String(minutes).padStart(2, "0")}m`;
 };
 
-/** `running 2 · queued 1 · waiting 1 · gates 1 — ctrl+space`; `queued` appears only when non-zero. */
+/** `idle — ctrl+space` when nothing is live; otherwise `running 2 · waiting 1 · gates 1 — ctrl+space`. `queued` and `requests` appear only when non-zero. */
 export const countersLine = (
   counts: InspectorSnapshot["counts"],
   shortcut = DEFAULT_INSPECT_SHORTCUT,
 ): string => {
+  const live = counts.running + counts.queued + counts.waiting + counts.gates + counts.requests;
+  if (live === 0) return `idle — ${shortcut}`;
   const parts = [`running ${counts.running}`];
   if (counts.queued > 0) parts.push(`queued ${counts.queued}`);
   parts.push(`waiting ${counts.waiting}`, `gates ${counts.gates}`);
