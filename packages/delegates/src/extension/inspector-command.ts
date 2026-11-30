@@ -27,6 +27,7 @@ import {
   type OverlayVerb,
 } from "../presentation/overlay.ts";
 import type { InspectorSnapshot } from "../presentation/snapshot.ts";
+import { activeStatus, offStatus, STATUS_KEY } from "../presentation/status.ts";
 import {
   makeDelegatesStrip,
   STRIP_KEY,
@@ -109,7 +110,7 @@ export const readRequestAlerts = (entries: readonly SessionEntry[]): ReadonlySet
 };
 
 export interface InspectorHost extends GateAlertHost, RequestAlertHost {
-  readonly ui: Pick<ExtensionUIContext, "setWidget" | "custom" | "notify">;
+  readonly ui: Pick<ExtensionUIContext, "setWidget" | "custom" | "notify" | "setStatus">;
   readonly mode: ExtensionContext["mode"];
   readonly appendActivation: (active: boolean) => void;
   readonly readActivation: () => boolean;
@@ -308,6 +309,7 @@ const mountStrip = (current: Activation): void => {
 /** A gate is announced by the session watcher, not by an activation. */
 const publish = (current: Activation, next: InspectorSnapshot): void => {
   current.latest = next;
+  current.host.ui.setStatus(STATUS_KEY, activeStatus(next.counts, current.shortcut));
   if (stripVisible(next)) {
     if (!current.stripMounted) mountStrip(current);
   } else if (current.stripMounted) {
@@ -360,6 +362,7 @@ const activate = async (
   };
   activation = current;
   if (options.writeMarker && !alreadyMarked) host.appendActivation(true);
+  host.ui.setStatus(STATUS_KEY, activeStatus(snapshot.counts, current.shortcut));
   if (stripVisible(snapshot)) mountStrip(current);
   current.subscription = layer.runFork(
     Stream.runForEach(Stream.drop(service.changes, 1), (next) =>
@@ -476,8 +479,11 @@ export const restoreInspector = async (
   await serial(async () => {
     const host = deps.host(ctx);
     if (event.reason === "fork" && host.readActivation()) host.appendActivation(false);
-    if (!shouldRestore(event.reason, ctx.sessionManager.getEntries())) return;
     if (activation !== undefined) return;
+    if (!shouldRestore(event.reason, ctx.sessionManager.getEntries())) {
+      host.ui.setStatus(STATUS_KEY, offStatus());
+      return;
+    }
     await activate(deps, host, { writeMarker: false });
   });
 };
@@ -523,7 +529,10 @@ export const syncInspectorBranch = async (
   });
 };
 
-/** Both doors to the overlay: the command refuses when off, the shortcut is inert. */
+/**
+ * Both doors to the overlay. Each refuses when the inspector is off: a silent
+ * shortcut reads as a broken key when the real answer is `/delegates`.
+ */
 export const openInspectorOverlay = async (
   deps: InspectorCommandDeps,
   ctx: ExtensionContext,
@@ -601,7 +610,7 @@ export const registerInspectorOverlay = (pi: ExtensionAPI, deps: InspectorComman
     (deps.shortcut ?? DEFAULT_INSPECT_SHORTCUT) as Parameters<ExtensionAPI["registerShortcut"]>[0],
     {
       description: "Delegates: open the inspector overlay",
-      handler: (ctx) => openInspectorOverlay(deps, ctx, { refuse: false }),
+      handler: (ctx) => openInspectorOverlay(deps, ctx, { refuse: true }),
     },
   );
 };
@@ -620,6 +629,7 @@ const teardownActivation = async (
   closeOverlay?.();
   current.sinks.delete("overlay:close");
   unmountStrip(current);
+  current.host.ui.setStatus(STATUS_KEY, offStatus());
   for (const [key, sink] of current.sinks) {
     if (key !== "overlay:close") sink();
   }

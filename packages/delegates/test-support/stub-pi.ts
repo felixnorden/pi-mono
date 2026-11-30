@@ -38,6 +38,11 @@ export interface StubWidgetCall {
   readonly options: unknown;
 }
 
+export interface StubStatusCall {
+  readonly key: string;
+  readonly text: string | undefined;
+}
+
 export interface StubCustomCall {
   readonly factory: unknown;
   readonly options: unknown;
@@ -66,6 +71,7 @@ export interface StubPi {
   readonly notices: Array<{ message: string; severity?: string }>;
   readonly messages: Array<{ message: unknown; options: unknown }>;
   readonly widgetCalls: StubWidgetCall[];
+  readonly statusCalls: StubStatusCall[];
   readonly customCalls: StubCustomCall[];
   readonly entries: SessionEntry[];
   readonly activeTools: string[];
@@ -94,6 +100,7 @@ export const makeStubPi = (options: StubPiOptions = {}): StubPi => {
   const notices: Array<{ message: string; severity?: string }> = [];
   const messages: Array<{ message: unknown; options: unknown }> = [];
   const widgetCalls: StubWidgetCall[] = [];
+  const statusCalls: StubStatusCall[] = [];
   const customCalls: StubCustomCall[] = [];
   const entries: SessionEntry[] = [];
   const activeTools = [...(options.activeTools ?? [])];
@@ -129,6 +136,9 @@ export const makeStubPi = (options: StubPiOptions = {}): StubPi => {
       },
       setWidget: (key: string, content: unknown, widgetOptions?: unknown) => {
         widgetCalls.push({ key, content, options: widgetOptions });
+      },
+      setStatus: (key: string, text: string | undefined) => {
+        statusCalls.push({ key, text });
       },
       custom: async (factory: unknown, customOptions?: unknown) => {
         const call: StubCustomCall = {
@@ -249,6 +259,7 @@ export const makeStubPi = (options: StubPiOptions = {}): StubPi => {
     notices,
     messages,
     widgetCalls,
+    statusCalls,
     customCalls,
     entries,
     activeTools,

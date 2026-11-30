@@ -654,7 +654,7 @@ const fireOverlayCommand = (stub: StubPi): void => {
   void handler("", ctxOf(stub));
 };
 
-it("the shortcut is inert before activation", async () => {
+it("the shortcut refuses before activation", async () => {
   const stub = makeStubPi({ mode: "tui" });
   const runtime = await openRuntime();
   const fake = fakeObservations();
@@ -667,6 +667,9 @@ it("the shortcut is inert before activation", async () => {
     assert.strictEqual(stub.widgetCalls.length, 0);
     assert.strictEqual(stub.entries.length, 0);
     assert.strictEqual(views.reads(), 0);
+    assert.deepStrictEqual(stub.notices, [
+      { message: "inspector is off — run /delegates to turn it on", severity: "warning" },
+    ]);
   } finally {
     await reset();
     await runtime.close();
@@ -1098,6 +1101,29 @@ it("three toggles append three markers", async () => {
     assert.deepStrictEqual(
       markerEntries(stub).map((entry) => (entry as { data?: { active?: boolean } }).data),
       [{ active: true }, { active: false }, { active: true }],
+    );
+  } finally {
+    await reset();
+    await runtime.close();
+  }
+});
+
+it("the footer line follows the toggle", async () => {
+  const stub = makeStubPi({ mode: "tui" });
+  const runtime = await openRuntime();
+  const fake = fakeObservations();
+  const views = sequence([liveView("one"), liveView("one")]);
+  try {
+    const deps = depsOf(stub, runtime, { observe: fake, view: views.read });
+    await runDelegatesCommand(deps, ctxOf(stub));
+    const on = stub.statusCalls.at(-1);
+    assert.ok(on?.text?.startsWith("delegates ") === true);
+    assert.ok(on?.text?.includes(DEFAULT_INSPECT_SHORTCUT) === true);
+    await runDelegatesCommand(deps, ctxOf(stub));
+    assert.strictEqual(stub.statusCalls.at(-1)?.text, "delegates off · /delegates");
+    assert.deepStrictEqual(
+      stub.statusCalls.map((call) => call.key),
+      ["delegates", "delegates"],
     );
   } finally {
     await reset();
