@@ -64,7 +64,7 @@ rex capture -s "$SESSION" -b "$BLOCK" --format=html --trim > capture.html
 
 The prompts behind the current images:
 
-- hero and inquiry: `Plan the tracker widget fix in 3 steps with the tracker, then ask me which changeset bump to use. Keep each tracker description under 55 characters. Do not edit files.` then `Ask me one question now: which bump to use, three options, patch recommended.`
+- `pi-tracker` and `pi-inquiry`: `Plan the tracker widget fix in 3 steps with the tracker, then ask me which changeset bump to use. Keep each tracker description under 55 characters. Do not edit files.` then `Ask me one question now: which bump to use, three options, patch recommended.`
 - pi-tui: no prompt; capture the launch screen.
 - delegates: `Call delegate_launch exactly once with this request: {"kind":"fanout","lane":"gate-demo","agents":[…]}` from `packages/delegates/examples/README.md`, then `ctrl+space` for the overlay and `enter` to expand the fanout row.
 - demo: capture while a `question` prompt is open, then answer it.
@@ -90,10 +90,13 @@ bun scripts/media/render.ts --in capture.html --out docs/images/pi-tui.png \
 - `--rows A:B` slices 1-based screen rows.
 - `--columns A:B` slices 1-based screen columns, for a surface that does not
   span the screen (the delegates overlay).
-- `--line-height` (default 1.25), `--scale` (default 2) and `--background`
-  cover the rest.
+- `--line-height` (default 1.25), `--font-size` (default 14), `--scale`
+  (default 2) and `--background` cover the rest.
+- `--bare` drops the card styling and renders the raw screen.
 - `bun scripts/media/debug-svg.ts capture.html out.svg 96 12:34` writes the SVG
-  alone, for inspecting paths.
+  alone, for inspecting paths. It reads the same card defaults as `render.ts`.
+- A `--cols` that is not a positive whole number and a row range that starts
+  below 1 both stop with a message instead of writing a card.
 
 ## Build the demo GIF
 

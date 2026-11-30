@@ -297,7 +297,13 @@ const mountStrip = (current: Activation): void => {
   );
 };
 
-/** Writes the footer line only when it changed: an unchanged publication repaints nothing. */
+/**
+ * Writes the footer line only when it changed. Both high-frequency paths — a
+ * publication and an activation — go through here; an unchanged snapshot costs
+ * no repaint. The restore path writes once per session bind and stays outside
+ * this cache: a reload clears the host footer, so the line must be re-asserted
+ * rather than skipped.
+ */
 const writeStatus = (current: Activation, text: string): void => {
   if (current.lastStatus === text) return;
   current.lastStatus = text;
@@ -482,8 +488,8 @@ export const restoreInspector = async (
 ): Promise<void> => {
   await serial(async () => {
     const host = deps.host(ctx);
-    if (host.mode !== "tui") return;
     if (event.reason === "fork" && host.readActivation()) host.appendActivation(false);
+    if (host.mode !== "tui") return;
     if (activation !== undefined) return;
     const entries = ctx.sessionManager.getEntries();
     if (shouldRestore(event.reason, entries)) {

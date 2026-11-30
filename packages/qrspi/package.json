@@ -22,7 +22,7 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/felixnorden/pi-mono.git",
-    "path": "packages/qrspi"
+    "directory": "packages/qrspi"
   },
   "files": [
     "CHANGELOG.md",
