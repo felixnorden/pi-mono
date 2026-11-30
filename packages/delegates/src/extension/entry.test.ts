@@ -563,7 +563,41 @@ it("an rpc session start restores no surfaces", async () => {
 
   assert.strictEqual(stub.widgetCalls.length, 0);
   assert.strictEqual(stub.customCalls.length, 0);
+  assert.strictEqual(stub.statusCalls.length, 0);
   assert.strictEqual(fake.attaches.length, 0);
+});
+
+it("a session that never opted in writes no footer line", async () => {
+  const stub = await stubForSession();
+  const fake = fakeObservations();
+  createDelegatesExtension({ inspector: inspectorOptions(fake) })(stub.api);
+  await stub.fire("session_start", { type: "session_start", reason: "new" });
+
+  assert.strictEqual(stub.statusCalls.length, 0);
+  await stub.fire("session_shutdown", { type: "session_shutdown" });
+});
+
+it("a resume with the inspector off names the command in the footer", async () => {
+  const stub = await stubForSession();
+  stub.entries.push(marker(false));
+  const fake = fakeObservations();
+  createDelegatesExtension({ inspector: inspectorOptions(fake) })(stub.api);
+  await stub.fire("session_start", { type: "session_start", reason: "resume" });
+
+  assert.strictEqual(stub.statusCalls.at(-1)?.text, "delegates off · /delegates");
+  assert.strictEqual(stub.widgetCalls.length, 0);
+  await stub.fire("session_shutdown", { type: "session_shutdown" });
+});
+
+it("an rpc resume with the inspector off writes no footer line", async () => {
+  const stub = await stubForSession("rpc");
+  stub.entries.push(marker(false));
+  const fake = fakeObservations();
+  createDelegatesExtension({ inspector: inspectorOptions(fake) })(stub.api);
+  await stub.fire("session_start", { type: "session_start", reason: "resume" });
+
+  assert.strictEqual(stub.statusCalls.length, 0);
+  await stub.fire("session_shutdown", { type: "session_shutdown" });
 });
 
 it("a reload restores the strip through the session_start handler", async () => {
@@ -580,6 +614,7 @@ it("a reload restores the strip through the session_start handler", async () => 
 
   await stub.fire("session_shutdown", { type: "session_shutdown" });
   assert.strictEqual(stub.widgetCalls.at(-1)?.content, undefined);
+  assert.strictEqual(stub.statusCalls.at(-1)?.text, undefined);
   assert.deepStrictEqual(fake.attached(), []);
   assert.strictEqual(new Set(fake.detaches).size, fake.detaches.length);
   assert.strictEqual(stub.notices.length, 0);

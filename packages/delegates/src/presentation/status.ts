@@ -1,7 +1,11 @@
 import { DEFAULT_INSPECT_SHORTCUT } from "./shortcut.ts";
 import type { InspectorSnapshot } from "./snapshot.ts";
+import { counterParts } from "./wording.ts";
 
-/** The footer status key. Pi keeps one footer slot per key; this package owns one. */
+/**
+ * The footer status key. Pi shows every extension status on one shared footer
+ * line, sorted by key, so this package owns one entry on it, not a row.
+ */
 export const STATUS_KEY = "delegates";
 
 /** The panel's footer name, so the line reads the same as the strip's box label. */
@@ -15,18 +19,12 @@ export const offStatus = (): string => `${LABEL} off · /delegates`;
 
 /**
  * The footer line while the inspector is on. Idle says so instead of printing
- * zero for every counter; live work names the counters a collapsed strip hides.
+ * zero for every counter; live work names the counters the strip may hide.
  */
 export const activeStatus = (
   counts: InspectorSnapshot["counts"],
   shortcut = DEFAULT_INSPECT_SHORTCUT,
 ): string => {
-  const parts: string[] = [];
-  if (counts.running > 0) parts.push(`running ${counts.running}`);
-  if (counts.queued > 0) parts.push(`queued ${counts.queued}`);
-  if (counts.waiting > 0) parts.push(`waiting ${counts.waiting}`);
-  if (counts.gates > 0) parts.push(`gates ${counts.gates}`);
-  if (counts.requests > 0) parts.push(`requests ${counts.requests}`);
-  if (parts.length === 0) parts.push("idle");
-  return `${LABEL} ${parts.join(" · ")} · ${shortcut}`;
+  const parts = counterParts(counts);
+  return `${LABEL} ${parts.length === 0 ? "idle" : parts.join(" · ")} · ${shortcut}`;
 };

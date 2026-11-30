@@ -77,6 +77,12 @@ it("countersLine shows queued only when non-zero and names the shortcut", () => 
   );
 });
 
+it("countersLine prints no zero counter and says idle when nothing is live", () => {
+  const empty = { running: 0, queued: 0, waiting: 0, gates: 0, requests: 0 };
+  assert.strictEqual(countersLine({ ...empty, gates: 1 }), "gates 1 — ctrl+space");
+  assert.strictEqual(countersLine(empty), "idle — ctrl+space");
+});
+
 it("childLine names the duration, the status, the tool or the age", () => {
   assert.strictEqual(childLine(row({ durationMs: 12_000 }), 0), "deployer · took 12s");
   assert.strictEqual(childLine(row({ status: "failed" }), 0), "deployer · failed");

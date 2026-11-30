@@ -18,11 +18,11 @@ const childOrder = (row: InspectorRow): number =>
   row.status === "running" ? 0 : row.status === "waiting" ? 1 : 2;
 
 /**
- * One to three content lines, never more and never blank: the counters line, then
- * at most two live child lines. Idle renders the counters line alone, so the box
- * stays on screen from activation to teardown. The candidates are the live rows
- * in reverse projection order (the projection is newest first), so a newly
- * launched child never evicts the oldest.
+ * One to three content lines, never blank: the counters line, then at most two
+ * live child lines. `countersLine` renders `idle — ctrl+space` rather than an
+ * empty string, so the box stays on screen from activation to teardown. The
+ * candidates are the live rows in reverse projection order (the projection is
+ * newest first), so a newly launched child never evicts the oldest.
  */
 export const stripLines = (
   snapshot: InspectorSnapshot,
@@ -40,7 +40,7 @@ export const stripLines = (
     countersLine(snapshot.counts, shortcut),
     ...named.map((row, index) => childLine(row, index === named.length - 1 ? overflow : 0)),
   ];
-  return lines.filter((line) => line.length > 0).slice(0, STRIP_MAX_CONTENT_LINES);
+  return lines.slice(0, STRIP_MAX_CONTENT_LINES);
 };
 
 /**

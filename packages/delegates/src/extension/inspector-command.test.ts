@@ -485,6 +485,11 @@ it("the strip mounts once at activation and follows a live push", async () => {
     await waitFor(() => stub.statusCalls.length === 2, "the live push published");
     assert.strictEqual(stub.widgetCalls.length, 1);
     assert.strictEqual(stub.statusCalls[1]?.text, "delegates running 1 · ctrl+space");
+
+    // Same snapshot again: the footer already reads this, so nothing is written.
+    fake.push(RUN_INDEX_ADDRESS);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.strictEqual(stub.statusCalls.length, 2, "an unchanged publication writes no line");
   } finally {
     await reset();
     await runtime.close();

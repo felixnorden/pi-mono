@@ -97,7 +97,7 @@ it("the strip renders the house frame around its content lines", () => {
   const lines = strip.render(80);
   assert.strictEqual(lines.length, 5);
   assert.ok(lines[0]?.includes("Delegates"));
-  assert.ok(lines[1]?.includes("running 2 · waiting 0 · gates 1 — ctrl+space"));
+  assert.ok(lines[1]?.includes("running 2 · gates 1 — ctrl+space"));
   assert.ok(lines[2]?.includes("deployer · bash"));
   assert.ok(lines[3]?.includes("scout · 1m 12s ago"));
 });

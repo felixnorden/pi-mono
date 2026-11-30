@@ -25,18 +25,32 @@ export const formatElapsed = (ms: number): string => {
   return `${hours}h ${String(minutes).padStart(2, "0")}m`;
 };
 
-/** `idle — ctrl+space` when nothing is live; otherwise `running 2 · waiting 1 · gates 1 — ctrl+space`. `queued` and `requests` appear only when non-zero. */
+/**
+ * The non-zero counters in a fixed order: `running 2 · waiting 1 · gates 1`.
+ * The strip and the footer both build their line from this, so the two surfaces
+ * cannot drift apart.
+ */
+export const counterParts = (counts: InspectorSnapshot["counts"]): string[] => {
+  const parts: string[] = [];
+  if (counts.running > 0) parts.push(`running ${counts.running}`);
+  if (counts.queued > 0) parts.push(`queued ${counts.queued}`);
+  if (counts.waiting > 0) parts.push(`waiting ${counts.waiting}`);
+  if (counts.gates > 0) parts.push(`gates ${counts.gates}`);
+  if (counts.requests > 0) parts.push(`requests ${counts.requests}`);
+  return parts;
+};
+
+/**
+ * `idle — ctrl+space` when nothing is live, otherwise the counters and the
+ * shortcut. A zero counter never prints: `running 0` only crowds out the one
+ * counter that matters.
+ */
 export const countersLine = (
   counts: InspectorSnapshot["counts"],
   shortcut = DEFAULT_INSPECT_SHORTCUT,
 ): string => {
-  const live = counts.running + counts.queued + counts.waiting + counts.gates + counts.requests;
-  if (live === 0) return `idle — ${shortcut}`;
-  const parts = [`running ${counts.running}`];
-  if (counts.queued > 0) parts.push(`queued ${counts.queued}`);
-  parts.push(`waiting ${counts.waiting}`, `gates ${counts.gates}`);
-  if (counts.requests > 0) parts.push(`requests ${counts.requests}`);
-  return `${parts.join(" · ")} — ${shortcut}`;
+  const parts = counterParts(counts);
+  return parts.length === 0 ? `idle — ${shortcut}` : `${parts.join(" · ")} — ${shortcut}`;
 };
 
 const activityDetail = (row: InspectorRow): string => {

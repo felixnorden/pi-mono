@@ -140,6 +140,8 @@ interface Activation {
   readonly runtime: SessionRuntime;
   readonly sinks: Map<string, () => void>;
   latest: InspectorSnapshot;
+  /** The last footer line written, so an unchanged publication writes nothing. */
+  lastStatus: string | undefined;
   /** The last action's line: persists until the next action or the overlay closes. */
   statusLine: string | null;
   subscription: Fiber.Fiber<void, unknown> | undefined;
@@ -301,10 +303,17 @@ const mountStrip = (current: Activation): void => {
   );
 };
 
+/** Writes the footer line only when it changed: an unchanged publication repaints nothing. */
+const writeStatus = (current: Activation, text: string): void => {
+  if (current.lastStatus === text) return;
+  current.lastStatus = text;
+  current.host.ui.setStatus(STATUS_KEY, text);
+};
+
 /** A gate is announced by the session watcher, not by an activation. */
 const publish = (current: Activation, next: InspectorSnapshot): void => {
   current.latest = next;
-  current.host.ui.setStatus(STATUS_KEY, activeStatus(next.counts, current.shortcut));
+  writeStatus(current, activeStatus(next.counts, current.shortcut));
   // A publication repaints mounted surfaces; it never runs the overlay's close handle.
   for (const [key, sink] of current.sinks) {
     if (key !== "overlay:close") sink();
@@ -344,6 +353,7 @@ const activate = async (
     runtime,
     sinks: new Map(),
     latest: snapshot,
+    lastStatus: undefined,
     statusLine: null,
     subscription: undefined,
     stripMounted: false,
@@ -352,7 +362,7 @@ const activate = async (
   };
   activation = current;
   if (options.writeMarker && !alreadyMarked) host.appendActivation(true);
-  host.ui.setStatus(STATUS_KEY, activeStatus(snapshot.counts, current.shortcut));
+  writeStatus(current, activeStatus(snapshot.counts, current.shortcut));
   mountStrip(current);
   current.subscription = layer.runFork(
     Stream.runForEach(Stream.drop(service.changes, 1), (next) =>
@@ -468,13 +478,16 @@ export const restoreInspector = async (
 ): Promise<void> => {
   await serial(async () => {
     const host = deps.host(ctx);
+    if (host.mode !== "tui") return;
     if (event.reason === "fork" && host.readActivation()) host.appendActivation(false);
     if (activation !== undefined) return;
-    if (!shouldRestore(event.reason, ctx.sessionManager.getEntries())) {
-      host.ui.setStatus(STATUS_KEY, offStatus());
+    const entries = ctx.sessionManager.getEntries();
+    if (shouldRestore(event.reason, entries)) {
+      await activate(deps, host, { writeMarker: false });
       return;
     }
-    await activate(deps, host, { writeMarker: false });
+    // Only a session that opted in carries the hint; a fresh one writes no line.
+    if (hasActivationEntry(entries)) host.ui.setStatus(STATUS_KEY, offStatus());
   });
 };
 
@@ -619,7 +632,8 @@ const teardownActivation = async (
   closeOverlay?.();
   current.sinks.delete("overlay:close");
   unmountStrip(current);
-  current.host.ui.setStatus(STATUS_KEY, offStatus());
+  // A toggle leaves the hint; a reload, shutdown or runtime end clears the line.
+  current.host.ui.setStatus(STATUS_KEY, options.markOff === false ? undefined : offStatus());
   for (const [key, sink] of current.sinks) {
     if (key !== "overlay:close") sink();
   }
