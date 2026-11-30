@@ -10,6 +10,8 @@ unchanged publication writes nothing, and a reload or shutdown clears the line
 instead of leaving a stale one. A session that never enabled the inspector shows
 no line at all.
 
+The README screenshot is a Markdown image now, so npm renders it.
+
 The inspector shortcut now refuses with the same hint `/delegates:overlay`
 prints when the inspector is off. A silent key read as a broken one, while the
 real answer is `/delegates`.
