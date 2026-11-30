@@ -10,9 +10,9 @@ unchanged publication writes nothing, and a reload or shutdown clears the line
 instead of leaving a stale one. A session that never enabled the inspector shows
 no line at all.
 
-The inspector shortcut now refuses with the same hint the command prints when the
-inspector is off. A silent key read as a broken one, while the real answer is
-`/delegates`.
+The inspector shortcut now refuses with the same hint `/delegates:overlay`
+prints when the inspector is off. A silent key read as a broken one, while the
+real answer is `/delegates`.
 
 The `Delegates` box above the editor now stays mounted from activation to
 teardown instead of appearing only while work runs. An idle box reads `idle —

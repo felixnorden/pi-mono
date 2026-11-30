@@ -741,6 +741,22 @@ it("a fork starts with no surfaces and its reload stays empty", async () => {
   await stub.fire("session_shutdown", { type: "session_shutdown" });
 });
 
+it("a fork outside tui still writes the off marker the resume reads", async () => {
+  const stub = await stubForSession("rpc");
+  stub.entries.push(marker(true));
+  const fake = fakeObservations();
+  createDelegatesExtension({ inspector: inspectorOptions(fake) })(stub.api);
+  await stub.fire("session_start", { type: "session_start", reason: "fork" });
+
+  assert.deepStrictEqual(
+    markerEntries(stub).map((entry) => (entry as { data?: { active?: boolean } }).data),
+    [{ active: true }, { active: false }],
+  );
+  assert.strictEqual(stub.widgetCalls.length, 0);
+  assert.strictEqual(stub.statusCalls.length, 0);
+  await stub.fire("session_shutdown", { type: "session_shutdown" });
+});
+
 it("a branch switch follows the marker through the session_tree handler", async () => {
   const stub = await stubForSession();
   const fake = fakeObservations();

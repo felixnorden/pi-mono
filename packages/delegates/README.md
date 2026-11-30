@@ -49,14 +49,15 @@ gate also accepts `a` or `d`: the write goes to the parent run that owns the
 gate. Finished rows show `took <duration>`; live rows show their current
 activity or age. An expanded row keeps its details indented beneath it.
 `ctrl+space` only opens the overlay; it never acts on a row. While the
-inspector is off, the key prints the same hint as `/delegates` instead of doing
-nothing, and the footer carries the state in one line: `delegates off ·
-/delegates` when off, `delegates idle · ctrl+space` when on and quiet, and the
-live counters (`delegates running 2 · gates 1 · ctrl+space`) while work is
-pending. A session that never enabled the inspector shows no footer line. The
-`Delegates` box above the editor stays mounted from activation to teardown:
-`idle — ctrl+space` when nothing is running, then the non-zero counters and up
-to two live child lines while work runs.
+inspector is off, the key prints a hint that names `/delegates`, the same notice
+`/delegates:overlay` prints, instead of doing nothing. The footer carries the
+state in one line: `delegates off · /delegates` when off, `delegates idle ·
+ctrl+space` when on and quiet, and the live counters (`delegates running 2 ·
+gates 1 · ctrl+space`) while work is pending. A session that never enabled the
+inspector shows no footer line. The `Delegates` box above the editor stays
+mounted from activation to teardown: `idle — ctrl+space` when nothing is
+running, then the non-zero counters and up to two live child lines while work
+runs.
 
 When a gate becomes pending, one warning notice names the gate and any waiting
 child, and one message enters the parent session. The message tells the agent to

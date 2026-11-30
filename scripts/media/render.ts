@@ -7,8 +7,8 @@
  * at 2×, so the result keeps the real font while the frames stay joined.
  *
  * Usage:
- *   bun scripts/media/render.ts --in cap.html --out docs/images/hero.png \
- *     --cols 96 --rows 12:34
+ *   bun scripts/media/render.ts --in cap.html --out docs/images/pi-tui.png \
+ *     --cols 110 --rows 1:26
  */
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -46,7 +46,7 @@ export interface RenderedImage {
   readonly height: number;
 }
 
-const DEFAULTS = {
+export const DEFAULTS = {
   fontFamily: "DankMono Nerd Font",
   fontSize: 14,
   lineHeight: 1.25,
@@ -62,6 +62,9 @@ const DEFAULTS = {
 
 /** Render one capture to a PNG card. */
 export function render(options: RenderOptions): RenderedImage {
+  if (!Number.isInteger(options.cols) || options.cols <= 0) {
+    throw new Error(`cols must be a positive whole number, got ${options.cols}`);
+  }
   const scale = options.scale ?? DEFAULTS.scale;
   const geometry = captureToCard(readFileSync(options.capture, "utf8"), {
     cols: options.cols,
@@ -148,9 +151,22 @@ function number(value: string | undefined, fallback: number): number {
 export function parseRange(value: string | undefined): { from: number; to: number } | undefined {
   if (value === undefined) return undefined;
   const [from, to] = value.split(":").map(Number);
-  if (from === undefined || !Number.isFinite(from)) throw new Error(`bad range: ${value}`);
+  if (from === undefined || !Number.isInteger(from) || from < 1) {
+    throw new Error(`range starts at 1 or later: ${value}`);
+  }
   const end = to === undefined || !Number.isFinite(to) ? from : to;
+  if (!Number.isInteger(end) || end < from)
+    throw new Error(`range ends before it starts: ${value}`);
   return { from, to: end };
+}
+
+/** Parse a positive whole number, or name the flag and value that failed. */
+export function parseCount(value: string | undefined, name: string): number {
+  const parsed = value === undefined ? Number.NaN : Number(value);
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    throw new Error(`--${name} needs a positive whole number, got ${value ?? "nothing"}`);
+  }
+  return parsed;
 }
 
 /** Parse `A:B` (or `A`) into a row range, or undefined for the whole screen. */
@@ -171,19 +187,25 @@ if (import.meta.main) {
     );
     process.exit(2);
   }
-  const rows = parseRows(flag("rows"));
-  const columns = parseRange(flag("columns"));
-  const image = render({
-    capture,
-    out,
-    cols: Number(cols),
-    fontSize: number(flag("font-size"), DEFAULTS.fontSize),
-    lineHeight: number(flag("line-height"), DEFAULTS.lineHeight),
-    scale: number(flag("scale"), DEFAULTS.scale),
-    background: flag("background") ?? DEFAULTS.background,
-    bare: args.includes("--bare"),
-    ...(rows === undefined ? {} : { rows }),
-    ...(columns === undefined ? {} : { columns }),
-  });
+  let image: RenderedImage;
+  try {
+    const rows = parseRows(flag("rows"));
+    const columns = parseRange(flag("columns"));
+    image = render({
+      capture,
+      out,
+      cols: parseCount(cols, "cols"),
+      fontSize: number(flag("font-size"), DEFAULTS.fontSize),
+      lineHeight: number(flag("line-height"), DEFAULTS.lineHeight),
+      scale: number(flag("scale"), DEFAULTS.scale),
+      background: flag("background") ?? DEFAULTS.background,
+      bare: args.includes("--bare"),
+      ...(rows === undefined ? {} : { rows }),
+      ...(columns === undefined ? {} : { columns }),
+    });
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(2);
+  }
   console.log(JSON.stringify(image));
 }

@@ -12,7 +12,7 @@ const counts = (
   ...input,
 });
 
-it("the footer key is one slot", () => {
+it("the footer key is one entry", () => {
   assert.strictEqual(STATUS_KEY, "delegates");
 });
 

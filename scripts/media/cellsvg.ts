@@ -230,7 +230,9 @@ type Stroke = readonly Point[];
 
 /**
  * Box glyphs as strokes in unit cell space. Every stroke starts and ends on a
- * cell edge or the cell centre, so neighbours join with no seam.
+ * cell edge or the cell centre, so neighbours join with no seam. The set covers
+ * the rounded house frame (`╭ ╮ ╰ ╯ ─ │`), the square corners and junctions a
+ * row list draws (`┌ ┐ └ ┘ ├ ┤ ┬ ┴ ┼`), and the partial rails (`╵ ╶ ╷ ╴`).
  */
 const BOX_STROKES: Record<string, readonly Stroke[]> = {
   "\u2500": [
@@ -305,6 +307,46 @@ const BOX_STROKES: Record<string, readonly Stroke[]> = {
       [0.5, 0],
     ],
   ], // ╯ arms left and up
+  "\u2514": [
+    [
+      [1, 0.5],
+      [0.5, 0.5],
+    ],
+    [
+      [0.5, 0.5],
+      [0.5, 0],
+    ],
+  ], // └ arms right and up
+  "\u2518": [
+    [
+      [0, 0.5],
+      [0.5, 0.5],
+    ],
+    [
+      [0.5, 0.5],
+      [0.5, 0],
+    ],
+  ], // ┘ arms left and up
+  "\u250c": [
+    [
+      [1, 0.5],
+      [0.5, 0.5],
+    ],
+    [
+      [0.5, 0.5],
+      [0.5, 1],
+    ],
+  ], // ┌ arms right and down
+  "\u2510": [
+    [
+      [0, 0.5],
+      [0.5, 0.5],
+    ],
+    [
+      [0.5, 0.5],
+      [0.5, 1],
+    ],
+  ], // ┐ arms left and down
   "\u251c": [
     [
       [0.5, 0],
