@@ -45,7 +45,7 @@ it("the manifest points Pi at paths that exist", async () => {
   );
   assert.strictEqual(manifest.dependencies?.["@earendil-works/pi-durable"], "1.6.0");
   assert.strictEqual(manifest.dependencies?.["@earendil-works/pi-codemode"], "catalog:pi");
-  assert.strictEqual(manifest.peerDependencies?.["@earendil-works/pi-coding-agent"], "1.6.0");
+  assert.strictEqual(manifest.peerDependencies?.["@earendil-works/pi-coding-agent"], "*");
   assert.strictEqual(
     manifest.scripts?.["check:identity"],
     "bun run scripts/check-dependency-identity.ts",
@@ -67,11 +67,16 @@ const WORKSPACE_PACKAGES = ["inquiry", "qrspi", "test-kit", "tracker", "tui", "d
 
 it("the manifest declares the house UI dependency and the host terminal peer", async () => {
   const manifest = await readManifest(PACKAGE_MANIFEST);
+  const houseUi = await readManifest(join(WORKSPACE_ROOT, "packages/tui/package.json"));
 
-  assert.strictEqual(manifest.dependencies?.["@ftrdotdev/pi-tui"], "^0.8.0");
+  assert.strictEqual(
+    manifest.dependencies?.["@ftrdotdev/pi-tui"],
+    `^${houseUi.version ?? ""}`,
+    "the house UI dependency follows the published version",
+  );
   assert.strictEqual(manifest.peerDependencies?.["@earendil-works/pi-tui"], "*");
   assert.strictEqual(manifest.devDependencies?.["@earendil-works/pi-tui"], "catalog:pi");
-  assert.strictEqual(manifest.peerDependencies?.["@earendil-works/pi-coding-agent"], "1.6.0");
+  assert.strictEqual(manifest.peerDependencies?.["@earendil-works/pi-coding-agent"], "*");
 });
 
 it("the house UI package resolves from inside this package", async () => {

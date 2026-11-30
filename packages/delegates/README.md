@@ -13,23 +13,18 @@ Package: `@ftrdotdev/pi-delegates` · [MIT](LICENSE)
 The inspector overlay (`ctrl+space`): one fanout run, its three children, the
 gate one child is parked on, and the lane counts. Every row is live.
 
-## Requirements
-
-- Pi `1.6.0`, declared as a peer dependency.
-- Node `22.19.0` or newer. The store uses `node:sqlite`.
-
-On load, the package checks that Pi resolved the same `@earendil-works/pi-ai`
-version that pi-durable pins. When the versions differ, it refuses to load and
-prints both versions.
-
-`pi-subagents` and `@ftrdotdev/pi-delegates` both provide delegation tools, so
-`@ftrdotdev/pi-delegates` refuses to start while the `pi-subagents` extension is
-loaded. Disable it for the run, or remove it:
+## Installation
 
 ```bash
-pi remove npm:pi-subagents
 pi install npm:@ftrdotdev/pi-delegates
 ```
+
+## Requirements
+
+- Pi `1.6.0` with a matching `@earendil-works/pi-ai`, the version `pi-durable`
+  pins. On load the package compares the two; when they differ it refuses to
+  start and prints both versions.
+- Node `22.19.0` or newer. The store uses `node:sqlite`.
 
 ## Inspector shortcut
 
