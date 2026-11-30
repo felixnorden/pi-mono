@@ -1,5 +1,103 @@
 # @ftrdotdev/pi-inquiry
 
+## 0.9.0
+
+### Minor Changes
+
+- 9b1fcd6: Standardize the `@effect/tsgo` setup and clear every lint finding.
+
+  - The toolchain moves to `@effect/tsgo` 0.73.4, `oxlint` 1.94.0, and
+    `oxlint-tsgolint` 7.0.2008.
+  - The root `tsconfig.json` now carries the compiler options and the
+    `@effect/language-service` plugin, and every package extends it. Stricter
+    flags join it: `noUnusedLocals`, `noUnusedParameters`, `noImplicitReturns`,
+    `noUncheckedSideEffectImports`, and `exactOptionalPropertyTypes`. Effect
+    diagnostics come from oxlint alone: the 13 `recommended` errors fail the
+    lint run, and the remaining rules report as warnings.
+  - `oxlint` is the only owner of the Effect diagnostics. `tsconfig.json` sets
+    the language-service plugin's `diagnostics` to `false`, so `tsc` no longer
+    repeats what oxlint reports. The root `oxlint.config.ts` extends the Effect
+    `style`, `correctness`, `antipattern` and `recommended` presets in that order;
+    oxlint finds it by walking up from each package, so the per-package configs
+    are gone.
+  - `Schema.Class`, `Schema.TaggedClass`, and `Schema.TaggedError` declarations
+    now carry the nominal brand type argument. **Type-level breaking change** for
+    code that assigned plain object literals to these types; construct them with
+    `.make()` or `new`.
+  - `@ftrdotdev/pi-inquiry`: `Keyboard`'s `nextKey` is
+    `readonly nextKey: Effect.Effect<KeyEvent>` instead of a zero-argument
+    method. **Breaking for code that implements `Keyboard["Service"]`**; callers
+    drop the `()`.
+  - `@ftrdotdev/pi-tui`: new `withStatus` and `withCounts` helpers replace
+    class-instance spreads when a status or count record needs one field
+    replaced. The config schema now uses `Schema.Finite` where `Schema.Number`
+    accepted `NaN` and infinities.
+  - `@ftrdotdev/pi-qrspi`: `readGitMetadata` omits unknown frontmatter fields
+    instead of setting them to `undefined`.
+
+- 32d0e80: Report blocked program status while the `question` tool waits for an answer.
+
+  The tool now passes `blocked: { kind: "question", message }` to
+  `ctx.ui.custom()`. Terminals and dashboards that support the Program Status
+  Protocol (OSC 7501) show pi as blocked instead of working. The message is
+  fixed text: `Answer the question` for one question and `Answer N questions`
+  for several. It never contains the question prompt or other model output.
+
+  Requires pi 1.5.0 or newer, the first release with the `blocked` option.
+
+### Patch Changes
+
+- 891568b: Ship `CHANGELOG.md` in the package tarballs.
+
+  - Pi reads a package changelog after an update and lists the new entries under
+    "Extension Updates" on the next fresh launch. It reads the file from the
+    installed package.
+  - The `files` whitelist in each `package.json` left the changelog out, so the
+    published tarballs carried no release notes.
+  - The README release section now records the requirement.
+
+- 81c4a61: Move the Pi packages to `1.5.0` and build tool parameter schemas with
+  `@earendil-works/pi-schema`.
+
+  - `@earendil-works/pi-ai`, `@earendil-works/pi-coding-agent`, and
+    `@earendil-works/pi-tui` move from `1.4.0` to `1.5.0`. Pi 1.5.0 validates
+    tool arguments with `@earendil-works/pi-schema`.
+  - `pi-tracker` and `pi-tui` build `parameters` with pi-schema builders and
+    derive the parameter types from pi-schema's `Static`. The `typebox` peer
+    dependency is removed.
+  - `pi-inquiry` drops its TypeBox type import. Its Effect-generated JSON Schema
+    passes to Pi unchanged.
+  - Tool validation errors now use pi-schema messages, such as
+    `recommended: expected boolean, got string`.
+
+- f8094f4: Show the interface in each package README, and point `homepage` at that package
+  README instead of the monorepo root.
+- 305cdb7: Move the tui session state behind Effect services and one composition layer.
+
+  - Add `SessionLifecycleService`, `ActivityService`, `TurnTelemetryService`,
+    `UsageTotalsService` and `RuntimeInfoService`. The chrome port builder, the
+    extension entry and the tracker widget read them instead of module-level
+    cells, so a session start resets every store from one counter.
+  - Build the per-program graph in `src/layers.ts`. The runtime probe goes through
+    `FileSystem`, `Path` and `ChildProcessSpawner`, with the home directory and a
+    live environment read injected at the entry point.
+  - Compose the tracker's tool graph in `makeTrackerRuntime`, leaving `src/index.ts`
+    as the bridge that injects `appendEntry`.
+  - Guard the inquiry core: no `@earendil-works`, `@effect/platform` or `node:`
+    import outside the box-frame carve-out, and no `Layer` construction.
+
+  Rendered output is unchanged: the frozen footer and header frames stay
+  byte-identical at 30/40/60/80/100/120.
+
+- Updated dependencies [891568b]
+- Updated dependencies [9b1fcd6]
+- Updated dependencies [eeb018a]
+- Updated dependencies [81c4a61]
+- Updated dependencies [f8094f4]
+- Updated dependencies [305cdb7]
+- Updated dependencies [36e53c0]
+  - @ftrdotdev/pi-tui@0.9.0
+
 ## 0.8.0
 
 ### Minor Changes
