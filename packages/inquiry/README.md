@@ -8,7 +8,7 @@ so the user can type a custom answer when the listed options do not fit.
 
 Package: `@ftrdotdev/pi-inquiry` · [MIT](LICENSE)
 
-<img src="https://raw.githubusercontent.com/felixnorden/pi-mono/main/docs/images/pi-inquiry.png" width="880" alt="A question prompt in a pi session: the question text, three numbered options with the first marked recommended and selected, each with a one-line description, and the keys line below">
+![A question prompt in a pi session: the question text, three numbered options with the first marked recommended and selected, each with a one-line description, and the keys line below](https://raw.githubusercontent.com/felixnorden/pi-mono/main/docs/images/pi-inquiry.png)
 
 The `question` tool in a live session: numbered options, a description per
 option, the recommended option marked, and the free-text path one key away.

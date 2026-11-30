@@ -8,7 +8,7 @@ gate decisions and dispositions are still there.
 
 Package: `@ftrdotdev/pi-delegates` · [MIT](LICENSE)
 
-<img src="https://raw.githubusercontent.com/felixnorden/pi-mono/main/docs/images/pi-delegates.png" width="880" alt="The Delegates inspector overlay: a fanout run with three children, one vault-scout waiting on the vault-access gate and two scouts answered after 5 and 12 seconds, the gate row, the lane counts, and the key line">
+![The Delegates inspector overlay: a fanout run with three children, one vault-scout waiting on the vault-access gate and two scouts answered after 5 and 12 seconds, the gate row, the lane counts, and the key line](https://raw.githubusercontent.com/felixnorden/pi-mono/main/docs/images/pi-delegates.png)
 
 The inspector overlay (`ctrl+space`): one fanout run, its three children, the
 gate one child is parked on, and the lane counts. Every row is live.
