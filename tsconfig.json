@@ -29,10 +29,12 @@
     "exactOptionalPropertyTypes": true,
     "noPropertyAccessFromIndexSignature": false,
 
-    // Effect language service. The Effect diagnostics run in lint only, through
-    // the `effecttsgo` presets in the root `oxlint.config.ts`; they are the sole
-    // owner of those rules, so `tsc` reports plain TypeScript errors here and
-    // nothing twice. The plugin stays for its refactors and Effect.fn rewrites.
+    // Effect language service. Diagnostics stay off in `tsc`: the upstream
+    // Oxlint Setup guide recommends `diagnostics: false` when the Effect Oxlint
+    // plugin is enabled, so each issue is reported once. Oxlint owns them
+    // through the `effecttsgo` presets in the root `oxlint.config.ts`. The
+    // plugin stays for its refactors, quickinfo and Effect.fn rewrites. A run
+    // with diagnostics on found 0 issues across the six packages.
     "plugins": [
       {
         "name": "@effect/language-service",

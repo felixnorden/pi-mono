@@ -1,6 +1,6 @@
 # Testing pi-delegates in a new session
 
-This checklist runs a local checkout without publishing the package and covers
+This checklist runs a local checkout without publishing the package. It covers
 every shipped feature: delegation, fanout, review, gates, control, admission,
 skills, workflows, MCP servers, late revocation and the inspector.
 
@@ -24,7 +24,7 @@ forced by hand are in [Automated-only checks](#automated-only-checks).
 
 ## Prerequisites
 
-- Pi `1.6.0` on `PATH`.
+- Pi `^1.6.0` on `PATH`.
 - Node `22.19.0` or newer.
 - Dependencies installed. Run `bun install` at the repository root.
 - A model and login already configured in `~/.pi/agent`. This checklist keeps
@@ -61,276 +61,54 @@ printf 'hunter2\n' > vault.txt
 
 ## 2. Fixtures
 
-Every fixture lives under `/tmp/pi-delegates-test`, outside the checkout, so a
-check never changes the repository.
+Copy every fixture under `/tmp/pi-delegates-test`, outside the checkout, so a
+check never changes the repository. The files live in `scripts/manual/` in the
+checkout.
 
 ### 2.1 The fixture package
 
-One local package registers the nine test agents. It depends on the checkout,
-so no build or publish step is needed.
-
-Create `/tmp/pi-delegates-test/pi-delegates-local/package.json`:
-
-```json
-{
-  "name": "pi-delegates-local",
-  "private": true,
-  "keywords": ["pi-package"],
-  "pi": { "extensions": ["./delegates.ts"] }
-}
-```
-
-Create `/tmp/pi-delegates-test/pi-delegates-local/delegates.ts`:
-
-```ts
-import { createDelegatesExtension } from "@ftrdotdev/pi-delegates";
-import { defineAgent } from "@ftrdotdev/pi-delegates/agents";
-
-// G1–G5: a bash call that mentions "vault" parks until a person decides.
-const vaultScout = defineAgent({
-  name: "vault-scout",
-  role: "Gated vault scout",
-  prompt: { role: "You run the shell command you are asked for and report its output." },
-  tools: ["read", "bash"],
-  extensions: ["coding-tools"],
-  approval: { gates: [{ name: "vault-access", tools: ["bash"], match: "vault" }] },
-});
-
-// W1–W6: a workflow-only definition; its child gets codemode and the runs namespace.
-const composer = defineAgent({
-  name: "composer",
-  role: "Workflow composer",
-  prompt: { role: "You compose workflows from delegated runs." },
-  tools: ["read"],
-  extensions: ["coding-tools"],
-  approval: { gates: [] },
-  codemode: "runs",
-});
-
-// S1–S3: declares one skill by name.
-const skilled = defineAgent({
-  name: "skilled",
-  role: "Skill reader",
-  prompt: { role: "You follow the skills declared in your instructions." },
-  tools: ["read"],
-  extensions: ["coding-tools"],
-  approval: { gates: [] },
-  skills: ["release-notes"],
-});
-
-// M1–M7 and M9: selects the whole demo namespace by pattern.
-const mcpScout = defineAgent({
-  name: "mcp-scout",
-  role: "MCP caller",
-  prompt: { role: "You call the tools you are given and report their text." },
-  tools: ["read", "mcp__demo__*"],
-  extensions: ["coding-tools"],
-  approval: { gates: [] },
-});
-
-// T2: names an extension this package does not install.
-const broken = defineAgent({
-  name: "broken",
-  role: "Broken toolkit",
-  prompt: { role: "You are never launched." },
-  tools: ["read"],
-  extensions: ["missing-extension"],
-  approval: { gates: [] },
-});
-
-// T3: a pattern that does not name its server.
-const greedy = defineAgent({
-  name: "greedy",
-  role: "Broad pattern",
-  prompt: { role: "You are never launched." },
-  tools: ["read", "mcp__*"],
-  extensions: ["coding-tools"],
-  approval: { gates: [] },
-});
-
-// T4: a namespace no server offers.
-const absentScout = defineAgent({
-  name: "absent-scout",
-  role: "Unknown namespace",
-  prompt: { role: "You are never launched." },
-  tools: ["read", "mcp__absent__*"],
-  extensions: ["coding-tools"],
-  approval: { gates: [] },
-});
-
-// M8: selects an HTTP server's namespace.
-const docsScout = defineAgent({
-  name: "docs-scout",
-  role: "HTTP MCP caller",
-  prompt: { role: "You call the tools you are given and report their text." },
-  tools: ["read", "mcp__docs__*"],
-  extensions: ["coding-tools"],
-  approval: { gates: [] },
-});
-
-// Q1–Q9: asks the user one question and waits for the answer.
-const envScout = defineAgent({
-  name: "env-scout",
-  role: "Environment scout",
-  prompt: { role: "Ask which environment to inspect, then inspect it." },
-  tools: ["read", "ask"],
-  extensions: ["coding-tools", "questions"],
-  approval: { gates: [] },
-});
-
-export default createDelegatesExtension({
-  definitions: [
-    vaultScout,
-    composer,
-    skilled,
-    mcpScout,
-    docsScout,
-    broken,
-    greedy,
-    absentScout,
-    envScout,
-  ],
-});
-```
-
-Install the checkout into that package:
+Copy the package, then install the checkout into it:
 
 ```bash
+mkdir -p /tmp/pi-delegates-test
+cp -R <checkout>/packages/delegates/scripts/manual/pi-delegates-local \
+  /tmp/pi-delegates-test/pi-delegates-local
 cd /tmp/pi-delegates-test/pi-delegates-local
 npm install <checkout>/packages/delegates
 ```
 
-### 2.2 The demo MCP server
+`delegates.ts` registers the nine test agents, and each comment names the checks
+that use the agent. The package depends on the checkout, so no build or publish
+step is needed.
 
-Create `/tmp/pi-delegates-test/repo/mcp-server.mjs`. It offers `echo`, `add`,
-`big` (25 KiB) and `slow` (never answers).
+### 2.2 The demo MCP servers
 
-```js
-import { createInterface } from "node:readline";
+Copy both servers into the scratch repository:
 
-const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
-const reply = (id, result) => send({ jsonrpc: "2.0", id, result });
-
-const tools = [
-  {
-    name: "echo",
-    description: "Echo text",
-    inputSchema: { type: "object", properties: { text: { type: "string" } } },
-  },
-  {
-    name: "add",
-    description: "Add two numbers",
-    inputSchema: {
-      type: "object",
-      properties: { a: { type: "number" }, b: { type: "number" } },
-    },
-  },
-  { name: "big", description: "Return 25 KiB of text", inputSchema: { type: "object" } },
-  { name: "slow", description: "Never answers", inputSchema: { type: "object" } },
-];
-
-createInterface({ input: process.stdin }).on("line", (line) => {
-  const message = JSON.parse(line);
-  if (message.id === undefined) return;
-  if (message.method === "initialize") {
-    return reply(message.id, {
-      protocolVersion: message.params.protocolVersion,
-      capabilities: { tools: {} },
-      serverInfo: { name: "demo", version: "0.0.0" },
-    });
-  }
-  if (message.method === "ping") return reply(message.id, {});
-  if (message.method === "tools/list") return reply(message.id, { tools });
-  if (message.method === "tools/call") {
-    const { name, arguments: args = {} } = message.params;
-    if (name === "slow") return;
-    const text =
-      name === "echo"
-        ? `echo:${args.text}`
-        : name === "add"
-          ? String(Number(args.a) + Number(args.b))
-          : name === "big"
-            ? "x".repeat(25600)
-            : null;
-    if (text === null) {
-      return send({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "no tool" } });
-    }
-    return reply(message.id, { content: [{ type: "text", text }] });
-  }
-  return send({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "no method" } });
-});
+```bash
+cp -R <checkout>/packages/delegates/scripts/manual/repo/. /tmp/pi-delegates-test/repo/
 ```
 
-Create `/tmp/pi-delegates-test/repo/mcp-http-server.mjs` for `M8`:
-
-```js
-import { createServer } from "node:http";
-
-createServer((request, response) => {
-  if (request.method !== "POST") return response.writeHead(405).end();
-  let body = "";
-  request.on("data", (chunk) => (body += chunk));
-  request.on("end", () => {
-    const message = JSON.parse(body);
-    const reply = (result) => {
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
-    };
-    if (message.id === undefined) return response.writeHead(202).end();
-    if (message.method === "ping") return reply({});
-    if (message.method === "initialize") {
-      return reply({
-        protocolVersion: message.params.protocolVersion,
-        capabilities: { tools: {} },
-        serverInfo: { name: "demo-http", version: "0.0.0" },
-      });
-    }
-    if (message.method === "tools/list") {
-      return reply({
-        tools: [{ name: "echo", inputSchema: { type: "object" } }],
-      });
-    }
-    if (message.method === "tools/call") {
-      return reply({
-        content: [{ type: "text", text: `http:${request.headers["x-demo-token"] ?? "none"}` }],
-      });
-    }
-    response.writeHead(200, { "content-type": "application/json" });
-    response.end(
-      JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "no" } }),
-    );
-  });
-}).listen(8765, "127.0.0.1");
-```
+`mcp-server.mjs` offers `echo`, `add`, `big` (25 KiB) and `slow` (never answers).
+`mcp-http-server.mjs` answers on `127.0.0.1:8765` for `M8`.
 
 ### 2.3 The MCP config
 
-Create `~/.pi/agent/mcp.json`. `direct` exposure makes `M1` one plain tool call:
+Copy the config to `~/.pi/agent/mcp.json`. `direct` exposure makes `M1` one plain
+tool call:
 
-```json
-{
-  "mcpServers": {
-    "demo": {
-      "command": "node",
-      "args": ["/tmp/pi-delegates-test/repo/mcp-server.mjs"],
-      "exposure": "direct"
-    }
-  }
-}
+```bash
+cp <checkout>/packages/delegates/scripts/manual/mcp.json ~/.pi/agent/mcp.json
 ```
 
 ### 2.4 The skill
 
-Create `/tmp/pi-delegates-test/repo/.pi/skills/release-notes/SKILL.md` only when
-`S2` says so. `S1` runs without it:
+Copy the skill only when `S2` says so. `S1` runs without it:
 
-```md
----
-name: release-notes
-description: Write the release notes for one change.
----
-
-Read the change's tests first. List what a user sees, not what the code does.
+```bash
+mkdir -p /tmp/pi-delegates-test/repo/.pi/skills
+cp -R <checkout>/packages/delegates/scripts/manual/release-notes \
+  /tmp/pi-delegates-test/repo/.pi/skills/
 ```
 
 ### 2.5 Start Pi
@@ -360,7 +138,7 @@ Inject each prompt by asking the model to call the named tool. The model may
 wrap a call in prose; the expected text is what the tool returns.
 
 **`C1` — the listing.** Run `/delegates:list`. Expect one line per definition:
-the three presets and the eight fixtures, in this order:
+the three presets and the nine fixtures, in this order:
 
 ```text
 scout — Read-only explorer — tools: read — skills: none — gates: none
@@ -374,6 +152,7 @@ docs-scout — HTTP MCP caller — tools: read, mcp__docs__* — skills: none �
 broken — Broken toolkit — tools: read — skills: none — gates: none
 greedy — Broad pattern — tools: read, mcp__* — skills: none — gates: none
 absent-scout — Unknown namespace — tools: read, mcp__absent__* — skills: none — gates: none
+env-scout — Environment scout — tools: read, ask — skills: none — gates: none
 ```
 
 **`C2` — the empty status.** `delegate_status` with `{}`. Expect
@@ -392,8 +171,8 @@ absent-scout — Unknown namespace — tools: read, mcp__absent__* — skills: n
 ```
 
 Expect `hello`. A reply that says `No execution environment is configured`
-means the runtime dropped its `env` option, and every read, write and bash call
-inside a delegate would fail.
+means the runtime dropped its `env` option. In that case every read, write and
+bash call inside a delegate fails.
 
 **`C4` — the run row.** `delegate_status` with `{ "run": "<run id>" }`.
 Expect the run line `<run id> scout · answered: hello` and no lane line.
@@ -402,9 +181,9 @@ Expect the run line `<run id> scout · answered: hello` and no lane line.
 and the lane line `default: running 0, queued 0, answered 1`.
 
 **`C6` — the inspector.** Press `ctrl+space`. Expect the overlay with the
-agents, the run and the footer
+agents and the run. Expect the footer
 `enter/i inspect · s stop · a approve · d deny · esc close`. Press `escape`.
-Run `/delegates`; expect the overlay again. Run `/delegates` once more; expect
+Run `/delegates`. Expect the overlay again. Run `/delegates` once more. Expect
 it to close.
 
 **`C7` — the shipped skill.** Run `/skill:pi-delegates`. Expect the
@@ -445,8 +224,8 @@ Expect `done` and `/tmp/pi-delegates-test/repo/built.txt` holding `done`.
 Expect the run id and the answer `2 children answered`.
 
 **`F2` — the group row.** `delegate_status` with `{ "run": "<run id>" }`.
-Expect `<run id> fanout · fanout · answered · 2 children` and one `child` line
-per child, each `child <n> <child run id> scout answered: <line>`.
+Expect `<run id> fanout · fanout · answered · 2 children`. Expect one `child`
+line per child: `child <n> <child run id> scout answered: <line>`.
 
 **`F3` — the lane.** Run `/delegates:list`. Expect
 `audit: running 0, queued 0, answered 2` after the run rows.
@@ -466,7 +245,7 @@ per child, each `child <n> <child run id> scout answered: <line>`.
 Expect the aggregate disposition as the answer, for example `accepted`.
 
 **`F5` — the review rows.** `delegate_status` with `{ "run": "<run id>" }`.
-Expect the parent row, then `review <run id> <aggregate>`, then one
+Expect the parent row, then `review <run id> <aggregate>`. Then expect one
 `reviewer <n> <child run id> <disposition>` line per reviewer, with its note.
 
 ## 5. Gates and control (`G`)
@@ -494,8 +273,8 @@ Expect `Run <run id> waits for gate vault-access.` and one warning notice that
 names the gate and the waiting child. The secret must not appear.
 
 **`G2` — the waiting status.** `delegate_status` with `{ "run": "<run id>" }`.
-Expect `waiting on gate vault-access`, `· 3 children`, two answered child lines
-and one waiting child line, and no lane line.
+Expect `waiting on gate vault-access` and `· 3 children`. Expect two answered
+child lines and one waiting child line. Expect no lane line.
 
 **`G3` — approve.** `delegate_control` with:
 
@@ -543,11 +322,11 @@ Then:
 { "action": "steer", "run": "<run id>", "message": "stop the command and answer now" }
 ```
 
-Expect `steer <run id>: <status>`; poll until answered. Start another long run,
-call `{ "action": "stop", "run": "<run id>" }` and expect
+Expect `steer <run id>: <status>`. Poll until answered. Start another long run.
+Call `{ "action": "stop", "run": "<run id>" }` and expect
 `stop <run id>: stopped`.
-Resume it with `{ "action": "resume", "run": "<run id>" }`; expect the same
-run id and a settled status, not a new run. Resume an answered run and expect a
+Resume it with `{ "action": "resume", "run": "<run id>" }`. Expect the same
+run id and a settled status, not a new run. Resume an answered run. Expect a
 refusal that names its status.
 
 ## 6. Admission (`A`)
@@ -581,7 +360,7 @@ fresh lane `caps`:
 ```
 
 Expect a run id. `delegate_status` with `{ "run": "<run id>" }` shows one child
-`running` and one `queued`; `/delegates:list` shows
+`running` and one `queued`. `/delegates:list` shows
 `caps: running 1, queued 1, answered 0`.
 
 **`A2` — the queued child starts.** Wait for the first child to end. Expect the
@@ -624,8 +403,8 @@ available namespaces.
 `ToolkitUnresolved` that names `mcp__absent__*` and lists `mcp__demo` as the
 available namespace. When a server is configured but not connected (disabled,
 unreferenced or failing), the same message adds
-`Configured but not connected: <names>.`; `M6` shows the disabled form and `M7`
-the failing one.
+`Configured but not connected: <names>.` `M6` shows the disabled form. `M7`
+shows the failing form.
 
 **`T5` — an inline definition cannot declare a skill or enable code mode.**
 Launch `skilled` with an inline definition that sets `skills: ["release-notes"]`:
@@ -665,17 +444,17 @@ Expect a refusal that names `release-notes` and lists the available skills as
 `(none)`.
 
 **`S2` — the prompt lists only the declared skill.** Create the skill from
-[2.4](#24-the-skill), then `/quit` and start the session again with `--continue`.
-Launch `skilled` with the task
+[2.4](#24-the-skill). Then `/quit` and start the session again with
+`--continue`. Launch `skilled` with the task
 `quote the available-skills block of your instructions verbatim`. Expect
-`<name>release-notes</name>`, its description and the `SKILL.md` path, and the
-line `Use the read tool to load a skill's file`. Ask the child to read that path
-and follow it; expect it to quote the body.
+`<name>release-notes</name>`, its description and the `SKILL.md` path. Expect
+the line `Use the read tool to load a skill's file`. Ask the child to read that
+path and follow it. Expect it to quote the body.
 
 **`S3` — a non-invokable skill stays out of the prompt.** Add
-`disable-model-invocation: true` to the frontmatter, restart the session, and
+`disable-model-invocation: true` to the frontmatter. Restart the session and
 launch `skilled` again. Expect no `available-skills` block. Ask the child to
-read the file; expect it to succeed, because the body is still on disk.
+read the file. Expect it to succeed, because the body is still on disk.
 
 **`S4` — the listing shows the declared name.** `/delegates:list` shows
 `skilled — Skill reader — tools: read — skills: release-notes — gates: none` in
@@ -764,9 +543,9 @@ Expect both `echo:hello` and `5` in the answer.
 
 **`M2` — a bounded result.** Launch `mcp-scout` and ask it to call
 `mcp__demo__big` and report the length and the saved path. Expect a short
-answer with the truncation notice, `mcp.output_saved` in
-`<sessionDir>/delegates.log`, and a file under `<sessionDir>/mcp/` holding 25600
-characters.
+answer with the truncation notice. Expect `mcp.output_saved` in
+`<sessionDir>/delegates.log`. Expect a file under `<sessionDir>/mcp/` holding
+25600 characters.
 
 **`M3` — a call timeout.** Launch `mcp-scout` and ask it to call
 `mcp__demo__slow`. Expect an error naming `demo` after about 2 s and one
@@ -780,8 +559,9 @@ and then call it. Expect `echo:hello`; the child's toolkit holds the
 **`M5` — one hidden tool stays hidden.** Set `"exposure": "hidden"` and
 `"toolExposure": { "echo": "direct" }`, then restart. Launch `mcp-scout` with
 the task `call mcp__demo__echo with text hello, then call mcp__demo__add with a 2
-and b 3, and report both results`. Expect `echo:hello`, and the model reporting
-that `add` is not available: no `mcp__demo__add` call appears in the transcript.
+and b 3, and report both results`. Expect `echo:hello`. Expect the model to
+report that `add` is not available. No `mcp__demo__add` call appears in the
+transcript.
 
 **`M6` — a project override disables the server.** With a global `demo` entry,
 create `/tmp/pi-delegates-test/repo/.pi/mcp.json`:
@@ -790,12 +570,12 @@ create `/tmp/pi-delegates-test/repo/.pi/mcp.json`:
 { "mcpServers": { "demo": { "enabled": false } } }
 ```
 
-Restart and accept the project-trust prompt. Expect no aggregated warning: a
+Restart and accept the project-trust prompt. Expect no aggregated warning. A
 disabled server is configuration, not a failure. Launching `mcp-scout` fails with
-`ToolkitUnresolved` that names `demo` as configured but not connected, and the
-log holds no `mcp.connect_failed` line. Then set `"enabled": true` in the
-project file and restart: the global `command` still works, which proves the
-override kept it.
+`ToolkitUnresolved`, which names `demo` as configured but not connected. The log
+holds no `mcp.connect_failed` line. Then set `"enabled": true` in the project
+file and restart. The global `command` still works, which proves the override
+kept it.
 
 **`M7` — a failed server degrades.** Change `demo`'s `command` to
 `/nonexistent/demo` and restart. Expect one aggregated warning naming `demo`,
@@ -840,18 +620,18 @@ unset, restart and expect one `mcp.env_missing` line in the log and the literal
 `${DEMO_TOKEN}` sent instead.
 
 **`M9` — codemode exposure.** Set `"exposure": "codemode"` (the default) on
-the working `demo` entry and restart. Launch `mcp-scout` and ask it to call the
+the working `demo` entry and restart. Launch `mcp-scout`. Ask it to call the
 demo server's `echo` tool from a codemode script, with text `hello`, and return
 the text. Expect `echo:hello`. The child selects `codemode` because a
-codemode-exposed MCP tool is selected, and the script calls the tool by the name
-the codemode section shows.
+codemode-exposed MCP tool is selected. The script calls the tool by the name the
+codemode section shows.
 
 ## 11. Late revocation (`R`)
 
 **`R1` — `pi-subagents` blocks the start.** In the scratch project, install it
-locally, then start Pi **without `-ne`** and with **`--session <id>`** on the
+locally. Then start Pi **without `-ne`** and with **`--session <id>`** on the
 same session store. Use the id of the session that launched the runs, not
-`--continue`: `--continue` picks the newest session file in the store, which in
+`--continue`. `--continue` picks the newest session file in the store, which in
 a shared store can be another session.
 
 ```bash
@@ -862,7 +642,7 @@ pi --session-dir /tmp/pi-delegates-test/sessions --session <id> \
   --skill <checkout>/packages/delegates/skills/pi-delegates
 ```
 
-Expect one error notice that starts
+Expect one error notice. It starts
 `@ftrdotdev/pi-delegates cannot load while pi-subagents is enabled` and ends with
 `Delegates is shutting down.` No `delegate_launch` tool is offered.
 `/delegates:list` prints the same notice and the runs committed before the
@@ -905,7 +685,7 @@ secret.
 
 ## 14. Questions from a delegate (`Q`)
 
-A launch is content-addressed by session and request: repeating the same task
+A launch is content-addressed by session and request. Repeating the same task
 text returns the run it already started, not a new one. Give each `Q` case a
 distinct task text.
 
@@ -924,14 +704,14 @@ distinct task text.
 Expect `Run <run id> waits for request <request id>.` and a run id, not a
 600-second block. One warning reads `request <request id> asks: Which
 environment?`. One parent message carries the `questions` JSON. With the
-inquiry extension the model can answer in the same turn (`Q2`); without it the
-turn ends at the request and the parent asks in plain text (`Q3`).
+inquiry extension the model can answer in the same turn (`Q2`). Without it the
+turn ends at the request, and the parent asks in plain text (`Q3`).
 
 **`Q2` — answer with the `question` tool.** Let the model ask with its
-`question` tool (the start block loads the inquiry extension), choose `staging`,
-and let it call `delegate_control` with
+`question` tool (the start block loads the inquiry extension) and choose
+`staging`. Let it call `delegate_control` with
 `{ "action": "answer", "run": "<run id>", "request": "<request id>", "answer": "staging" }`.
-Expect `answer <run id>: <status>` and `The user answered: staging` in the
+Expect `answer <run id>: <status>`. Expect `The user answered: staging` in the
 child's transcript.
 
 **`Q3` — answer without the `question` tool.** Turn the `question` tool off,
@@ -940,14 +720,14 @@ child result. The start block keeps the inquiry extension loaded, so the toggle
 removes only that tool.
 
 **`Q4` — the manual command.** With a request waiting, `/delegates:answer` with
-no arguments lists the request, then asks for a label or free text. Answer, and
-expect `answer <run id>: answered`. Repeat and use
-`/delegates:answer <run id> <request id> staging`; expect the same result.
+no arguments lists the request, then asks for a label or free text. Answer.
+Expect `answer <run id>: answered`. Repeat with
+`/delegates:answer <run id> <request id> staging`. Expect the same result.
 
 **`Q5` — a cancelled dialog declines.** Open `/delegates:answer`, pick a
-request, and press escape. Expect `decline <run id>: cancelled`, the child
-getting an error that names `declined`, and no pending request in
-`/delegates:list`. The run settles `denied`, not `answered`: the row reads
+request, and press escape. Expect `decline <run id>: cancelled`. Expect the
+child to get an error that names `declined`, and no pending request in
+`/delegates:list`. The run settles `denied`, not `answered`. The row reads
 denied, the lane's answered count does not grow, and the wait text reads
 `Run <run id> was denied: request <request id> was declined.`
 
@@ -957,27 +737,27 @@ denied, the lane's answered count does not grow, and the wait text reads
 **`Q7` — a reload does not repeat.** While a request waits, run `/reload`.
 Expect no second warning. The session holds one `delegates.request-alert` entry
 for the request. The record still reads `pending`, and the strip and
-`/delegates:list` still name it: a reload closes the inspector, not the parked
-child. A `/quit` leaves it pending too; the store survives. `delegate_control
-stop` is the path that cancels: the record commits `cancelled` with reason
+`/delegates:list` still name it. A reload closes the inspector, not the parked
+child. A `/quit` leaves it pending too. The store survives. `delegate_control
+stop` is the path that cancels. The record commits `cancelled` with reason
 `stopped`, and the log gains one `request.cancelled` line. With the headless
-default, the log also holds one `request.pending` line with the run and request
-ids and no prompt text.
+default, the log holds one `request.pending` line with the run and request ids.
+It carries no prompt text.
 
 **`Q8` — the surfaces.** While a request waits, `/delegates:list` prints
-`request <request id> pending for <run id>`, the inspector row ends with
-`request <request id>`, and expanding the request shows the prompt, the labels
-and the deadline on wrapped lines inside the box.
+`request <request id> pending for <run id>`. The inspector row ends with
+`request <request id>`. Expanding the request shows the prompt, the labels and
+the deadline on wrapped lines inside the box.
 
 **`Q9` — the viewer is read-only.** From a refused session (see `R1`),
 `/delegates:list` prints the pending request and posts no message.
 
 **`Q10` — a late answer is refused as expired.** Leave a request unanswered past
-its 24-hour deadline (a test build with a short deadline is enough), then answer
+its 24-hour deadline (a test build with a short deadline is enough). Then answer
 it with `delegate_control` or `/delegates:answer`. Expect a refusal naming
-`expired`, the record committed `expired` with reason `deadline`, and no answer
-in the child's transcript. Use a fresh task text, or the launch returns the
-earlier run and no new request appears.
+`expired`. Expect the record committed `expired` with reason `deadline`, and no
+answer in the child's transcript. Use a fresh task text. Otherwise the launch
+returns the earlier run, and no new request appears.
 
 ## Automated-only checks
 
@@ -1007,7 +787,7 @@ These cases are proven by the suite, not by hand:
 | A decided request leaves the fanout child row                                                               | `src/presentation/snapshot.test.ts`                                     |
 | The `failFast` policy aborts the other children                                                             | `src/domain/orchestration/fanout.test.ts`                               |
 | Every inspector string is exact, including the queued count and a gate's child count                        | `src/presentation/wording.test.ts`                                      |
-| The timer adapter fires at the delay and `clearTimeout` cancels it                                          | `src/runtime/timers.test.ts`                                            |
+| The timer adapter fires at the delay and `clearTimeout` cancels it                                          | `src/runtime/clock.test.ts`                                             |
 | A registered definition overrides its preset and a new name joins the catalogue                             | `src/domain/definitions.test.ts`                                        |
 | A version 1 toolkit document opens as version 2 with no skills                                              | `src/domain/skills.test.ts`                                             |
 | A child's prompt lists only its declared skills, and a dropped skill joins the missing list                 | `src/domain/skills.test.ts`                                             |
@@ -1033,8 +813,63 @@ Three modules have no test file of their own. The tests that pin them:
   renders it.
 
 A standalone read-only CLI and panel belong to a separate plan and are not in
-this package; the read-only runtime behind a refused `/delegates` is covered by
+this package. The read-only runtime behind a refused `/delegates` is covered by
 the table above.
+
+## Test harness
+
+The suite runs with `isolate: false`, from `baseTestConfig` in
+`packages/test-kit/src/vitest-config.ts`. One worker process runs one file after
+another, so every test file must leave no state behind.
+`src/harness-policy.test.ts` asserts the setting. `@effect/vitest` closes each
+file's layer when the file ends. That close is why a test opens its resources
+through a layer and not by hand.
+
+`test-support/layer-kit.ts` holds the shared pieces. `platformLayer` is
+`Layer.mergeAll(NodeFileSystem.layer, NodePath.layer)`, and `layerKit(layer)`
+merges a file's own layer with `platformLayer`. Two ways to use them:
+
+- `test-support/platform.ts` gives promise helpers over its own `ManagedRuntime`,
+  built from `layerKit(Layer.empty)`: `makeTempDir`, `makeDir`, `writeText`,
+  `readText`, `readDir`, `dirEntries`, `removePath`, `existsPath`, `join`,
+  `relativePath`. Thirty files under `src` import them. The helpers reuse
+  `platformLayer`, not a file's runtime instance. They suit a test whose
+  assertions are plain `async` functions.
+- `it.layer(layerKit(TestLayer()))` runs a file's Effect tests against one build.
+  `it.layer(layerKit(TestLayer()), { buildPerTest: true })` gives every test its
+  own build. Two files hoist a layer this way:
+  `src/presentation/repaint.test.ts` and `src/goldens.test.ts`. Both still inline
+  `Layer.mergeAll(NodeFileSystem.layer, NodePath.layer)` instead of calling
+  `layerKit`.
+
+**The `buildPerTest` rule.** Per-test is the default, not the exception. A file
+that constructs fresh state per test (`MemoryStorage`, a sqlite store, a temp
+directory) passes `buildPerTest: true`. Hoist a layer to suite scope only when
+the layer builds no mutable state, as `src/goldens.test.ts` does.
+
+No test file under `src` imports a `node:` module. `src/test-hygiene.test.ts`
+enforces four rules over `src`, with an empty allow list:
+
+- No test file imports `node:`.
+- No file outside `src/layers.ts` calls `Layer.build(`.
+- No file outside `src/layers.ts` calls `.layer(`.
+- No file builds a `runtime: () =>` provider.
+
+The files that keep a `node:` import (`src/runtime/bridge.ts`,
+`src/runtime/session.ts`, `src/runtime/mcp.ts`, `src/runtime/log.ts`,
+`src/runtime/config.ts`, `src/extension/version.ts`,
+`src/extension/shortcut.ts`, `src/extension/commands.ts`,
+`src/extension/entry.ts`, `src/extension/inspector-command.ts`) are shipped code.
+`src/runtime/log.ts` imports `node:fs` for `fileLogSink`, which appends one JSON
+line per write.
+
+Two paths outside `src` keep a `node:` import, and the guard exempts both by
+pattern (`scripts/**`, `test-support/fixtures/**`):
+
+- `scripts/manual/repo/mcp-server.mjs` and `mcp-http-server.mjs`, which are
+  standalone Node scripts.
+- `test-support/fixtures/hygiene/node-import.fixture.ts`, the guard's own bad
+  example.
 
 ## Cleanup
 

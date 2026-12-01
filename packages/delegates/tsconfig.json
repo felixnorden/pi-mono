@@ -1,3 +1,12 @@
 {
-  "extends": "../../tsconfig.json"
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    // The manual fixture at `scripts/manual/` imports the package by name, the
+    // same way a copied fixture does. Map the name to the package entry points
+    // so `tsc` checks that fixture against the real API.
+    "paths": {
+      "@ftrdotdev/pi-delegates": ["./index.ts"],
+      "@ftrdotdev/pi-delegates/agents": ["./agents.ts"]
+    }
+  }
 }

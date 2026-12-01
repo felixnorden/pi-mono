@@ -21,7 +21,9 @@ import { antipattern, correctness, recommended, style } from "@effect/tsgo/oxlin
 //
 // This config is the only owner of the Effect diagnostics. The
 // `@effect/language-service` plugin in `tsconfig.json` runs with `diagnostics:
-// false` and keeps only its refactors and Effect.fn rewrites.
+// false`, as the upstream Oxlint Setup guide recommends when the Effect Oxlint
+// plugin is enabled, and keeps only its refactors, quickinfo and Effect.fn
+// rewrites.
 export default defineConfig({
   extends: [style, correctness, antipattern, recommended],
   ignorePatterns: [".worktrees/**", "**/dist/**"],

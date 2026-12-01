@@ -6,10 +6,9 @@ agent definitions, see [README.md](./README.md).
 ## Failure log
 
 The package writes `<sessionDir>/delegates.log`, one JSON object per line. It
-records every harness report, every config diagnostic, an unverified version
-note, a swallowed tool or command error, a launch with no host model, a control
-refusal for a toolkit name that no longer resolves, and every wait outcome other
-than `settled`.
+records harness reports, config diagnostics, unverified version notes, swallowed
+tool and command errors, a launch with no host model, a control refusal for a
+stale toolkit name, and every wait outcome other than `settled`.
 
 Nothing rotates the file. A session writes short lines, so it stays small. A log
 that reaches 5 MB is a roadmap item, not a current behaviour.
@@ -55,3 +54,52 @@ and runs no task.
 
 There is no cross-process locking and no store takeover. The roadmap covers a
 second writer, retention and migration between package versions.
+
+## Composition
+
+One session is one Effect layer graph, built in one scope by
+[`src/layers.ts`](./src/layers.ts). The order is seams, then harness, then
+bridge, then runtime. `makeSessionSeams` provides the seven environment-specific
+services that `SessionSeams` ([`src/runtime/handle.ts`](./src/runtime/handle.ts))
+lists: `StorageService`, `ClockService`, `TimersService`, `LogSinkService`,
+`ModelSourceService`, `SkillsCatalogue` and `McpHostService`. A seam is a tag
+whose binding is environment-specific.
+[`docs/effect-conventions.md`](../../docs/effect-conventions.md) holds the layer
+and naming rules. A doubled seam
+(`SeamDoubles` in [`src/layers.ts`](./src/layers.ts)) replaces the production
+default in place, so a test builds the same graph the entry does and every other
+seam stays production. The harness opens the store and runs the tasks. The bridge
+is the one path every harness call takes. The runtime is the session's public
+value: the store, the harness, the bridge and the effects a call site reads.
+
+`openSessionRuntime` owns the graph. It returns a `SessionHandle`
+([`src/runtime/handle.ts`](./src/runtime/handle.ts)), which holds `runtime`,
+`run` (one effect inside the graph's context) and `close`. The extension entry
+keeps the current handle in a `Ref` and never holds the `ManagedRuntime`. `close`
+is that runtime's `dispose`. `closeWithin`
+([`src/extension/revocation.ts`](./src/extension/revocation.ts)) bounds the wait,
+and `close` can be awaited twice.
+
+The inspector does not join the graph. `openInspectorActivation`
+([`src/layers.ts`](./src/layers.ts)) builds `Inspector.layer` fresh in its own
+`Scope` through `handle.run`, so a keypress after a teardown gets a new instance
+whose `finish` has not run. `teardownActivation`
+([`src/extension/inspector-command.ts`](./src/extension/inspector-command.ts))
+closes the overlay, unmounts the strip, runs the remaining sinks, interrupts the
+subscription, then closes the activation's scope.
+
+`src/layers.ts` is the only file that builds the session graph. It defines no
+service construction of its own: each service defines its own layer as a static
+member (`ClockService.layer(now)`, `McpHostService.layer(options)`,
+`McpHostService.adopt(host)`). The file merges those layers with the
+graph-internal `SessionCore`, the bridge and the runtime layer, and it is the only
+production file that holds a `ManagedRuntime`. `test-support/platform.ts` holds
+its own for the platform helpers.
+
+A new seam costs seven edits under `src`, plus one in the test fixture. Add a
+member to `SessionSeams` ([`src/runtime/handle.ts`](./src/runtime/handle.ts)), a
+field to `SessionConfig` and one to `SeamDoubles`, a line to `makeSessionSeams`
+(all three in [`src/layers.ts`](./src/layers.ts)), a field to `HarnessParts` and
+one to `SessionRuntime`, and a line to `buildSessionRuntime` (all three in
+[`src/runtime/session.ts`](./src/runtime/session.ts)). The fixture helper
+`test-support/seams.ts` names the new field so a test can double it.
