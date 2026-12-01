@@ -7,7 +7,7 @@
  */
 import { mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { parseRows, render } from "./render.ts";
+import { parseCount, parseRows, render } from "./render.ts";
 
 const args = Bun.argv.slice(2);
 const flag = (name: string): string | undefined => {
@@ -17,14 +17,22 @@ const flag = (name: string): string | undefined => {
 
 const input = flag("in");
 const output = flag("out");
-const cols = flag("cols");
-if (input === undefined || output === undefined || cols === undefined) {
+const colsArg = flag("cols");
+if (input === undefined || output === undefined || colsArg === undefined) {
   console.error(
     "usage: frames.ts --in capture-dir --out png-dir --cols N [--rows A:B] [--scale S]",
   );
   process.exit(2);
 }
-const rows = parseRows(flag("rows"));
+let cols: number;
+let rows: { from: number; to: number } | undefined;
+try {
+  cols = parseCount(colsArg, "cols");
+  rows = parseRows(flag("rows"));
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exit(2);
+}
 const scale = Number(flag("scale") ?? "1");
 
 mkdirSync(output, { recursive: true });
@@ -40,7 +48,7 @@ const worker = async (): Promise<void> => {
     render({
       capture: join(input, frames[index]!),
       out: join(output, `${String(index + 1).padStart(3, "0")}.png`),
-      cols: Number(cols),
+      cols,
       scale,
       ...(rows === undefined ? {} : { rows }),
     });

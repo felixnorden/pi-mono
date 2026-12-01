@@ -1,5 +1,5 @@
 {
-  "name": "@ftrdtodev/pi-mono",
+  "name": "@ftrdotdev/pi-mono",
   "private": true,
   "workspaces": [
     "packages/*"

@@ -17,6 +17,7 @@ widget above the editor, and the model's `question` tool waiting for an answer.
 | [pi-tracker](packages/tracker/README.md)     | [`@ftrdotdev/pi-tracker`](https://www.npmjs.com/package/@ftrdotdev/pi-tracker)     | Session-persistent todolists: `tracker` tool, `/tracker` command, live widget above the editor                                                                      |
 | [pi-inquiry](packages/inquiry/README.md)     | [`@ftrdotdev/pi-inquiry`](https://www.npmjs.com/package/@ftrdotdev/pi-inquiry)     | Interactive `question` tool: option lists, tabbed forms, free-text answers                                                                                          |
 | [pi-delegates](packages/delegates/README.md) | [`@ftrdotdev/pi-delegates`](https://www.npmjs.com/package/@ftrdotdev/pi-delegates) | Durable agent delegation: `delegate_launch`, `delegate_control`, `delegate_status`, inspector strip and `ctrl+space` overlay, runs and gates that survive a restart |
+| [pi-qrspi](packages/qrspi/README.md)         | [`@ftrdotdev/pi-qrspi`](https://www.npmjs.com/package/@ftrdotdev/pi-qrspi)         | Six-phase planning workflow: questions, research, design, structure, plan, iterate, with one committed artifact per phase and an approval gate between phases       |
 
 ## How the packages fit
 
