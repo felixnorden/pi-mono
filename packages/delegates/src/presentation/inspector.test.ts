@@ -1,9 +1,7 @@
 import { assert, it } from "@effect/vitest";
+import { makeTempDir } from "../../test-support/platform.ts";
 import { MemoryStorage } from "@earendil-works/pi-durable";
 import { Context, Effect, Exit, Fiber, Layer, Scope, Stream } from "effect";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { countingRuntime } from "../../test-support/counting-runtime.ts";
 import { fakeObservations } from "../../test-support/fake-observations.ts";
 import { stubHostSource } from "../../test-support/stub-model-source.ts";
@@ -16,7 +14,7 @@ import type { ChildView, RunStatus, RunView, SessionView } from "../domain/view.
 import { viewSession } from "../domain/view.ts";
 import type { LogFields, LogLevel, LogSink } from "../runtime/log.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
-import { openSessionRuntime, type SessionRuntime } from "../runtime/session.ts";
+
 import type { RunActivity } from "./activity.ts";
 import {
   GATE_INDEX_ADDRESS,
@@ -27,10 +25,10 @@ import {
   liveAddress,
   runAddress,
   type InspectorReadFailed,
-  type InspectorService,
 } from "./inspector.ts";
 import type { InspectorDeps } from "./inspector.ts";
 import type { InspectorSnapshot } from "./snapshot.ts";
+import { openTestSession, type TestSession } from "../../test-support/seams.ts";
 
 const host = { model: { provider: "stub", modelId: "stub-1" }, thinkingLevel: "low" } as const;
 
@@ -49,9 +47,9 @@ const recordingLog = (): {
   };
 };
 
-const openRuntime = async (log?: LogSink): Promise<SessionRuntime> => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-inspector-"));
-  return openSessionRuntime({
+const openRuntime = async (log?: LogSink): Promise<TestSession> => {
+  const sessionDir = await makeTempDir("delegates-inspector-");
+  return openTestSession({
     identity: { sessionId: "s-1", sessionDir, cwd: sessionDir, agentDir: sessionDir },
     models: new HostModelAdapter(stubHostSource()),
     storage: new MemoryStorage(),
@@ -60,7 +58,7 @@ const openRuntime = async (log?: LogSink): Promise<SessionRuntime> => {
 };
 
 const withRuntime = <A, E, R>(
-  use: (runtime: SessionRuntime) => Effect.Effect<A, E, R>,
+  use: (runtime: TestSession) => Effect.Effect<A, E, R>,
   log?: LogSink,
 ): Effect.Effect<A, E, R> =>
   Effect.acquireUseRelease(
@@ -141,7 +139,7 @@ const scriptedViews = (
 };
 
 interface Built {
-  readonly inspector: InspectorService;
+  readonly inspector: Inspector["Service"];
   readonly scope: Scope.Closeable;
 }
 
@@ -173,7 +171,7 @@ const until = Effect.fn("until")(function* (
 });
 
 const collect = Effect.fn("collectChanges")(function* (
-  inspector: InspectorService,
+  inspector: Inspector["Service"],
 ): Effect.fn.Return<{ readonly seen: InspectorSnapshot[]; readonly fiber: Fiber.Fiber<void> }> {
   const seen: InspectorSnapshot[] = [];
   const fiber = yield* Effect.forkChild(

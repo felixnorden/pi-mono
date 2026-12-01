@@ -11,7 +11,7 @@ import {
   type ToolRegistration,
   type Tx,
 } from "@earendil-works/pi-durable";
-import { Effect, Schema } from "effect";
+import { Effect, Result, Schema } from "effect";
 import { CODEMODE_TOOL_NAME } from "@earendil-works/pi-durable/codemode";
 import type { Skill } from "@earendil-works/pi-coding-agent";
 import {
@@ -184,12 +184,10 @@ const patternMessage = (pattern: string, resolver: ToolkitResolver): string => {
 };
 
 /** Expands the declared names: a plain name stays exact, a pattern must be an MCP pattern. */
-const expandToolNames = (
+export const expandToolNames = (
   declared: readonly string[],
   resolver: ToolkitResolver,
-):
-  | { readonly kind: "ok"; readonly names: readonly string[] }
-  | { readonly kind: "failed"; readonly error: ToolkitUnresolved } => {
+): Result.Result<readonly string[], ToolkitUnresolved> => {
   const expanded: string[] = [];
   for (const name of declared) {
     if (!name.includes("*")) {
@@ -197,18 +195,15 @@ const expandToolNames = (
       continue;
     }
     if (!MCP_PATTERN.test(name)) {
-      return { kind: "failed", error: grammarFailure(name, resolver) };
+      return Result.fail(grammarFailure(name, resolver));
     }
     const matched = resolver.matchTools(name);
     if (matched.length === 0) {
-      return {
-        kind: "failed",
-        error: ToolkitUnresolved.make({ message: patternMessage(name, resolver) }),
-      };
+      return Result.fail(ToolkitUnresolved.make({ message: patternMessage(name, resolver) }));
     }
     expanded.push(...matched);
   }
-  return { kind: "ok", names: expanded };
+  return Result.succeed(expanded);
 };
 
 /**
@@ -233,8 +228,8 @@ export const bindToolkit = (
     );
   }
   const expansion = expandToolNames(definition.tools, resolver);
-  if (expansion.kind === "failed") return Effect.fail(expansion.error);
-  const expanded = expansion.names;
+  if (Result.isFailure(expansion)) return Effect.fail(expansion.failure);
+  const expanded = expansion.success;
   // A codemode-exposed tool needs the codemode extension; a deferred one needs `tool_search`.
   const needsCodemode = expanded.some((name) => resolver.codemodeTools.includes(name));
   const needsToolSearch = expanded.some((name) => resolver.tool(name)?.deferred ?? false);

@@ -1,11 +1,9 @@
 import { assert, it } from "@effect/vitest";
+import { makeTempDir } from "../../test-support/platform.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { AgentDoc, type TaskRecord } from "@earendil-works/pi-durable";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { taskStateArbitrary, type TaskStateSample } from "../../test-support/arbitraries.ts";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { stubHostSource } from "../../test-support/stub-model-source.ts";
 import { makeStubPi } from "../../test-support/stub-pi.ts";
 import { createCatalogue } from "./definitions.ts";
@@ -14,7 +12,11 @@ import { registerDelegateTools, renderStatusText } from "../extension/tools.ts";
 import { nullLogSink } from "../runtime/log.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
 import { countingRuntime } from "../../test-support/counting-runtime.ts";
-import { openSessionRuntime, type SessionRuntime } from "../runtime/session.ts";
+import { type SessionRuntime } from "../runtime/session.ts";
+import type { SessionHandle } from "../runtime/handle.ts";
+import { handleFor } from "../../test-support/session-handle.ts";
+import { Ref } from "effect";
+
 import {
   laneViews,
   statusOf,
@@ -33,6 +35,7 @@ import {
   requestState,
 } from "./orchestration/requests.ts";
 import { RunDocV1, RunDocV1WithMode } from "../../test-support/run-doc-v1.ts";
+import { openTestSession, type TestSession } from "../../test-support/seams.ts";
 
 const host: HostDefaults = {
   model: { provider: "stub", modelId: "stub-1" },
@@ -150,8 +153,8 @@ it("a live view has no fixed duration", () => {
 });
 
 it("status reports one row per child and lane counts", async () => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-view-"));
-  const runtime = await openSessionRuntime({
+  const sessionDir = await makeTempDir("delegates-view-");
+  const runtime = await openTestSession({
     identity: { sessionId: "s-1", sessionDir, cwd: sessionDir, agentDir: sessionDir },
     models: new HostModelAdapter(stubHostSource()),
   });
@@ -179,7 +182,7 @@ it("status reports one row per child and lane counts", async () => {
 
     const stub = makeStubPi({ settings: { packages: [] } });
     registerDelegateTools(stub.api, {
-      runtime: () => runtime,
+      session: Ref.makeUnsafe<SessionHandle | undefined>(handleFor(runtime)),
       catalogue: createCatalogue(),
       host,
       launchWaitMs: () => 20_000,
@@ -237,8 +240,8 @@ it("the status mapping covers every durable state", () => {
 });
 
 it("a run with a missing toolkit name reports the diagnostic", async () => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-view-"));
-  const runtime = await openSessionRuntime({
+  const sessionDir = await makeTempDir("delegates-view-");
+  const runtime = await openTestSession({
     identity: { sessionId: "s-1", sessionDir, cwd: sessionDir, agentDir: sessionDir },
     models: new HostModelAdapter(stubHostSource()),
   });
@@ -338,9 +341,9 @@ it("status text shows gates, missing names, children and reviews", () => {
   }
 });
 
-const openView = async (): Promise<SessionRuntime> => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-view-"));
-  return openSessionRuntime({
+const openView = async (): Promise<TestSession> => {
+  const sessionDir = await makeTempDir("delegates-view-");
+  return openTestSession({
     identity: { sessionId: "s-1", sessionDir, cwd: sessionDir, agentDir: sessionDir },
     models: new HostModelAdapter(stubHostSource()),
   });
@@ -439,7 +442,7 @@ it("the session status returns the newest 50 runs and counts the rest", async ()
     const counted = countingRuntime(runtime);
     const stub = makeStubPi({ settings: { packages: [] } });
     registerDelegateTools(stub.api, {
-      runtime: () => counted.runtime,
+      session: Ref.makeUnsafe<SessionHandle | undefined>(handleFor(counted.runtime)),
       catalogue: createCatalogue(),
       host,
       launchWaitMs: () => 5_000,
@@ -736,4 +739,15 @@ it("the view lists a run's pending requests", async () => {
   } finally {
     await runtime.close();
   }
+});
+
+it("statusOf reports failed when a terminal outcome is orphaned", () => {
+  assert.strictEqual(
+    statusOf(recordOf({ status: "terminal", signals: 0, outcome: "orphaned" })),
+    "failed",
+  );
+  assert.strictEqual(
+    statusOf(recordOf({ status: "sleeping", signals: 0, outcome: "none" })),
+    "queued",
+  );
 });

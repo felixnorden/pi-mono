@@ -58,19 +58,19 @@ export interface TuiPlatform {
 /** One lifecycle instance per build; every layer that yields it shares this value (D4). */
 const sessionLayer = SessionLifecycleService.layer;
 
-export const tuiServicesLayer = (
+export const makeTuiServices = (
   host: TuiSessionHost,
   platform: TuiPlatform,
 ): Layer.Layer<TuiServices> => {
   const nodeLayer = NodeChildProcessSpawner.layer.pipe(
     Layer.provide(Layer.mergeAll(NodePath.layer, NodeFileSystem.layer)),
   );
-  const gitExecLayer = GitExecutionService.layer.pipe(Layer.provide(nodeLayer));
+  const gitExecLayer = GitExecutionService.layer().pipe(Layer.provide(nodeLayer));
   const gitLayer = Layer.provide(GitStatusService.layer, gitExecLayer);
-  const previewLayer = PreviewService.make(() => platform.homeDir).pipe(
+  const previewLayer = PreviewService.layer(() => platform.homeDir).pipe(
     Layer.provide(Layer.merge(NodePath.layer, NodeFileSystem.layer)),
   );
-  const configLayer = TuiConfigService.layer.pipe(Layer.provide(NodeFileSystem.layer));
+  const configLayer = TuiConfigService.layer().pipe(Layer.provide(NodeFileSystem.layer));
 
   return Layer.mergeAll(
     configLayer,
@@ -79,8 +79,8 @@ export const tuiServicesLayer = (
     gitExecLayer,
     gitLayer,
     sessionLayer,
-    ActivityService.make(() => host.state),
-    TurnTelemetryService.layer,
+    ActivityService.layer(() => host.state),
+    TurnTelemetryService.layer(),
     UsageTotalsService.layer(() => host.ctx?.sessionManager.getEntries() ?? []).pipe(
       Layer.provide(sessionLayer),
     ),

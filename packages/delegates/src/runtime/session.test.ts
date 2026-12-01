@@ -1,9 +1,5 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { MemoryStorage, type Harness, type Storage } from "@earendil-works/pi-durable";
-import { existsSync } from "node:fs";
-import { mkdtemp, readdir, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { Effect } from "effect";
 import type { CodemodeSandboxBase } from "@earendil-works/pi-codemode/portable";
 import { assert, it } from "@effect/vitest";
@@ -18,15 +14,12 @@ import { launch } from "../domain/orchestration/launch.ts";
 import { HarnessClosed } from "./bridge.ts";
 import { HostModelAdapter } from "./models.ts";
 import type { LogFields, LogLevel, LogSink } from "./log.ts";
-import {
-  openReadOnlyRuntime,
-  openSessionRuntime,
-  storePathFor,
-  type SessionIdentity,
-} from "./session.ts";
+import { openReadOnlyRuntime, storePathFor, type SessionIdentity } from "./session.ts";
+import { openTestSession } from "../../test-support/seams.ts";
+import { existsPath, join, makeTempDir, readDir, writeText } from "../../test-support/platform.ts";
 
 const identityFor = async (sessionId: string): Promise<SessionIdentity> => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-session-"));
+  const sessionDir = await makeTempDir("delegates-session-");
   return {
     sessionId,
     sessionDir,
@@ -78,13 +71,13 @@ const recordingSink = () => {
 
 it("opening a session creates one store under the session directory", async () => {
   const identity = await identityFor("s-1");
-  const runtime = await openSessionRuntime({ identity, models: models() });
+  const runtime = await openTestSession({ identity, models: models() });
   try {
     assert.strictEqual(runtime.storePath, join(identity.sessionDir, "delegates-s-1.sqlite"));
     assert.strictEqual(runtime.storePath, storePathFor(identity));
-    assert.ok(existsSync(runtime.storePath));
+    assert.ok(await existsPath(runtime.storePath));
     assert.strictEqual(runtime.state.kind, "ready");
-    const stores = (await readdir(identity.sessionDir)).filter((name) => name.endsWith(".sqlite"));
+    const stores = (await readDir(identity.sessionDir)).filter((name) => name.endsWith(".sqlite"));
     assert.deepStrictEqual(stores, ["delegates-s-1.sqlite"]);
   } finally {
     await runtime.close();
@@ -93,11 +86,11 @@ it("opening a session creates one store under the session directory", async () =
 
 it("reopening the same identity resumes committed state", async () => {
   const identity = await identityFor("s-1");
-  const first = await openSessionRuntime({ identity, models: models() });
+  const first = await openTestSession({ identity, models: models() });
   await commitProbe(first.harness, 1);
   await first.close();
 
-  const second = await openSessionRuntime({ identity, models: models() });
+  const second = await openTestSession({ identity, models: models() });
   try {
     assert.deepStrictEqual(await second.snapshot(ProbeDoc), { counter: 1 });
     assert.strictEqual(second.state.kind, "ready");
@@ -108,12 +101,12 @@ it("reopening the same identity resumes committed state", async () => {
 
 it("a forked session gets a fresh store", async () => {
   const identity = await identityFor("s-1");
-  const first = await openSessionRuntime({ identity, models: models() });
+  const first = await openTestSession({ identity, models: models() });
   await commitProbe(first.harness, 1);
   await first.close();
 
   const forkedIdentity = { ...identity, sessionId: "s-2" };
-  const forked = await openSessionRuntime({ identity: forkedIdentity, models: models() });
+  const forked = await openTestSession({ identity: forkedIdentity, models: models() });
   try {
     assert.notStrictEqual(forked.storePath, storePathFor(identity));
     assert.strictEqual(await forked.snapshot(ProbeDoc), undefined);
@@ -124,7 +117,7 @@ it("a forked session gets a fresh store", async () => {
 
 it("a read-only open refuses writes but reads", async () => {
   const identity = await identityFor("s-1");
-  const writer = await openSessionRuntime({ identity, models: models() });
+  const writer = await openTestSession({ identity, models: models() });
   await commitProbe(writer.harness, 5);
   await writer.close();
 
@@ -147,7 +140,7 @@ it("a failing storage ends the runtime with its reason", async () => {
   const identity = await identityFor("s-1");
   const { storage, failNext } = failingStorage(new MemoryStorage());
   const states: string[] = [];
-  const runtime = await openSessionRuntime({ identity, models: models(), storage });
+  const runtime = await openTestSession({ identity, models: models(), storage });
   const unsubscribe = runtime.onState((state) => states.push(state.kind));
 
   failNext();
@@ -171,7 +164,7 @@ it("a failed open closes the sandbox", async () => {
   const { storage, failAnyNext } = failingStorage(new MemoryStorage());
   failAnyNext();
   await rejects(
-    openSessionRuntime({ identity, models: models(), storage, sandbox: events.sandbox }),
+    openTestSession({ identity, models: models(), storage, sandbox: events.sandbox }),
     /storage failed/,
   );
   assert.deepStrictEqual(events.events, ["close"]);
@@ -181,7 +174,7 @@ it("a storage failure logs one entry and closes the runtime", async () => {
   const identity = await identityFor("s-1");
   const { storage, failNext } = failingStorage(new MemoryStorage());
   const { sink, entries } = recordingSink();
-  const runtime = await openSessionRuntime({ identity, models: models(), storage, log: sink });
+  const runtime = await openTestSession({ identity, models: models(), storage, log: sink });
   try {
     failNext();
     await rejects(commitProbe(runtime.harness, 1));
@@ -201,9 +194,9 @@ it("a storage failure logs one entry and closes the runtime", async () => {
 it("config diagnostics are logged when delegates.json is invalid", async () => {
   const identity = await identityFor("s-1");
   const path = join(identity.agentDir, "delegates.json");
-  await writeFile(path, "{\n");
+  await writeText(path, "{\n");
   const { sink, entries } = recordingSink();
-  const runtime = await openSessionRuntime({ identity, models: models(), log: sink });
+  const runtime = await openTestSession({ identity, models: models(), log: sink });
   try {
     assert.strictEqual(entries.length, 1);
     assert.strictEqual(entries[0]?.level, "warn");
@@ -231,14 +224,14 @@ it("a failed open closes the storage", async () => {
       return typeof value === "function" ? value.bind(target) : value;
     },
   }) as unknown as Storage;
-  await rejects(openSessionRuntime({ identity, models: models(), storage }));
+  await rejects(openTestSession({ identity, models: models(), storage }));
   assert.strictEqual(closed, true);
 });
 
 it("the injected clock is the runtime clock", async () => {
   const identity = await identityFor("s-1");
   let now = 1_000;
-  const runtime = await openSessionRuntime({ identity, models: models(), now: () => now });
+  const runtime = await openTestSession({ identity, models: models(), now: () => now });
   try {
     assert.strictEqual(runtime.now(), 1_000);
     now = 2_000;
@@ -250,7 +243,7 @@ it("the injected clock is the runtime clock", async () => {
 
 it("the root conversation carries no tools and no extensions", async () => {
   const identity = await identityFor("s-1");
-  const runtime = await openSessionRuntime({ identity, models: models() });
+  const runtime = await openTestSession({ identity, models: models() });
   try {
     const agent = await runtime.root.agent(BACKGROUND_CONTEXT);
     assert.deepStrictEqual(agent.tools, []);
@@ -262,7 +255,7 @@ it("the root conversation carries no tools and no extensions", async () => {
 
 it("the caller signal reaches the harness call", async () => {
   const identity = await identityFor("s-1");
-  const runtime = await openSessionRuntime({ identity, models: models() });
+  const runtime = await openTestSession({ identity, models: models() });
   try {
     const controller = new AbortController();
     let abortedDuring: boolean | undefined;
@@ -292,7 +285,7 @@ it("the caller signal reaches the harness call", async () => {
 it("a skill scan problem reaches the log at open", async () => {
   const identity = await identityFor("s-1");
   const { sink, entries } = recordingSink();
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity,
     models: models(),
     log: sink,
@@ -317,7 +310,7 @@ it("a skill scan problem reaches the log at open", async () => {
 
 it("a viewer reads a store written by a runtime", async () => {
   const identity = await identityFor("s-1");
-  const writer = await openSessionRuntime({ identity, models: models() });
+  const writer = await openTestSession({ identity, models: models() });
   await commitProbe(writer.harness, 1);
   await writer.close();
 
@@ -331,7 +324,7 @@ it("a viewer reads a store written by a runtime", async () => {
 
 it("the read-only viewer satisfies the view port", async () => {
   const identity = await identityFor("s-1");
-  const writer = await openSessionRuntime({ identity, models: models() });
+  const writer = await openTestSession({ identity, models: models() });
   const launched = await launch(
     { kind: "single", agent: "scout", task: "look" },
     {

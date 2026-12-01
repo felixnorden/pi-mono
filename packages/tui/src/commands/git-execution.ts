@@ -77,7 +77,7 @@ export class GitExecutionService extends Context.Service<
    *
    * @param cap - override the default execution cap (tests inject shorter caps)
    */
-  static make(
+  static layer(
     cap: Duration.Input = GIT_EXECUTION_CAP,
   ): Layer.Layer<GitExecutionService, never, CP.ChildProcessSpawner.ChildProcessSpawner> {
     return Layer.effect(
@@ -112,18 +112,11 @@ export class GitExecutionService extends Context.Service<
     );
   }
 
-  /** The real execution service over the platform spawner, with the default 2-second cap. */
-  static readonly layer: Layer.Layer<
-    GitExecutionService,
-    never,
-    CP.ChildProcessSpawner.ChildProcessSpawner
-  > = GitExecutionService.make();
-
   /**
    * A stub execution service for tests, keyed by exact command + args.
    * See {@link makeStubLayer} for the behavior contract.
    */
-  static readonly layerStub = (
+  static readonly layerTest = (
     entries: ReadonlyArray<StubEntry>,
     cap: Duration.Input = GIT_EXECUTION_CAP,
   ): Layer.Layer<GitExecutionService> => makeStubLayer(entries, cap);

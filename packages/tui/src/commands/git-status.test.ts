@@ -23,7 +23,7 @@ import {
 const PRIMARY_ARGS = ["status", "--porcelain=v1", "--branch", "--show-stash"];
 
 const statusLayer = (entries: ReadonlyArray<StubEntry>, cap?: Duration.Input) =>
-  GitStatusService.layer.pipe(Layer.provideMerge(GitExecutionService.layerStub(entries, cap)));
+  GitStatusService.layer.pipe(Layer.provideMerge(GitExecutionService.layerTest(entries, cap)));
 
 const runStatus = (
   entries: ReadonlyArray<StubEntry>,

@@ -23,7 +23,7 @@ const RENDER_WIDTH = 120;
 // (per-consumer gate injection), so its h/j/k/l stay unconditional regardless
 // of the vim toggle.
 const settingsRouter = await Effect.service(VimRouter).pipe(
-  Effect.provide(VimRouter.make(() => true)),
+  Effect.provide(VimRouter.layer(() => true)),
   Effect.runPromise,
 );
 

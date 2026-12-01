@@ -153,7 +153,7 @@ export class FooterRenderService extends Context.Service<
   FooterRenderService,
   { readonly render: (width: number) => Effect.Effect<string[]> }
 >()("@ftrdotdev/pi-tui/ui/footer/FooterRenderService") {
-  static make(port: ChromePort): Layer.Layer<FooterRenderService> {
+  static layer(port: ChromePort): Layer.Layer<FooterRenderService> {
     return Layer.effect(
       FooterRenderService,
       Effect.sync(function () {
@@ -223,7 +223,7 @@ export function installFooter(
       Effect.runSync(
         Effect.context<FooterRenderService>().pipe(
           Effect.provide(
-            FooterRenderService.make({
+            FooterRenderService.layer({
               facts: {
                 ...port.facts,
                 extensionStatuses: () => footerData.getExtensionStatuses(),

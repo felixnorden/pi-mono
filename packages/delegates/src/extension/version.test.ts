@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { join, makeDir, makeTempDir, writeText } from "../../test-support/platform.ts";
 import { readVersionSignals, resolveFromPackage, versionVerdict } from "./version.ts";
 
 it("a version mismatch is refused and names both versions", () => {
@@ -21,28 +22,25 @@ it("a matching or unknown host version passes", () => {
 });
 
 it("reads durable's pin and the host's installed pi-ai", async () => {
-  const { mkdtemp, mkdir, writeFile } = await import("node:fs/promises");
-  const { tmpdir } = await import("node:os");
-  const { join } = await import("node:path");
-  const root = await mkdtemp(join(tmpdir(), "delegates-version-"));
+  const root = await makeTempDir("delegates-version-");
   const durableDir = join(root, "durable");
   const hostDir = join(root, "host");
   const piAiDir = join(root, "pi-ai");
-  await mkdir(durableDir, { recursive: true });
-  await mkdir(hostDir, { recursive: true });
-  await mkdir(piAiDir, { recursive: true });
+  await makeDir(durableDir);
+  await makeDir(hostDir);
+  await makeDir(piAiDir);
   const durable = join(durableDir, "package.json");
   const host = join(hostDir, "package.json");
   const piAi = join(piAiDir, "package.json");
-  await writeFile(
+  await writeText(
     durable,
     JSON.stringify({ version: "1.6.1", dependencies: { "@earendil-works/pi-ai": "1.6.0" } }),
   );
-  await writeFile(
+  await writeText(
     host,
     JSON.stringify({ version: "1.6.0", dependencies: { "@earendil-works/pi-ai": "1.6.0" } }),
   );
-  await writeFile(piAi, JSON.stringify({ version: "1.5.0" }));
+  await writeText(piAi, JSON.stringify({ version: "1.5.0" }));
   const signals = readVersionSignals((specifier) =>
     specifier.includes("pi-durable")
       ? durable
@@ -56,31 +54,28 @@ it("reads durable's pin and the host's installed pi-ai", async () => {
 });
 
 it("reads pi-ai from the host copy, not the extension's nested copy", async () => {
-  const { mkdtemp, mkdir, writeFile } = await import("node:fs/promises");
-  const { tmpdir } = await import("node:os");
-  const { join } = await import("node:path");
-  const root = await mkdtemp(join(tmpdir(), "delegates-version-host-"));
+  const root = await makeTempDir("delegates-version-host-");
   const durableDir = join(root, "durable");
   const hostDir = join(root, "host");
   const nestedDir = join(root, "extension", "pi-ai");
   const hostAiDir = join(hostDir, "node_modules", "@earendil-works", "pi-ai");
-  await mkdir(durableDir, { recursive: true });
-  await mkdir(hostAiDir, { recursive: true });
-  await mkdir(nestedDir, { recursive: true });
+  await makeDir(durableDir);
+  await makeDir(hostAiDir);
+  await makeDir(nestedDir);
   const durable = join(durableDir, "package.json");
   const host = join(hostDir, "package.json");
   const nested = join(nestedDir, "package.json");
   const hostAi = join(hostAiDir, "package.json");
-  await writeFile(
+  await writeText(
     durable,
     JSON.stringify({ version: "1.6.1", dependencies: { "@earendil-works/pi-ai": "1.6.0" } }),
   );
-  await writeFile(
+  await writeText(
     host,
     JSON.stringify({ version: "1.6.0", dependencies: { "@earendil-works/pi-ai": "1.5.0" } }),
   );
-  await writeFile(nested, JSON.stringify({ version: "1.6.0" }));
-  await writeFile(hostAi, JSON.stringify({ version: "1.5.0" }));
+  await writeText(nested, JSON.stringify({ version: "1.6.0" }));
+  await writeText(hostAi, JSON.stringify({ version: "1.5.0" }));
   const signals = readVersionSignals((specifier, parent) => {
     if (specifier === "@earendil-works/pi-durable") return durable;
     if (specifier === "@earendil-works/pi-coding-agent") return host;
@@ -92,19 +87,16 @@ it("reads pi-ai from the host copy, not the extension's nested copy", async () =
 });
 
 it("a malformed manifest reads as unverified", async () => {
-  const { mkdtemp, mkdir, writeFile } = await import("node:fs/promises");
-  const { tmpdir } = await import("node:os");
-  const { join } = await import("node:path");
-  const root = await mkdtemp(join(tmpdir(), "delegates-version-bad-"));
+  const root = await makeTempDir("delegates-version-bad-");
   const durableDir = join(root, "durable");
   const hostDir = join(root, "host");
-  await mkdir(durableDir, { recursive: true });
-  await mkdir(hostDir, { recursive: true });
+  await makeDir(durableDir);
+  await makeDir(hostDir);
   const durable = join(durableDir, "package.json");
   const host = join(hostDir, "package.json");
   // A version that is not a string and a dependency map that is not a map.
-  await writeFile(durable, JSON.stringify({ version: 5 }));
-  await writeFile(host, JSON.stringify({ dependencies: "x" }));
+  await writeText(durable, JSON.stringify({ version: 5 }));
+  await writeText(host, JSON.stringify({ dependencies: "x" }));
   const signals = readVersionSignals((specifier) => {
     if (specifier === "@earendil-works/pi-durable") return durable;
     if (specifier === "@earendil-works/pi-coding-agent") return host;

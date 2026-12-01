@@ -56,59 +56,53 @@ export class DurableBridge extends EffectContext.Service<
       operation: (context: Context) => Promise<A>,
     ) => Effect.Effect<A, HarnessClosed | HarnessFailure>;
     readonly closed: Effect.Effect<HarnessClosed | undefined>;
-    readonly report: (error: unknown) => Effect.Effect<void>;
   }
 >()("@ftrdotdev/pi-delegates/runtime/bridge/DurableBridge") {
   static readonly layer = (calls: HarnessCalls): Layer.Layer<DurableBridge> =>
-    Layer.effect(
-      DurableBridge,
-      Effect.gen(function* () {
-        const closedRef = yield* Ref.make<HarnessClosed | undefined>(undefined);
-
-        const call = <A>(
-          operation: (context: Context) => Promise<A>,
-        ): Effect.Effect<A, HarnessClosed | HarnessFailure> =>
-          Effect.scoped(
-            Effect.gen(function* () {
-              const alreadyClosed = yield* Ref.get(closedRef);
-              if (alreadyClosed !== undefined) return yield* alreadyClosed;
-
-              // The enclosing scope owns the controller: it aborts when the call settles or interrupts.
-              const signal = yield* Effect.abortSignal;
-
-              const attempt: Effect.Effect<A, HarnessClosed | HarnessFailure> = Effect.tryPromise({
-                try: () => calls.call(operation, signal),
-                catch: (error): HarnessClosed | HarnessFailure =>
-                  isFatal(error)
-                    ? HarnessClosed.make({ reason: fatalReason(error) })
-                    : HarnessFailure.make({ reason: fatalReason(error), cause: error }),
-              }).pipe(
-                Effect.catchTag("HarnessClosed", (failure) =>
-                  Effect.gen(function* () {
-                    const current = yield* Ref.modify(closedRef, (value) =>
-                      value === undefined ? [failure, failure] : [value, value],
-                    );
-                    if (current === failure) calls.report?.(failure);
-                    return yield* current;
-                  }),
-                ),
-              );
-              return yield* attempt;
-            }),
-          );
-
-        const closed: Effect.Effect<HarnessClosed | undefined> = Ref.get(closedRef);
-
-        const report = (error: unknown): Effect.Effect<void> =>
-          Effect.sync(() => {
-            calls.report?.(error);
-          });
-
-        return DurableBridge.of({ call, closed, report });
-      }),
-    );
+    Layer.effect(DurableBridge, makeBridge(calls));
 }
 
+/** The bridge's program; `layer` is the only public way to build it. */
+const makeBridge = (calls: HarnessCalls): Effect.Effect<DurableBridge["Service"]> =>
+  Effect.gen(function* () {
+    const closedRef = yield* Ref.make<HarnessClosed | undefined>(undefined);
+
+    const call = <A>(
+      operation: (context: Context) => Promise<A>,
+    ): Effect.Effect<A, HarnessClosed | HarnessFailure> =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const alreadyClosed = yield* Ref.get(closedRef);
+          if (alreadyClosed !== undefined) return yield* alreadyClosed;
+
+          // The enclosing scope owns the controller: it aborts when the call settles or interrupts.
+          const signal = yield* Effect.abortSignal;
+
+          const attempt: Effect.Effect<A, HarnessClosed | HarnessFailure> = Effect.tryPromise({
+            try: () => calls.call(operation, signal),
+            catch: (error): HarnessClosed | HarnessFailure =>
+              isFatal(error)
+                ? HarnessClosed.make({ reason: fatalReason(error) })
+                : HarnessFailure.make({ reason: fatalReason(error), cause: error }),
+          }).pipe(
+            Effect.catchTag("HarnessClosed", (failure) =>
+              Effect.gen(function* () {
+                const current = yield* Ref.modify(closedRef, (value) =>
+                  value === undefined ? [failure, failure] : [value, value],
+                );
+                if (current === failure) calls.report?.(failure);
+                return yield* current;
+              }),
+            ),
+          );
+          return yield* attempt;
+        }),
+      );
+
+    const closed: Effect.Effect<HarnessClosed | undefined> = Ref.get(closedRef);
+
+    return DurableBridge.of({ call, closed });
+  });
 /** Canonical JSON: object keys sorted, arrays in order. */
 export const stableJson = (value: unknown): string => {
   const canonical = (input: unknown): unknown => {

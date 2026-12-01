@@ -6,15 +6,12 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { VimRouter } from "@ftrdotdev/pi-tui";
-import { Effect, Fiber, ManagedRuntime, Predicate, Schema, Stream } from "effect";
+import { Effect, Fiber, Predicate, Schema, Stream } from "effect";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import {
-  endNotice,
-  Inspector,
-  type InspectorEnd,
-  type InspectorService,
-} from "../presentation/inspector.ts";
+import { endNotice, InspectorReadFailed, type InspectorEnd } from "../presentation/inspector.ts";
+import { openInspectorActivation, type InspectorActivation } from "../layers.ts";
+import type { SessionHandle } from "../runtime/handle.ts";
 import {
   runInspectorAction,
   targetLabel,
@@ -41,7 +38,8 @@ import type { SessionRuntime } from "../runtime/session.ts";
 import { errorFields, nullLogSink, type LogSink } from "../runtime/log.ts";
 import { DEFAULT_INSPECT_SHORTCUT } from "../presentation/shortcut.ts";
 import type { ObservationSeam } from "../runtime/observe.ts";
-import type { Timers } from "../runtime/timers.ts";
+import type { Timers } from "../runtime/clock.ts";
+import { Ref } from "effect";
 import type { SessionView } from "../domain/view.ts";
 import type { GateAlertHost } from "./gate-alerts.ts";
 import type { RequestAlertHost } from "./request-alerts.ts";
@@ -121,7 +119,8 @@ export interface InspectorOverrides {
 }
 
 export interface InspectorCommandDeps {
-  readonly runtime: () => SessionRuntime | undefined;
+  /** The current handle; absent before a session opens or after it closes. */
+  readonly session: Ref.Ref<SessionHandle | undefined>;
   readonly host: (ctx: ExtensionContext) => InspectorHost;
   /** The resolved overlay shortcut; defaults to `ctrl+space`. */
   readonly shortcut?: string;
@@ -131,12 +130,10 @@ export interface InspectorCommandDeps {
   readonly action?: (input: Parameters<typeof runInspectorAction>[0]) => Promise<ActionResult>;
 }
 
-/** One activation: one layer, one subscription, one sink registry, one cached snapshot. */
-interface Activation {
+/** One activation: one service, one subscription, one sink registry, one cached snapshot. */
+interface Activation extends InspectorActivation {
   readonly host: InspectorHost;
   readonly shortcut: string;
-  readonly layer: ManagedRuntime.ManagedRuntime<Inspector, unknown>;
-  readonly service: InspectorService;
   readonly runtime: SessionRuntime;
   readonly sinks: Map<string, () => void>;
   latest: InspectorSnapshot;
@@ -144,7 +141,7 @@ interface Activation {
   lastStatus: string | undefined;
   /** The last action's line: persists until the next action or the overlay closes. */
   statusLine: string | null;
-  subscription: Fiber.Fiber<void, unknown> | undefined;
+  subscription: Fiber.Fiber<void, never> | undefined;
   stripMounted: boolean;
   stripRender: (() => void) | undefined;
   stripSink: (() => void) | undefined;
@@ -265,10 +262,7 @@ const readVimEnabled = async (): Promise<boolean> => {
 
 const readVimRouter = async (): Promise<VimRouter["Service"]> => {
   const enabled = await readVimEnabled();
-  return Effect.service(VimRouter).pipe(
-    Effect.provide(VimRouter.make(() => enabled)),
-    Effect.runSync,
-  );
+  return VimRouter.make(() => enabled);
 };
 
 const registerSink = (current: Activation, key: string, sink: () => void): (() => void) => {
@@ -326,17 +320,20 @@ const activate = async (
   options: { readonly writeMarker: boolean },
 ): Promise<void> => {
   if (host.mode !== "tui") return;
-  const runtime = deps.runtime();
-  if (runtime === undefined) return;
+  const handle = Ref.getUnsafe(deps.session);
+  if (handle === undefined) return;
+  const runtime = handle.runtime;
   const alreadyMarked = host.readActivation();
-  const layer = ManagedRuntime.make(Inspector.layer({ runtime, ...deps.inspector }));
-  let service: InspectorService;
+  let opened: InspectorActivation;
   let snapshot: InspectorSnapshot;
   try {
-    service = await layer.runPromise(Inspector);
-    snapshot = await layer.runPromise(service.snapshot);
+    opened = await Effect.runPromise(openInspectorActivation(handle, deps.inspector ?? {}));
+    snapshot = await Effect.runPromise(opened.service.snapshot);
   } catch (error) {
-    await layer.dispose().catch(() => undefined);
+    // The failure keeps its type: a read that failed says so, in one log entry.
+    if (error instanceof InspectorReadFailed) {
+      runtime.log.write("error", "inspector.read_failed", errorFields(error));
+    }
     const line = endNotice({
       kind: "runtime-ended",
       reason: `failed to start: ${messageOf(error)}`,
@@ -344,12 +341,16 @@ const activate = async (
     if (line !== undefined) host.ui.notify(line, "warning");
     return;
   }
+  const service = opened.service;
 
   const current: Activation = {
     host,
     shortcut: deps.shortcut ?? DEFAULT_INSPECT_SHORTCUT,
-    layer,
     service,
+    run: opened.run,
+    fork: opened.fork,
+    interrupt: opened.interrupt,
+    close: opened.close,
     runtime,
     sinks: new Map(),
     latest: snapshot,
@@ -364,12 +365,15 @@ const activate = async (
   if (options.writeMarker && !alreadyMarked) host.appendActivation(true);
   writeStatus(current, activeStatus(snapshot.counts, current.shortcut));
   mountStrip(current);
-  current.subscription = layer.runFork(
-    Stream.runForEach(Stream.drop(service.changes, 1), (next) =>
-      Effect.sync(() => publish(current, next)),
+  current.subscription = await current.fork(
+    Stream.runForEach(
+      // The replay is the snapshot this activation already shows; a publication that
+      // landed before the fork started is a replay too, so drop by revision, once.
+      Stream.dropWhile(service.changes, (next) => next.revision <= snapshot.revision),
+      (next) => Effect.sync(() => publish(current, next)),
     ),
   );
-  layer.runFork(
+  await current.fork(
     Stream.runForEach(service.end, (end) => Effect.sync(() => handleEnd(current, end))),
   );
 };
@@ -441,7 +445,7 @@ const dispatchAction = (
     runtime: current.runtime,
     target,
     verb,
-    refresh: () => current.layer.runPromise(current.service.refresh),
+    refresh: () => current.run(current.service.refresh),
   })
     .then((result) => {
       // The overlay may have closed, or the activation may have been replaced,
@@ -618,7 +622,7 @@ export const registerInspectorOverlay = (pi: ExtensionAPI, deps: InspectorComman
   );
 };
 
-/** Remove the overlay, the strip, the subscription, then dispose the layer. Idempotent. */
+/** Remove the overlay, the strip, the subscription, then close the activation's scope. Idempotent. */
 const teardownActivation = async (
   options: {
     readonly markOff?: boolean;
@@ -639,12 +643,12 @@ const teardownActivation = async (
   }
   current.sinks.clear();
   if (current.subscription !== undefined) {
-    await current.layer.runPromise(Fiber.interrupt(current.subscription)).catch(() => undefined);
+    await current.interrupt(current.subscription).catch(() => undefined);
   }
-  await current.layer.dispose();
+  await current.close();
 };
 
-/** Remove the overlay, the strip, the subscription, then dispose the layer. Idempotent. */
+/** Remove the overlay, the strip, the subscription, then close the activation's scope. Idempotent. */
 export const teardownInspector = (
   options: {
     readonly markOff?: boolean;

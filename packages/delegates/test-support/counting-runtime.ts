@@ -1,3 +1,4 @@
+import { Effect, Layer } from "effect";
 import type { SessionRuntime } from "../src/runtime/session.ts";
 
 export interface SnapshotRead {
@@ -45,3 +46,19 @@ export const countingRuntime = (runtime: SessionRuntime): CountingRuntime => {
       reads.filter((read) => read.kind === kind && (key === undefined || read.key === key)).length,
   };
 };
+
+export interface CountingLayer {
+  /** Constructions so far: a count, never a duration. */
+  builds: number;
+}
+
+/** Wraps a layer and counts its construction. */
+export const countingLayer = <A, E, R>(
+  layer: Layer.Layer<A, E, R>,
+  counter: CountingLayer,
+): Layer.Layer<A, E, R> =>
+  Layer.tap(layer, () =>
+    Effect.sync(() => {
+      counter.builds += 1;
+    }),
+  );

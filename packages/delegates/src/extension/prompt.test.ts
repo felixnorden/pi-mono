@@ -1,8 +1,6 @@
 import { assert, it } from "@effect/vitest";
+import { makeTempDir } from "../../test-support/platform.ts";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import type { AgentDefinition } from "../domain/definitions.ts";
 import { defineAgent, presets } from "../domain/definitions.ts";
 import { presetListArbitrary } from "../../test-support/arbitraries.ts";
@@ -14,7 +12,7 @@ import { DELEGATES_SECTION, renderDelegatesSection, SECTION_BUDGET_CHARS } from 
 
 /** Surfaces register at the first session start, so every test starts one. */
 const started = async (definitions?: readonly AgentDefinition[]) => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-prompt-"));
+  const sessionDir = await makeTempDir("delegates-prompt-");
   const stub = makeStubPi({
     settings: { packages: [] },
     sessionId: "s-1",

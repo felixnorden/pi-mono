@@ -1,7 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { ConversationId, Task, TaskOptions, Tx } from "@earendil-works/pi-durable";
-import { Effect, Schema } from "effect";
+import { Effect, Match, Schema } from "effect";
 import type { SessionRuntime } from "../../runtime/session.ts";
 import { requestId } from "../../runtime/bridge.ts";
 import {
@@ -321,29 +321,21 @@ const assertScriptSize = (script: string): void => {
   }
 };
 
-/** A new request kind must be handled here, or this call fails to compile. */
-const assertNever = (value: never): never => {
-  throw new Error(`Unhandled launch kind: ${String(value)}`);
-};
-
 /** Launches one agent, waits under the soft deadline and returns its view. */
-export const launch = async (request: LaunchRequest, deps: LaunchDeps): Promise<LaunchResult> => {
-  switch (request.kind) {
-    case "fanout":
-      return launchFanout(request, deps);
-    case "review":
-      return launchReview(request, deps);
-    case "workflow":
-      return launchSingle({ kind: "single", agent: request.agent, task: request.script }, deps, {
-        lane: request.lane ?? "workflow",
-        mode: "workflow",
-      });
-    case "single":
-      return launchSingle(request, deps, { lane: "default", mode: "single" });
-    default:
-      return assertNever(request);
-  }
-};
+export const launch = async (request: LaunchRequest, deps: LaunchDeps): Promise<LaunchResult> =>
+  Match.value(request).pipe(
+    Match.discriminators("kind")({
+      single: (r) => launchSingle(r, deps, { lane: "default", mode: "single" }),
+      fanout: (r) => launchFanout(r, deps),
+      review: (r) => launchReview(r, deps),
+      workflow: (r) =>
+        launchSingle({ kind: "single", agent: r.agent, task: r.script }, deps, {
+          lane: r.lane ?? "workflow",
+          mode: "workflow",
+        }),
+    }),
+    Match.exhaustive,
+  );
 
 export interface SingleClaimRequest {
   readonly runTask: Task<RunInput, RunState, RunResult, Record<never, never>>;

@@ -778,7 +778,7 @@ export default function (pi: ExtensionAPI): void {
       const vimEnabled = await runtime.runPromise(withVimSettings((settings) => settings.load));
       const vim = {
         router: Effect.service(VimRouter).pipe(
-          Effect.provide(VimRouter.make(() => vimEnabled)),
+          Effect.provide(VimRouter.layer(() => vimEnabled)),
           Effect.runSync,
         ),
         enabled: vimEnabled,

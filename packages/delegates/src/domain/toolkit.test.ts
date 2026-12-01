@@ -10,7 +10,12 @@ import {
   type AgentDefinition,
 } from "./definitions.ts";
 import { CODING_EXTENSION, SKILLS_EXTENSION } from "../domain/names.ts";
-import { bindToolkit, resolveStoredToolkit, ToolkitUnresolved } from "./toolkit.ts";
+import {
+  bindToolkit,
+  expandToolNames,
+  resolveStoredToolkit,
+  ToolkitUnresolved,
+} from "./toolkit.ts";
 import { planLaunch, type HostDefaults } from "./orchestration/launch.ts";
 
 const host: HostDefaults = {
@@ -198,4 +203,13 @@ it("a stored name that no longer resolves is reported as missing", () => {
     resolver(["coding-tools"], ["read"]),
   ).missing;
   assert.deepStrictEqual(missing, ["gone-extension", "gone-tool"]);
+});
+
+it("the tool names expand as a Result when a pattern matches no tool", () => {
+  const result = expandToolNames(["mcp__missing__*"], resolver([], [])) as {
+    readonly _tag?: string;
+    readonly failure?: ToolkitUnresolved;
+  };
+  assert.strictEqual(result._tag, "Failure");
+  assert.ok(result.failure?.message.includes("mcp__missing__*"), result.failure?.message);
 });

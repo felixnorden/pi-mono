@@ -272,7 +272,7 @@ it.effect("footer frames are byte-identical through both providers at every pinn
           lines.push(line);
         }
         return lines;
-      }).pipe(Effect.provide(FooterRenderService.make(port)));
+      }).pipe(Effect.provide(FooterRenderService.layer(port)));
 
     // Act
     const plainFrames = yield* renderOver(plain);
@@ -299,7 +299,7 @@ it.effect("header frames are byte-identical at every pinned width", () =>
           lines.push(line);
         }
         return lines;
-      }).pipe(Effect.provide(HeaderRenderService.make(port)));
+      }).pipe(Effect.provide(HeaderRenderService.layer(port)));
 
     // Act
     const plainFrames = yield* renderOver(plain);

@@ -1,8 +1,6 @@
 import { MemoryStorage } from "@earendil-works/pi-durable";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { assert, it } from "@effect/vitest";
+import { makeTempDir } from "../../../test-support/platform.ts";
 import { rejects } from "../../../test-support/assertions.ts";
 import { stubHostSource } from "../../../test-support/stub-model-source.ts";
 import { createCatalogue, defineAgent } from "../definitions.ts";
@@ -11,8 +9,10 @@ import { CODING_EXTENSION } from "../names.ts";
 import { control } from "./control.ts";
 import { HostModelAdapter } from "../../runtime/models.ts";
 import type { LogFields, LogLevel, LogSink } from "../../runtime/log.ts";
-import { openSessionRuntime, type SessionRuntime } from "../../runtime/session.ts";
+import { type SessionRuntime } from "../../runtime/session.ts";
+
 import { HostModelMissing, launch, type HostDefaults } from "./launch.ts";
+import { openTestSession, type TestSession } from "../../../test-support/seams.ts";
 
 const host: HostDefaults = {
   model: { provider: "stub", modelId: "stub-1" },
@@ -47,9 +47,9 @@ const open = async (
     readonly text?: string;
     readonly toolCall?: { readonly name: string; readonly arguments: Record<string, unknown> };
   } = {},
-): Promise<SessionRuntime> => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-launch-"));
-  return openSessionRuntime({
+): Promise<TestSession> => {
+  const sessionDir = await makeTempDir("delegates-launch-");
+  return openTestSession({
     identity: { sessionId: "s-1", sessionDir, cwd: sessionDir, agentDir: sessionDir },
     models: new HostModelAdapter(stubHostSource(options)),
     storage: new MemoryStorage(),

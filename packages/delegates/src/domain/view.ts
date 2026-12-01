@@ -8,7 +8,7 @@ import type {
   SessionDocToken,
 } from "@earendil-works/pi-durable";
 import { AgentDoc, type TaskRecord } from "@earendil-works/pi-durable";
-import { Schema } from "effect";
+import { Match, Schema } from "effect";
 import {
   answerText,
   resolverFor,
@@ -18,6 +18,7 @@ import {
   runResultOf,
   type RunResult,
 } from "./run-records.ts";
+import type { SkillsCatalogue } from "./skills.ts";
 import { resolveStoredToolkit, ToolkitDoc, type ToolkitResolver } from "./toolkit.ts";
 import { GateDecision, GateRecord, pendingGates } from "./orchestration/gates.ts";
 import {
@@ -27,7 +28,6 @@ import {
   RequestRecord,
 } from "./orchestration/requests.ts";
 import { ReviewDoc, ReviewRecord } from "./orchestration/review.ts";
-import type { SkillsService } from "./skills.ts";
 import type { McpPresence } from "../runtime/mcp.ts";
 import { conversationId as toConversationId, taskId as toTaskId } from "./ids.ts";
 
@@ -38,7 +38,7 @@ import { conversationId as toConversationId, taskId as toTaskId } from "./ids.ts
 export interface ViewPort {
   readonly harness: Harness;
   readonly registry: Registry;
-  readonly skills: SkillsService;
+  readonly skills: SkillsCatalogue["Service"];
   /** The live runtime's MCP presence; absent in a viewer, which connects to nothing. */
   readonly mcpPresence?: McpPresence;
   /** The clock a derived deadline reads; a viewer without one falls back to the wall clock. */
@@ -133,41 +133,46 @@ const resultOf = (
     : undefined;
 };
 
+type TaskState = TaskRecord<unknown, unknown, unknown>["state"];
+type TerminalOutcome = Extract<TaskState, { readonly status: "terminal" }>["outcome"];
+
+/** A sleeping task's signals decide between queued, waiting and running. */
+const sleepingStatus = (signals: readonly { readonly signal: string }[]): RunStatus => {
+  if (signals.length === 0) return "queued";
+  return signals.some(
+    (signal) => signal.signal === GateDecision.name || signal.signal === RequestDecided.name,
+  )
+    ? "waiting"
+    : "running";
+};
+
+/** A terminal outcome: an abort stopped the run; a fault or an orphan failed it. */
+const terminalStatus = (outcome: TerminalOutcome): RunStatus => {
+  if (outcome.status === "aborted") return "stopped";
+  if (
+    outcome.status === "failed" ||
+    outcome.status === "faulted" ||
+    outcome.status === "orphaned"
+  ) {
+    return "failed";
+  }
+  return runResultOf(outcome.result)?.status ?? "failed";
+};
+
 /** Durable task state → the one status a person reads. */
 export const statusOf = (task: TaskRecord<unknown, unknown, unknown> | undefined): RunStatus => {
   if (task === undefined) return "queued";
-  const state = task.state;
-  switch (state.status) {
-    case "pending":
-      return "queued";
-    case "running":
-    case "completing":
-      return "running";
-    case "waiting":
-      return "waiting";
-    case "sleeping": {
-      const signals = state.signals ?? [];
-      if (signals.length === 0) return "queued";
-      return signals.some(
-        (signal) => signal.signal === GateDecision.name || signal.signal === RequestDecided.name,
-      )
-        ? "waiting"
-        : "running";
-    }
-    case "terminal": {
-      const outcome = state.outcome;
-      if (outcome.status === "aborted") return "stopped";
-      if (
-        outcome.status === "failed" ||
-        outcome.status === "faulted" ||
-        outcome.status === "orphaned"
-      ) {
-        return "failed";
-      }
-      const result = runResultOf(state.outcome.result);
-      return result?.status ?? "failed";
-    }
-  }
+  return Match.value(task.state).pipe(
+    Match.discriminators("status")({
+      pending: () => "queued" as const,
+      running: () => "running" as const,
+      completing: () => "running" as const,
+      waiting: () => "waiting" as const,
+      sleeping: (state) => sleepingStatus(state.signals ?? []),
+      terminal: (state) => terminalStatus(state.outcome),
+    }),
+    Match.exhaustive,
+  );
 };
 
 export const isTerminalStatus = (status: RunStatus): boolean =>

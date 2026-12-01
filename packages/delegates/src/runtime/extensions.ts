@@ -20,8 +20,8 @@ import {
 import { gatedTool } from "../domain/orchestration/gates.ts";
 import { askTool } from "../domain/orchestration/requests.ts";
 import { createRunsExtension, diagnosticSandbox } from "../domain/orchestration/workflow.ts";
+import type { SkillsCatalogue } from "../domain/skills.ts";
 import { ToolkitDoc } from "../domain/toolkit.ts";
-import type { SkillsService } from "../domain/skills.ts";
 import {
   createRunTask,
   type RunInput,
@@ -35,9 +35,10 @@ import {
   type FanoutState,
 } from "../domain/orchestration/fanout.ts";
 import type { AdmissionHost } from "../domain/orchestration/admission.ts";
-import type { SessionRuntime } from "./session.ts";
+import type { Ref } from "effect";
+import type { SessionHandle } from "../runtime/handle.ts";
 import { nullLogSink, type LogSink } from "./log.ts";
-import { systemTimers, type Timers } from "./timers.ts";
+import { systemTimers, type Timers } from "./clock.ts";
 import { mcpTool, type McpHost, type McpPresence } from "./mcp.ts";
 
 export interface RegistryDeps {
@@ -45,12 +46,13 @@ export interface RegistryDeps {
   /** Slice 10 adds the gate rules. */
   readonly gates?: readonly unknown[];
   /** The one catalogue the run task binds skill names against. */
-  readonly skills: SkillsService;
+  readonly skills: SkillsCatalogue["Service"];
   /**
-   * The session runtime, resolved lazily: the registry is built before the
-   * harness opens. Omitted by the read-only runtime, whose tools fail loudly.
+   * The live session handle, read at tool-call time: the registry is built
+   * before the graph fills it. Omitted by the read-only runtime, whose tools
+   * fail loudly.
    */
-  readonly runtime?: () => SessionRuntime;
+  readonly session?: Ref.Ref<SessionHandle | undefined>;
   /** Overrides the sandbox in tests; default one worker sandbox per runtime. */
   readonly sandbox?: CodemodeSandboxBase;
   /** The connected MCP servers; absent when the runtime opens none. */
@@ -75,7 +77,7 @@ export interface DelegatesInstallation {
 }
 
 /** The one skills renderer: it reads the committed document, never a live copy. */
-const skillsSection = (skills: SkillsService) =>
+const skillsSection = (skills: SkillsCatalogue["Service"]) =>
   section("skills", async (input, context) => {
     const doc = await input.read.snapshot(ToolkitDoc, input.conversationId, context);
     const names = doc?.skills ?? [];
@@ -131,7 +133,7 @@ export const createDelegatesRegistry = (deps: RegistryDeps): DelegatesInstallati
       name: CODEMODE_EXTENSION,
     }),
   );
-  registry.install(createRunsExtension(deps.runtime));
+  registry.install(createRunsExtension(deps.session));
   registry.install(defineExtension({ name: RUN_TASK_EXTENSION, tasks: [run, fanout] }));
   registry.install(
     defineExtension({ name: QUESTIONS_EXTENSION, tools: [askTool(deps.log ?? nullLogSink)] }),

@@ -1,4 +1,4 @@
-import { Option, Predicate, Result, Schema } from "effect";
+import { Match, Option, Predicate, Result, Schema } from "effect";
 import type { SessionRuntime } from "../../runtime/session.ts";
 import { RunDoc, RunInputSchema, type RunInput } from "../run-records.ts";
 import { FanoutInputSchema, type FanoutInput } from "./fanout.ts";
@@ -239,13 +239,21 @@ export const decodeStoredInput = <A>(
   return decoded.value;
 };
 
+/** The seven action literals, narrowed, so each branch receives only its own fields. */
+type SteerRequest = Extract<ControlRequest, { readonly action: "steer" }>;
+type StopRequest = Extract<ControlRequest, { readonly action: "stop" }>;
+type GateRequest = Extract<ControlRequest, { readonly action: "approve" | "deny" }>;
+type AnswerRequest = Extract<ControlRequest, { readonly action: "answer" }>;
+type DeclineRequest = Extract<ControlRequest, { readonly action: "decline" }>;
+type ResumeRequest = Extract<ControlRequest, { readonly action: "resume" }>;
+
 export const control = async (input: unknown, deps: ControlDeps): Promise<ControlResult> => {
-  const request = decodeControl(input);
+  const decoded = decodeControl(input);
   const { runtime } = deps;
-  const { doc, task } = await load(request, runtime);
+  const { doc, task } = await load(decoded, runtime);
   const status = statusOf(task);
 
-  if (request.action === "steer") {
+  const steerBranch = async (request: SteerRequest): Promise<ControlResult> => {
     const missing = await missingFor(request.run, runtime);
     if (missing.missing.length > 0) {
       await recordMissing(request.run, doc, missing.missing, runtime);
@@ -276,9 +284,9 @@ export const control = async (input: unknown, deps: ControlDeps): Promise<Contro
       conversation.submit({ type: "input", content: request.message, whenBusy: "steer" }, context),
     );
     return resultOf(request.run, deps);
-  }
+  };
 
-  if (request.action === "stop") {
+  const stopBranch = async (request: StopRequest): Promise<ControlResult> => {
     if (doc.taskId !== null) {
       const ownTask = taskId(doc.taskId);
       await runtime.run((context) => runtime.harness.abortTask(ownTask, context));
@@ -288,9 +296,9 @@ export const control = async (input: unknown, deps: ControlDeps): Promise<Contro
     await cancelRequests(request.run, runtime);
     if (doc.taskId !== null) await awaitSettled(request.run, doc.taskId, deps);
     return resultOf(request.run, deps);
-  }
+  };
 
-  if (request.action === "approve" || request.action === "deny") {
+  const gateBranch = async (request: GateRequest): Promise<ControlResult> => {
     const decided = await decideGate(
       {
         run: request.run,
@@ -309,9 +317,9 @@ export const control = async (input: unknown, deps: ControlDeps): Promise<Contro
       deliveredTaskIds: decided.deliveredTaskIds,
       endedTaskIds: decided.endedTaskIds,
     });
-  }
+  };
 
-  if (request.action === "answer") {
+  const answerBranch = async (request: AnswerRequest): Promise<ControlResult> => {
     const decided = await answerRequest(
       {
         run: request.run,
@@ -341,96 +349,109 @@ export const control = async (input: unknown, deps: ControlDeps): Promise<Contro
     if (outcome !== "settled") runtime.log.write("info", `wait.${outcome}`, { runId: request.run });
     const view = await viewRun(request.run, runtime);
     return { view, text: answerText(request.run, view.status, view.requests) };
-  }
+  };
 
-  if (request.action === "decline") {
+  const declineBranch = async (request: DeclineRequest): Promise<ControlResult> => {
     await declineRequest(
       { run: request.run, request: request.request, sessionId: runtime.sessionId },
       runtime,
     );
     return { text: `decline ${request.run}: cancelled` };
-  }
+  };
 
-  if (doc.mode === "workflow") {
-    throw RunNotResumable.make({
-      message:
-        `Run ${request.run} is a workflow; a script cannot resume. ` +
-        `Launch a new workflow to run it again.`,
-    });
-  }
-
-  if (status !== "failed" && status !== "stopped") {
-    throw RunNotResumable.make({
-      message: `Run ${request.run} is ${status}; only a failed or stopped run can resume.`,
-    });
-  }
-
-  const missing = await missingFor(request.run, runtime);
-  if (missing.missing.length > 0) {
-    await recordMissing(request.run, doc, missing.missing, runtime);
-    throw RunNotResumable.make({
-      message: `Run ${request.run} is missing ${missing.missing.join(", ")}; ${missing.available}.`,
-    });
-  }
-  const previousTask = task;
-  if (previousTask === undefined) {
-    throw RunNotResumable.make({
-      message: `Run ${request.run} has no recorded input to resume.`,
-    });
-  }
-  const previousTaskId = previousTask.id;
-  const seed = { definition: doc.definition, lane: doc.lane };
-  /** One commit creates the resumed task and points the run document at it. */
-  const commitResumed = async (create: (tx: Tx) => Promise<TaskId>): Promise<number> =>
-    runtime.run((context) =>
-      runtime.harness.commit(async (tx) => {
-        const created = await create(tx);
-        const run = await tx.doc(RunDoc, request.run, seed);
-        run.taskId = created;
-        return created;
-      }, context),
-    );
-  let resumedTaskId: number;
-
-  if (previousTask.kind === "delegates.fanout") {
-    const previous = decodeStoredInput(FanoutInputSchema, previousTask.input, request.run);
-    const answeredChildren: { child: number; taskId: number }[] = [];
-    for (const [child, childRunId] of doc.childRunIds.entries()) {
-      const childDoc = await runtime.snapshot(RunDoc, childRunId);
-      if (childDoc?.taskId === null || childDoc?.taskId === undefined) continue;
-      const childTaskNumber = childDoc.taskId;
-      const childTask = await runtime.run((context) =>
-        runtime.harness.getTask(taskId(childTaskNumber), context),
-      );
-      if (statusOf(childTask) === "answered") {
-        answeredChildren.push({ child, taskId: childDoc.taskId });
-      }
+  const resumeBranch = async (request: ResumeRequest): Promise<ControlResult> => {
+    if (doc.mode === "workflow") {
+      throw RunNotResumable.make({
+        message:
+          `Run ${request.run} is a workflow; a script cannot resume. ` +
+          `Launch a new workflow to run it again.`,
+      });
     }
-    const resumed: FanoutInput = {
-      ...previous,
-      submissionKeyPrefix: `${request.run}:resume:${previousTaskId}`,
-      ...(answeredChildren.length === 0 ? {} : { answeredChildren }),
-    };
-    resumedTaskId = await commitResumed((tx) =>
-      tx.createTask(runtime.tasks.fanout, resumed, {
-        ownership: { kind: "conversation" },
-        conversationId: runtime.root.id,
-      }),
-    );
-  } else {
-    const previous = decodeStoredInput(RunInputSchema, previousTask.input, request.run);
-    const resumed: RunInput = {
-      ...previous,
-      submissionKey: `${request.run}:resume:${previousTaskId}`,
-    };
-    resumedTaskId = await commitResumed((tx) =>
-      tx.createTask(runtime.tasks.run, resumed, {
-        ownership: { kind: "conversation" },
-        conversationId: runtime.root.id,
-      }),
-    );
-  }
 
-  await awaitSettled(request.run, resumedTaskId, deps);
-  return resultOf(request.run, deps);
+    if (status !== "failed" && status !== "stopped") {
+      throw RunNotResumable.make({
+        message: `Run ${request.run} is ${status}; only a failed or stopped run can resume.`,
+      });
+    }
+
+    const missing = await missingFor(request.run, runtime);
+    if (missing.missing.length > 0) {
+      await recordMissing(request.run, doc, missing.missing, runtime);
+      throw RunNotResumable.make({
+        message: `Run ${request.run} is missing ${missing.missing.join(", ")}; ${missing.available}.`,
+      });
+    }
+    const previousTask = task;
+    if (previousTask === undefined) {
+      throw RunNotResumable.make({
+        message: `Run ${request.run} has no recorded input to resume.`,
+      });
+    }
+    const previousTaskId = previousTask.id;
+    const seed = { definition: doc.definition, lane: doc.lane };
+    /** One commit creates the resumed task and points the run document at it. */
+    const commitResumed = async (create: (tx: Tx) => Promise<TaskId>): Promise<number> =>
+      runtime.run((context) =>
+        runtime.harness.commit(async (tx) => {
+          const created = await create(tx);
+          const run = await tx.doc(RunDoc, request.run, seed);
+          run.taskId = created;
+          return created;
+        }, context),
+      );
+    let resumedTaskId: number;
+
+    if (previousTask.kind === "delegates.fanout") {
+      const previous = decodeStoredInput(FanoutInputSchema, previousTask.input, request.run);
+      const answeredChildren: { child: number; taskId: number }[] = [];
+      for (const [child, childRunId] of doc.childRunIds.entries()) {
+        const childDoc = await runtime.snapshot(RunDoc, childRunId);
+        if (childDoc?.taskId === null || childDoc?.taskId === undefined) continue;
+        const childTaskNumber = childDoc.taskId;
+        const childTask = await runtime.run((context) =>
+          runtime.harness.getTask(taskId(childTaskNumber), context),
+        );
+        if (statusOf(childTask) === "answered") {
+          answeredChildren.push({ child, taskId: childDoc.taskId });
+        }
+      }
+      const resumed: FanoutInput = {
+        ...previous,
+        submissionKeyPrefix: `${request.run}:resume:${previousTaskId}`,
+        ...(answeredChildren.length === 0 ? {} : { answeredChildren }),
+      };
+      resumedTaskId = await commitResumed((tx) =>
+        tx.createTask(runtime.tasks.fanout, resumed, {
+          ownership: { kind: "conversation" },
+          conversationId: runtime.root.id,
+        }),
+      );
+    } else {
+      const previous = decodeStoredInput(RunInputSchema, previousTask.input, request.run);
+      const resumed: RunInput = {
+        ...previous,
+        submissionKey: `${request.run}:resume:${previousTaskId}`,
+      };
+      resumedTaskId = await commitResumed((tx) =>
+        tx.createTask(runtime.tasks.run, resumed, {
+          ownership: { kind: "conversation" },
+          conversationId: runtime.root.id,
+        }),
+      );
+    }
+
+    await awaitSettled(request.run, resumedTaskId, deps);
+    return resultOf(request.run, deps);
+  };
+
+  // Every action literal has one branch; `Match.exhaustive` refuses a missing one.
+  return await Match.value(decoded).pipe(
+    Match.when({ action: "steer" }, steerBranch),
+    Match.when({ action: "stop" }, stopBranch),
+    Match.whenOr({ action: "approve" }, { action: "deny" }, gateBranch),
+    Match.when({ action: "answer" }, answerBranch),
+    Match.when({ action: "decline" }, declineBranch),
+    Match.when({ action: "resume" }, resumeBranch),
+    Match.exhaustive,
+  );
 };

@@ -1,7 +1,5 @@
 import { assert, it, vi } from "@effect/vitest";
-import { mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, makeTempDir, writeText } from "../../test-support/platform.ts";
 import { DEFAULT_INSPECT_SHORTCUT } from "../presentation/shortcut.ts";
 import {
   INSPECT_SHORTCUT_ENV,
@@ -10,7 +8,7 @@ import {
   resolveInspectShortcut,
 } from "./shortcut.ts";
 
-const agentDir = (): Promise<string> => mkdtemp(join(tmpdir(), "delegates-shortcut-"));
+const agentDir = (): Promise<string> => makeTempDir("delegates-shortcut-");
 
 it("accepts the documented key shapes", () => {
   for (const key of ["ctrl+space", "ctrl+alt+i", "ctrl+shift+i", "f2", "escape"]) {
@@ -27,7 +25,7 @@ it("defaults to ctrl+space", async () => {
 
 it("reads inspectorShortcut from delegates.json", async () => {
   const dir = await agentDir();
-  await writeFile(
+  await writeText(
     join(dir, INSPECT_SHORTCUT_FILE),
     JSON.stringify({ inspectorShortcut: "ctrl+alt+i" }),
   );
@@ -36,7 +34,7 @@ it("reads inspectorShortcut from delegates.json", async () => {
 
 it("an explicit option beats the environment and the file", async () => {
   const dir = await agentDir();
-  await writeFile(
+  await writeText(
     join(dir, INSPECT_SHORTCUT_FILE),
     JSON.stringify({ inspectorShortcut: "ctrl+alt+i" }),
   );
@@ -46,7 +44,7 @@ it("an explicit option beats the environment and the file", async () => {
 
 it("the environment beats the file", async () => {
   const dir = await agentDir();
-  await writeFile(
+  await writeText(
     join(dir, INSPECT_SHORTCUT_FILE),
     JSON.stringify({ inspectorShortcut: "ctrl+alt+i" }),
   );
@@ -56,7 +54,7 @@ it("the environment beats the file", async () => {
 
 it("an invalid file value falls back to the default", async () => {
   const dir = await agentDir();
-  await writeFile(
+  await writeText(
     join(dir, INSPECT_SHORTCUT_FILE),
     JSON.stringify({ inspectorShortcut: "ctrl+nope" }),
   );

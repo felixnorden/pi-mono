@@ -1,0 +1,11 @@
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "Control action \"answer\" is invalid: request is required."
+    }
+  ],
+  "details": {
+    "error": "Control action \"answer\" is invalid: request is required."
+  }
+}

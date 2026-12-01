@@ -1,8 +1,6 @@
 import { MemoryStorage } from "@earendil-works/pi-durable";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { assert, it } from "@effect/vitest";
+import { makeTempDir } from "../../test-support/platform.ts";
 import { stubHostSource } from "../../test-support/stub-model-source.ts";
 import { createCatalogue, defineAgent } from "../domain/definitions.ts";
 import { CODING_EXTENSION } from "../domain/names.ts";
@@ -11,9 +9,11 @@ import { launch, type HostDefaults } from "../domain/orchestration/launch.ts";
 import { RunDoc } from "../domain/run-records.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
 import type { LogFields, LogLevel, LogSink } from "../runtime/log.ts";
-import type { Timers } from "../runtime/timers.ts";
-import { openSessionRuntime, type SessionRuntime } from "../runtime/session.ts";
+import type { Timers } from "../runtime/clock.ts";
+import { type SessionRuntime } from "../runtime/session.ts";
+
 import { runInspectorAction } from "./actions.ts";
+import { openTestSession, type TestSession } from "../../test-support/seams.ts";
 
 const host: HostDefaults = {
   model: { provider: "stub", modelId: "stub-1" },
@@ -66,9 +66,9 @@ const recordingLog = (): {
   };
 };
 
-const openRuntime = async (clock: Recorder, log?: LogSink): Promise<SessionRuntime> => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-actions-"));
-  return openSessionRuntime({
+const openRuntime = async (clock: Recorder, log?: LogSink): Promise<TestSession> => {
+  const sessionDir = await makeTempDir("delegates-actions-");
+  return openTestSession({
     identity: { sessionId: "s-1", sessionDir, cwd: sessionDir, agentDir: sessionDir },
     models: new HostModelAdapter(
       stubHostSource({

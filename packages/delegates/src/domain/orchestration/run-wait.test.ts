@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import type { SessionRuntime } from "../../runtime/session.ts";
-import type { Timers } from "../../runtime/timers.ts";
+import type { Timers } from "../../runtime/clock.ts";
 import { fakeDocRuntime } from "../../../test-support/fake-doc-runtime.ts";
 import { textFor } from "./launch.ts";
 import { ATTENTION_BACKSTOP_MS, ATTENTION_RETRY_MS, waitForRun, waitForTask } from "./run-wait.ts";

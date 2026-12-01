@@ -3,15 +3,13 @@ import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { createCatalogue, type AgentDefinition } from "../domain/definitions.ts";
+import { Ref } from "effect";
 import { viewSession, type SessionView } from "../domain/view.ts";
 import { fileLogSink, errorFields, nullLogSink, type LogSink } from "../runtime/log.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
-import {
-  openReadOnlyRuntime,
-  openSessionRuntime,
-  storePathFor,
-  type SessionRuntime,
-} from "../runtime/session.ts";
+import { openReadOnlyRuntime, storePathFor, type SessionRuntime } from "../runtime/session.ts";
+import { makeSessionSeams, openSessionRuntime, type SessionConfig } from "../layers.ts";
+import type { SessionHandle } from "../runtime/handle.ts";
 import { DEFAULTS } from "../runtime/config.ts";
 import { registerDelegatesCommand } from "./commands.ts";
 import { coexistenceVerdict } from "./guard.ts";
@@ -98,17 +96,19 @@ export const createDelegatesExtension =
     };
     let currentHost: HostDefaults = fallbackHost;
     const inspectorShortcut = resolveInspectShortcut(options.inspectorShortcut);
-    let runtime: SessionRuntime | undefined;
+    let handle: SessionHandle | undefined;
+    /** One source for the current handle: the entry fills it as a session opens. */
+    const current = Ref.makeUnsafe<SessionHandle | undefined>(undefined);
     let gateAlerts: GateAlertWatch | undefined;
     let requestAlerts: RequestAlertWatch | undefined;
     const state: RevocationState = {};
     let surface: "none" | "commands" | "full" = "none";
     /** Runtimes whose close outlived the bound; `session_shutdown` drains them. */
-    const closing: SessionRuntime[] = [];
+    const closing: SessionHandle[] = [];
 
     const inspectorDeps = (): InspectorCommandDeps => ({
-      runtime: () => runtime,
-      host: (ctx) => hostFor(pi, ctx, () => runtime?.log ?? nullLogSink),
+      session: current,
+      host: (ctx) => hostFor(pi, ctx, () => handle?.runtime.log ?? nullLogSink),
       shortcut: inspectorShortcut,
       ...(options.inspector === undefined ? {} : { inspector: options.inspector }),
     });
@@ -165,8 +165,8 @@ export const createDelegatesExtension =
 
       registerDelegatesCommand(pi, {
         definitions: catalogue.all,
-        runtime: () => runtime,
-        log: () => runtime?.log ?? nullLogSink,
+        session: current,
+        log: () => handle?.runtime.log ?? nullLogSink,
         inspector: (ctx) => runDelegatesCommand(inspectorDeps(), ctx),
         revoked: () => state.verdict,
         reader: readStore,
@@ -178,16 +178,12 @@ export const createDelegatesExtension =
       });
 
       registerDelegateTools(pi, {
-        runtime: () => {
-          if (runtime === undefined) {
-            throw new Error("The delegation runtime is not ready; start a session first.");
-          }
-          return runtime;
-        },
+        session: current,
         catalogue,
         host: { model: { provider: "", modelId: "" }, thinkingLevel: "low" },
-        launchWaitMs: () => runtime?.config.launchWaitMs ?? DEFAULTS.launchWaitMs,
-        log: () => runtime?.log ?? nullLogSink,
+        launchWaitMs: () =>
+          Ref.getUnsafe(current)?.runtime.config.launchWaitMs ?? DEFAULTS.launchWaitMs,
+        log: () => Ref.getUnsafe(current)?.runtime.log ?? nullLogSink,
         onRunCreated: (ctx) => ensureInspector(inspectorDeps(), ctx),
       });
     };
@@ -211,8 +207,8 @@ export const createDelegatesExtension =
       await stopGateAlerts();
       await stopRequestAlerts();
       await teardownInspector({ markOff: false });
-      const previous = runtime;
-      runtime = undefined;
+      const previous = handle;
+      handle = undefined;
       if (previous === undefined) return;
       options.onRuntime?.(undefined);
       await closeWithin(
@@ -251,9 +247,9 @@ export const createDelegatesExtension =
       await stopRequestAlerts();
       await teardownInspector({ markOff: false });
       currentHost = hostFrom(ctx, fallbackHost);
-      const previous = runtime;
+      const previous = handle;
       if (previous !== undefined) {
-        runtime = undefined;
+        handle = undefined;
         options.onRuntime?.(undefined);
         await previous.close();
       }
@@ -263,7 +259,7 @@ export const createDelegatesExtension =
           detail: "The pi-ai version could not be read; the identity check did not run.",
         });
       }
-      runtime = await openSessionRuntime({
+      const config: SessionConfig = {
         identity: {
           sessionId: ctx.sessionManager.getSessionId(),
           sessionDir: ctx.sessionManager.getSessionDir(),
@@ -273,17 +269,13 @@ export const createDelegatesExtension =
         models: new HostModelAdapter(ctx.modelRegistry),
         catalogue,
         host: () => currentHost,
-        log,
         projectTrusted: ctx.isProjectTrusted(),
         notify: (message) => ctx.ui.notify(message, "warning"),
-        skills: {
-          cwd: ctx.cwd,
-          agentDir: options.agentDir ?? getAgentDir(),
-          skillPaths: pi.getSettings().skills ?? [],
-        },
-      });
-      options.onRuntime?.(runtime);
-      const failures = runtime.mcp.failures;
+        skillsRoots: pi.getSettings().skills ?? [],
+      };
+      handle = await openSessionRuntime(config, current, makeSessionSeams(config, { log }));
+      options.onRuntime?.(handle.runtime);
+      const failures = handle.runtime.mcp.failures;
       if (failures.length > 0) {
         ctx.ui.notify(
           `MCP servers are not connected: ${failures.map((failure) => failure.server).join(", ")}. ` +
@@ -293,22 +285,22 @@ export const createDelegatesExtension =
       }
       try {
         gateAlerts = startGateAlerts({
-          runtime,
+          runtime: handle.runtime,
           host: inspectorDeps().host(ctx),
           shortcut: inspectorShortcut,
         });
       } catch (error) {
-        runtime.log.write("warn", "inspector.gate_alert_failed", {
+        handle.runtime.log.write("warn", "inspector.gate_alert_failed", {
           detail: error instanceof Error ? error.message : String(error),
         });
       }
       try {
         requestAlerts = startRequestAlerts({
-          runtime,
-          host: requestHostFor(ctx.mode, inspectorDeps().host(ctx), runtime.log),
+          runtime: handle.runtime,
+          host: requestHostFor(ctx.mode, inspectorDeps().host(ctx), handle.runtime.log),
         });
       } catch (error) {
-        runtime.log.write("warn", "inspector.request_alert_failed", {
+        handle.runtime.log.write("warn", "inspector.request_alert_failed", {
           detail: error instanceof Error ? error.message : String(error),
         });
       }
@@ -333,8 +325,8 @@ export const createDelegatesExtension =
       await stopGateAlerts();
       await stopRequestAlerts();
       await teardownInspector({ markOff: false });
-      await runtime?.close();
-      runtime = undefined;
+      await handle?.close();
+      handle = undefined;
       options.onRuntime?.(undefined);
       // A close that settled after the bound was never retried by `closeWithin`.
       for (const overdue of closing.splice(0)) await overdue.close();

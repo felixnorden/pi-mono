@@ -107,7 +107,7 @@ export class SmartCompactionSettingsService extends Context.Service<
     readonly load: Effect.Effect<SmartCompactionSettings>;
   }
 >()("@ftrdotdev/pi-tracker/compaction/settings/SmartCompactionSettingsService") {
-  static make(
+  static layer(
     path: string,
   ): Layer.Layer<SmartCompactionSettingsService, never, FileSystem.FileSystem> {
     return Layer.effect(
@@ -181,5 +181,7 @@ export class SmartCompactionSettingsService extends Context.Service<
     path: string,
     fileSystem: Partial<FileSystem.FileSystem>,
   ): Layer.Layer<SmartCompactionSettingsService> =>
-    SmartCompactionSettingsService.make(path).pipe(Layer.provide(FileSystem.layerNoop(fileSystem)));
+    SmartCompactionSettingsService.layer(path).pipe(
+      Layer.provide(FileSystem.layerNoop(fileSystem)),
+    );
 }

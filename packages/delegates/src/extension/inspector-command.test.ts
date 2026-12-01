@@ -2,11 +2,9 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { MemoryStorage } from "@earendil-works/pi-durable";
-import { Effect } from "effect";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { Effect, Ref } from "effect";
 import { assert, beforeEach, it } from "@effect/vitest";
+import { makeTempDir } from "../../test-support/platform.ts";
 import { fakeObservations } from "../../test-support/fake-observations.ts";
 import { inspectorClock } from "../../test-support/inspector-clock.ts";
 import { makeStubPi, type StubPi } from "../../test-support/stub-pi.ts";
@@ -31,7 +29,8 @@ import {
 } from "../presentation/inspector.ts";
 import { STRIP_KEY, STRIP_PLACEMENT } from "../presentation/strip.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
-import { openSessionRuntime, type SessionRuntime } from "../runtime/session.ts";
+import { type SessionRuntime } from "../runtime/session.ts";
+
 import {
   ACTIVATION_ENTRY,
   ensureInspector,
@@ -45,6 +44,8 @@ import {
 import { OVERLAY_OPTIONS } from "../presentation/overlay.ts";
 import type { RequestNotice } from "../presentation/wording.ts";
 import { DEFAULT_INSPECT_SHORTCUT } from "../presentation/shortcut.ts";
+import { openTestSession, type TestSession } from "../../test-support/seams.ts";
+import type { SessionHandle } from "../runtime/handle.ts";
 
 const plainTheme = {
   fg: (_color: string, text: string): string => text,
@@ -69,9 +70,9 @@ const deployer = defineAgent({
 
 const gatedCatalogue = createCatalogue([deployer]);
 
-const openRuntime = async (log?: LogSink): Promise<SessionRuntime> => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-inspector-command-"));
-  return openSessionRuntime({
+const openRuntime = async (log?: LogSink): Promise<TestSession> => {
+  const sessionDir = await makeTempDir("delegates-inspector-command-");
+  return openTestSession({
     identity: { sessionId: "s-1", sessionDir, cwd: sessionDir, agentDir: sessionDir },
     models: new HostModelAdapter(stubHostSource()),
     storage: new MemoryStorage(),
@@ -187,19 +188,21 @@ const ctxOf = (stub: StubPi): ExtensionContext => stub.context as ExtensionConte
 
 const depsOf = (
   stub: StubPi,
-  runtime: SessionRuntime,
+  runtime: TestSession,
   options: {
     readonly observe?: ReturnType<typeof fakeObservations>;
     readonly view?: () => Promise<SessionView>;
     readonly shortcut?: string;
+    readonly onEndFiber?: () => void;
   } = {},
 ): InspectorCommandDeps => ({
-  runtime: () => runtime,
+  session: Ref.makeUnsafe<SessionHandle | undefined>(runtime.handle),
   host: (ctx) => hostFor(stub.api, ctx),
   ...(options.shortcut === undefined ? {} : { shortcut: options.shortcut }),
   inspector: {
     ...(options.observe === undefined ? {} : { observe: options.observe }),
     ...(options.view === undefined ? {} : { view: options.view }),
+    ...(options.onEndFiber === undefined ? {} : { onEndFiber: () => options.onEndFiber?.() }),
     now: () => 4_000,
     timers: inspectorClock(),
   },
@@ -243,7 +246,7 @@ beforeEach(async () => {
   await reset();
 });
 
-it("activation builds one layer, writes one marker and registers one widget", async () => {
+it("activation resolves one inspector, writes one marker and registers one widget", async () => {
   const stub = makeStubPi({ mode: "tui" });
   const runtime = await openRuntime();
   const fake = fakeObservations();
@@ -371,7 +374,7 @@ it("a second press deactivates everything once", async () => {
   }
 });
 
-it("two presses before the first activation settles build one layer and end off", async () => {
+it("two presses before the first activation settles resolve one inspector and end off", async () => {
   const stub = makeStubPi({ mode: "tui" });
   const runtime = await openRuntime();
   const fake = fakeObservations();
@@ -504,7 +507,7 @@ it("the command prints today's listing outside tui mode and touches nothing", as
     await seedListing(runtime);
     registerDelegatesCommand(stub.api, {
       definitions: createCatalogue().all,
-      runtime: () => runtime,
+      session: Ref.makeUnsafe<SessionHandle | undefined>(runtime.handle),
       log: () => runtime.log,
       inspector: async () => {
         inspectorCalls += 1;
@@ -1218,4 +1221,118 @@ it("a request alert entry is read back on a reload", () => {
   host.appendRequestAlert("request:run:1:12:c1");
 
   assert.deepStrictEqual([...host.readRequestAlerts()], ["request:run:1:12:c1"]);
+});
+
+it("an activation reports the read failure type when the layer fails to build", async () => {
+  const stub = makeStubPi({ mode: "tui" });
+  const log = recordingLog();
+  const runtime = await openRuntime(log.sink);
+  const fake = fakeObservations();
+  const deps = depsOf(stub, runtime, {
+    observe: fake,
+    view: () => Promise.reject(new Error("boom")),
+  });
+  try {
+    await runDelegatesCommand(deps, ctxOf(stub));
+
+    assert.deepStrictEqual(stub.entries, []);
+    assert.strictEqual(stub.widgetCalls.length, 0);
+    const recorded = log.entries.find((entry) => entry.code === "inspector.read_failed");
+    assert.ok(recorded !== undefined, "the read failure is recorded");
+    assert.strictEqual(recorded.level, "error");
+    assert.strictEqual(stub.notices.length, 1);
+    assert.ok(stub.notices[0]?.message.includes("failed to start: boom"));
+  } finally {
+    await reset();
+    await runtime.close();
+  }
+});
+
+it("teardown detaches a sink before it interrupts the subscription when the overlay closes", async () => {
+  const stub = makeStubPi({ mode: "tui" });
+  const runtime = await openRuntime();
+  const events: string[] = [];
+  const fake = fakeObservations({ onDetach: () => events.push("scope-closed") });
+  const views = sequence([liveView("first"), liveView("second")]);
+  const deps = depsOf(stub, runtime, { observe: fake, view: views.read });
+  try {
+    await runDelegatesCommand(deps, ctxOf(stub));
+    const repainting = { requestRender: () => events.push("detach") };
+    widgetFactory(stub)(repainting, plainTheme).render(80);
+    fake.push(RUN_INDEX_ADDRESS);
+    await waitFor(() => views.reads() === 2, "the push published");
+
+    await runDelegatesCommand(deps, ctxOf(stub));
+
+    // Every sink detaches before the activation's scope closes its observations.
+    const firstDetach = events.indexOf("detach");
+    const firstClosed = events.indexOf("scope-closed");
+    assert.ok(firstDetach >= 0, `the sink detached: ${JSON.stringify(events)}`);
+    assert.ok(firstClosed > firstDetach, `the scope closed after: ${JSON.stringify(events)}`);
+    assert.ok(events.slice(firstClosed).every((event) => event === "scope-closed"));
+    const after = events.length;
+    fake.push(RUN_INDEX_ADDRESS);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.strictEqual(events.length, after, "the interrupted subscription repaints nothing");
+  } finally {
+    await reset();
+    await runtime.close();
+  }
+});
+
+it("one inspector is constructed per activation when two activations run", async () => {
+  const stub = makeStubPi({ mode: "tui" });
+  const runtime = await openRuntime();
+  const fake = fakeObservations();
+  const views = sequence([liveView()]);
+  let builds = 0;
+  const deps = depsOf(stub, runtime, {
+    observe: fake,
+    view: views.read,
+    onEndFiber: () => {
+      builds += 1;
+    },
+  });
+  try {
+    await runDelegatesCommand(deps, ctxOf(stub));
+    assert.strictEqual(builds, 1);
+    await runDelegatesCommand(deps, ctxOf(stub));
+    await runDelegatesCommand(deps, ctxOf(stub));
+    assert.strictEqual(builds, 2, "the second activation builds its own inspector");
+
+    await Promise.all([
+      runDelegatesCommand(deps, ctxOf(stub)),
+      runDelegatesCommand(deps, ctxOf(stub)),
+    ]);
+    assert.strictEqual(builds, 3, "a de-duplicated double press adds no second inspector");
+  } finally {
+    await reset();
+    await runtime.close();
+  }
+});
+
+it("a second activation reads the store again instead of reusing the first snapshot", async () => {
+  const stub = makeStubPi({ mode: "tui" });
+  const runtime = await openRuntime();
+  const fake = fakeObservations();
+  const views = sequence([view([]), liveView()]);
+  const deps = depsOf(stub, runtime, { observe: fake, view: views.read });
+  try {
+    await runDelegatesCommand(deps, ctxOf(stub));
+    assert.strictEqual(views.reads(), 1);
+    assert.ok(
+      !widgetFactory(stub)(makeStubTui(), plainTheme).render(80).join("\n").includes("deployer"),
+    );
+
+    await runDelegatesCommand(deps, ctxOf(stub));
+    await runDelegatesCommand(deps, ctxOf(stub));
+
+    assert.strictEqual(views.reads(), 2, "the new activation read the store again");
+    assert.ok(
+      widgetFactory(stub)(makeStubTui(), plainTheme).render(80).join("\n").includes("deployer"),
+    );
+  } finally {
+    await reset();
+    await runtime.close();
+  }
 });

@@ -1,26 +1,20 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { assert, it } from "@effect/vitest";
+import { makeTempDir } from "../../../test-support/platform.ts";
 import { Effect } from "effect";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { stubHostSource } from "../../../test-support/stub-model-source.ts";
 import { HostModelAdapter } from "../../runtime/models.ts";
-import {
-  openReadOnlyRuntime,
-  openSessionRuntime,
-  storePathFor,
-  type SessionIdentity,
-} from "../../runtime/session.ts";
+import { openReadOnlyRuntime, storePathFor, type SessionIdentity } from "../../runtime/session.ts";
+
 import { CODING_EXTENSION, QUESTIONS_EXTENSION } from "../names.ts";
 import type { SessionRuntime } from "../../runtime/session.ts";
 import { nullLogSink, type LogFields, type LogLevel, type LogSink } from "../../runtime/log.ts";
+import type { SkillsCatalogue } from "../skills.ts";
 import { bindToolkit } from "../toolkit.ts";
 import { defineAgent } from "../definitions.ts";
 import { refusingSandbox } from "./workflow-section.ts";
 import { createDelegatesRegistry } from "../../runtime/extensions.ts";
 import type { AdmissionHost } from "./admission.ts";
-import type { SkillsService } from "../skills.ts";
 import { DAY_MS } from "./gates.ts";
 import {
   askTool,
@@ -36,6 +30,7 @@ import {
   type RequestIndexRow,
   type RequestRecord,
 } from "./requests.ts";
+import { openTestSession, type TestSession } from "../../../test-support/seams.ts";
 
 interface DocToken {
   readonly definition: {
@@ -353,13 +348,13 @@ it("an answer that lands before the commit makes the tool return instead of park
 });
 
 it("the registry installs ask under the questions extension", async () => {
-  const skills: SkillsService = {
+  const skills: SkillsCatalogue["Service"] = {
     all: () => [],
     find: () => undefined,
     resolve: () => [],
     render: () => "",
-    diagnostics: () => [],
-    reload: Effect.void,
+    diagnostics: Effect.succeed([]),
+    reload: Effect.succeed([]),
   };
   const admission: AdmissionHost = {
     inspect: () => Promise.reject(new Error("the install must not inspect the harness")),
@@ -518,12 +513,12 @@ it("the tool's cancel hook commits the cancellation once", async () => {
 });
 
 const identityFor = async (sessionId: string): Promise<SessionIdentity> => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-requests-"));
+  const sessionDir = await makeTempDir("delegates-requests-");
   return { sessionId, sessionDir, cwd: sessionDir, agentDir: sessionDir };
 };
 
-const openAt = (identity: SessionIdentity, now: () => number): Promise<SessionRuntime> =>
-  openSessionRuntime({
+const openAt = (identity: SessionIdentity, now: () => number): Promise<TestSession> =>
+  openTestSession({
     identity,
     models: new HostModelAdapter(stubHostSource()),
     now,

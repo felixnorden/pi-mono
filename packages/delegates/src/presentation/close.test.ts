@@ -1,10 +1,8 @@
 import { assert, it } from "@effect/vitest";
+import { makeTempDir } from "../../test-support/platform.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { MemoryStorage, type Storage } from "@earendil-works/pi-durable";
 import { Context, Deferred, Effect, Exit, Fiber, Layer, Scope, Stream } from "effect";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { failingStorage } from "../../test-support/failing-storage.ts";
 import { fakeObservations } from "../../test-support/fake-observations.ts";
 import { inspectorClock } from "../../test-support/inspector-clock.ts";
@@ -12,16 +10,11 @@ import { ProbeDoc } from "../../test-support/probe-doc.ts";
 import { stubHostSource } from "../../test-support/stub-model-source.ts";
 import type { ChildView, RunView, SessionView } from "../domain/view.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
-import type { Timers } from "../runtime/timers.ts";
-import { openSessionRuntime, type SessionRuntime } from "../runtime/session.ts";
-import {
-  endNotice,
-  Inspector,
-  RUN_INDEX_ADDRESS,
-  type InspectorReadFailed,
-  type InspectorService,
-} from "./inspector.ts";
+import type { Timers } from "../runtime/clock.ts";
+
+import { endNotice, Inspector, RUN_INDEX_ADDRESS, type InspectorReadFailed } from "./inspector.ts";
 import type { InspectorDeps } from "./inspector.ts";
+import { openTestSession, type TestSession } from "../../test-support/seams.ts";
 
 const runView = (input: Partial<RunView> & { readonly runId: string }): RunView => ({
   definition: "scout",
@@ -66,9 +59,9 @@ const oneRunningView = (): SessionView => ({
   requests: [],
 });
 
-const openRuntime = async (storage: Storage = new MemoryStorage()): Promise<SessionRuntime> => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-close-"));
-  return openSessionRuntime({
+const openRuntime = async (storage: Storage = new MemoryStorage()): Promise<TestSession> => {
+  const sessionDir = await makeTempDir("delegates-close-");
+  return openTestSession({
     identity: { sessionId: "s-1", sessionDir, cwd: sessionDir, agentDir: sessionDir },
     models: new HostModelAdapter(stubHostSource()),
     storage,
@@ -76,7 +69,7 @@ const openRuntime = async (storage: Storage = new MemoryStorage()): Promise<Sess
 };
 
 interface Built {
-  readonly inspector: InspectorService;
+  readonly inspector: Inspector["Service"];
   readonly scope: Scope.Closeable;
 }
 

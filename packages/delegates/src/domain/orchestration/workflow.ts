@@ -9,7 +9,9 @@ import {
   type ToolPark,
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
-import { Context as EffectContext, Effect, Layer, Schema } from "effect";
+import { Context as EffectContext, Effect, Layer, Ref, Result, Schema } from "effect";
+import type { SessionHandle } from "../../runtime/handle.ts";
+import { SessionRuntimeTag } from "../../runtime/session-tag.ts";
 import type { SessionRuntime } from "../../runtime/session.ts";
 import { requestId } from "../../runtime/bridge.ts";
 import { DefinitionNotFound, type AgentDefinition } from "../definitions.ts";
@@ -113,55 +115,53 @@ const step = <A>(operation: () => Promise<A>): Effect.Effect<A, WorkflowError> =
     },
   });
 
-export interface WorkflowDeps {
-  /** The session runtime, resolved per tool execute: the registry predates the harness. */
-  readonly runtime: () => SessionRuntime;
-}
-
-export interface WorkflowServiceShape {
-  launch(
-    args: typeof LaunchArgs.Type,
-    api: ToolExecutionApi,
-    context: Context,
-  ): Effect.Effect<ChildOutcome, WorkflowError>;
-  launchMany(
-    args: typeof ManyArgs.Type,
-    api: ToolExecutionApi,
-    context: Context,
-  ): Effect.Effect<typeof ChildOutcomes.Type, WorkflowError>;
-  lane(args: typeof LaneArgs.Type): Effect.Effect<LaneView, WorkflowError>;
-  status(args: typeof StatusArgs.Type): Effect.Effect<typeof StatusProjection.Type, WorkflowError>;
-  ref(args: typeof RefArgs.Type): Effect.Effect<typeof RunRef.Type, WorkflowError>;
-  steer(
-    args: typeof SteerArgs.Type,
-    api: ToolExecutionApi,
-    context: Context,
-  ): Effect.Effect<void, WorkflowError>;
-  stop(
-    args: typeof StopArgs.Type,
-    api: ToolExecutionApi,
-    context: Context,
-  ): Effect.Effect<void, WorkflowError>;
-  /**
-   * Commits a pending gate and hands it back: the tool parks on it and answers the
-   * decision, so the service never waits. A gate of another workflow is refused.
-   */
-  gate(
-    args: typeof GateArgs.Type,
-    api: ToolExecutionApi,
-    context: Context,
-  ): Effect.Effect<GateOutcome, WorkflowError>;
-}
-
 /**
- * The script surface as a service. Each tool execute builds its own layer: the
- * layer captures only the lazy runtime getter, so it holds no state.
+ * The script surface as a service. The session graph builds it once per handle:
+ * it reads the runtime from context, so the methods hold no state of their own.
  */
-export class WorkflowService extends EffectContext.Service<WorkflowService, WorkflowServiceShape>()(
-  "@ftrdotdev/pi-delegates/domain/orchestration/workflow/WorkflowService",
-) {
-  static layer = (deps: WorkflowDeps) =>
-    Layer.sync(WorkflowService, () => WorkflowService.of(workflowMethods(deps)));
+export class WorkflowService extends EffectContext.Service<
+  WorkflowService,
+  {
+    launch(
+      args: typeof LaunchArgs.Type,
+      api: ToolExecutionApi,
+      context: Context,
+    ): Effect.Effect<ChildOutcome, WorkflowError>;
+    launchMany(
+      args: typeof ManyArgs.Type,
+      api: ToolExecutionApi,
+      context: Context,
+    ): Effect.Effect<typeof ChildOutcomes.Type, WorkflowError>;
+    lane(args: typeof LaneArgs.Type): Effect.Effect<LaneView, WorkflowError>;
+    status(
+      args: typeof StatusArgs.Type,
+    ): Effect.Effect<typeof StatusProjection.Type, WorkflowError>;
+    ref(args: typeof RefArgs.Type): Effect.Effect<typeof RunRef.Type, WorkflowError>;
+    steer(
+      args: typeof SteerArgs.Type,
+      api: ToolExecutionApi,
+      context: Context,
+    ): Effect.Effect<void, WorkflowError>;
+    stop(
+      args: typeof StopArgs.Type,
+      api: ToolExecutionApi,
+      context: Context,
+    ): Effect.Effect<void, WorkflowError>;
+    /**
+     * Commits a pending gate and hands it back: the tool parks on it and answers the
+     * decision, so the service never waits. A gate of another workflow is refused.
+     */
+    gate(
+      args: typeof GateArgs.Type,
+      api: ToolExecutionApi,
+      context: Context,
+    ): Effect.Effect<GateOutcome, WorkflowError>;
+  }
+>()("@ftrdotdev/pi-delegates/domain/orchestration/workflow/WorkflowService") {
+  static layer = Layer.effect(
+    WorkflowService,
+    Effect.map(SessionRuntimeTag, (runtime) => WorkflowService.of(workflowMethods(runtime))),
+  );
 }
 
 type WorkflowToolkit = {
@@ -239,12 +239,11 @@ const ownerConversation = async (api: ToolExecutionApi, runTaskId: number, conte
 };
 
 const launchChild = async (
-  deps: WorkflowDeps,
+  runtime: SessionRuntime,
   args: typeof LaunchArgs.Type,
   api: ToolExecutionApi,
   context: Context,
 ): Promise<ChildOutcome> => {
-  const runtime = deps.runtime();
   const toolkit = await toolkitOf(api, context);
   const parent = await workflowDocOf(runtime, toolkit.runId);
   const plan = await planChild(runtime, api, args.agent, args.task);
@@ -288,12 +287,11 @@ const launchChild = async (
 type ClaimedChild = LaunchClaim & { readonly createdTaskId?: number };
 
 const launchGroup = async (
-  deps: WorkflowDeps,
+  runtime: SessionRuntime,
   args: typeof ManyArgs.Type,
   api: ToolExecutionApi,
   context: Context,
 ): Promise<{ readonly childRunIds: readonly string[] }> => {
-  const runtime = deps.runtime();
   const toolkit = await toolkitOf(api, context);
   const parent = await workflowDocOf(runtime, toolkit.runId);
   const lane = args.lane ?? parent.lane;
@@ -461,11 +459,10 @@ const gateOfWorkflow = async (
   return { kind: "decided", decision: decisionOf(record) };
 };
 
-const workflowMethods = (deps: WorkflowDeps): WorkflowServiceShape => ({
-  launch: (args, api, context) => step(() => launchChild(deps, args, api, context)),
+const workflowMethods = (runtime: SessionRuntime): WorkflowService["Service"] => ({
+  launch: (args, api, context) => step(() => launchChild(runtime, args, api, context)),
   launchMany: Effect.fnUntraced(function* (args, api, context) {
-    const started = yield* step(() => launchGroup(deps, args, api, context));
-    const runtime = deps.runtime();
+    const started = yield* step(() => launchGroup(runtime, args, api, context));
     const runs = yield* Effect.forEach(
       started.childRunIds,
       (runId) => step(() => childOutcome(runtime, runId)),
@@ -473,12 +470,11 @@ const workflowMethods = (deps: WorkflowDeps): WorkflowServiceShape => ({
     );
     return { runs };
   }),
-  lane: (args) => step(() => laneView(deps.runtime(), args.name)),
-  status: (args) => step(() => statusProjection(deps.runtime(), args.run)),
-  ref: (args) => step(() => runRef(deps.runtime(), args.run)),
+  lane: (args) => step(() => laneView(runtime, args.name)),
+  status: (args) => step(() => statusProjection(runtime, args.run)),
+  ref: (args) => step(() => runRef(runtime, args.run)),
   steer: (args, api, context) =>
     step(async () => {
-      const runtime = deps.runtime();
       const toolkit = await toolkitOf(api, context);
       refuseOwnRun(toolkit, args.run, "steer");
       await control(
@@ -488,7 +484,6 @@ const workflowMethods = (deps: WorkflowDeps): WorkflowServiceShape => ({
     }),
   stop: (args, api, context) =>
     step(async () => {
-      const runtime = deps.runtime();
       const toolkit = await toolkitOf(api, context);
       refuseOwnRun(toolkit, args.run, "stop");
       await control(
@@ -500,19 +495,21 @@ const workflowMethods = (deps: WorkflowDeps): WorkflowServiceShape => ({
 });
 
 /**
- * The service as one program, its layer built per call. This is the tool entry
- * point: each execute builds a layer that captures only the lazy runtime getter,
- * and nothing above this function can provide it.
+ * The service as one program inside the live handle's graph. This is the tool
+ * entry point: the graph already built the layer, so a call only yields it.
  */
 const call = <A>(
-  deps: WorkflowDeps,
-  use: (service: WorkflowServiceShape) => Effect.Effect<A, WorkflowError>,
-): Effect.Effect<A, WorkflowError> =>
-  Effect.gen(function* () {
-    const service = yield* WorkflowService;
-    return yield* use(service);
-    // oxlint-disable-next-line effecttsgo/strict-effect-provide -- entry point
-  }).pipe(Effect.provide(WorkflowService.layer(deps)));
+  current: Ref.Ref<SessionHandle | undefined>,
+  use: (service: WorkflowService["Service"]) => Effect.Effect<A, WorkflowError>,
+): Effect.Effect<A, WorkflowError> => {
+  // The same failure as before: a synchronous throw with the identical message,
+  // so the tool payload stays byte-identical.
+  const handle = Ref.getUnsafe(current);
+  if (handle === undefined) {
+    throw new Error("The delegation runtime is not ready; start a session first.");
+  }
+  return handle.run(Effect.flatMap(WorkflowService, use));
+};
 
 /** A refusal is a value the script can branch on; a mistake throws, so code mode raises. */
 const refusalResult = (error: unknown): ToolExecutionResult => {
@@ -522,17 +519,14 @@ const refusalResult = (error: unknown): ToolExecutionResult => {
   throw error;
 };
 
-/** Runs one command; a refusal comes back as a tool result, anything else throws. */
-const settleOutcome = async <A>(
+/** Runs one command; a refusal comes back as a failure result, anything else throws. */
+export const settleOutcome = async <A>(
   effect: Effect.Effect<A, WorkflowError>,
-): Promise<
-  | { readonly ok: true; readonly value: A }
-  | { readonly ok: false; readonly failure: ToolExecutionResult }
-> => {
+): Promise<Result.Result<A, ToolExecutionResult>> => {
   try {
-    return { ok: true, value: await Effect.runPromise(effect) };
+    return Result.succeed(await Effect.runPromise(effect));
   } catch (error) {
-    return { ok: false, failure: refusalResult(error) };
+    return Result.fail(refusalResult(error));
   }
 };
 
@@ -544,8 +538,8 @@ const settle = async <A>(
   present: (value: A) => unknown,
 ): Promise<ToolExecutionResult> => {
   const settled = await settleOutcome(effect);
-  if (!settled.ok) return settled.failure;
-  return { structuredOutput: jsonOf(present(settled.value)) };
+  if (Result.isFailure(settled)) return settled.failure;
+  return { structuredOutput: jsonOf(present(settled.success)) };
 };
 
 /** A command with no structured value: answer with text, and a refusal as an error result. */
@@ -554,7 +548,7 @@ const settleText = async (
   text: string,
 ): Promise<ToolExecutionResult> => {
   const settled = await settleOutcome(effect);
-  return settled.ok ? { output: [{ type: "text", text }] } : settled.failure;
+  return Result.isSuccess(settled) ? { output: [{ type: "text", text }] } : settled.failure;
 };
 
 const runTool = <T, J = unknown>(options: {
@@ -579,114 +573,113 @@ const runTool = <T, J = unknown>(options: {
       options.execute(decode(options.parameters.schema, raw), api, context),
   });
 
-/** The eight script tools over the service. */
-export const runTools = (runtime: () => SessionRuntime): readonly ToolRegistration[] => {
-  const deps: WorkflowDeps = { runtime };
-  return [
-    runTool({
-      name: "launch",
-      description:
-        "Start one child run in the workflow's lane, wait for it, and return its run id, " +
-        "answer and status.",
-      parameters: declared(LaunchArgs),
-      output: declared(ChildOutcome),
-      execute: (args, api, context) =>
-        settle(
-          call(deps, (service) => service.launch(args, api, context)),
-          (value) => value,
-        ),
-    }),
-    runTool({
-      name: "launch_many",
-      description:
-        "Start a group of child runs in one lane, wait for all of them, and return one " +
-        "run id, answer and status per child.",
-      parameters: declared(ManyArgs),
-      output: declared(ChildOutcomes),
-      execute: (args, api, context) =>
-        settle(
-          call(deps, (service) => service.launchMany(args, api, context)),
-          (value) => value,
-        ),
-    }),
-    runTool({
-      name: "lane",
-      description: "Read one lane's running, queued and answered counts.",
-      parameters: declared(LaneArgs),
-      output: declared(LaneView),
-      execute: (args) =>
-        settle(
-          call(deps, (service) => service.lane(args)),
-          (value) => value,
-        ),
-    }),
-    runTool({
-      name: "status",
-      description:
-        "Read every run of this session, or one run, as run id, definition, lane and status.",
-      parameters: declared(StatusArgs),
-      output: declared(StatusProjection),
-      execute: (args) =>
-        settle(
-          call(deps, (service) => service.status(args)),
-          (value) => value,
-        ),
-    }),
-    runTool({
-      name: "ref",
-      description: "Read one run's id, child conversation and gate run.",
-      parameters: declared(RefArgs),
-      output: declared(RunRef),
-      execute: (args) =>
-        settle(
-          call(deps, (service) => service.ref(args)),
-          (value) => value,
-        ),
-    }),
-    runTool({
-      name: "steer",
-      description: "Send a message to a running child of this workflow.",
-      parameters: declared(SteerArgs),
-      execute: (args, api, context) =>
-        settleText(
-          call(deps, (service) => service.steer(args, api, context)),
-          `steered ${args.run}`,
-        ),
-    }),
-    runTool({
-      name: "stop",
-      description: "Stop a child of this workflow.",
-      parameters: declared(StopArgs),
-      execute: (args, api, context) =>
-        settleText(
-          call(deps, (service) => service.stop(args, api, context)),
-          `stopped ${args.run}`,
-        ),
-    }),
-    runTool({
-      name: "gate",
-      description: "Ask a person to approve or deny a named gate, then return the decision.",
-      parameters: declared(GateArgs),
-      output: declared(GateDecisionOut),
-      execute: async (args, api, context) => {
-        const settled = await settleOutcome(
-          call(deps, (service) => service.gate(args, api, context)),
-        );
-        if (!settled.ok) return settled.failure;
-        const outcome = settled.value;
-        if (outcome.kind === "pending") {
-          return {
-            sleep: { signals: [GateDecision.key(outcome.key)], until: outcome.until },
-          };
-        }
-        return { structuredOutput: { decision: outcome.decision } };
-      },
-    }),
-  ];
-};
+/** The eight script tools over the service, each call entering the live handle. */
+export const runTools = (
+  current: Ref.Ref<SessionHandle | undefined>,
+): readonly ToolRegistration[] => [
+  runTool({
+    name: "launch",
+    description:
+      "Start one child run in the workflow's lane, wait for it, and return its run id, " +
+      "answer and status.",
+    parameters: declared(LaunchArgs),
+    output: declared(ChildOutcome),
+    execute: (args, api, context) =>
+      settle(
+        call(current, (service) => service.launch(args, api, context)),
+        (value) => value,
+      ),
+  }),
+  runTool({
+    name: "launch_many",
+    description:
+      "Start a group of child runs in one lane, wait for all of them, and return one " +
+      "run id, answer and status per child.",
+    parameters: declared(ManyArgs),
+    output: declared(ChildOutcomes),
+    execute: (args, api, context) =>
+      settle(
+        call(current, (service) => service.launchMany(args, api, context)),
+        (value) => value,
+      ),
+  }),
+  runTool({
+    name: "lane",
+    description: "Read one lane's running, queued and answered counts.",
+    parameters: declared(LaneArgs),
+    output: declared(LaneView),
+    execute: (args) =>
+      settle(
+        call(current, (service) => service.lane(args)),
+        (value) => value,
+      ),
+  }),
+  runTool({
+    name: "status",
+    description:
+      "Read every run of this session, or one run, as run id, definition, lane and status.",
+    parameters: declared(StatusArgs),
+    output: declared(StatusProjection),
+    execute: (args) =>
+      settle(
+        call(current, (service) => service.status(args)),
+        (value) => value,
+      ),
+  }),
+  runTool({
+    name: "ref",
+    description: "Read one run's id, child conversation and gate run.",
+    parameters: declared(RefArgs),
+    output: declared(RunRef),
+    execute: (args) =>
+      settle(
+        call(current, (service) => service.ref(args)),
+        (value) => value,
+      ),
+  }),
+  runTool({
+    name: "steer",
+    description: "Send a message to a running child of this workflow.",
+    parameters: declared(SteerArgs),
+    execute: (args, api, context) =>
+      settleText(
+        call(current, (service) => service.steer(args, api, context)),
+        `steered ${args.run}`,
+      ),
+  }),
+  runTool({
+    name: "stop",
+    description: "Stop a child of this workflow.",
+    parameters: declared(StopArgs),
+    execute: (args, api, context) =>
+      settleText(
+        call(current, (service) => service.stop(args, api, context)),
+        `stopped ${args.run}`,
+      ),
+  }),
+  runTool({
+    name: "gate",
+    description: "Ask a person to approve or deny a named gate, then return the decision.",
+    parameters: declared(GateArgs),
+    output: declared(GateDecisionOut),
+    execute: async (args, api, context) => {
+      const settled = await settleOutcome(
+        call(current, (service) => service.gate(args, api, context)),
+      );
+      if (Result.isFailure(settled)) return settled.failure;
+      const outcome = settled.success;
+      if (outcome.kind === "pending") {
+        return {
+          sleep: { signals: [GateDecision.key(outcome.key)], until: outcome.until },
+        };
+      }
+      return { structuredOutput: { decision: outcome.decision } };
+    },
+  }),
+];
 
 /** The `runs` extension: the namespace, the script section and, in a session runtime, the tools. */
-export const createRunsExtension = (runtime?: () => SessionRuntime): Extension =>
+export const createRunsExtension = (session?: Ref.Ref<SessionHandle | undefined>): Extension =>
   defineExtension({
     name: RUNS_EXTENSION,
     namespace: {
@@ -697,7 +690,7 @@ export const createRunsExtension = (runtime?: () => SessionRuntime): Extension =
         "`launch_many` starts a group. Prefer `launch_many` for parallel children: " +
         "the lane cap admits a group, not a single launch.",
     },
-    ...(runtime === undefined ? {} : { tools: runTools(runtime) }),
+    ...(session === undefined ? {} : { tools: runTools(session) }),
     sections: [workflowSection()],
   });
 

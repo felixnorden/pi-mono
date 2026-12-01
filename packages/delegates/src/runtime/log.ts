@@ -1,4 +1,5 @@
 import type { Report } from "@earendil-works/pi-durable";
+import { Context, Layer } from "effect";
 import { appendFileSync } from "node:fs";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
@@ -9,6 +10,16 @@ export interface LogSink {
 }
 
 export const nullLogSink: LogSink = { write: () => {} };
+
+/** The session's one sink; every surface writes diagnostics through it. */
+export class LogSinkService extends Context.Service<LogSinkService, LogSink>()(
+  "@ftrdotdev/pi-delegates/runtime/log/LogSinkService",
+) {
+  /** The one sink; the caller supplies it. */
+  static layer(sink: LogSink): Layer.Layer<LogSinkService> {
+    return Layer.succeed(LogSinkService, sink);
+  }
+}
 
 /** `detail` is display-only: it is never parsed and never classifies state. */
 export const DETAIL_LIMIT = 200;

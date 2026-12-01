@@ -1,11 +1,15 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { AgentDoc } from "@earendil-works/pi-durable";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { assert, it } from "@effect/vitest";
-import { rejects, throws } from "../../../test-support/assertions.ts";
 import { Effect } from "effect";
+import {
+  join,
+  makeDir,
+  makeTempDir,
+  removePath,
+  writeText,
+} from "../../../test-support/platform.ts";
+import { rejects, throws } from "../../../test-support/assertions.ts";
 import { stubHostSource, type StubHostOptions } from "../../../test-support/stub-model-source.ts";
 import { createCatalogue, defineAgent } from "../definitions.ts";
 import { launch, type HostDefaults } from "./launch.ts";
@@ -38,11 +42,8 @@ import { renderStatusText } from "../../extension/tools.ts";
 import type { LogFields, LogLevel, LogSink } from "../../runtime/log.ts";
 import { countingRuntime } from "../../../test-support/counting-runtime.ts";
 import { HostModelAdapter } from "../../runtime/models.ts";
-import {
-  openSessionRuntime,
-  type SessionIdentity,
-  type SessionRuntime,
-} from "../../runtime/session.ts";
+import { type SessionIdentity, type SessionRuntime } from "../../runtime/session.ts";
+import { openTestSession, type TestSession } from "../../../test-support/seams.ts";
 
 const host: HostDefaults = {
   model: { provider: "stub", modelId: "stub-1" },
@@ -50,7 +51,7 @@ const host: HostDefaults = {
 };
 
 const identityFor = async (sessionId: string): Promise<SessionIdentity> => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-control-"));
+  const sessionDir = await makeTempDir("delegates-control-");
   return { sessionId, sessionDir, cwd: sessionDir, agentDir: sessionDir };
 };
 
@@ -82,7 +83,7 @@ const deps = (runtime: SessionRuntime) => ({ runtime, catalogue: createCatalogue
 
 it("steering a running child delivers the message", async () => {
   const hold = deferred();
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity: await identityFor("s-1"),
     models: new HostModelAdapter(stubHostSource({ hold: () => hold.promise })),
   });
@@ -125,7 +126,7 @@ it("steering a running child delivers the message", async () => {
 }, 20_000);
 
 it("a steer without a message is refused and the session still reads", async () => {
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity: await identityFor("s-1"),
     models: new HostModelAdapter(stubHostSource({ text: "done" })),
   });
@@ -153,7 +154,7 @@ it("a steer without a message is refused and the session still reads", async () 
 });
 
 it("stopping ends the run as stopped and keeps its record", async () => {
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity: await identityFor("s-1"),
     models: new HostModelAdapter(stubHostSource({ hang: true })),
   });
@@ -188,7 +189,7 @@ it("stopping ends the run as stopped and keeps its record", async () => {
 
 it("a stopped run is not restarted by reopen", async () => {
   const identity = await identityFor("s-1");
-  const first = await openSessionRuntime({
+  const first = await openTestSession({
     identity,
     models: new HostModelAdapter(stubHostSource({ hang: true })),
   });
@@ -202,7 +203,7 @@ it("a stopped run is not restarted by reopen", async () => {
   );
   await first.close();
 
-  const second = await openSessionRuntime({
+  const second = await openTestSession({
     identity,
     models: new HostModelAdapter(stubHostSource()),
   });
@@ -219,7 +220,7 @@ it("a stopped run is not restarted by reopen", async () => {
 
 it("resume restarts a stopped fanout and signals every child", async () => {
   const hold = deferred();
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity: await identityFor("s-1"),
     models: new HostModelAdapter(stubHostSource({ hold: () => hold.promise })),
   });
@@ -264,7 +265,7 @@ it("resume keeps answered fanout children and restarts the rest", async () => {
     hold: () => hold.promise,
     holdAt: [3],
   });
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity: await identityFor("s-1"),
     models: new HostModelAdapter(source),
   });
@@ -314,7 +315,7 @@ it("resume keeps answered fanout children and restarts the rest", async () => {
 
 it("resume restarts a stopped review and rebuilds its dispositions", async () => {
   const hold = deferred();
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity: await identityFor("s-1"),
     models: new HostModelAdapter(
       stubHostSource({ text: '{"disposition":"accepted"}', hold: () => hold.promise }),
@@ -368,7 +369,7 @@ it("a stored resume input that no longer matches its shape is refused", () => {
 
 it("an interrupted run resumes by itself after reopen", async () => {
   const identity = await identityFor("s-1");
-  const first = await openSessionRuntime({
+  const first = await openTestSession({
     identity,
     models: new HostModelAdapter(stubHostSource({ hang: true })),
   });
@@ -379,7 +380,7 @@ it("an interrupted run resumes by itself after reopen", async () => {
   const firstDoc = await first.snapshot(RunDoc, result.view.runId);
   await first.close();
 
-  const second = await openSessionRuntime({
+  const second = await openTestSession({
     identity,
     models: new HostModelAdapter(stubHostSource({ text: "continued" })),
   });
@@ -396,7 +397,7 @@ it("an interrupted run resumes by itself after reopen", async () => {
 
 it("resume continues a run stopped in this session", async () => {
   const hold = deferred();
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity: await identityFor("s-1"),
     models: new HostModelAdapter(stubHostSource({ hold: () => hold.promise })),
   });
@@ -430,7 +431,7 @@ it("resume continues a run stopped in this session", async () => {
 it("resume refuses a live run without waiting", async () => {
   const hold = deferred();
   const entries: { code: string }[] = [];
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity: await identityFor("s-1"),
     models: new HostModelAdapter(stubHostSource({ hold: () => hold.promise })),
     log: { write: (_level, code) => entries.push({ code }) },
@@ -462,7 +463,7 @@ it("resume refuses a live run without waiting", async () => {
 }, 20_000);
 
 it("resume refuses a finished run naming its status", async () => {
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity: await identityFor("s-1"),
     models: new HostModelAdapter(stubHostSource()),
   });
@@ -485,7 +486,7 @@ it("resume refuses a finished run naming its status", async () => {
 
 it("steering one fanout child uses its child run id", async () => {
   const hold = deferred();
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity: await identityFor("s-1"),
     models: new HostModelAdapter(stubHostSource({ hold: () => hold.promise })),
   });
@@ -534,7 +535,7 @@ it("steering one fanout child uses its child run id", async () => {
 }, 20_000);
 
 it("steering a run with a missing toolkit name names the alternatives", async () => {
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity: await identityFor("s-1"),
     models: new HostModelAdapter(stubHostSource()),
   });
@@ -570,7 +571,7 @@ it("a refused resume records the names that no longer resolve", async () => {
       entries.push({ level, code, fields });
     },
   };
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity: await identityFor("s-1"),
     models: new HostModelAdapter(stubHostSource({ hang: true })),
     log: sink,
@@ -616,7 +617,7 @@ it("a refused resume records the names that no longer resolve", async () => {
 
 it("control missing check reads no child runs", async () => {
   const hold = deferred();
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity: await identityFor("s-1"),
     models: new HostModelAdapter(stubHostSource({ hold: () => hold.promise })),
   });
@@ -670,7 +671,7 @@ it("control missing check reads no child runs", async () => {
 it("a control wait timeout is logged and a settled wait is not", async () => {
   const hold = deferred();
   const entries: { code: string; fields: LogFields }[] = [];
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity: await identityFor("s-1"),
     models: new HostModelAdapter(stubHostSource({ hold: () => hold.promise })),
     log: { write: (_level, code, fields = {}) => entries.push({ code, fields }) },
@@ -710,14 +711,14 @@ it("a control wait timeout is logged and a settled wait is not", async () => {
 }, 20_000);
 
 it("a steer refuses a run whose declared skill was deleted", async () => {
-  const root = await mkdtemp(join(tmpdir(), "delegates-control-skills-"));
-  await mkdir(join(root, "alpha"), { recursive: true });
-  await writeFile(
+  const root = await makeTempDir("delegates-control-skills-");
+  await makeDir(join(root, "alpha"));
+  await writeText(
     join(root, "alpha", "SKILL.md"),
     "---\nname: alpha\ndescription: The alpha skill\n---\n\nALPHA_BODY\n",
   );
   const identity = await identityFor("s-1");
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity,
     models: new HostModelAdapter(stubHostSource({ text: "done" })),
     skills: { cwd: identity.cwd, agentDir: identity.agentDir, skillPaths: [root] },
@@ -736,7 +737,7 @@ it("a steer refuses a run whose declared skill was deleted", async () => {
       { kind: "single", agent: "tester", task: "look" },
       { ...deps(runtime), catalogue: createCatalogue([definition]), waitMs: 10_000 },
     );
-    await rm(join(root, "alpha", "SKILL.md"));
+    await removePath(join(root, "alpha", "SKILL.md"));
     await Effect.runPromise(runtime.skills.reload);
 
     await rejects(
@@ -766,8 +767,8 @@ const openAsker = async (
   source: StubHostOptions,
   now?: () => number,
   log?: LogSink,
-): Promise<SessionRuntime> =>
-  openSessionRuntime({
+): Promise<TestSession> =>
+  openTestSession({
     identity: await identityFor("s-1"),
     models: new HostModelAdapter(stubHostSource(source)),
     ...(now === undefined ? {} : { now }),
@@ -1296,3 +1297,36 @@ it("status names the waiting request", async () => {
     await runtime.close();
   }
 }, 30_000);
+
+it("control names the action's own missing field before run when both are absent", async () => {
+  const runtime = await openTestSession({
+    identity: await identityFor("s-1"),
+    models: new HostModelAdapter(stubHostSource({ text: "done" })),
+  });
+  try {
+    await rejects(
+      control({ action: "answer" }, { runtime, wait: { policy: "commit" } }),
+      (error: unknown) =>
+        error instanceof InvalidControlRequest &&
+        error.message === 'Control action "answer" is invalid: request is required.',
+    );
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("control names run last when the action is complete but the run is absent", async () => {
+  const runtime = await openTestSession({
+    identity: await identityFor("s-1"),
+    models: new HostModelAdapter(stubHostSource({ text: "done" })),
+  });
+  try {
+    await rejects(
+      control({ action: "approve", gate: "deploy" }, { runtime, wait: { policy: "commit" } }),
+      (error: unknown) =>
+        error instanceof InvalidControlRequest && error.message.endsWith("run is required."),
+    );
+  } finally {
+    await runtime.close();
+  }
+});

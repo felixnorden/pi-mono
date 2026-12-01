@@ -63,7 +63,7 @@ it.effect("the footer renders from the port, not from module state", () => {
     assert.ok(lines[0]!.includes("/port/only"));
     assert.strictEqual(cwd.mock.calls.length, 1);
     assert.strictEqual(usage.mock.calls.length, 1);
-  }).pipe(Effect.provide(FooterRenderService.make(port)));
+  }).pipe(Effect.provide(FooterRenderService.layer(port)));
 });
 
 it.effect("the port is live: a changed getter changes the next render", () => {
@@ -82,7 +82,7 @@ it.effect("the port is live: a changed getter changes the next render", () => {
     // Assert: nothing was captured at build time.
     assert.ok(first[0]!.includes("/first/cwd"));
     assert.ok(second[0]!.includes("/second/cwd"));
-  }).pipe(Effect.provide(FooterRenderService.make(port)));
+  }).pipe(Effect.provide(FooterRenderService.layer(port)));
 });
 
 it("the plain provider resolves every fact from the pi context", () => {

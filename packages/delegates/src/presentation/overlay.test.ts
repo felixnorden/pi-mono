@@ -1,7 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
-import { Effect } from "effect";
 import { VimRouter } from "@ftrdotdev/pi-tui";
 import type { GateRow, InspectorRow, InspectorSnapshot, RequestRow } from "./snapshot.ts";
 import { makeDelegatesOverlay, rowsOf } from "./overlay.ts";
@@ -20,8 +19,7 @@ const plainTheme = {
   style: (text: string): string => text,
 } as unknown as Theme;
 
-const vimRouter = (enabled: boolean): VimRouter["Service"] =>
-  Effect.service(VimRouter).pipe(Effect.provide(VimRouter.make(() => enabled)), Effect.runSync);
+const vimRouter = (enabled: boolean): VimRouter["Service"] => VimRouter.make(() => enabled);
 
 const row = (input: Partial<InspectorRow> & { readonly id: string }): InspectorRow => ({
   runId: input.id,

@@ -1,5 +1,6 @@
 import { MemoryStorage } from "@earendil-works/pi-durable";
 import { assert, it } from "@effect/vitest";
+import { makeTempDir } from "../../../test-support/platform.ts";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import {
   dispositionArbitrary,
@@ -7,9 +8,6 @@ import {
   freeTextArbitrary,
   noteArbitrary,
 } from "../../../test-support/arbitraries.ts";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { stubHostSource } from "../../../test-support/stub-model-source.ts";
 import { createCatalogue } from "../definitions.ts";
 import { launch, type HostDefaults } from "./launch.ts";
@@ -22,7 +20,8 @@ import {
 import { viewSession } from "../view.ts";
 import { DEFAULTS } from "../../runtime/config.ts";
 import { HostModelAdapter } from "../../runtime/models.ts";
-import { openSessionRuntime, type SessionIdentity } from "../../runtime/session.ts";
+import { type SessionIdentity } from "../../runtime/session.ts";
+import { openTestSession } from "../../../test-support/seams.ts";
 
 const host: HostDefaults = {
   model: { provider: "stub", modelId: "stub-1" },
@@ -30,7 +29,7 @@ const host: HostDefaults = {
 };
 
 const identityFor = async (sessionId: string): Promise<SessionIdentity> => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-review-"));
+  const sessionDir = await makeTempDir("delegates-review-");
   return { sessionId, sessionDir, cwd: sessionDir, agentDir: sessionDir };
 };
 
@@ -39,7 +38,7 @@ const corpus = (texts: readonly string[]) => stubHostSource({ texts });
 const reviewers = [{ agent: "reviewer" }, { agent: "reviewer" }, { agent: "reviewer" }];
 
 it("each reviewer gets a disposition row", async () => {
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity: await identityFor("s-1"),
     models: new HostModelAdapter(
       corpus([
@@ -82,7 +81,7 @@ it.each(cases)("aggregation follows the policy order: %j", (dispositions, expect
 });
 
 it("a reviewer that fails yields inconclusive", async () => {
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity: await identityFor("s-1"),
     models: new HostModelAdapter(
       stubHostSource({
@@ -108,7 +107,7 @@ it("a reviewer that fails yields inconclusive", async () => {
 });
 
 it("a malformed answer is inconclusive and keeps the raw text", async () => {
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity: await identityFor("s-1"),
     models: new HostModelAdapter(corpus(["looks good to me", '{"disposition":"maybe"}'])),
     storage: new MemoryStorage(),
@@ -175,7 +174,7 @@ it.prop(
 
 it("dispositions survive a reopen", async () => {
   const identity = await identityFor("s-1");
-  const first = await openSessionRuntime({
+  const first = await openTestSession({
     identity,
     models: new HostModelAdapter(
       corpus(['{"disposition":"accepted"}', '{"disposition":"rejected"}']),
@@ -187,7 +186,7 @@ it("dispositions survive a reopen", async () => {
   );
   await first.close();
 
-  const second = await openSessionRuntime({ identity, models: new HostModelAdapter(corpus([])) });
+  const second = await openTestSession({ identity, models: new HostModelAdapter(corpus([])) });
   try {
     const session = await viewSession(second);
     const review = session.reviews[0];

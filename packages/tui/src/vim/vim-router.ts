@@ -25,31 +25,38 @@ export type NavigationIntent = {
  * getter — the settings UI does this so its h/j/k/l stay unconditional.
  *
  * House service pattern (config.ts, header.ts): `Context.Service` class with
- * `static make(...)` → `Layer`. Importable by tracker/inquiry — they already
+ * `static layer(...)` → `Layer`, and `static make(...)` → the service value where
+ * a caller needs the value itself. Importable by tracker/inquiry — they already
  * depend on `effect` via the catalog.
  */
 export class VimRouter extends Context.Service<
   VimRouter,
   { readonly decodeNavigation: (data: string) => NavigationIntent | undefined }
 >()("@ftrdotdev/pi-tui/vim/vim-router/VimRouter") {
-  static make(getVimEnabled: () => boolean): Layer.Layer<VimRouter> {
-    return Layer.succeed(
-      VimRouter,
-      VimRouter.of({
-        decodeNavigation: (data) => {
-          if (!getVimEnabled()) return undefined; // inert when off
-          if (matchesKey(data, "j")) return { kind: "move", dir: "down" };
-          if (matchesKey(data, "k")) return { kind: "move", dir: "up" };
-          if (matchesKey(data, "h")) return { kind: "move", dir: "left" };
-          if (matchesKey(data, "l")) return { kind: "move", dir: "right" };
-          return undefined; // pass through: consumer delegates
-        },
-      }),
-    );
+  /**
+   * The service value over one gate getter. `layer` wraps it for a context; a
+   * caller in promise-land, which needs the intent and not a graph, uses it
+   * directly instead of building a layer to read one value out of it.
+   */
+  static make(getVimEnabled: () => boolean): VimRouter["Service"] {
+    return VimRouter.of({
+      decodeNavigation: (data) => {
+        if (!getVimEnabled()) return undefined; // inert when off
+        if (matchesKey(data, "j")) return { kind: "move", dir: "down" };
+        if (matchesKey(data, "k")) return { kind: "move", dir: "up" };
+        if (matchesKey(data, "h")) return { kind: "move", dir: "left" };
+        if (matchesKey(data, "l")) return { kind: "move", dir: "right" };
+        return undefined; // pass through: consumer delegates
+      },
+    });
+  }
+
+  static layer(getVimEnabled: () => boolean): Layer.Layer<VimRouter> {
+    return Layer.succeed(VimRouter, VimRouter.make(getVimEnabled));
   }
 
   /** Test layer with a stub getter for the toggle (London school). */
   static layerTest(getVimEnabled: () => boolean): Layer.Layer<VimRouter> {
-    return VimRouter.make(getVimEnabled);
+    return VimRouter.layer(getVimEnabled);
   }
 }

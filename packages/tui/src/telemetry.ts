@@ -391,7 +391,7 @@ export class TurnTelemetryService extends Context.Service<
     readonly reset: () => void;
   }
 >()("@ftrdotdev/pi-tui/telemetry/TurnTelemetryService") {
-  static make(now: () => number = () => performance.now()): Layer.Layer<TurnTelemetryService> {
+  static layer(now: () => number = () => performance.now()): Layer.Layer<TurnTelemetryService> {
     return Layer.sync(TurnTelemetryService, () => {
       let tracker = new TurnTelemetryTracker(now);
       return TurnTelemetryService.of({
@@ -403,6 +403,5 @@ export class TurnTelemetryService extends Context.Service<
     });
   }
 
-  static readonly layer = TurnTelemetryService.make();
-  static readonly layerTest = (now?: () => number) => TurnTelemetryService.make(now);
+  static readonly layerTest = (now?: () => number) => TurnTelemetryService.layer(now);
 }

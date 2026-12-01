@@ -352,7 +352,7 @@ const svcCtx = footerCtxDouble({
 });
 
 const footerLayer = (getConfigOverride: () => TuiConfig = getConfig) =>
-  FooterRenderService.make(portFor({ config: getConfigOverride }));
+  FooterRenderService.layer(portFor({ config: getConfigOverride }));
 
 /** The plain provider over the service fixture context. */
 const portFor = (
@@ -421,7 +421,7 @@ it.effect("the footer never renders work-state words", () => {
     assert.ok(!line1.includes("waiting"));
     assert.ok(!line1.includes("done"));
     assert.ok(line1.includes("2s"));
-  }).pipe(Effect.provide(FooterRenderService.make(portFor({ state: () => liveState }))));
+  }).pipe(Effect.provide(FooterRenderService.layer(portFor({ state: () => liveState }))));
 });
 
 it("the footer drops the cache-hit chip and keeps token totals and cost", () => {
@@ -515,7 +515,7 @@ it.effect("styles the line-2 separators with the theme's dim token", () => {
     assert.ok(line.includes("↑"));
     assert.ok(dims.includes(" | "));
     assert.ok(dims.filter((text) => text === " · ").length >= 2);
-  }).pipe(Effect.provide(FooterRenderService.make(themedPort(spyTheme))));
+  }).pipe(Effect.provide(FooterRenderService.layer(themedPort(spyTheme))));
 });
 
 it.effect(
@@ -715,7 +715,7 @@ it.effect("the split yields before the total on narrow widths", () => {
     assert.strictEqual(Date.now(), base);
   }).pipe(
     Effect.provide(
-      FooterRenderService.make(portFor({ state: () => liveState, config: () => bareConfig })),
+      FooterRenderService.layer(portFor({ state: () => liveState, config: () => bareConfig })),
     ),
   );
 });

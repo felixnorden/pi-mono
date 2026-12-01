@@ -2,7 +2,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { JsonObject, Observer, WatchCall, WatchEnd } from "@earendil-works/pi-durable";
 import type { SessionRuntime } from "../src/runtime/session.ts";
 import { nullLogSink, type LogSink } from "../src/runtime/log.ts";
-import type { Timers } from "../src/runtime/timers.ts";
+import type { Timers } from "../src/runtime/clock.ts";
 
 /** The token shape the double reads: the address and, for a family, its key. */
 interface DocToken {

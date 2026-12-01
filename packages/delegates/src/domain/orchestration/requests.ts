@@ -13,7 +13,7 @@ import {
 import { obj, str } from "@earendil-works/pi-schema";
 import { Schema } from "effect";
 import type { SessionRuntime } from "../../runtime/session.ts";
-import type { LogSink } from "../../runtime/log.ts";
+import { errorFields, type LogSink } from "../../runtime/log.ts";
 import type { ViewPort } from "../view.ts";
 import { taskId as toTaskId } from "../ids.ts";
 import { ToolkitDoc } from "../toolkit.ts";
@@ -766,4 +766,17 @@ export const pruneRequests = async (runtime: SessionRuntime): Promise<number> =>
       return stale.length;
     }, context),
   );
+};
+
+/**
+ * The start-up sweep: prune, report the count, and never fail the session. A
+ * failed sweep is one warning; the next start retries it.
+ */
+export const sweepRequests = async (runtime: SessionRuntime): Promise<void> => {
+  try {
+    const pruned = await pruneRequests(runtime);
+    if (pruned > 0) runtime.log.write("info", "requests.pruned", { retired: pruned });
+  } catch (error) {
+    runtime.log.write("warn", "requests.prune_failed", errorFields(error));
+  }
 };

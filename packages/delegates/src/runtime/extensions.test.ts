@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { throws } from "../../test-support/assertions.ts";
 import type { AdmissionHost } from "../domain/orchestration/admission.ts";
+import type { SkillsCatalogue } from "../domain/skills.ts";
 import { WORKFLOW_SECTION_KEY, refusingSandbox } from "../domain/orchestration/workflow-section.ts";
 import {
   CODING_EXTENSION,
@@ -12,16 +13,15 @@ import {
   SKILLS_EXTENSION,
   QUESTIONS_EXTENSION,
 } from "../domain/names.ts";
-import type { SkillsService } from "../domain/skills.ts";
 import { createDelegatesRegistry } from "./extensions.ts";
 
-const skills: SkillsService = {
+const skills: SkillsCatalogue["Service"] = {
   all: () => [],
   find: () => undefined,
   resolve: () => [],
   render: () => "",
-  diagnostics: () => [],
-  reload: Effect.void,
+  diagnostics: Effect.succeed([]),
+  reload: Effect.succeed([]),
 };
 
 const admission: AdmissionHost = {

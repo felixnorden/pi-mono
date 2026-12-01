@@ -1,0 +1,41 @@
+{
+  "revision": 2,
+  "rows": [
+    {
+      "id": "run:run:golden",
+      "runId": "run:golden",
+      "parentId": null,
+      "childCount": 0,
+      "label": "deployer",
+      "lane": "default",
+      "status": "running",
+      "conversationId": 10,
+      "taskId": 8,
+      "gates": [],
+      "requests": [],
+      "diagnostic": null,
+      "durationMs": null,
+      "tool": "bash",
+      "slot": "running",
+      "idleMs": 3000
+    }
+  ],
+  "gates": [],
+  "requests": [],
+  "lanes": [
+    {
+      "name": "default",
+      "running": 1,
+      "queued": 0,
+      "answered": 0
+    }
+  ],
+  "counts": {
+    "running": 1,
+    "queued": 0,
+    "waiting": 0,
+    "gates": 0,
+    "requests": 0
+  },
+  "omitted": 0
+}

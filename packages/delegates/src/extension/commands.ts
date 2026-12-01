@@ -11,12 +11,14 @@ import {
 } from "../domain/orchestration/requests.ts";
 import { laneLine, runStatusLine } from "../presentation/wording.ts";
 import { errorFields, fileLogSink, type LogSink } from "../runtime/log.ts";
-import type { SessionRuntime } from "../runtime/session.ts";
+import type { SessionHandle } from "../runtime/handle.ts";
+import { Effect, Ref } from "effect";
 import { noticeFor, type RefusedVerdict } from "./revocation.ts";
 
 export interface CommandDeps {
   readonly definitions: readonly AgentDefinition[];
-  readonly runtime?: () => SessionRuntime | undefined;
+  /** The current handle; absent before a session opens or after it closes. */
+  readonly session?: Ref.Ref<SessionHandle | undefined>;
   readonly log: () => LogSink;
   /** The TUI toggle; every other mode prints the listing below. */
   readonly inspector?: (ctx: ExtensionContext) => Promise<void>;
@@ -69,7 +71,7 @@ const answerFromCommand = async (
   deps: CommandDeps,
   text: string,
 ): Promise<void> => {
-  const runtime = deps.runtime?.();
+  const runtime = deps.session === undefined ? undefined : Ref.getUnsafe(deps.session)?.runtime;
   if (runtime === undefined) {
     ctx.ui.notify("The delegation runtime is not ready.", "error");
     return;
@@ -171,7 +173,7 @@ export const printDelegatesListing = async (
       ` — skills: ${(definition.skills ?? []).join(", ") || "none"}` +
       ` — gates: ${definition.approval.gates.map((gate) => gate.name).join(", ") || "none"}`,
   );
-  const runtime = deps.runtime?.();
+  const runtime = deps.session === undefined ? undefined : Ref.getUnsafe(deps.session)?.runtime;
   if (runtime !== undefined) {
     try {
       const session = await viewSession(runtime);
@@ -181,7 +183,7 @@ export const printDelegatesListing = async (
         lines.push(`gate ${gate.gate} pending for ${gate.runId}`);
       }
       lines.push(...requestLines(session.requests, runtime.now()));
-      for (const diagnostic of runtime.skills.diagnostics()) {
+      for (const diagnostic of Effect.runSync(runtime.skills.diagnostics)) {
         lines.push(`${diagnostic.code}: ${diagnostic.detail}`);
       }
     } catch (error) {

@@ -1,5 +1,5 @@
 import { Deferred, Effect, Exit } from "effect";
-import type { Timers } from "../src/runtime/timers.ts";
+import type { Timers } from "../src/runtime/clock.ts";
 
 export interface InspectorClock extends Timers {
   /** Delay of every armed timer, in arm order. */

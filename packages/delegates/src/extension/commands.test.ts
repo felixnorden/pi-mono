@@ -1,21 +1,22 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { readFileSync } from "node:fs";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { assert, it } from "@effect/vitest";
+import { join, makeTempDir, readText } from "../../test-support/platform.ts";
 import { stubHostSource } from "../../test-support/stub-model-source.ts";
 import { makeStubPi } from "../../test-support/stub-pi.ts";
 import { defineAgent } from "../domain/definitions.ts";
+import { Ref } from "effect";
 import { RunDoc, RunIndexDoc } from "../domain/run-records.ts";
 import { RequestDoc, RequestIndexDoc } from "../domain/orchestration/requests.ts";
 import type { SessionView } from "../domain/view.ts";
 import { nullLogSink, type LogSink } from "../runtime/log.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
-import { openSessionRuntime } from "../runtime/session.ts";
+
 import { noticeFor, type RefusedVerdict } from "./revocation.ts";
 import { printDelegatesListing, parseAnswerArgs, registerDelegatesCommand } from "./commands.ts";
+import { openTestSession } from "../../test-support/seams.ts";
+import type { SessionHandle } from "../runtime/handle.ts";
+import { handleFor } from "../../test-support/session-handle.ts";
 
 const refused: RefusedVerdict = {
   kind: "refused",
@@ -83,8 +84,8 @@ it("the delegates command lists each definition's declared skills", async () => 
 });
 
 it("the listing prints each run's mode except for single", async () => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-command-"));
-  const runtime = await openSessionRuntime({
+  const sessionDir = await makeTempDir("delegates-command-");
+  const runtime = await openTestSession({
     identity: { sessionId: "s-1", sessionDir, cwd: sessionDir, agentDir: sessionDir },
     models: new HostModelAdapter(stubHostSource()),
   });
@@ -105,7 +106,7 @@ it("the listing prints each run's mode except for single", async () => {
     const stub = makeStubPi();
     await printDelegatesListing(stub.context as ExtensionContext, {
       definitions: [],
-      runtime: () => runtime,
+      session: Ref.makeUnsafe<SessionHandle | undefined>(handleFor(runtime)),
       log: () => nullLogSink,
     });
     const notice = stub.notices.at(-1)?.message ?? "";
@@ -171,7 +172,7 @@ it("a refused listing on a missing store prints the message alone", async () => 
 });
 
 it("a refused listing with a failing reader prints the message and one line", async () => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-command-"));
+  const sessionDir = await makeTempDir("delegates-command-");
   const stub = makeStubPi({ sessionDir, mode: "rpc" });
   registerDelegatesCommand(stub.api, {
     definitions: [],
@@ -187,7 +188,7 @@ it("a refused listing with a failing reader prints the message and one line", as
   assert.ok(notice.startsWith(refused.message), notice);
   assert.strictEqual(notice.split("\n").at(-1), "The stored runs could not be read.");
   assert.ok(notice.startsWith(noticeFor(refused)), notice);
-  const entries = readFileSync(join(sessionDir, "delegates.log"), "utf8")
+  const entries = (await readText(join(sessionDir, "delegates.log")))
     .trim()
     .split("\n")
     .map((line) => JSON.parse(line) as { code: string });
@@ -257,8 +258,8 @@ it("the refused listing prints a pending request", async () => {
 });
 
 it("the listing adds a request line", async () => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-command-"));
-  const runtime = await openSessionRuntime({
+  const sessionDir = await makeTempDir("delegates-command-");
+  const runtime = await openTestSession({
     identity: { sessionId: "s-1", sessionDir, cwd: sessionDir, agentDir: sessionDir },
     models: new HostModelAdapter(stubHostSource()),
     now: () => 10_000,
@@ -288,7 +289,7 @@ it("the listing adds a request line", async () => {
     const stub = makeStubPi();
     await printDelegatesListing(stub.context as ExtensionContext, {
       definitions: [],
-      runtime: () => runtime,
+      session: Ref.makeUnsafe<SessionHandle | undefined>(handleFor(runtime)),
       log: () => nullLogSink,
     });
     const notice = stub.notices.at(-1)?.message ?? "";
@@ -300,7 +301,7 @@ it("the listing adds a request line", async () => {
     }, BACKGROUND_CONTEXT);
     await printDelegatesListing(stub.context as ExtensionContext, {
       definitions: [],
-      runtime: () => runtime,
+      session: Ref.makeUnsafe<SessionHandle | undefined>(handleFor(runtime)),
       log: () => nullLogSink,
     });
     const expired = stub.notices.at(-1)?.message ?? "";
@@ -311,8 +312,8 @@ it("the listing adds a request line", async () => {
 });
 
 it("the answer picker offers free text only when the request allows it", async () => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-answer-"));
-  const runtime = await openSessionRuntime({
+  const sessionDir = await makeTempDir("delegates-answer-");
+  const runtime = await openTestSession({
     identity: { sessionId: "s-offer", sessionDir, cwd: sessionDir, agentDir: sessionDir },
     models: new HostModelAdapter(stubHostSource()),
   });
@@ -345,7 +346,7 @@ it("the answer picker offers free text only when the request allows it", async (
     registerDelegatesCommand(stub.api, {
       definitions: [],
       log: () => nullLogSink,
-      runtime: () => runtime,
+      session: Ref.makeUnsafe<SessionHandle | undefined>(handleFor(runtime)),
     });
     const handler = stub.registrations.commandHandlers.get("delegates:answer");
     assert.ok(handler !== undefined);
@@ -374,8 +375,8 @@ it("the answer picker offers free text only when the request allows it", async (
 }, 30_000);
 
 it("a failed direct answer writes one command.answer_failed line", async () => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-answer-"));
-  const runtime = await openSessionRuntime({
+  const sessionDir = await makeTempDir("delegates-answer-");
+  const runtime = await openTestSession({
     identity: { sessionId: "s-direct", sessionDir, cwd: sessionDir, agentDir: sessionDir },
     models: new HostModelAdapter(stubHostSource()),
   });
@@ -386,7 +387,7 @@ it("a failed direct answer writes one command.answer_failed line", async () => {
     registerDelegatesCommand(stub.api, {
       definitions: [],
       log: () => log,
-      runtime: () => runtime,
+      session: Ref.makeUnsafe<SessionHandle | undefined>(handleFor(runtime)),
     });
     const handler = stub.registrations.commandHandlers.get("delegates:answer");
     assert.ok(handler !== undefined);
@@ -407,8 +408,8 @@ it("a failed direct answer writes one command.answer_failed line", async () => {
 }, 30_000);
 
 it("the answer command declines only when the answer dialog is cancelled", async () => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-answer-"));
-  const runtime = await openSessionRuntime({
+  const sessionDir = await makeTempDir("delegates-answer-");
+  const runtime = await openTestSession({
     identity: { sessionId: "s-answer", sessionDir, cwd: sessionDir, agentDir: sessionDir },
     models: new HostModelAdapter(stubHostSource()),
   });
@@ -440,7 +441,7 @@ it("the answer command declines only when the answer dialog is cancelled", async
     registerDelegatesCommand(stub.api, {
       definitions: [],
       log: () => nullLogSink,
-      runtime: () => runtime,
+      session: Ref.makeUnsafe<SessionHandle | undefined>(handleFor(runtime)),
     });
     const handler = stub.registrations.commandHandlers.get("delegates:answer");
     assert.ok(handler !== undefined);

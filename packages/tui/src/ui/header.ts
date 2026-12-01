@@ -55,7 +55,7 @@ export class HeaderRenderService extends Context.Service<
   HeaderRenderService,
   { readonly render: (width: number) => Effect.Effect<readonly string[]> }
 >()("@ftrdotdev/pi-tui/ui/header/HeaderRenderService") {
-  static make(port: ChromePort): Layer.Layer<HeaderRenderService> {
+  static layer(port: ChromePort): Layer.Layer<HeaderRenderService> {
     return Layer.effect(
       HeaderRenderService,
       Effect.gen(function* () {
@@ -119,7 +119,7 @@ export function installHeader(ctx: ExtensionContext, port: ChromePort): () => vo
     // Build the service layer and run construction synchronously at mount.
     const svc = Context.get(
       Effect.runSync(
-        Effect.context<HeaderRenderService>().pipe(Effect.provide(HeaderRenderService.make(port))),
+        Effect.context<HeaderRenderService>().pipe(Effect.provide(HeaderRenderService.layer(port))),
       ),
       HeaderRenderService,
     );

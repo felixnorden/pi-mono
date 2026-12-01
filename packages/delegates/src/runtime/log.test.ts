@@ -1,8 +1,5 @@
-import { readFileSync } from "node:fs";
-import { mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { assert, it } from "@effect/vitest";
+import { join, makeTempDir, readText, writeText } from "../../test-support/platform.ts";
 import type { Report } from "@earendil-works/pi-durable";
 import {
   fileLogSink,
@@ -14,7 +11,7 @@ import {
   type LogSink,
 } from "./log.ts";
 
-const scratch = () => mkdtemp(join(tmpdir(), "delegates-log-"));
+const scratch = () => makeTempDir("delegates-log-");
 
 it("the file sink appends one JSON object per line", async () => {
   const path = join(await scratch(), "delegates.log");
@@ -22,7 +19,7 @@ it("the file sink appends one JSON object per line", async () => {
   sink.write("info", "a.one", { taskId: 7 });
   sink.write("warn", "b.two");
 
-  const lines = readFileSync(path, "utf8").trim().split("\n");
+  const lines = (await readText(path)).trim().split("\n");
   assert.strictEqual(lines.length, 2);
   const first = JSON.parse(lines[0] ?? "") as Record<string, unknown>;
   assert.strictEqual(first.level, "info");
@@ -34,7 +31,7 @@ it("the file sink appends one JSON object per line", async () => {
 
 it("the file sink never throws when its path cannot be written", async () => {
   const blocker = join(await scratch(), "blocker");
-  await writeFile(blocker, "not a directory");
+  await writeText(blocker, "not a directory");
   const sink = fileLogSink(join(blocker, "delegates.log"));
   assert.doesNotThrow(() => sink.write("error", "broken.write"));
 });

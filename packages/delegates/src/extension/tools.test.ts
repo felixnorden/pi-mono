@@ -1,11 +1,9 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { AgentDoc, MemoryStorage, type Harness, type Storage } from "@earendil-works/pi-durable";
 import { compile } from "@earendil-works/pi-schema";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { assert, it } from "@effect/vitest";
 import { rejects } from "../../test-support/assertions.ts";
+import { makeTempDir } from "../../test-support/platform.ts";
 import { countingRuntime } from "../../test-support/counting-runtime.ts";
 import { stubHostSource, type StubModelSource } from "../../test-support/stub-model-source.ts";
 import { makeStubPi } from "../../test-support/stub-pi.ts";
@@ -18,12 +16,11 @@ import { ToolkitDoc } from "../domain/toolkit.ts";
 import { CODING_EXTENSION, GATE_GUARD_EXTENSION } from "../domain/names.ts";
 import { nullLogSink, type LogFields, type LogLevel, type LogSink } from "../runtime/log.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
-import {
-  openSessionRuntime,
-  storePathFor,
-  type SessionIdentity,
-  type SessionRuntime,
-} from "../runtime/session.ts";
+import { storePathFor, type SessionIdentity, type SessionRuntime } from "../runtime/session.ts";
+import { openTestSession, type TestSession } from "../../test-support/seams.ts";
+import type { SessionHandle } from "../runtime/handle.ts";
+import { handleFor } from "../../test-support/session-handle.ts";
+import { Effect, Ref } from "effect";
 
 const host: HostDefaults = {
   model: { provider: "stub", modelId: "stub-1" },
@@ -31,7 +28,7 @@ const host: HostDefaults = {
 };
 
 const identityFor = async (sessionId: string): Promise<SessionIdentity> => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-launch-"));
+  const sessionDir = await makeTempDir("delegates-launch-");
   return { sessionId, sessionDir, cwd: sessionDir, agentDir: sessionDir };
 };
 
@@ -45,8 +42,8 @@ const open = async (
     readonly catalogue?: DefinitionCatalogue;
     readonly source?: StubModelSource;
   } = {},
-): Promise<SessionRuntime> =>
-  openSessionRuntime({
+): Promise<TestSession> =>
+  openTestSession({
     identity: options.identity ?? (await identityFor("s-1")),
     models: new HostModelAdapter(
       options.source ??
@@ -73,7 +70,7 @@ const childAgent = (harness: Harness, childId: number) =>
 const registeredTools = (runtime: SessionRuntime, definitions = createCatalogue()) => {
   const stub = makeStubPi({ settings: { packages: [] } });
   registerDelegateTools(stub.api, {
-    runtime: () => runtime,
+    session: Ref.makeUnsafe<SessionHandle | undefined>(handleFor(runtime)),
     catalogue: definitions,
     host,
     launchWaitMs: () => 5_000,
@@ -377,7 +374,7 @@ it("delegate_launch accepts an inline definition", async () => {
   try {
     const stub = makeStubPi({ settings: { packages: [] } });
     registerDelegateTools(stub.api, {
-      runtime: () => runtime,
+      session: Ref.makeUnsafe<SessionHandle | undefined>(handleFor(runtime)),
       catalogue: createCatalogue(),
       host,
       launchWaitMs: () => 5_000,
@@ -423,7 +420,7 @@ it("delegate_launch calls the inspector hook only after a run is committed", asy
     const seen: unknown[] = [];
     const stub = makeStubPi({ settings: { packages: [] } });
     registerDelegateTools(stub.api, {
-      runtime: () => runtime,
+      session: Ref.makeUnsafe<SessionHandle | undefined>(handleFor(runtime)),
       catalogue: createCatalogue(),
       host,
       launchWaitMs: () => 5_000,
@@ -515,7 +512,7 @@ it("an inline definition drops unknown fields before the request identity", asyn
   try {
     const stub = makeStubPi({ settings: { packages: [] } });
     registerDelegateTools(stub.api, {
-      runtime: () => runtime,
+      session: Ref.makeUnsafe<SessionHandle | undefined>(handleFor(runtime)),
       catalogue: createCatalogue(),
       host,
       launchWaitMs: () => 50,
@@ -790,9 +787,7 @@ it("each delegate tool logs its name and the error", async () => {
   const { sink, entries } = recordingSink();
   const stub = makeStubPi({ settings: { packages: [] } });
   registerDelegateTools(stub.api, {
-    runtime: () => {
-      throw new Error("runtime not ready");
-    },
+    session: Ref.makeUnsafe<SessionHandle | undefined>(undefined),
     catalogue: createCatalogue(),
     host,
     launchWaitMs: () => 5_000,
@@ -809,7 +804,10 @@ it("each delegate tool logs its name and the error", async () => {
       ) => Promise<{ content: readonly { readonly text: string }[] }>;
     };
     const result = await tool.execute("", params, undefined, undefined, stub.context);
-    assert.match(result.content[0]?.text ?? "", /runtime not ready/);
+    assert.match(
+      result.content[0]?.text ?? "",
+      /The delegation runtime is not ready; start a session first\./,
+    );
   };
 
   await execute("delegate_launch", {
@@ -835,7 +833,7 @@ it("malformed tool arguments are refused and logged", async () => {
   try {
     const stub = makeStubPi({ settings: { packages: [] } });
     registerDelegateTools(stub.api, {
-      runtime: () => runtime,
+      session: Ref.makeUnsafe<SessionHandle | undefined>(handleFor(runtime)),
       catalogue: createCatalogue(),
       host,
       launchWaitMs: () => 5_000,
@@ -991,3 +989,47 @@ it("the launch card prints the run mode in both forms", async () => {
     await runtime.close();
   }
 });
+
+it("a tool call registered before a swap runs in the new session", async () => {
+  const first = await open();
+  const second = await open({ identity: await identityFor("s-2") });
+  try {
+    const stub = makeStubPi({ settings: { packages: [] } });
+    const current = Ref.makeUnsafe<SessionHandle | undefined>(handleFor(first));
+    registerDelegateTools(stub.api, {
+      session: current,
+      catalogue: createCatalogue(),
+      host,
+      launchWaitMs: () => 5_000,
+      log: () => nullLogSink,
+    });
+    const tool = stub.registrations.toolDefinitions.get("delegate_launch") as {
+      execute: (
+        id: string,
+        params: unknown,
+        signal: undefined,
+        onUpdate: undefined,
+        ctx: unknown,
+      ) => Promise<{ details?: { readonly run?: { readonly runId: string } } }>;
+    };
+
+    // The registration stays; only the Ref moves to the replacement session.
+    const registered = tool.execute.bind(tool);
+    await Effect.runPromise(Ref.set(current, handleFor(second)));
+    const result = await registered(
+      "",
+      { request: { kind: "single", agent: "scout", task: "look around" } },
+      undefined,
+      undefined,
+      stub.context,
+    );
+
+    const runId = result.details?.run?.runId;
+    assert.ok(runId !== undefined && runId.length > 0, JSON.stringify(result));
+    assert.ok((await second.snapshot(RunDoc, runId)) !== undefined);
+    assert.strictEqual(await first.snapshot(RunDoc, runId), undefined);
+  } finally {
+    await first.close();
+    await second.close();
+  }
+}, 20_000);

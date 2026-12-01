@@ -1,11 +1,9 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { assert, it } from "@effect/vitest";
+import { makeTempDir } from "../../../test-support/platform.ts";
 import { rejects } from "../../../test-support/assertions.ts";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { ruleCallArbitrary, ruleListArbitrary } from "../../../test-support/arbitraries.ts";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { stubHostSource } from "../../../test-support/stub-model-source.ts";
 import { createCatalogue, defineAgent } from "../definitions.ts";
 import { CODING_EXTENSION } from "../names.ts";
@@ -27,7 +25,8 @@ import { RunDoc } from "../run-records.ts";
 import { viewRun } from "../view.ts";
 import { HostModelAdapter } from "../../runtime/models.ts";
 import { countingRuntime } from "../../../test-support/counting-runtime.ts";
-import { openSessionRuntime, type SessionIdentity } from "../../runtime/session.ts";
+import { type SessionIdentity } from "../../runtime/session.ts";
+import { openTestSession } from "../../../test-support/seams.ts";
 
 const host: HostDefaults = {
   model: { provider: "stub", modelId: "stub-1" },
@@ -55,7 +54,7 @@ const releaser = defineAgent({
 const catalogue = createCatalogue([deployer, releaser]);
 
 const identityFor = async (): Promise<SessionIdentity> => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-gates-"));
+  const sessionDir = await makeTempDir("delegates-gates-");
   return { sessionId: "s-1", sessionDir, cwd: sessionDir, agentDir: sessionDir };
 };
 
@@ -68,7 +67,7 @@ const deferred = (): { readonly promise: Promise<void>; readonly release: () => 
 };
 
 const waitForGateTasks = async (
-  runtime: Awaited<ReturnType<typeof openSessionRuntime>>,
+  runtime: Awaited<ReturnType<typeof openTestSession>>,
   key: string,
   count: number,
 ): Promise<GateRecord> => {
@@ -85,8 +84,8 @@ const waitForGateTasks = async (
 const openRuntime = async (
   toolCall: boolean,
   now?: () => number,
-): Promise<Awaited<ReturnType<typeof openSessionRuntime>>> =>
-  openSessionRuntime({
+): Promise<Awaited<ReturnType<typeof openTestSession>>> =>
+  openTestSession({
     identity: await identityFor(),
     models: new HostModelAdapter(
       stubHostSource({
@@ -97,7 +96,7 @@ const openRuntime = async (
     ...(now === undefined ? {} : { now }),
   });
 
-const parkedRun = async (runtime: Awaited<ReturnType<typeof openSessionRuntime>>) => {
+const parkedRun = async (runtime: Awaited<ReturnType<typeof openTestSession>>) => {
   const result = await launch(
     { kind: "single", agent: "deployer", task: "deploy it" },
     { runtime, catalogue, host, waitMs: 10_000 },
@@ -258,7 +257,7 @@ it("a denial ends the call blocked and does not run the tool", async () => {
 });
 
 it("a partial wake reports the ended task and wakes the rest", async () => {
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity: await identityFor(),
     models: new HostModelAdapter(
       stubHostSource({
@@ -400,7 +399,7 @@ it("pending gates are visible from the view", async () => {
 
 it("only the child at a gate is reported waiting", async () => {
   const hold = deferred();
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity: await identityFor(),
     models: new HostModelAdapter(
       stubHostSource({
@@ -446,7 +445,7 @@ it("only the child at a gate is reported waiting", async () => {
 }, 20_000);
 
 it("every task parked on one gate is signaled", async () => {
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity: await identityFor(),
     models: new HostModelAdapter(
       stubHostSource({
@@ -568,7 +567,7 @@ it("a fanout child's gate belongs to the parent run and can be approved", async 
 
 it("each fanout child settles on its own gate", async () => {
   const hold = deferred();
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity: await identityFor(),
     models: new HostModelAdapter(
       stubHostSource({
@@ -632,7 +631,7 @@ it("each fanout child settles on its own gate", async () => {
 }, 20_000);
 
 it("a denial without an answer ends the run denied", async () => {
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity: await identityFor(),
     models: new HostModelAdapter(
       stubHostSource({
@@ -655,7 +654,7 @@ it("a denial without an answer ends the run denied", async () => {
 });
 
 it("a gate query ignores other runs' keys", async () => {
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity: await identityFor(),
     models: new HostModelAdapter(stubHostSource()),
   });

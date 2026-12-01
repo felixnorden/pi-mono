@@ -20,9 +20,10 @@ import {
 import { mkdir, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Predicate } from "effect";
-import { reasonOf, type LogSink } from "./log.ts";
-import type { Timers } from "./timers.ts";
+import { Context as EffectContext, Effect, Layer, Predicate } from "effect";
+import { reasonOf, LogSinkService, type LogSink } from "./log.ts";
+import { TimersService, type Timers } from "./clock.ts";
+import type { DefinitionCatalogue } from "../domain/definitions.ts";
 
 /** Where the two `mcp.json` files live; trust comes from the host, never from a file. */
 export interface McpConfigSources {
@@ -376,6 +377,72 @@ export interface McpHost {
   readonly presence: McpPresence;
   readonly failures: readonly McpFailure[];
   close(): Promise<void>;
+}
+
+/** The session's MCP host: every connected server, opened and closed by the seam layer. */
+export class McpHostService extends EffectContext.Service<McpHostService, McpHost>()(
+  "@ftrdotdev/pi-delegates/runtime/mcp/McpHostService",
+) {
+  /** The connected servers, read from the two `mcp.json` files; the seam layer owns the close. */
+  static layer(
+    options: McpHostLayerOptions,
+  ): Layer.Layer<McpHostService, never, TimersService | LogSinkService> {
+    return Layer.effect(
+      McpHostService,
+      Effect.gen(function* () {
+        const timers = yield* TimersService;
+        const log = yield* LogSinkService;
+        const config = readMcpConfig({
+          agentDir: options.agentDir,
+          cwd: options.cwd,
+          projectTrusted: options.projectTrusted,
+        });
+        const mcp: McpHost = yield* Effect.acquireRelease(
+          Effect.promise(() =>
+            connectServers(config.servers, log, {
+              referenced: referencedServers(options.catalogue.all, config.servers),
+              timers,
+              sessionDir: options.sessionDir,
+              ...(options.mcpFactory === undefined ? {} : { factory: options.mcpFactory }),
+              ...(options.notify === undefined
+                ? {}
+                : {
+                    onLost: (server: string) =>
+                      options.notify?.(
+                        `MCP server "${server}" disconnected; its tools fail until the session restarts.`,
+                      ),
+                  }),
+            }),
+          ),
+          (host) => Effect.promise(() => host.close()),
+        );
+        for (const diagnostic of [...config.diagnostics, ...mcp.diagnostics]) {
+          log.write("warn", diagnostic.code, { detail: diagnostic.detail });
+        }
+        return McpHostService.of(mcp);
+      }),
+    );
+  }
+
+  /** A host a test already opened: the seam layer adopts it and closes it. */
+  static adopt(host: McpHost): Layer.Layer<McpHostService> {
+    return Layer.effect(
+      McpHostService,
+      Effect.acquireRelease(Effect.succeed(host), (value) => Effect.promise(() => value.close())),
+    );
+  }
+}
+
+/** What the seam layer hands the MCP host; the graph reads it from the session config. */
+export interface McpHostLayerOptions {
+  readonly agentDir: string;
+  readonly cwd: string;
+  readonly sessionDir: string;
+  readonly projectTrusted: boolean;
+  readonly catalogue: DefinitionCatalogue;
+  /** The transport seam: a test injects one and never starts a process. */
+  readonly mcpFactory?: McpClientFactory | undefined;
+  readonly notify?: ((message: string) => void) | undefined;
 }
 
 /** The four calls this package makes on a client; the rest of `McpClient` is not used. */

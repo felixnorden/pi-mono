@@ -29,7 +29,7 @@ import {
 } from "../runtime/observe.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
 import type { RuntimeState } from "../runtime/session.ts";
-import type { Timers } from "../runtime/timers.ts";
+import type { Timers } from "../runtime/clock.ts";
 import { watchActivity as attachActivity, type RunActivity } from "./activity.ts";
 import {
   emptySnapshot,
@@ -117,19 +117,6 @@ const realSeam = (runtime: SessionRuntime): ObservationSeam => ({
     attachActivity(runtime, conversationId, onActivity, onEnd),
 });
 
-export interface InspectorService {
-  /** The snapshot that is current now. */
-  readonly snapshot: Effect.Effect<InspectorSnapshot>;
-  /** The current snapshot, then one value per publication. */
-  readonly changes: Stream.Stream<InspectorSnapshot>;
-  /** One committed read, one projection, one reconciliation, one publication if the content moved. */
-  readonly refresh: Effect.Effect<void>;
-  /** Recompose from the cached view: no read, only a changed age publishes. */
-  readonly repaint: Effect.Effect<void>;
-  /** The single end event: a runtime end, or the owner's scope closing. */
-  readonly end: Stream.Stream<InspectorEnd>;
-}
-
 /** A lifecycle state as an end event; only `failing` and `closed` are ends. */
 const endFor = (state: RuntimeState): InspectorEnd =>
   state.kind === "failing" || state.kind === "closed"
@@ -153,9 +140,21 @@ const sleepFor = (timers: Timers, ms: number): Effect.Effect<void> =>
  * committed read; an activity signal re-projects the cached view and reads
  * nothing. It never writes.
  */
-export class Inspector extends Context.Service<Inspector, InspectorService>()(
-  "@ftrdotdev/pi-delegates/presentation/inspector",
-) {
+export class Inspector extends Context.Service<
+  Inspector,
+  {
+    /** The snapshot that is current now. */
+    readonly snapshot: Effect.Effect<InspectorSnapshot>;
+    /** The current snapshot, then one value per publication. */
+    readonly changes: Stream.Stream<InspectorSnapshot>;
+    /** One committed read, one projection, one reconciliation, one publication if the content moved. */
+    readonly refresh: Effect.Effect<void>;
+    /** Recompose from the cached view: no read, only a changed age publishes. */
+    readonly repaint: Effect.Effect<void>;
+    /** The single end event: a runtime end, or the owner's scope closing. */
+    readonly end: Stream.Stream<InspectorEnd>;
+  }
+>()("@ftrdotdev/pi-delegates/presentation/inspector") {
   static readonly layer = (deps: InspectorDeps): Layer.Layer<Inspector, InspectorReadFailed> =>
     Layer.effect(
       Inspector,
@@ -344,14 +343,16 @@ export class Inspector extends Context.Service<Inspector, InspectorService>()(
           );
         });
 
-        const logRefreshFailure = (cause: Cause.Cause<unknown>): Effect.Effect<void> =>
-          Effect.sync(() => {
-            deps.runtime.log.write("warn", "inspector.refresh_failed", describeFailure(cause));
-          });
+        const logRefreshFailure = (cause: Cause.Cause<unknown>): void => {
+          deps.runtime.log.write("warn", "inspector.refresh_failed", describeFailure(cause));
+        };
 
         /** The member call never fails: a failed refresh is one log entry. */
         const refresh: Effect.Effect<void> = readAndPublish.pipe(
-          Effect.catchCause(logRefreshFailure),
+          Effect.catchCause((cause) => {
+            logRefreshFailure(cause);
+            return Effect.void;
+          }),
         );
 
         /** Recompose from the cached view: no read, and an unchanged age publishes nothing. */
@@ -382,9 +383,10 @@ export class Inspector extends Context.Service<Inspector, InspectorService>()(
         yield* Effect.yieldNow;
         const consumerFiber = yield* Queue.take(pending).pipe(
           Effect.flatMap((signal) =>
-            Effect.catchCause(signal.kind === "doc" ? refresh : foldActivity(signal), (cause) =>
-              logRefreshFailure(cause),
-            ),
+            Effect.catchCause(signal.kind === "doc" ? refresh : foldActivity(signal), (cause) => {
+              logRefreshFailure(cause);
+              return Effect.void;
+            }),
           ),
           Effect.forever,
           Effect.forkScoped,

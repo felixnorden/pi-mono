@@ -33,6 +33,7 @@
         "@earendil-works/pi-ai": "catalog:pi",
         "@earendil-works/pi-coding-agent": "catalog:pi",
         "@earendil-works/pi-tui": "catalog:pi",
+        "@effect/platform-node": "catalog:effect",
         "@effect/tsgo": "catalog:effect",
         "@effect/vitest": "catalog:effect",
         "@ftrdotdev/pi-test-kit": "workspace:*",

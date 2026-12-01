@@ -288,7 +288,9 @@ export class TuiConfigService extends Context.Service<
     readonly save: (config: TuiConfig) => Effect.Effect<void, ConfigWriteError>;
   }
 >()("@ftrdotdev/pi-tui/config/TuiConfigService") {
-  static make(path: string): Layer.Layer<TuiConfigService, never, FileSystem.FileSystem> {
+  static layer(
+    path: string = getConfigPath(),
+  ): Layer.Layer<TuiConfigService, never, FileSystem.FileSystem> {
     return Layer.effect(
       TuiConfigService,
       Effect.gen(function* () {
@@ -355,12 +357,9 @@ export class TuiConfigService extends Context.Service<
     );
   }
 
-  static readonly layer: Layer.Layer<TuiConfigService, never, FileSystem.FileSystem> =
-    TuiConfigService.make(getConfigPath());
-
   static readonly layerTest = (
     path: string,
     fileSystem: Partial<FileSystem.FileSystem>,
   ): Layer.Layer<TuiConfigService> =>
-    TuiConfigService.make(path).pipe(Layer.provide(FileSystem.layerNoop(fileSystem)));
+    TuiConfigService.layer(path).pipe(Layer.provide(FileSystem.layerNoop(fileSystem)));
 }

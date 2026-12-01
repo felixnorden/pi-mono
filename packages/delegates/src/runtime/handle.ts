@@ -1,0 +1,54 @@
+import { Context as EffectContext } from "effect";
+import type { Effect, Layer } from "effect";
+import type { ModelSourceService } from "../domain/model-source.ts";
+import type { WorkflowService } from "../domain/orchestration/workflow.ts";
+import type { SkillsCatalogue } from "../domain/skills.ts";
+import type { DurableBridge } from "./bridge.ts";
+import type { ClockService, TimersService } from "./clock.ts";
+import type { LogSinkService } from "./log.ts";
+import type { McpHostService } from "./mcp.ts";
+import type { HarnessParts, SessionRuntime } from "./session.ts";
+import type { SessionRuntimeTag } from "./session-tag.ts";
+import type { StorageError, StorageService } from "./storage.ts";
+
+/**
+ * The shape of one opened session, as a leaf module. `runtime`, `domain` and
+ * `extension` modules name the handle without loading `src/layers.ts`, so the
+ * composition root depends on them and never the other way round. Only
+ * `src/layers.ts` builds the graph these types describe.
+ */
+
+/** Every service the seam layer provides. */
+export type SessionSeams =
+  | StorageService
+  | ClockService
+  | TimersService
+  | LogSinkService
+  | ModelSourceService
+  | SkillsCatalogue
+  | McpHostService;
+
+/** The opened session, exactly once; its close runs in the graph's scope. */
+export class SessionCore extends EffectContext.Service<SessionCore, HarnessParts>()(
+  "@ftrdotdev/pi-delegates/runtime/handle/SessionCore",
+) {}
+
+export type SessionGraphLayer = Layer.Layer<
+  SessionRuntimeTag | WorkflowService | DurableBridge | SessionCore | SessionSeams,
+  StorageError
+>;
+
+/** What the graph provides: every tag a `SessionHandle.run` effect may require. */
+export type SessionGraph = Layer.Success<SessionGraphLayer>;
+
+/** One opened session: the runtime, its graph context, and the close that owns the scope. */
+export interface SessionHandle {
+  readonly runtime: SessionRuntime;
+  /**
+   * Provides the graph context; the `ManagedRuntime` never leaves `src/layers.ts`.
+   * `R` is covariant, so an effect that requires one graph service fits as well.
+   */
+  readonly run: <A, E>(effect: Effect.Effect<A, E, SessionGraph>) => Effect.Effect<A, E>;
+  /** `ManagedRuntime.dispose`, bounded by the caller's `closeWithin`; already re-awaitable. */
+  readonly close: () => Promise<void>;
+}

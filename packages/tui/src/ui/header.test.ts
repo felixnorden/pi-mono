@@ -133,7 +133,7 @@ for (const width of WIDTHS) {
       const svc = yield* HeaderRenderService;
       const rendered = yield* svc.render(width);
       assert.deepStrictEqual(rendered, EXPECTED[String(width)]);
-    }).pipe(Effect.provide(HeaderRenderService.make(headerPort(plainTheme)))),
+    }).pipe(Effect.provide(HeaderRenderService.layer(headerPort(plainTheme)))),
   );
 }
 
@@ -153,7 +153,7 @@ it.effect("the header renders no fact other than its version", () =>
     assert.ok(!joined.includes("thinking"));
     assert.ok(!joined.includes("/scoped-models"));
     assert.ok(joined.includes(`Pi v${VERSION}`));
-  }).pipe(Effect.provide(HeaderRenderService.make(headerPort(plainTheme)))),
+  }).pipe(Effect.provide(HeaderRenderService.layer(headerPort(plainTheme)))),
 );
 
 it.effect("the header renders from the port's theme", () => {
@@ -174,7 +174,7 @@ it.effect("the header renders from the port's theme", () => {
     assert.ok(lines[8]!.includes("*Let's make some Pi(e)*"));
     assert.ok(lines[0]!.includes("accent:"));
     assert.ok(!lines.join("\n").includes("anthropic"));
-  }).pipe(Effect.provide(HeaderRenderService.make(headerPort(markerTheme))));
+  }).pipe(Effect.provide(HeaderRenderService.layer(headerPort(markerTheme))));
 });
 
 it.effect("the header box is 10 rows at every width at or above 24", () =>
@@ -192,7 +192,7 @@ it.effect("the header box is 10 rows at every width at or above 24", () =>
         assert.strictEqual(visibleWidth(line), width, `width ${width}: line width`);
       }
     }
-  }).pipe(Effect.provide(HeaderRenderService.make(headerPort(plainTheme)))),
+  }).pipe(Effect.provide(HeaderRenderService.layer(headerPort(plainTheme)))),
 );
 
 it.effect("the header is deterministic without a seed", () =>
@@ -201,7 +201,7 @@ it.effect("the header is deterministic without a seed", () =>
     const first = yield* svc.render(80);
     const second = yield* svc.render(80);
     assert.deepStrictEqual(first, second);
-  }).pipe(Effect.provide(HeaderRenderService.make(headerPort(plainTheme)))),
+  }).pipe(Effect.provide(HeaderRenderService.layer(headerPort(plainTheme)))),
 );
 
 it("installHeader registers a closure component at mount and unregisters on cleanup", () => {

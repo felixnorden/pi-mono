@@ -1,0 +1,62 @@
+/** One place the tree broke a composition rule. */
+export interface HygieneViolation {
+  readonly kind: "node-import" | "layer-build" | "layer-call" | "hand-built-provider";
+  readonly path: string;
+  readonly detail: string;
+}
+
+const underSource = (path: string): boolean => path.startsWith("src/");
+
+const isTestFile = (path: string): boolean => path.endsWith(".test.ts");
+
+/** `src/layers.ts` is the one file that builds a layer, so its patterns are its own. */
+const buildsLayers = (path: string): boolean => path === "src/layers.ts";
+
+/** The source without comments, so a comment that names a pattern cannot fail the guard. */
+const codeOf = (source: string): string =>
+  source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+
+const nodeImport = /from\s+["']node:/;
+
+const layerBuild = /\bLayer\.build\(/;
+
+const layerCall = /\.layer\(/;
+
+/** Anchored on the arrow, never on the key: a `readonly runtime: SessionRuntime` field is fine. */
+const handBuiltProvider = /\bruntime:\s*\(\s*\)\s*=>/;
+
+/**
+ * Pure: sources in, violations out. No file system, no globs, no allow-list
+ * knowledge. Four patterns and the two path rules that scope them.
+ */
+export const scanHygiene = (
+  sources: readonly { readonly path: string; readonly source: string }[],
+): readonly HygieneViolation[] => {
+  const violations: HygieneViolation[] = [];
+  const report = (kind: HygieneViolation["kind"], path: string, detail: string): void => {
+    violations.push({ kind, path, detail });
+  };
+
+  for (const { path, source } of sources) {
+    if (!underSource(path)) continue;
+    const code = codeOf(source);
+    const test = isTestFile(path);
+    if (test) {
+      if (nodeImport.test(code)) report("node-import", path, "a test file imports a node: module");
+      continue;
+    }
+    if (buildsLayers(path)) continue;
+    if (layerBuild.test(code))
+      report("layer-build", path, "only src/layers.ts builds a layer from a file's own scope");
+    if (layerCall.test(code)) report("layer-call", path, "a call site asks a module for a layer");
+    if (handBuiltProvider.test(code))
+      report("hand-built-provider", path, "a provider closure replaces the graph's context");
+  }
+  return violations;
+};
+
+/** The offenders as one readable line per violation, for a failing assertion. */
+export const describeViolations = (violations: readonly HygieneViolation[]): string =>
+  violations
+    .map((violation) => `${violation.kind}: ${violation.path} — ${violation.detail}`)
+    .join("\n");

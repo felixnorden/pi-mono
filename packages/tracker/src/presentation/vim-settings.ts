@@ -31,7 +31,7 @@ export class VimSettingsService extends Context.Service<
     readonly load: Effect.Effect<boolean>;
   }
 >()("@ftrdotdev/pi-tracker/presentation/vim-settings/VimSettingsService") {
-  static make(path: string): Layer.Layer<VimSettingsService, never, FileSystem.FileSystem> {
+  static layer(path: string): Layer.Layer<VimSettingsService, never, FileSystem.FileSystem> {
     return Layer.effect(
       VimSettingsService,
       Effect.gen(function* () {
@@ -55,5 +55,5 @@ export class VimSettingsService extends Context.Service<
     path: string,
     fileSystem: Partial<FileSystem.FileSystem>,
   ): Layer.Layer<VimSettingsService> =>
-    VimSettingsService.make(path).pipe(Layer.provide(FileSystem.layerNoop(fileSystem)));
+    VimSettingsService.layer(path).pipe(Layer.provide(FileSystem.layerNoop(fileSystem)));
 }

@@ -16,7 +16,7 @@
  * and byte slicing/base64 encoding uses the standard `Uint8Array`/`TextEncoder`
  * /`btoa` Web APIs. The
  * only platform primitive without an Effect service — the home directory used
- * for `~` expansion — is injected into {@link PreviewService.make} and bound
+ * for `~` expansion — is injected into {@link PreviewService.layer} and bound
  * at the entry point (src/index.ts). The registrations run the pipeline
  * through the effect context captured there.
  */
@@ -261,7 +261,7 @@ export class PreviewService extends Context.Service<
    *   Effect has no home-directory service, so the platform implementation is
    *   bound at the entry point.
    */
-  static make(
+  static layer(
     homedir: () => string,
     maxBytes: number = MAX_BYTES,
     maxLines: number = MAX_LINES,
@@ -372,7 +372,7 @@ export class PreviewService extends Context.Service<
     maxLines: number = MAX_LINES,
     collapsedLines: number = COLLAPSED_LINES,
   ): Layer.Layer<PreviewService> =>
-    PreviewService.make(homedir, maxBytes, maxLines, collapsedLines).pipe(
+    PreviewService.layer(homedir, maxBytes, maxLines, collapsedLines).pipe(
       Layer.provide(FileSystem.layerNoop(fileSystem)),
       Layer.provide(Path.layer),
     );

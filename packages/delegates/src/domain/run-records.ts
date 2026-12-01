@@ -15,6 +15,7 @@ import {
 import { Effect, Option, Schema } from "effect";
 import type { DelegatesConfig } from "../runtime/config.ts";
 import { AgentDefinition } from "./definitions.ts";
+import type { SkillsCatalogue } from "./skills.ts";
 import { available, liveCounts, type AdmissionHost } from "./orchestration/admission.ts";
 import {
   bindToolkit,
@@ -26,7 +27,6 @@ import {
 import type { Context } from "@earendil-works/chord/context";
 import { conversationId, taskId } from "./ids.ts";
 import { reasonOf } from "../runtime/log.ts";
-import type { SkillsService } from "./skills.ts";
 import type { McpPresence } from "../runtime/mcp.ts";
 import { GateDoc, GateIndexDoc, type GateRecord } from "./orchestration/gates.ts";
 import { RequestDoc, RequestIndexDoc, type RequestRecord } from "./orchestration/requests.ts";
@@ -169,7 +169,7 @@ export const answerText = (messages: readonly Message[]): string => {
 /** Resolves toolkit names against the phase's registry snapshot and the runtime's catalogue. */
 export const resolverFor = (deps: {
   readonly registry: RegistrySnapshot;
-  readonly skills: SkillsService;
+  readonly skills: SkillsCatalogue["Service"];
   /** The runtime's MCP presence; absent in a read-only viewer, which connects to nothing. */
   readonly presence?: McpPresence;
 }): ToolkitResolver => {
@@ -221,7 +221,7 @@ const bind = async (
   runtime: TaskRuntime<RunInput, RunState, RunResult, RunHooks>,
   context: Context,
   admission: AdmissionHost,
-  skills: SkillsService,
+  skills: SkillsCatalogue["Service"],
   mcpPresence: () => McpPresence | undefined,
 ): Promise<void> => {
   const inspection = await admission.inspect();
@@ -435,7 +435,7 @@ const settle = async (
 
 export const createRunTask = (
   admission: AdmissionHost,
-  skills: SkillsService,
+  skills: SkillsCatalogue["Service"],
   /** The runtime's MCP presence, read at each bind; absent in a read-only runtime. */
   mcpPresence: () => McpPresence | undefined = () => undefined,
 ) =>

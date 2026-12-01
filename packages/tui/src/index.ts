@@ -20,7 +20,7 @@ import { composeNotifyLine, TurnTelemetryService } from "./telemetry.ts";
 import { ActivityService, toTrackerEvent, type TrackerEventSource } from "./activity.ts";
 import { getModelMeta } from "./state.ts";
 import { UsageTotalsService } from "./usage-totals-service.ts";
-import { createTuiSessionHost, tuiServicesLayer, type TuiSessionHost } from "./layers.ts";
+import { createTuiSessionHost, makeTuiServices, type TuiSessionHost } from "./layers.ts";
 
 import { Effect } from "effect";
 
@@ -340,7 +340,7 @@ const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI, host: TuiSession
   // without the vim toggle. Every other surface gates on the live config.
   // The layer is synchronous (Layer.succeed), so it yields directly here.
   const settingsRouter = yield* Effect.service(VimRouter).pipe(
-    Effect.provide(VimRouter.make(() => true)),
+    Effect.provide(VimRouter.layer(() => true)),
   );
 
   registerSettingsCommand(
@@ -377,5 +377,5 @@ export default function (pi: ExtensionAPI) {
   // The entry point injects the two primitives no Effect service covers (D19);
   // `getEnv` stays live because `process.env` changes.
   const platform = { homeDir: homedir(), getEnv: (name: string) => process.env[name] };
-  Effect.runSync(main(pi, host).pipe(Effect.provide(tuiServicesLayer(host, platform))));
+  Effect.runSync(main(pi, host).pipe(Effect.provide(makeTuiServices(host, platform))));
 }

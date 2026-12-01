@@ -293,7 +293,7 @@ export class ActivityService extends Context.Service<
     readonly reset: () => void;
   }
 >()("@ftrdotdev/pi-tui/activity/ActivityService") {
-  static make(getState: () => FooterState): Layer.Layer<ActivityService> {
+  static layer(getState: () => FooterState): Layer.Layer<ActivityService> {
     return Layer.sync(ActivityService, () => {
       const handle = (event: ActivityEvent): void => {
         getState().tracker.handle(event);
@@ -308,5 +308,5 @@ export class ActivityService extends Context.Service<
     });
   }
 
-  static readonly layerTest = (getState: () => FooterState) => ActivityService.make(getState);
+  static readonly layerTest = (getState: () => FooterState) => ActivityService.layer(getState);
 }

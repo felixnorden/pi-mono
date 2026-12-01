@@ -17,7 +17,7 @@ it.effect("run returns stdout and exit code from a stub response", () =>
     assert.deepStrictEqual(r, { stdout: "## main\n", exitCode: 0 });
   }).pipe(
     Effect.provide(
-      GitExecutionService.layerStub([
+      GitExecutionService.layerTest([
         { command: "git", args: ["status"], stdout: "## main\n", exitCode: 0 },
       ]),
     ),
@@ -34,7 +34,7 @@ it.effect("run fails with GitSpawnError for a command with no stub response", ()
       }),
     );
     assert.strictEqual(tag, "GitSpawnError");
-  }).pipe(Effect.provide(GitExecutionService.layerStub([]))),
+  }).pipe(Effect.provide(GitExecutionService.layerTest([]))),
 );
 
 it.live("run fails with GitTimeoutError when the cap fires on a never-completing invocation", () =>
@@ -49,7 +49,7 @@ it.live("run fails with GitTimeoutError when the cap fires on a never-completing
     assert.strictEqual(tag, "GitTimeoutError");
   }).pipe(
     Effect.provide(
-      GitExecutionService.layerStub(
+      GitExecutionService.layerTest(
         [{ command: "git", args: ["hang"], neverCompletes: true }],
         "10 millis",
       ),

@@ -33,7 +33,7 @@ const recordingTheme = (): { readonly theme: Theme; readonly calls: StyleCall[] 
 };
 
 const vimRouter = (enabled: boolean): VimRouter["Service"] =>
-  Effect.service(VimRouter).pipe(Effect.provide(VimRouter.make(() => enabled)), Effect.runSync);
+  Effect.service(VimRouter).pipe(Effect.provide(VimRouter.layer(() => enabled)), Effect.runSync);
 
 const rows = (labels: readonly string[]): SelectableRow[] =>
   labels.map((label) => ({ id: label, lines: [label] }));

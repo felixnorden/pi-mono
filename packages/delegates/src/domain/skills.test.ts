@@ -1,10 +1,8 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { defineDoc, MemoryStorage, type JsonObject } from "@earendil-works/pi-durable";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { Effect } from "effect";
 import { assert, it } from "@effect/vitest";
+import { join, makeDir, makeTempDir, removePath, writeText } from "../../test-support/platform.ts";
 import { rejects, throws } from "../../test-support/assertions.ts";
 import { stubHostSource, type StubModelSource } from "../../test-support/stub-model-source.ts";
 import {
@@ -17,27 +15,28 @@ import {
 import { CODING_EXTENSION, SKILLS_EXTENSION } from "./names.ts";
 import { RunDoc, RunIndexDoc } from "./run-records.ts";
 import { resolverFor } from "./run-records.ts";
-import { emptySkills } from "./skills.ts";
+import { SkillsCatalogue } from "./skills.ts";
 import { bindToolkit, ToolkitDoc, ToolkitUnresolved, type ToolkitResolver } from "./toolkit.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
 import { createDelegatesRegistry } from "../runtime/extensions.ts";
 import {
   openReadOnlyRuntime,
-  openSessionRuntime,
   storePathFor,
   type SessionIdentity,
   type SessionRuntime,
 } from "../runtime/session.ts";
+
 import { launch, type HostDefaults } from "./orchestration/launch.ts";
 import { viewRun } from "./view.ts";
+import { openTestSession } from "../../test-support/seams.ts";
 
 const identityFor = async (sessionId: string): Promise<SessionIdentity> => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-skills-"));
+  const sessionDir = await makeTempDir("delegates-skills-");
   return { sessionId, sessionDir, cwd: sessionDir, agentDir: sessionDir };
 };
 
 const openRuntime = (identity: SessionIdentity, skillPaths: readonly string[] = []) =>
-  openSessionRuntime({
+  openTestSession({
     identity,
     models: new HostModelAdapter(stubHostSource()),
     storage: new MemoryStorage(),
@@ -49,7 +48,7 @@ const openWithSource = (
   skillPaths: readonly string[],
   source: StubModelSource,
 ) =>
-  openSessionRuntime({
+  openTestSession({
     identity,
     models: new HostModelAdapter(source),
     storage: new MemoryStorage(),
@@ -57,7 +56,7 @@ const openWithSource = (
   });
 
 const openPersistent = (identity: SessionIdentity, skillPaths: readonly string[]) =>
-  openSessionRuntime({
+  openTestSession({
     identity,
     models: new HostModelAdapter(stubHostSource()),
     skills: { cwd: identity.cwd, agentDir: identity.agentDir, skillPaths },
@@ -108,12 +107,12 @@ const skillFile = (name: string, options: { readonly hidden?: boolean } = {}): s
 const skillRoot = async (
   entries: readonly (string | { readonly name: string; readonly hidden: boolean })[] = [],
 ): Promise<string> => {
-  const root = await mkdtemp(join(tmpdir(), "delegates-skill-root-"));
+  const root = await makeTempDir("delegates-skill-root-");
   for (const entry of entries) {
     const name = typeof entry === "string" ? entry : entry.name;
     const hidden = typeof entry === "string" ? false : entry.hidden;
-    await mkdir(join(root, name), { recursive: true });
-    await writeFile(join(root, name, "SKILL.md"), skillFile(name, { hidden }));
+    await makeDir(join(root, name));
+    await writeText(join(root, name, "SKILL.md"), skillFile(name, { hidden }));
   }
   return root;
 };
@@ -252,7 +251,7 @@ it("a declared skill binds and is carried by name", async () => {
 });
 
 it("an empty catalogue names no available skills", async () => {
-  const skills = emptySkills();
+  const skills = SkillsCatalogue.make();
   const resolver: ToolkitResolver = {
     availableExtensions: [],
     availableTools: [],
@@ -340,7 +339,10 @@ it("the toolkit document records the names and no bodies", async () => {
 });
 
 it("the skills section renders nothing without declared skills", async () => {
-  const registry = createDelegatesRegistry({ admission: quiet, skills: emptySkills() }).registry;
+  const registry = createDelegatesRegistry({
+    admission: quiet,
+    skills: SkillsCatalogue.make(),
+  }).registry;
   const found = registry
     .snapshot()
     .sections()
@@ -348,6 +350,15 @@ it("the skills section renders nothing without declared skills", async () => {
   assert.ok(found !== undefined);
   const rendered = await found.section.render(promptInput([]), BACKGROUND_CONTEXT);
   assert.strictEqual(rendered, undefined);
+});
+
+it("the skills reload hands back its diagnostics when one root cannot be read", async () => {
+  const root = await skillRoot(["alpha"]);
+  const missing = join(root, "missing-root");
+  const skills = SkillsCatalogue.make({ cwd: root, agentDir: root, skillPaths: [root, missing] });
+  const diagnostics = await Effect.runPromise(skills.reload);
+  assert.strictEqual(diagnostics.length, 1);
+  assert.ok(diagnostics[0]?.detail.includes(missing), JSON.stringify(diagnostics));
 });
 
 it("reload sees a skill added since the session opened", async () => {
@@ -358,8 +369,8 @@ it("reload sees a skill added since the session opened", async () => {
       runtime.skills.all().map((skill) => skill.name),
       ["alpha"],
     );
-    await mkdir(join(root, "delta"), { recursive: true });
-    await writeFile(join(root, "delta", "SKILL.md"), skillFile("delta"));
+    await makeDir(join(root, "delta"));
+    await writeText(join(root, "delta", "SKILL.md"), skillFile("delta"));
 
     await Effect.runPromise(runtime.skills.reload);
 
@@ -392,10 +403,10 @@ it("a reopened session sees the new skill and keeps declared names", async () =>
     await first.close();
   }
 
-  await mkdir(join(root, "delta"), { recursive: true });
-  await writeFile(join(root, "delta", "SKILL.md"), skillFile("delta"));
+  await makeDir(join(root, "delta"));
+  await writeText(join(root, "delta", "SKILL.md"), skillFile("delta"));
 
-  const second = await openSessionRuntime({
+  const second = await openTestSession({
     identity,
     models: new HostModelAdapter(stubHostSource()),
     skills: { cwd: identity.cwd, agentDir: identity.agentDir, skillPaths: [root] },
@@ -454,7 +465,7 @@ it("a skill deleted after open joins the view's missing list", async () => {
       { kind: "single", agent: "tester", task: "look" },
       launchDeps(runtime, tester(["alpha"])),
     );
-    await rm(join(root, "alpha", "SKILL.md"));
+    await removePath(join(root, "alpha", "SKILL.md"));
     await Effect.runPromise(runtime.skills.reload);
 
     const view = await viewRun(result.view.runId, runtime);

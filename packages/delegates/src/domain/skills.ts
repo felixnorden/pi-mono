@@ -1,5 +1,5 @@
 import { formatSkillsForPrompt, loadSkills, type Skill } from "@earendil-works/pi-coding-agent";
-import { Effect } from "effect";
+import { Context, Effect, Layer } from "effect";
 
 /** Where Pi finds skills for one session. */
 export interface SkillRoots {
@@ -14,15 +14,33 @@ export interface SkillDiagnostic {
   readonly detail: string;
 }
 
-export interface SkillsService {
-  readonly all: () => readonly Skill[];
-  readonly find: (name: string) => Skill | undefined;
-  readonly resolve: (names: readonly string[]) => readonly Skill[];
-  readonly render: (skills: readonly Skill[]) => string;
-  /** Scan problems and skills the live catalogue dropped. */
-  readonly diagnostics: () => readonly SkillDiagnostic[];
-  /** Re-scans the roots; bodies stay uncached. */
-  readonly reload: Effect.Effect<void>;
+/** The session's skill catalogue: the seam layer scans once when it is built. */
+export class SkillsCatalogue extends Context.Service<
+  SkillsCatalogue,
+  {
+    readonly all: () => readonly Skill[];
+    readonly find: (name: string) => Skill | undefined;
+    readonly resolve: (names: readonly string[]) => readonly Skill[];
+    readonly render: (skills: readonly Skill[]) => string;
+    /** Scan problems and skills the live catalogue dropped. */
+    readonly diagnostics: Effect.Effect<readonly SkillDiagnostic[]>;
+    /** Re-scans the roots; bodies stay uncached. It cannot fail, so it hands back diagnostics. */
+    readonly reload: Effect.Effect<readonly SkillDiagnostic[]>;
+  }
+>()("@ftrdotdev/pi-delegates/domain/skills/SkillsCatalogue") {
+  /**
+   * The catalogue value itself, for a caller in promise-land with no context:
+   * `openReadOnlyRuntime` and a test that asserts on the getters. Everywhere else,
+   * provide `layer`.
+   */
+  static make(roots?: SkillRoots): SkillsCatalogue["Service"] {
+    return serviceFor(roots);
+  }
+
+  /** One scan per build; a dropped skill keeps its diagnostic for the next reload. */
+  static layer(roots: SkillRoots): Layer.Layer<SkillsCatalogue> {
+    return Layer.sync(SkillsCatalogue, () => SkillsCatalogue.make(roots));
+  }
 }
 
 const NONE = "(none)";
@@ -54,10 +72,11 @@ const scan = (roots: SkillRoots | undefined): Scan => {
 };
 
 /**
- * The accessors read a closure-held list, so the durable section and tool
- * callbacks stay free of an Effect run; only `reload` scans.
+ * The getters read a closure-held list, so the durable section and tool
+ * callbacks stay free of an Effect run; the two operations are Effects, and only
+ * `reload` scans.
  */
-const serviceFor = (roots: SkillRoots | undefined): SkillsService => {
+const serviceFor = (roots: SkillRoots | undefined): SkillsCatalogue["Service"] => {
   let scanned = scan(roots);
   let dropped: SkillDiagnostic[] = [];
   const all = (): readonly Skill[] => scanned.skills;
@@ -79,10 +98,12 @@ const serviceFor = (roots: SkillRoots | undefined): SkillsService => {
     return found;
   };
   const render = (skills: readonly Skill[]): string => formatSkillsForPrompt([...skills]);
-  const diagnostics = (): readonly SkillDiagnostic[] => [...dropped, ...scanned.diagnostics];
-  const reload = Effect.sync(() => {
+  const diagnosticsOf = (): readonly SkillDiagnostic[] => [...dropped, ...scanned.diagnostics];
+  const diagnostics: Effect.Effect<readonly SkillDiagnostic[]> = Effect.sync(diagnosticsOf);
+  const reload: Effect.Effect<readonly SkillDiagnostic[]> = Effect.sync(() => {
     scanned = scan(roots);
     dropped = [];
+    return diagnosticsOf();
   });
   return { all, find, resolve, render, diagnostics, reload };
 };
@@ -91,7 +112,3 @@ const serviceFor = (roots: SkillRoots | undefined): SkillsService => {
  * One catalogue per runtime; per-conversation restriction comes from `ToolkitDoc.skills`.
  * The scan is synchronous, so the runtime holds the service directly: no Layer to unwrap.
  */
-export const createSkills = (roots: SkillRoots | undefined): SkillsService => serviceFor(roots);
-
-/** A catalogue over no roots: viewers and tests that never resolve a skill. */
-export const emptySkills = (): SkillsService => serviceFor(undefined);

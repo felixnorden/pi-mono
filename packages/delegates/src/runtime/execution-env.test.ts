@@ -1,29 +1,27 @@
-import { mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { assert, it } from "@effect/vitest";
+import { join, makeTempDir, writeText } from "../../test-support/platform.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { getOrThrow } from "@earendil-works/pi-durable/env";
 import { conversationEnv } from "./execution-env.ts";
 
 it("a conversation reads the file its cwd names", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "delegates-env-"));
-  await writeFile(join(dir, "note.txt"), "hello\n", "utf8");
+  const dir = await makeTempDir("delegates-env-");
+  await writeText(join(dir, "note.txt"), "hello\n");
   const env = conversationEnv("/elsewhere")({ cwd: dir });
   const text = getOrThrow(await env.readTextFile(join(dir, "note.txt"), BACKGROUND_CONTEXT));
   assert.strictEqual(text, "hello\n");
 });
 
 it("a conversation without a cwd falls back to the session cwd", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "delegates-env-"));
-  await writeFile(join(dir, "note.txt"), "fallback\n", "utf8");
+  const dir = await makeTempDir("delegates-env-");
+  await writeText(join(dir, "note.txt"), "fallback\n");
   const env = conversationEnv(dir)({});
   const text = getOrThrow(await env.readTextFile(join(dir, "note.txt"), BACKGROUND_CONTEXT));
   assert.strictEqual(text, "fallback\n");
 });
 
 it("a conversation runs a shell command in its cwd", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "delegates-env-"));
+  const dir = await makeTempDir("delegates-env-");
   const env = conversationEnv("/elsewhere")({ cwd: dir });
   assert.strictEqual(env.cwd, dir);
   const chunks: string[] = [];

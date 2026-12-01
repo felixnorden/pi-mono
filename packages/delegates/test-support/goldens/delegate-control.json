@@ -1,0 +1,39 @@
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "steer run:s-1:16b2c0e2ac88263b#1: waiting"
+    }
+  ],
+  "details": {
+    "run": {
+      "runId": "run:s-1:16b2c0e2ac88263b#1",
+      "definition": "deployer",
+      "mode": "single",
+      "lane": "default",
+      "conversationId": 11,
+      "taskId": 8,
+      "status": "waiting",
+      "answer": null,
+      "durationMs": null,
+      "children": [
+        {
+          "child": 0,
+          "runId": "run:s-1:16b2c0e2ac88263b#1",
+          "conversationId": 11,
+          "taskId": 8,
+          "agent": "deployer",
+          "status": "waiting",
+          "answer": null,
+          "durationMs": null
+        }
+      ],
+      "missing": [],
+      "gates": [
+        "deploy"
+      ],
+      "requests": [],
+      "diagnostic": null
+    }
+  }
+}

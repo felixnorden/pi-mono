@@ -1,0 +1,309 @@
+import { assert, it } from "@effect/vitest";
+import { makeTempDir } from "../test-support/platform.ts";
+import { Context, Effect, Layer, Ref } from "effect";
+import { stubHostSource } from "../test-support/stub-model-source.ts";
+import { ClockService, systemTimers, TimersService } from "./runtime/clock.ts";
+import { HostModelAdapter } from "./runtime/models.ts";
+import { LogSinkService, nullLogSink } from "./runtime/log.ts";
+import { McpHostService } from "./runtime/mcp.ts";
+import type { SessionIdentity } from "./runtime/session.ts";
+import { SkillsCatalogue } from "./domain/skills.ts";
+import { ModelSourceService } from "./domain/model-source.ts";
+import { StorageError, StorageService } from "./runtime/storage.ts";
+import { makeSessionSeams, openSessionRuntime } from "./layers.ts";
+import type { SessionHandle } from "./runtime/handle.ts";
+import { SessionRuntimeTag } from "./runtime/session.ts";
+import { MemoryStorage } from "@earendil-works/pi-durable";
+import { failingStorage } from "../test-support/failing-storage.ts";
+import { storePathFor } from "./runtime/session.ts";
+import { countingLayer } from "../test-support/counting-runtime.ts";
+import { runTools, WorkflowService } from "./domain/orchestration/workflow.ts";
+
+const counted = countingLayer;
+
+const identityFor = async (): Promise<SessionIdentity> => {
+  const sessionDir = await makeTempDir("delegates-layers-");
+  return { sessionId: "s-1", sessionDir, cwd: sessionDir, agentDir: sessionDir };
+};
+
+it.effect("the clock layer reads the host's now function when it is built with one", () =>
+  Effect.gen(function* () {
+    const context = yield* Layer.build(ClockService.layer(() => 42));
+    const clock = Context.get(context, ClockService);
+    assert.strictEqual(clock(), 42);
+  }),
+);
+
+it.effect("the model source reads the host thunk at each call, not once at build", () =>
+  Effect.gen(function* () {
+    const first = { model: { provider: "a", modelId: "a" }, thinkingLevel: "low" } as const;
+    const second = { model: { provider: "b", modelId: "b" }, thinkingLevel: "high" } as const;
+    let host: typeof first | typeof second = first;
+    const context = yield* Layer.build(ModelSourceService.layer(models(), () => host));
+    const source = Context.get(context, ModelSourceService);
+
+    host = second;
+    assert.deepStrictEqual(source.host(), second);
+  }),
+);
+
+it.effect("the model source refuses to invent a host model when none is given", () =>
+  Effect.gen(function* () {
+    const context = yield* Layer.build(ModelSourceService.layer(models(), undefined));
+    assert.throws(
+      () => Context.get(context, ModelSourceService).host(),
+      /No host model for this session/,
+    );
+  }),
+);
+
+it.effect("one build constructs each seam once when three tags resolve from it", () =>
+  Effect.gen(function* () {
+    const storage: { builds: number } = { builds: 0 };
+    const log: { builds: number } = { builds: 0 };
+    const timers: { builds: number } = { builds: 0 };
+    const layer = Layer.mergeAll(
+      counted(
+        StorageService.layer(() => Promise.resolve(new MemoryStorage())),
+        storage,
+      ),
+      counted(LogSinkService.layer(nullLogSink), log),
+      counted(TimersService.layer(systemTimers), timers),
+    );
+
+    const context = yield* Layer.build(layer);
+    Context.get(context, StorageService);
+    Context.get(context, LogSinkService);
+    Context.get(context, TimersService);
+
+    assert.deepStrictEqual(
+      { storage: storage.builds, log: log.builds, timers: timers.builds },
+      { storage: 1, log: 1, timers: 1 },
+    );
+  }),
+);
+
+it.effect("the storage layer fails the build with a StorageError when its open rejects", () =>
+  Effect.gen(function* () {
+    const failing = Layer.build(StorageService.layer(() => Promise.reject(new Error("no store"))));
+    const error = yield* Effect.flip(failing);
+    assert.ok(error instanceof StorageError, String(error));
+
+    const context = yield* Layer.build(
+      makeSessionSeams({
+        identity: yield* Effect.promise(identityFor),
+        models: new HostModelAdapter(stubHostSource()),
+      }),
+    );
+    assert.deepStrictEqual(Context.get(context, SkillsCatalogue).all(), []);
+    assert.deepStrictEqual(Context.get(context, McpHostService).connections, []);
+  }),
+);
+
+const models = () => new HostModelAdapter(stubHostSource());
+
+/** A temp identity whose session id differs, so a swap moves the store. */
+const nextIdentity = (sessionId: string): Effect.Effect<SessionIdentity> =>
+  Effect.map(Effect.promise(identityFor), (identity) => ({ ...identity, sessionId }));
+
+it.effect(
+  "two awaiters of the same close share one settled result when close is called twice",
+  () =>
+    Effect.gen(function* () {
+      const current = Ref.makeUnsafe<SessionHandle | undefined>(undefined);
+      const identity = yield* nextIdentity("a");
+      const storage = new MemoryStorage();
+      let storeCloses = 0;
+      const counted = new Proxy(storage, {
+        get(target, property, receiver) {
+          if (property === "close") {
+            return async (context: never) => {
+              storeCloses += 1;
+              await target.close(context);
+            };
+          }
+          const value = Reflect.get(target, property, receiver) as unknown;
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      const handle = yield* Effect.promise(() =>
+        openSessionRuntime(
+          { identity, models: models() },
+          current,
+          makeSessionSeams({ identity, models: models() }, { storage: counted }),
+        ),
+      );
+
+      // Both awaiters resolve and the scope's finalizers run once.
+      yield* Effect.promise(() => Promise.all([handle.close(), handle.close()]));
+      assert.strictEqual(storeCloses, 1);
+    }),
+);
+
+it.effect(
+  "a tool call after a swap resolves the new runtime when the previous handle is closed",
+  () =>
+    Effect.gen(function* () {
+      const current = Ref.makeUnsafe<SessionHandle | undefined>(undefined);
+      const first = yield* nextIdentity("a");
+      const second = yield* nextIdentity("b");
+      yield* Effect.promise(() =>
+        openSessionRuntime(
+          { identity: first, models: models() },
+          current,
+          makeSessionSeams({ identity: first, models: models() }),
+        ),
+      );
+      const previous = Ref.getUnsafe(current);
+      assert.ok(previous !== undefined);
+
+      yield* Effect.promise(() =>
+        openSessionRuntime(
+          { identity: second, models: models() },
+          current,
+          makeSessionSeams({ identity: second, models: models() }),
+        ),
+      );
+      yield* Effect.promise(() => previous.close());
+
+      const live = Ref.getUnsafe(current);
+      assert.ok(live !== undefined);
+      const sessionId = yield* live.run(
+        Effect.map(SessionRuntimeTag, (runtime) => runtime.sessionId),
+      );
+      assert.strictEqual(sessionId, "b");
+    }),
+);
+
+it.effect("a session opens from the graph when no overrides are passed", () =>
+  Effect.gen(function* () {
+    const identity = yield* nextIdentity("s-1");
+    const current = Ref.makeUnsafe<SessionHandle | undefined>(undefined);
+    const handle = yield* Effect.promise(() =>
+      openSessionRuntime({ identity, models: models() }, current),
+    );
+
+    assert.strictEqual(handle.runtime.storePath, storePathFor(identity));
+    assert.strictEqual(handle.runtime.sessionId, "s-1");
+    assert.strictEqual(handle.runtime.state.kind, "ready");
+    // The close lives on the handle only: the runtime no longer owns one.
+    assert.strictEqual("close" in handle.runtime, false);
+    yield* Effect.promise(() => handle.close());
+  }),
+);
+
+it.effect("a test that needs a failing storage seam provides it through the layer", () =>
+  Effect.gen(function* () {
+    const identity = yield* nextIdentity("s-1");
+    const { storage, failAnyNext } = failingStorage(new MemoryStorage());
+    failAnyNext();
+    const failed = yield* Effect.promise(async () => {
+      try {
+        await openSessionRuntime(
+          { identity, models: models() },
+          undefined,
+          makeSessionSeams({ identity, models: models() }, { storage }),
+        );
+        return false;
+      } catch {
+        return true;
+      }
+    });
+    assert.strictEqual(failed, true);
+  }),
+);
+
+it.effect("a failed open releases what the build acquired before failing", () =>
+  Effect.gen(function* () {
+    const identity = yield* nextIdentity("s-1");
+    const events: string[] = [];
+    const { storage, failAnyNext } = failingStorage(new MemoryStorage());
+    failAnyNext();
+    const acquired = Layer.effectDiscard(
+      Effect.acquireRelease(
+        Effect.sync(() => events.push("acquired")),
+        () => Effect.sync(() => events.push("released")),
+      ),
+    );
+    const failed = yield* Effect.promise(async () => {
+      try {
+        await openSessionRuntime(
+          { identity, models: models() },
+          undefined,
+          Layer.mergeAll(makeSessionSeams({ identity, models: models() }, { storage }), acquired),
+        );
+        return false;
+      } catch {
+        return true;
+      }
+    });
+
+    // No `dispose` runs on this path: the release is the only thing that proves it.
+    assert.strictEqual(failed, true);
+    assert.deepStrictEqual(events, ["acquired", "released"]);
+  }),
+);
+
+/** One handle over the seams a fixture needs, its workflow layer counted. */
+const openCounted = (
+  identity: SessionIdentity,
+  current: Ref.Ref<SessionHandle | undefined>,
+  counter: { builds: number },
+): Effect.Effect<SessionHandle> =>
+  Effect.promise(() =>
+    openSessionRuntime(
+      { identity, models: models() },
+      current,
+      makeSessionSeams({ identity, models: models() }),
+      countingLayer(WorkflowService.layer, counter),
+    ),
+  );
+
+/** One script tool call: a refusal still runs the whole call path inside the handle. */
+const callStatus = (current: Ref.Ref<SessionHandle | undefined>): Promise<unknown> => {
+  const tool = runTools(current).find((candidate) => candidate.name === "status");
+  assert.ok(tool !== undefined);
+  return tool.execute({ run: "run:missing" }, undefined as never, undefined as never);
+};
+
+it.effect("the workflow layer builds once per handle when two tool calls run on one session", () =>
+  Effect.gen(function* () {
+    const current = Ref.makeUnsafe<SessionHandle | undefined>(undefined);
+    const counter: { builds: number } = { builds: 0 };
+    const identity = yield* nextIdentity("s-1");
+    const handle = yield* openCounted(identity, current, counter);
+    try {
+      // One service instance serves every call; the graph built it at open.
+      const service = yield* handle.run(WorkflowService);
+      yield* Effect.promise(() => Promise.all([callStatus(current), callStatus(current)]));
+      const afterCalls = yield* handle.run(WorkflowService);
+      assert.strictEqual(afterCalls, service);
+      assert.strictEqual(counter.builds, 1);
+    } finally {
+      yield* Effect.promise(() => handle.close());
+    }
+  }),
+);
+
+it.effect("one more layer is built when a tool call runs after a session swap", () =>
+  Effect.gen(function* () {
+    const current = Ref.makeUnsafe<SessionHandle | undefined>(undefined);
+    const first: { builds: number } = { builds: 0 };
+    const second: { builds: number } = { builds: 0 };
+    const firstIdentity = yield* nextIdentity("s-1");
+    const secondIdentity = yield* nextIdentity("s-2");
+    const before = yield* openCounted(firstIdentity, current, first);
+    const after = yield* openCounted(secondIdentity, current, second);
+    try {
+      // The seam reads the Ref, so the call lands in the replacement's graph.
+      yield* Effect.promise(() => callStatus(current));
+      assert.deepStrictEqual(
+        { second: second.builds, first: first.builds },
+        { second: 1, first: 1 },
+      );
+    } finally {
+      yield* Effect.promise(() => after.close());
+      yield* Effect.promise(() => before.close());
+    }
+  }),
+);

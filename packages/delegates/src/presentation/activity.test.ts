@@ -1,9 +1,7 @@
 import { MemoryStorage, type TaskGraph } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { assert, it } from "@effect/vitest";
+import { makeTempDir } from "../../test-support/platform.ts";
 import { stubHostSource } from "../../test-support/stub-model-source.ts";
 import { waitFor } from "../../test-support/wait.ts";
 import { createCatalogue, defineAgent } from "../domain/definitions.ts";
@@ -15,8 +13,9 @@ import { RunDoc, RunIndexDoc } from "../domain/run-records.ts";
 import { viewRun } from "../domain/view.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
 import { observeFamilyDoc, observeSessionDoc, observeTaskGraph } from "../runtime/observe.ts";
-import { openSessionRuntime, type SessionRuntime } from "../runtime/session.ts";
+
 import { watchActivity, type RunActivity } from "./activity.ts";
+import { openTestSession, type TestSession } from "../../test-support/seams.ts";
 
 const host: HostDefaults = {
   model: { provider: "stub", modelId: "stub-1" },
@@ -34,9 +33,9 @@ const deployer = defineAgent({
 
 const catalogue = createCatalogue([deployer]);
 
-const openRuntime = async (): Promise<SessionRuntime> => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-activity-"));
-  return openSessionRuntime({
+const openRuntime = async (): Promise<TestSession> => {
+  const sessionDir = await makeTempDir("delegates-activity-");
+  return openTestSession({
     identity: { sessionId: "s-1", sessionDir, cwd: sessionDir, agentDir: sessionDir },
     models: new HostModelAdapter(
       stubHostSource({
@@ -49,7 +48,7 @@ const openRuntime = async (): Promise<SessionRuntime> => {
 };
 
 interface ParkedRun {
-  readonly runtime: SessionRuntime;
+  readonly runtime: TestSession;
   readonly runId: string;
   readonly childId: number;
   readonly taskId: number;

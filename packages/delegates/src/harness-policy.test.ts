@@ -1,18 +1,16 @@
 import { expect, it, vi } from "@effect/vitest";
-import { readdirSync, readFileSync } from "node:fs";
-import { join, relative } from "node:path";
-import { fileURLToPath } from "node:url";
 import { createVitest } from "vitest/node";
+import { dirEntries, join, readText, relativePath } from "../test-support/platform.ts";
 
-const PACKAGE_ROOT = fileURLToPath(new URL("..", import.meta.url));
+const PACKAGE_ROOT = join(import.meta.dirname, "..");
 const PROBE = "PI_HARNESS_PROBE";
 const REAL_LOG = console.log;
 
 /** Every `*.test.ts` under `dir`, as paths relative to `PACKAGE_ROOT`. */
-const walkTests = (dir: string, found: string[] = []): string[] => {
-  for (const entry of readdirSync(join(PACKAGE_ROOT, dir), { withFileTypes: true })) {
+const walkTests = async (dir: string, found: string[] = []): Promise<string[]> => {
+  for (const entry of await dirEntries(join(PACKAGE_ROOT, dir))) {
     const path = join(dir, entry.name);
-    if (entry.isDirectory()) walkTests(path, found);
+    if (entry.directory) await walkTests(path, found);
     else if (entry.name.endsWith(".test.ts")) found.push(path);
   }
   return found;
@@ -38,8 +36,8 @@ it("this package resolves the shared policy without stating it", async () => {
   expect(config?.isolate).toBe(false);
 });
 
-it("the package config states no shared key", () => {
-  const source = readFileSync(new URL("../vitest.config.ts", import.meta.url), "utf8");
+it("the package config states no shared key", async () => {
+  const source = await readText(join(import.meta.dirname, "../vitest.config.ts"));
 
   expect(source).toContain("baseTestConfig");
   for (const key of ["restoreMocks", "unstubEnvs", "unstubGlobals", "fakeTimers", "isolate"]) {
@@ -49,10 +47,14 @@ it("the package config states no shared key", () => {
 
 it("the project collects the source tree, the scripts and the test support", async () => {
   const { specs } = await project();
-  const collected = specs.map((spec) => relative(PACKAGE_ROOT, spec.moduleId)).sort();
+  const collected = specs.map((spec) => relativePath(PACKAGE_ROOT, spec.moduleId)).sort();
 
   expect(collected).toEqual(
-    [...walkTests("src"), ...walkTests("scripts"), ...walkTests("test-support")].sort(),
+    [
+      ...(await walkTests("src")),
+      ...(await walkTests("scripts")),
+      ...(await walkTests("test-support")),
+    ].sort(),
   );
 });
 

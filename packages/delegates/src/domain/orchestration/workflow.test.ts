@@ -3,12 +3,10 @@ import { AgentDoc, MemoryStorage, type Storage } from "@earendil-works/pi-durabl
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import type { CodemodeSandboxBase } from "@earendil-works/pi-codemode/portable";
 import type { Message } from "@earendil-works/pi-ai";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { assert, it } from "@effect/vitest";
+import { makeTempDir } from "../../../test-support/platform.ts";
 import { rejects, throws } from "../../../test-support/assertions.ts";
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
 import { stubHostSource, type StubModelSource } from "../../../test-support/stub-model-source.ts";
 import { createCatalogue, defineAgent, decodeInlineDefinition } from "../definitions.ts";
 import { RUN_TOOL_NAMES, CODING_EXTENSION } from "../names.ts";
@@ -18,7 +16,7 @@ import { ToolkitDoc, ToolkitUnresolved, bindToolkit, type ToolkitResolver } from
 import { HostModelAdapter } from "../../runtime/models.ts";
 import {
   openReadOnlyRuntime,
-  openSessionRuntime,
+  SessionRuntimeTag,
   type SessionRuntime,
 } from "../../runtime/session.ts";
 import { viewRun, viewSession } from "../view.ts";
@@ -30,7 +28,12 @@ import {
   launch,
   type HostDefaults,
 } from "./launch.ts";
-import { WorkflowService, WorkflowRefused, type WorkflowError } from "./workflow.ts";
+import { settleOutcome, WorkflowService, WorkflowRefused, type WorkflowError } from "./workflow.ts";
+import { openTestSession, type TestSession } from "../../../test-support/seams.ts";
+
+/** The layer the session graph provides, with this test's runtime standing in. */
+const workflowLayerFor = (runtime: SessionRuntime) =>
+  WorkflowService.layer.pipe(Layer.provide(Layer.succeed(SessionRuntimeTag, runtime)));
 
 const host: HostDefaults = {
   model: { provider: "stub", modelId: "stub-1" },
@@ -50,7 +53,7 @@ const composer = defineAgent({
 const catalogue = createCatalogue([composer]);
 
 const identityFor = async (sessionId: string) => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-workflow-"));
+  const sessionDir = await makeTempDir("delegates-workflow-");
   return { sessionId, sessionDir, cwd: sessionDir, agentDir: sessionDir };
 };
 
@@ -61,8 +64,8 @@ const open = async (options: {
   readonly catalogue?: typeof catalogue;
   readonly sandbox?: CodemodeSandboxBase;
   readonly store?: boolean;
-}): Promise<SessionRuntime> =>
-  openSessionRuntime({
+}): Promise<TestSession> =>
+  openTestSession({
     identity: await identityFor(options.sessionId ?? "s-1"),
     models: new HostModelAdapter(options.source),
     ...((options.store ?? false) ? {} : { storage: options.storage ?? new MemoryStorage() }),
@@ -831,7 +834,7 @@ it("a service method refuses an unknown run", async () => {
             BACKGROUND_CONTEXT,
           ),
         );
-      }).pipe(Effect.provide(WorkflowService.layer({ runtime: () => runtime }))),
+      }).pipe(Effect.provide(workflowLayerFor(runtime))),
     );
     assert.ok(error instanceof RunNotFound, String(error));
     assert.ok(error.message.includes("run:missing#1"), error.message);
@@ -851,7 +854,7 @@ const waitFor = async <A>(probe: () => Promise<A | undefined>): Promise<A> => {
 };
 
 const restartIdentity = async (sessionId: string) => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-restart-"));
+  const sessionDir = await makeTempDir("delegates-restart-");
   return { sessionId, sessionDir, cwd: sessionDir, agentDir: sessionDir };
 };
 
@@ -894,7 +897,7 @@ it("a restart mid-script reattaches without duplicating or re-claiming children"
   );
   const identity = await restartIdentity("s-restart");
   const openWith = () =>
-    openSessionRuntime({
+    openTestSession({
       identity,
       models: new HostModelAdapter(source),
       catalogue,
@@ -1126,7 +1129,7 @@ it("a script gate survives a restart without a duplicate", async () => {
   const identity = await restartIdentity("s-gate-restart");
   const source = scriptedSource(gateScript, (task) => `answer ${task}`);
   const openWith = () =>
-    openSessionRuntime({
+    openTestSession({
       identity,
       models: new HostModelAdapter(source),
       catalogue,
@@ -1251,7 +1254,7 @@ it("a gate is refused when the conversation has no toolkit", async () => {
             BACKGROUND_CONTEXT,
           ),
         );
-      }).pipe(Effect.provide(WorkflowService.layer({ runtime: () => runtime }))),
+      }).pipe(Effect.provide(workflowLayerFor(runtime))),
     );
     assert.ok(error instanceof WorkflowRefused, String(error));
     assert.strictEqual(error.reason, "unknown-gate");
@@ -1288,7 +1291,7 @@ it("a script steers and stops a child", async () => {
         Effect.gen(function* () {
           const service = yield* WorkflowService;
           return yield* use(service);
-        }).pipe(Effect.provide(WorkflowService.layer({ runtime: () => runtime }))),
+        }).pipe(Effect.provide(workflowLayerFor(runtime))),
       );
 
     await runService((service) =>
@@ -1327,7 +1330,7 @@ it("a script steers and stops a child", async () => {
             BACKGROUND_CONTEXT,
           ),
         );
-      }).pipe(Effect.provide(WorkflowService.layer({ runtime: () => runtime }))),
+      }).pipe(Effect.provide(workflowLayerFor(runtime))),
     );
     assert.ok(refused instanceof RunNotRunning, String(refused));
   } finally {
@@ -1423,3 +1426,15 @@ it("stopping an already stopped run answers success", async () => {
     await runtime.close();
   }
 }, 60_000);
+
+it("the settle outcome classifies a refusal as a Result when the effect refuses", async () => {
+  const refusal = RunNotFound.make({ message: "Run r-1 not found." });
+  const failing = Effect.fail(refusal);
+  const result = (await settleOutcome(failing)) as {
+    readonly _tag?: string;
+    readonly failure?: { readonly output?: readonly { readonly text: string }[] };
+  };
+  assert.strictEqual(result._tag, "Failure");
+  assert.strictEqual(result.failure?.output?.[0]?.text, "Run r-1 not found.");
+  await rejects(settleOutcome(Effect.die(new Error("boom"))), /boom/);
+});

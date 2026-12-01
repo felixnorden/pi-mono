@@ -1,13 +1,13 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import { MemoryStorage } from "@earendil-works/pi-durable";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { assert, it } from "@effect/vitest";
+import { makeTempDir } from "../../test-support/platform.ts";
+import { Ref } from "effect";
 import { GateDoc, GateIndexDoc, gateKey } from "../domain/orchestration/gates.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
-import { openSessionRuntime, type SessionRuntime } from "../runtime/session.ts";
+import { type SessionRuntime } from "../runtime/session.ts";
+
 import type { LogFields, LogLevel, LogSink } from "../runtime/log.ts";
 import { makeStubPi, type StubPi } from "../../test-support/stub-pi.ts";
 import { stubHostSource } from "../../test-support/stub-model-source.ts";
@@ -23,10 +23,12 @@ import type { InspectorCommandDeps } from "./inspector-command.ts";
 import { startGateAlerts } from "./gate-alerts.ts";
 import { fakeObservations } from "../../test-support/fake-observations.ts";
 import { inspectorClock } from "../../test-support/inspector-clock.ts";
+import { openTestSession, type TestSession } from "../../test-support/seams.ts";
+import type { SessionHandle } from "../runtime/handle.ts";
 
-const openRuntime = async (log?: LogSink): Promise<SessionRuntime> => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-gate-alerts-"));
-  return openSessionRuntime({
+const openRuntime = async (log?: LogSink): Promise<TestSession> => {
+  const sessionDir = await makeTempDir("delegates-gate-alerts-");
+  return openTestSession({
     identity: { sessionId: "s-1", sessionDir, cwd: sessionDir, agentDir: sessionDir },
     models: new HostModelAdapter(stubHostSource()),
     storage: new MemoryStorage(),
@@ -167,7 +169,7 @@ it("the active inspector does not duplicate the watcher's alert", async () => {
   await seedEmptyIndex(runtime);
   const fake = fakeObservations();
   const deps: InspectorCommandDeps = {
-    runtime: () => runtime,
+    session: Ref.makeUnsafe<SessionHandle | undefined>(runtime.handle),
     host: (ctx) => hostFor(stub.api, ctx, () => runtime.log),
     shortcut: "ctrl+space",
     inspector: {

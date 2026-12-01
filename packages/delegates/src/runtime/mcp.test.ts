@@ -4,12 +4,10 @@ import { AgentDoc, type ToolRegistration } from "@earendil-works/pi-durable";
 import type { CallToolResult, Tool } from "@earendil-works/pi-mcp";
 import { MCP_OUTPUT_MAX_BYTES } from "@earendil-works/pi-mcp";
 import { Effect } from "effect";
-import { readFileSync } from "node:fs";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { assert, it } from "@effect/vitest";
 import { rejects } from "../../test-support/assertions.ts";
+import type { SkillsCatalogue } from "../domain/skills.ts";
+import { join, makeDir, makeTempDir, readText, writeText } from "../../test-support/platform.ts";
 import { waitFor } from "../../test-support/wait.ts";
 import { makeStubPi } from "../../test-support/stub-pi.ts";
 import { stubHostSource } from "../../test-support/stub-model-source.ts";
@@ -19,7 +17,6 @@ import type { HostDefaults } from "../domain/orchestration/launch.ts";
 import { launch } from "../domain/orchestration/launch.ts";
 import { refusingSandbox } from "../domain/orchestration/workflow.ts";
 import { resolverFor, RunIndexDoc } from "../domain/run-records.ts";
-import type { SkillsService } from "../domain/skills.ts";
 import { bindToolkit, ToolkitUnresolved, type ToolkitResolver } from "../domain/toolkit.ts";
 import { viewRun, viewSession } from "../domain/view.ts";
 import { createDelegatesExtension } from "../extension/entry.ts";
@@ -36,12 +33,12 @@ import {
 import { HostModelAdapter } from "./models.ts";
 import {
   openReadOnlyRuntime,
-  openSessionRuntime,
   storePathFor,
   type SessionIdentity,
   type SessionRuntime,
 } from "./session.ts";
-import { systemTimers, type Timers } from "./timers.ts";
+import { systemTimers, type Timers } from "./clock.ts";
+import { openTestSession, type TestSession } from "../../test-support/seams.ts";
 
 /** A workspace with an agent directory and a project directory, both under one temp root. */
 const tempWorkspace = async (options: {
@@ -54,18 +51,18 @@ const tempWorkspace = async (options: {
   readonly projectPath: string;
   readonly read: (projectTrusted?: boolean) => ReturnType<typeof readMcpConfig>;
 }> => {
-  const root = await mkdtemp(join(tmpdir(), "delegates-mcp-"));
+  const root = await makeTempDir("delegates-mcp-");
   const agentDir = join(root, "agent");
   const cwd = join(root, "repo");
-  await mkdir(agentDir, { recursive: true });
-  await mkdir(cwd, { recursive: true });
+  await makeDir(agentDir);
+  await makeDir(cwd);
   const projectPath = join(cwd, ".pi", "mcp.json");
   if (options.global !== undefined) {
-    await writeFile(join(agentDir, "mcp.json"), textOf(options.global));
+    await writeText(join(agentDir, "mcp.json"), textOf(options.global));
   }
   if (options.project !== undefined) {
-    await mkdir(join(cwd, ".pi"), { recursive: true });
-    await writeFile(projectPath, textOf(options.project));
+    await makeDir(join(cwd, ".pi"));
+    await writeText(projectPath, textOf(options.project));
   }
   return {
     agentDir,
@@ -439,7 +436,7 @@ const hostFor = async (
     readonly sessionDir?: string;
   } = {},
 ): Promise<McpHost> => {
-  const sessionDir = options.sessionDir ?? (await mkdtemp(join(tmpdir(), "delegates-mcp-")));
+  const sessionDir = options.sessionDir ?? (await makeTempDir("delegates-mcp-"));
   return connectServers(entries, options.log ?? nullLogSink, {
     referenced: options.referenced ?? new Set(entries.map((entry) => entry.name)),
     timers: options.timers ?? systemTimers,
@@ -480,13 +477,13 @@ const outputText = (result: {
   readonly output?: readonly { readonly type: string; readonly text?: string }[];
 }): string => (result.output ?? []).map((item) => item.text ?? "").join("");
 
-const skills: SkillsService = {
+const skills: SkillsCatalogue["Service"] = {
   all: () => [],
   find: () => undefined,
   resolve: () => [],
   render: () => "",
-  diagnostics: () => [],
-  reload: Effect.void,
+  diagnostics: Effect.succeed([]),
+  reload: Effect.succeed([]),
 };
 
 const admission: AdmissionHost = {
@@ -808,7 +805,7 @@ it("a call stops when the run is aborted", async () => {
 });
 
 const sessionIdentity = async (sessionId: string): Promise<SessionIdentity> => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-mcp-session-"));
+  const sessionDir = await makeTempDir("delegates-mcp-session-");
   return { sessionId, sessionDir, cwd: sessionDir, agentDir: sessionDir };
 };
 
@@ -824,7 +821,7 @@ const definitionOf = (name: string, tools: readonly string[]): AgentDefinition =
 });
 
 const writeMcpJson = async (dir: string, servers: Record<string, unknown>): Promise<void> => {
-  await writeFile(join(dir, "mcp.json"), JSON.stringify({ mcpServers: servers }));
+  await writeText(join(dir, "mcp.json"), JSON.stringify({ mcpServers: servers }));
 };
 
 it("only a referenced server connects", async () => {
@@ -832,7 +829,7 @@ it("only a referenced server connects", async () => {
   await writeMcpJson(identity.agentDir, { demo: { command: "node" }, other: { command: "node" } });
   const fake = fakeClient({ tools: [{ name: "echo", inputSchema: {} }] });
   const { factory, asked } = fakeFactory(async () => fake.client);
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity,
     models: models(),
     catalogue: createCatalogue([definitionOf("echoer", ["read", "mcp__demo__*"])]),
@@ -858,7 +855,7 @@ it("an exact tool name references its server", async () => {
   await writeMcpJson(identity.agentDir, { demo: { command: "node" } });
   const fake = fakeClient({ tools: [{ name: "echo", inputSchema: {} }] });
   const { factory, asked } = fakeFactory(async () => fake.client);
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity,
     models: models(),
     catalogue: createCatalogue([definitionOf("echoer", ["mcp__demo__echo"])]),
@@ -882,7 +879,7 @@ it("a runtime with no MCP reference connects nothing", async () => {
   await writeMcpJson(identity.agentDir, { demo: { command: "node" } });
   const fake = fakeClient();
   const { factory, asked } = fakeFactory(async () => fake.client);
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity,
     models: models(),
     catalogue: createCatalogue([definitionOf("reader", ["read"])]),
@@ -914,7 +911,7 @@ it("the runtime reports unconnected servers", async () => {
       return fakeClient({ tools: [{ name: "echo", inputSchema: {} }] }).client;
     },
   };
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity,
     models: models(),
     catalogue: createCatalogue([
@@ -931,8 +928,8 @@ it("the runtime reports unconnected servers", async () => {
 });
 
 it("session start shows one aggregated notice", async () => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-mcp-entry-"));
-  const agentDir = await mkdtemp(join(tmpdir(), "delegates-mcp-agent-"));
+  const sessionDir = await makeTempDir("delegates-mcp-entry-");
+  const agentDir = await makeTempDir("delegates-mcp-agent-");
   await writeMcpJson(agentDir, {
     demo: { command: "/nonexistent/delegates-mcp-demo" },
     other: { command: "/nonexistent/delegates-mcp-other" },
@@ -958,7 +955,7 @@ it("session start shows one aggregated notice", async () => {
     assert.ok(notice.message.includes("other"), notice.message);
     assert.ok(!notice.message.includes("off"), notice.message);
     assert.ok(!notice.message.includes("unused"), notice.message);
-    const lines = readFileSync(join(sessionDir, "delegates.log"), "utf8")
+    const lines = (await readText(join(sessionDir, "delegates.log")))
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line) as { code: string; detail?: string });
@@ -978,10 +975,10 @@ const openWithMcp = async (options: {
   readonly definitions: readonly AgentDefinition[];
   readonly servers: Record<string, unknown>;
   readonly factory: McpClientFactory;
-}): Promise<{ readonly runtime: SessionRuntime; readonly identity: SessionIdentity }> => {
+}): Promise<{ readonly runtime: TestSession; readonly identity: SessionIdentity }> => {
   const identity = await sessionIdentity("s-1");
   await writeMcpJson(identity.agentDir, options.servers);
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity,
     models: models(),
     catalogue: createCatalogue(options.definitions),
@@ -1299,7 +1296,7 @@ it("a large result is bounded and saved", async () => {
     tools: [{ name: "long", inputSchema: {} }],
     callTool: async () => ({ content: [{ type: "text", text: full }] }),
   });
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-mcp-output-"));
+  const sessionDir = await makeTempDir("delegates-mcp-output-");
   const host = await hostFor([entryOf("demo")], {
     factory: fakeFactory(async () => fake.client).factory,
     sessionDir,
@@ -1319,7 +1316,7 @@ it("a large result is bounded and saved", async () => {
     assert.ok(match !== null, diagnostic.message);
     const path = match[1]!;
     assert.ok(path.startsWith(join(sessionDir, "mcp")), path);
-    const saved = readFileSync(path);
+    const saved = await readText(path);
     assert.strictEqual(saved.length, full.length);
   } finally {
     await host.close();
@@ -1381,7 +1378,7 @@ it("shutdown closes connections after the harness", async () => {
       events.push("mcp");
     },
   };
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity,
     models: models(),
     mcp,
@@ -1398,7 +1395,7 @@ it("a drop notifies once through the runtime", async () => {
   const fake = fakeClient({ tools: [{ name: "echo", inputSchema: {} }] });
   const notices: string[] = [];
   const { sink, entries } = recordingSink();
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity,
     models: models(),
     log: sink,

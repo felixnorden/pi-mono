@@ -1,8 +1,9 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { MODEL_THINKING_LEVELS } from "@earendil-works/pi-ai/providers/model-schema";
 import { arr, lit, obj, oneOf, opt, str, union, type Static } from "@earendil-works/pi-schema";
-import { Option, Predicate, Schema } from "effect";
+import { Option, Predicate, Ref, Schema } from "effect";
 import type { SessionRuntime } from "../runtime/session.ts";
+import type { SessionHandle } from "../runtime/handle.ts";
 import { laneLine, omittedLine, runStatusLine } from "../presentation/wording.ts";
 import { errorFields, type LogSink } from "../runtime/log.ts";
 import {
@@ -32,8 +33,8 @@ import { ReviewDoc } from "../domain/orchestration/review.ts";
 import { control, decodeControl } from "../domain/orchestration/control.ts";
 
 export interface ToolDeps {
-  /** Resolved per call, so a reload's fresh runtime replaces the previous one. */
-  readonly runtime: () => SessionRuntime;
+  /** The current handle: one read per call, so a reload's fresh runtime replaces the previous one. */
+  readonly session: Ref.Ref<SessionHandle | undefined>;
   readonly catalogue: DefinitionCatalogue;
   readonly host: HostDefaults;
   readonly launchWaitMs: () => number;
@@ -295,6 +296,15 @@ export const hostFrom = (ctx: ExtensionContext, fallback: HostDefaults): HostDef
   };
 };
 
+/** One read per call; the same failure the tools always returned when no session exists. */
+const currentRuntime = (deps: ToolDeps): SessionRuntime => {
+  const handle = Ref.getUnsafe(deps.session);
+  if (handle === undefined) {
+    throw new Error("The delegation runtime is not ready; start a session first.");
+  }
+  return handle.runtime;
+};
+
 export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void => {
   pi.registerTool({
     name: "delegate_launch",
@@ -311,7 +321,7 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
           assertInlineDefinition(rawRequest.definition);
         }
         const { request } = Schema.decodeUnknownSync(LaunchParams)(rawParams);
-        const runtime = deps.runtime();
+        const runtime = currentRuntime(deps);
         const result = await launch(request, {
           runtime,
           catalogue: deps.catalogue,
@@ -359,7 +369,7 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
       try {
         const params = decodeControl(rawParams);
         action = params.action;
-        const runtime = deps.runtime();
+        const runtime = currentRuntime(deps);
         const result = await control(params, {
           runtime,
           wait: { policy: "settle", waitMs: deps.launchWaitMs() },
@@ -417,7 +427,7 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
       try {
         const params = Schema.decodeUnknownSync(StatusParams)(rawParams);
         if (params.run !== undefined) {
-          const runtime = deps.runtime();
+          const runtime = currentRuntime(deps);
           const doc = await runtime.snapshot(RunDoc, params.run);
           if (doc === undefined) {
             return {
@@ -448,7 +458,7 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
             details: view,
           };
         }
-        const session = await viewSession(deps.runtime());
+        const session = await viewSession(currentRuntime(deps));
         const runs =
           params.lane === undefined
             ? session.runs

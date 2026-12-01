@@ -1,6 +1,6 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { SessionRuntime } from "../../runtime/session.ts";
-import type { Timers } from "../../runtime/timers.ts";
+import type { Timers } from "../../runtime/clock.ts";
 import { observeSessionDoc, type Detach } from "../../runtime/observe.ts";
 import { errorFields } from "../../runtime/log.ts";
 import { GateIndexDoc, pendingGates } from "./gates.ts";

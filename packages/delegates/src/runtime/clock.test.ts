@@ -1,5 +1,5 @@
 import { afterEach, assert, beforeEach, it, vi } from "@effect/vitest";
-import { systemTimers } from "./timers.ts";
+import { systemTimers } from "./clock.ts";
 
 beforeEach(() => {
   vi.useFakeTimers();

@@ -1,19 +1,14 @@
-import { readFileSync } from "node:fs";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { assert, afterEach, it } from "@effect/vitest";
+import { join, makeDir, makeTempDir, readText, writeText } from "../../test-support/platform.ts";
+import { Ref } from "effect";
 import { rejects, throws } from "../../test-support/assertions.ts";
 import { GateDoc, GateIndexDoc, gateKey } from "../domain/orchestration/gates.ts";
 import { RunIndexDoc } from "../domain/run-records.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
 import { waitFor } from "../../test-support/wait.ts";
-import {
-  openReadOnlyRuntime,
-  openSessionRuntime,
-  type SessionRuntime,
-} from "../runtime/session.ts";
+import { openReadOnlyRuntime, type SessionRuntime } from "../runtime/session.ts";
+
 import type { LogLevel, LogSink } from "../runtime/log.ts";
 import { stubHostSource } from "../../test-support/stub-model-source.ts";
 import { makeStubPi } from "../../test-support/stub-pi.ts";
@@ -26,12 +21,16 @@ import { ACTIVATION_ENTRY } from "./inspector-command.ts";
 import type { SessionView } from "../domain/view.ts";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { defineAgent } from "../domain/definitions.ts";
+import { CODING_EXTENSION } from "../domain/names.ts";
+import { openTestSession } from "../../test-support/seams.ts";
+import type { SessionHandle } from "../runtime/handle.ts";
+import { handleFor } from "../../test-support/session-handle.ts";
 
 /** A scratch agent directory, so a session start never scans the developer's `~/.pi/agent`. */
-const tempAgentDir = (): Promise<string> => mkdtemp(join(tmpdir(), "delegates-agent-"));
+const tempAgentDir = (): Promise<string> => makeTempDir("delegates-agent-");
 
 it("a first-start conflict registers only the commands", async () => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-entry-"));
+  const sessionDir = await makeTempDir("delegates-entry-");
   const stub = makeStubPi({
     sessionId: "s-1",
     sessionDir,
@@ -67,7 +66,7 @@ it("a first-start conflict registers only the commands", async () => {
 });
 
 it("a conflict that registers after the start is refused before the first turn", async () => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-entry-"));
+  const sessionDir = await makeTempDir("delegates-entry-");
   const stub = makeStubPi({
     sessionId: "s-1",
     sessionDir,
@@ -89,7 +88,7 @@ it("a conflict that registers after the start is refused before the first turn",
 });
 
 it("a later start re-filters without a second notice", async () => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-entry-"));
+  const sessionDir = await makeTempDir("delegates-entry-");
   const stub = makeStubPi({
     sessionId: "s-1",
     sessionDir,
@@ -108,7 +107,7 @@ it("a later start re-filters without a second notice", async () => {
 });
 
 it("a clear verdict after a refusal changes nothing", async () => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-entry-"));
+  const sessionDir = await makeTempDir("delegates-entry-");
   const stub = makeStubPi({
     sessionId: "s-1",
     sessionDir,
@@ -132,7 +131,7 @@ it("a clear verdict after a refusal changes nothing", async () => {
 });
 
 it("a clear session registers and opens the runtime", async () => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-entry-"));
+  const sessionDir = await makeTempDir("delegates-entry-");
   const stub = makeStubPi({
     settings: { packages: [] },
     sessionId: "s-1",
@@ -162,7 +161,7 @@ it("a clear session registers and opens the runtime", async () => {
 });
 
 it("a clear start activates the tools it registers", async () => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-entry-"));
+  const sessionDir = await makeTempDir("delegates-entry-");
   const stub = makeStubPi({
     sessionId: "s-1",
     sessionDir,
@@ -187,7 +186,7 @@ it("a clear start activates the tools it registers", async () => {
 });
 
 it("print mode gets the message on stderr", async () => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-entry-"));
+  const sessionDir = await makeTempDir("delegates-entry-");
   const stub = makeStubPi({
     sessionId: "s-1",
     sessionDir,
@@ -214,7 +213,7 @@ it("print mode gets the message on stderr", async () => {
 });
 
 it("a refusal writes one log line", async () => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-entry-"));
+  const sessionDir = await makeTempDir("delegates-entry-");
   const stub = makeStubPi({
     sessionId: "s-1",
     sessionDir,
@@ -223,7 +222,7 @@ it("a refusal writes one log line", async () => {
   createDelegatesExtension({ agentDir: await tempAgentDir() })(stub.api);
   await stub.fire("session_start", { type: "session_start", reason: "startup" });
 
-  const entries = readFileSync(join(sessionDir, "delegates.log"), "utf8")
+  const entries = (await readText(join(sessionDir, "delegates.log")))
     .trim()
     .split("\n")
     .map((line) => JSON.parse(line) as { code: string; conflict?: string; removed?: string });
@@ -234,7 +233,7 @@ it("a refusal writes one log line", async () => {
 });
 
 it("a reload reports again", async () => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-entry-"));
+  const sessionDir = await makeTempDir("delegates-entry-");
   const factory = createDelegatesExtension({ agentDir: await tempAgentDir() });
   const first = makeStubPi({
     sessionId: "s-1",
@@ -257,7 +256,7 @@ it("a reload reports again", async () => {
 });
 
 it("a model or thinking-level switch updates the host", async () => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-entry-"));
+  const sessionDir = await makeTempDir("delegates-entry-");
   const stub = makeStubPi({
     settings: { packages: [] },
     sessionId: "s-1",
@@ -298,7 +297,7 @@ it("a model or thinking-level switch updates the host", async () => {
 });
 
 it("an installed but disabled pi-subagents does not block", async () => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-entry-"));
+  const sessionDir = await makeTempDir("delegates-entry-");
   const stub = makeStubPi({
     settings: { packages: ["npm:pi-subagents"] },
     commands: [{ name: "skill:pi-subagents", source: "npm:pi-subagents", kind: "skill" }],
@@ -330,7 +329,7 @@ it("the factory reads no host action while the extension loads", () => {
 });
 
 it("the first session start registers the command when clear", async () => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-entry-"));
+  const sessionDir = await makeTempDir("delegates-entry-");
   const stub = makeStubPi({
     settings: { packages: [] },
     sessionId: "s-1",
@@ -350,7 +349,7 @@ it("the first session start registers the command when clear", async () => {
 });
 
 it("the delegates command lists each agent's tools and gates", async () => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-entry-"));
+  const sessionDir = await makeTempDir("delegates-entry-");
   const stub = makeStubPi({
     settings: { packages: [] },
     sessionId: "s-1",
@@ -382,7 +381,7 @@ it("the delegates command lists each agent's tools and gates", async () => {
 });
 
 it("a reload closes the previous runtime before opening the next", async () => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-entry-"));
+  const sessionDir = await makeTempDir("delegates-entry-");
   const stub = makeStubPi({
     settings: { packages: [] },
     sessionId: "s-1",
@@ -405,7 +404,7 @@ it("a reload closes the previous runtime before opening the next", async () => {
 });
 
 it("a session registers exactly the three delegation tools", async () => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-entry-"));
+  const sessionDir = await makeTempDir("delegates-entry-");
   const stub = makeStubPi({
     settings: { packages: [] },
     sessionId: "s-1",
@@ -423,7 +422,7 @@ it("a session registers exactly the three delegation tools", async () => {
 });
 
 it("an unverified version note is logged at session start", async () => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-entry-"));
+  const sessionDir = await makeTempDir("delegates-entry-");
   const stub = makeStubPi({
     settings: { packages: [] },
     sessionId: "s-1",
@@ -436,7 +435,7 @@ it("an unverified version note is logged at session start", async () => {
   })(stub.api);
   await stub.fire("session_start", { type: "session_start", reason: "startup" });
 
-  const lines = readFileSync(join(sessionDir, "delegates.log"), "utf8").trim().split("\n");
+  const lines = (await readText(join(sessionDir, "delegates.log"))).trim().split("\n");
   const entries = lines.map((line) => JSON.parse(line) as { code: string; level: string });
   const notes = entries.filter((entry) => entry.code === "version.unverified");
   assert.strictEqual(notes.length, 1);
@@ -466,7 +465,7 @@ it("the delegates command logs a viewer failure and still prints the registry", 
         approval: { gates: [{ name: "deploy", tools: ["bash"] }] },
       }),
     ],
-    runtime: () => failing,
+    session: Ref.makeUnsafe<SessionHandle | undefined>(handleFor(failing)),
     log: () => sink,
   });
   const handler = stub.registrations.commandHandlers.get("delegates");
@@ -481,7 +480,7 @@ it("the delegates command logs a viewer failure and still prints the registry", 
 let cleanStub: StubPi | undefined;
 
 const stubForSession = async (mode: "tui" | "rpc" = "tui"): Promise<StubPi> => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-entry-"));
+  const sessionDir = await makeTempDir("delegates-entry-");
   const stub = makeStubPi({
     settings: { packages: [] },
     sessionId: "s-1",
@@ -838,13 +837,15 @@ it("the notice precedes the close", async () => {
   await stub.fire("session_start", { type: "session_start", reason: "startup" });
   assert.ok(runtime !== undefined);
 
-  // A runtime double: the real close, preceded by the notice count it observes.
-  const original = runtime.close.bind(runtime);
-  const doubled = runtime as { close: () => Promise<void> };
+  // The harness close is the graph's finalizer, preceded by the notice count it observes.
+  const harness = runtime.harness as {
+    close: (context: typeof BACKGROUND_CONTEXT) => Promise<void>;
+  };
+  const original = harness.close.bind(runtime.harness);
   let noticesAtClose = -1;
-  doubled.close = async () => {
+  harness.close = async (context) => {
     noticesAtClose = stub.notices.length;
-    await original();
+    await original(context);
   };
 
   stub.addTool({ name: "delegate_launch", source: "npm:pi-subagents" });
@@ -874,7 +875,7 @@ it("the inspector and the gate alerts stop", async () => {
 
   // A gate appended after the refusal must not alert: the watcher stopped with the runtime.
   const sessionDir = sessionDirOf(stub);
-  const second = await openSessionRuntime({
+  const second = await openTestSession({
     identity: { sessionId: "s-1", sessionDir, cwd: sessionDir, agentDir: sessionDir },
     models: new HostModelAdapter(stubHostSource()),
   });
@@ -910,18 +911,24 @@ it("a close that never settles does not block the start", async () => {
   await stub.fire("session_start", { type: "session_start", reason: "startup" });
   assert.ok(runtime !== undefined);
 
-  const original = runtime.close.bind(runtime);
-  const doubled = runtime as { close: () => Promise<void> };
-  doubled.close = () => new Promise<void>(() => {});
+  // A close that outlives the bound: the harness close settles only when the test releases it.
+  const harness = runtime.harness as {
+    close: (context: typeof BACKGROUND_CONTEXT) => Promise<void>;
+  };
+  let release: () => void = () => {};
+  const hanging = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  harness.close = () => hanging;
 
   stub.addTool({ name: "delegate_launch", source: "npm:pi-subagents" });
   await stub.fire("session_start", { type: "session_start", reason: "reload" });
 
-  // The handle is owed to the shutdown; restore its close so the drain terminates.
-  doubled.close = original;
+  // The start was not blocked; release the close so the shutdown drain terminates.
+  release();
   await stub.fire("session_shutdown", { type: "session_shutdown" });
 
-  const entries = readFileSync(join(sessionDirOf(stub), "delegates.log"), "utf8")
+  const entries = (await readText(join(sessionDirOf(stub), "delegates.log")))
     .trim()
     .split("\n")
     .map((line) => JSON.parse(line) as { code: string });
@@ -1097,35 +1104,35 @@ it("a close that settles after the bound is retried at shutdown", async () => {
   await stub.fire("session_start", { type: "session_start", reason: "startup" });
   assert.ok(runtime !== undefined);
 
-  // A runtime double: the close resolves only after the bound, once for each caller.
-  const original = runtime.close.bind(runtime);
+  // The harness close resolves only after the bound; one close is awaited, never started twice.
+  const harness = runtime.harness as {
+    close: (context: typeof BACKGROUND_CONTEXT) => Promise<void>;
+  };
+  const original = harness.close.bind(runtime.harness);
   let closeCalls = 0;
   let settled = false;
-  const work = (async () => {
+  harness.close = async (context) => {
+    closeCalls += 1;
     await new Promise((resolve) => setTimeout(resolve, 20));
     settled = true;
-    await original();
-  })();
-  const doubled = runtime as { close: () => Promise<void> };
-  doubled.close = () => {
-    closeCalls += 1;
-    return work;
+    await original(context);
   };
 
   stub.addTool({ name: "delegate_launch", source: "npm:pi-subagents" });
   await stub.fire("session_start", { type: "session_start", reason: "reload" });
   await stub.fire("session_shutdown", { type: "session_shutdown" });
 
-  assert.strictEqual(closeCalls, 2);
+  // The retry re-awaits the same dispose: the drain terminates and the close ran once.
+  assert.strictEqual(closeCalls, 1);
   assert.strictEqual(settled, true);
 });
 
 it("the catalogue loads Pi's configured skill paths", async () => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-entry-"));
+  const sessionDir = await makeTempDir("delegates-entry-");
   const agentDir = await tempAgentDir();
-  const extraDir = await mkdtemp(join(tmpdir(), "delegates-skills-"));
-  await mkdir(join(extraDir, "gamma"), { recursive: true });
-  await writeFile(
+  const extraDir = await makeTempDir("delegates-skills-");
+  await makeDir(join(extraDir, "gamma"));
+  await writeText(
     join(extraDir, "gamma", "SKILL.md"),
     "---\nname: gamma\ndescription: The gamma skill\n---\n\nGAMMA_BODY\n",
   );
@@ -1150,4 +1157,99 @@ it("the catalogue loads Pi's configured skill paths", async () => {
   } finally {
     await stub.fire("session_shutdown", { type: "session_shutdown" });
   }
+});
+
+it("a close that outlives its bound still closes once when the shutdown drains it", async () => {
+  const stub = await stubForSession();
+  let runtime: SessionRuntime | undefined;
+  createDelegatesExtension({
+    agentDir: await tempAgentDir(),
+    revocationCloseMs: 5,
+    onRuntime: (current) => {
+      if (current !== undefined) runtime = current;
+    },
+  })(stub.api);
+  await stub.fire("session_start", { type: "session_start", reason: "startup" });
+  assert.ok(runtime !== undefined);
+
+  // The harness close outlives the bound; the shutdown drain awaits it exactly once.
+  const harness = runtime.harness as {
+    close: (context: typeof BACKGROUND_CONTEXT) => Promise<void>;
+  };
+  const original = harness.close.bind(runtime.harness);
+  let closes = 0;
+  harness.close = async (context) => {
+    closes += 1;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await original(context);
+  };
+
+  stub.addTool({ name: "delegate_launch", source: "npm:pi-subagents" });
+  await stub.fire("session_start", { type: "session_start", reason: "reload" });
+  await stub.fire("session_shutdown", { type: "session_shutdown" });
+
+  assert.strictEqual(closes, 1);
+  const entries = (await readText(join(sessionDirOf(stub), "delegates.log")))
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as { code: string });
+  assert.strictEqual(
+    entries.filter((entry) => entry.code === "revocation.close_timeout").length,
+    1,
+    JSON.stringify(entries),
+  );
+});
+
+it("a reload swap serves the new runtime when the next tool call runs", async () => {
+  const sessionDir = await makeTempDir("delegates-entry-");
+  const stub = makeStubPi({
+    settings: { packages: [] },
+    sessionId: "s-1",
+    sessionDir,
+    modelRegistry: stubHostSource({ text: "served" }),
+  });
+  const runtimes: SessionRuntime[] = [];
+  createDelegatesExtension({
+    agentDir: await tempAgentDir(),
+    definitions: [
+      defineAgent({
+        name: "scout",
+        role: "Scout",
+        prompt: { role: "You look around." },
+        tools: ["bash"],
+        extensions: [CODING_EXTENSION],
+        approval: { gates: [] },
+        model: { provider: "stub", modelId: "stub-1" },
+      }),
+    ],
+    onRuntime: (current) => {
+      if (current !== undefined) runtimes.push(current);
+    },
+  })(stub.api);
+  await stub.fire("session_start", { type: "session_start", reason: "startup" });
+  await stub.fire("session_start", { type: "session_start", reason: "reload" });
+  assert.strictEqual(runtimes.length, 2);
+
+  const tool = stub.registrations.toolDefinitions.get("delegate_launch") as {
+    execute: (
+      id: string,
+      params: unknown,
+      signal: undefined,
+      onUpdate: undefined,
+      ctx: unknown,
+    ) => Promise<{ readonly content: readonly { readonly text: string }[] }>;
+  };
+  const result = await tool.execute(
+    "",
+    { request: { kind: "single", agent: "scout", task: "look" } },
+    undefined,
+    undefined,
+    stub.context,
+  );
+
+  assert.strictEqual(result.content[0]?.text, "served");
+  assert.strictEqual(runtimes[0]?.state.kind, "closed");
+  const index = await runtimes[1]?.snapshot(RunIndexDoc);
+  assert.strictEqual(index?.runIds.length, 1, JSON.stringify(index));
+  await stub.fire("session_shutdown", { type: "session_shutdown" });
 });

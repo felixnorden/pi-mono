@@ -1,0 +1,68 @@
+import { assert, it } from "@effect/vitest";
+import { Context, Effect, Layer, PlatformError, Scope } from "effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import { layerKit } from "./layer-kit.ts";
+
+/** One service per construction, so a test can read which build it got. */
+class Built extends Context.Service<Built, { readonly rows: string[] }>()(
+  "@ftrdotdev/pi-delegates/test-support/layer-kit.test/Built",
+) {}
+
+const counter = { builds: 0 };
+
+const counting: Layer.Layer<Built> = Layer.effect(
+  Built,
+  Effect.sync(() => {
+    counter.builds += 1;
+    return Built.of({ rows: [] });
+  }),
+);
+
+/** One scenario the suite runs more than once against the same build. */
+const scenario = (
+  label: string,
+): Effect.Effect<
+  void,
+  PlatformError.PlatformError,
+  Built | FileSystem.FileSystem | Path.Path | Scope.Scope
+> =>
+  Effect.gen(function* () {
+    const store = yield* Built;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "delegates-kit-" });
+    assert.strictEqual(path.join(directory, "a.txt").endsWith("a.txt"), true);
+    store.rows.push(label);
+  });
+
+const hoisted = it.layer(layerKit(counting));
+
+hoisted("the kit builds one layer per suite when the layer factory is hoisted", (it) => {
+  it.effect("two scenarios share one construction and one store", () =>
+    Effect.gen(function* () {
+      yield* scenario("first");
+      yield* scenario("second");
+      assert.strictEqual(counter.builds, 1);
+      assert.deepStrictEqual((yield* Built).rows, ["first", "second"]);
+    }),
+  );
+});
+
+const perTest = it.layer(layerKit(counting), { buildPerTest: true });
+
+perTest(
+  "a file that needs a fresh store gets one layer per test when buildPerTest is set",
+  (it) => {
+    it.effect("the build is a new instance with an empty store", () =>
+      Effect.gen(function* () {
+        assert.strictEqual(counter.builds, 2, "the hoisted suite's instance was not reused");
+        assert.deepStrictEqual((yield* Built).rows, [], "the store did not carry a row over");
+        yield* scenario("third");
+        yield* scenario("fourth");
+        assert.strictEqual(counter.builds, 2, "one build serves every scenario in this test");
+        assert.deepStrictEqual((yield* Built).rows, ["third", "fourth"]);
+      }),
+    );
+  },
+);

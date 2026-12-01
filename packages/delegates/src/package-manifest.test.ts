@@ -1,11 +1,9 @@
-import { readFile, readdir, stat } from "node:fs/promises";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { assert, it } from "@effect/vitest";
+import { existsPath, join, readDir, readText } from "../test-support/platform.ts";
 
-const PACKAGE_ROOT = fileURLToPath(new URL("..", import.meta.url));
+const PACKAGE_ROOT = join(import.meta.dirname, "..");
 const PACKAGE_MANIFEST = join(PACKAGE_ROOT, "package.json");
-const WORKSPACE_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
+const WORKSPACE_ROOT = join(import.meta.dirname, "../../..");
 
 interface Manifest {
   readonly name?: string;
@@ -25,13 +23,9 @@ interface Manifest {
 }
 
 const readManifest = async (path: string): Promise<Manifest> =>
-  JSON.parse(await readFile(path, "utf8")) as Manifest;
+  JSON.parse(await readText(path)) as Manifest;
 
-const exists = async (path: string): Promise<boolean> =>
-  stat(path).then(
-    () => true,
-    () => false,
-  );
+const exists = (path: string): Promise<boolean> => existsPath(path);
 
 it("the manifest points Pi at paths that exist", async () => {
   const manifest = await readManifest(PACKAGE_MANIFEST);
@@ -134,12 +128,12 @@ it("the workspace pins one effect version", async () => {
 
 it("the package ships at least one changeset and a grouped roadmap", async () => {
   const changesetDir = join(WORKSPACE_ROOT, ".changeset");
-  const entries = await readdir(changesetDir);
+  const entries = await readDir(changesetDir);
   const fixed = ["@ftrdotdev/pi-tui", "@ftrdotdev/pi-tracker", "@ftrdotdev/pi-inquiry"];
 
   const namingDelegates: string[] = [];
   for (const entry of entries.filter((name) => name.endsWith(".md"))) {
-    const text = await readFile(join(changesetDir, entry), "utf8");
+    const text = await readText(join(changesetDir, entry));
     const frontmatter = /^---\n([\s\S]*?)\n---/.exec(text)?.[1] ?? "";
     if (!frontmatter.includes('"@ftrdotdev/pi-delegates"')) continue;
     namingDelegates.push(entry);
@@ -149,7 +143,7 @@ it("the package ships at least one changeset and a grouped roadmap", async () =>
   }
   assert.ok(namingDelegates.length >= 1, "no @ftrdotdev/pi-delegates changeset");
 
-  const roadmap = await readFile(join(PACKAGE_ROOT, "ROADMAP.md"), "utf8");
+  const roadmap = await readText(join(PACKAGE_ROOT, "ROADMAP.md"));
   for (const heading of [
     "Durability and hosts",
     "Work items and authorization",

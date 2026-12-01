@@ -1,12 +1,10 @@
-import { mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { assert, it } from "@effect/vitest";
+import { join, makeTempDir, writeText } from "../../test-support/platform.ts";
 import { DEFAULTS, readDelegatesConfig } from "./config.ts";
 
 it("delegates.json overrides the caps and default turn limit", async () => {
-  const agentDir = await mkdtemp(join(tmpdir(), "delegates-config-"));
-  await writeFile(
+  const agentDir = await makeTempDir("delegates-config-");
+  await writeText(
     join(agentDir, "delegates.json"),
     JSON.stringify({
       caps: { laneCap: 2, sessionCeiling: 3 },
@@ -30,9 +28,9 @@ it("an absent file yields the defaults", () => {
 });
 
 it("a malformed file yields the defaults plus one diagnostic naming the path", async () => {
-  const agentDir = await mkdtemp(join(tmpdir(), "delegates-config-"));
+  const agentDir = await makeTempDir("delegates-config-");
   const path = join(agentDir, "delegates.json");
-  await writeFile(path, "{ not json");
+  await writeText(path, "{ not json");
   const config = readDelegatesConfig(agentDir);
   assert.strictEqual(config.laneCap, DEFAULTS.laneCap);
   assert.strictEqual(config.sessionCeiling, DEFAULTS.sessionCeiling);

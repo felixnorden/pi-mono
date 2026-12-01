@@ -26,8 +26,8 @@ const decisionServices = (deps: TrackerRuntimeDeps) =>
     CompletionObserver.layer,
     ClassifierGateway.layer,
     FootprintRecorder.layer(deps.probe),
-    SmartCompactionSettingsService.make(deps.configPath),
-    VimSettingsService.make(deps.configPath),
+    SmartCompactionSettingsService.layer(deps.configPath),
+    VimSettingsService.layer(deps.configPath),
   );
 
 /**

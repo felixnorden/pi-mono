@@ -6,23 +6,23 @@ import {
   type HarnessInspection,
 } from "@earendil-works/pi-durable";
 import { assert, it } from "@effect/vitest";
+import { join, makeTempDir, writeText } from "../../../test-support/platform.ts";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { capArbitrary } from "../../../test-support/arbitraries.ts";
-import { mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { stubHostSource } from "../../../test-support/stub-model-source.ts";
 import { createCatalogue, presets } from "../definitions.ts";
 import { DEFAULTS, type DelegatesConfig } from "../../runtime/config.ts";
 import { HostModelAdapter } from "../../runtime/models.ts";
-import { openSessionRuntime, type SessionIdentity } from "../../runtime/session.ts";
+import { type SessionIdentity } from "../../runtime/session.ts";
+
 import { launch, type HostDefaults } from "./launch.ts";
 import { available, liveCounts, type AdmissionHost } from "./admission.ts";
 import { createDelegatesRegistry } from "../../runtime/extensions.ts";
-import { emptySkills } from "../skills.ts";
+import { SkillsCatalogue } from "../skills.ts";
 import type { FanoutInput, FanoutState } from "./fanout.ts";
 import { RunDoc, RunIndexDoc } from "../run-records.ts";
 import { viewRun, viewSession } from "../view.ts";
+import { openTestSession } from "../../../test-support/seams.ts";
 
 const host: HostDefaults = {
   model: { provider: "stub", modelId: "stub-1" },
@@ -36,7 +36,7 @@ const config = (overrides: Partial<Omit<DelegatesConfig, "diagnostics">>): Deleg
 });
 
 const identityFor = async (sessionId: string): Promise<SessionIdentity> => {
-  const sessionDir = await mkdtemp(join(tmpdir(), "delegates-fanout-"));
+  const sessionDir = await makeTempDir("delegates-fanout-");
   return { sessionId, sessionDir, cwd: sessionDir, agentDir: sessionDir };
 };
 
@@ -57,7 +57,7 @@ const six = ["scout", "builder", "reviewer", "scout", "builder", "reviewer"].map
 
 it("a fanout of six runs at most four generations at once", async () => {
   const source = stubHostSource({ delayMs: 15 });
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity: await identityFor("s-1"),
     models: new HostModelAdapter(source),
   });
@@ -80,7 +80,7 @@ it("a fanout of six runs at most four generations at once", async () => {
 
 it("the session ceiling throttles two concurrent fanouts", async () => {
   const source = stubHostSource({ delayMs: 15 });
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity: await identityFor("s-1"),
     models: new HostModelAdapter(source),
     config: config({ laneCap: 10, sessionCeiling: 8 }),
@@ -101,7 +101,7 @@ it("the session ceiling throttles two concurrent fanouts", async () => {
 
 it("fail-fast aborts the other children and reports the failing child", async () => {
   const source = stubHostSource({ failAt: [2], delayAt: { 1: 0, 2: 0, 3: 2_000, 4: 2_000 } });
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity: await identityFor("s-1"),
     models: new HostModelAdapter(source),
   });
@@ -124,12 +124,12 @@ it("fail-fast aborts the other children and reports the failing child", async ()
 
 it("caps come from delegates.json and survive a reopen", async () => {
   const identity = await identityFor("s-1");
-  await writeFile(
+  await writeText(
     join(identity.agentDir, "delegates.json"),
     JSON.stringify({ caps: { laneCap: 2, sessionCeiling: 3 } }),
   );
   const source = stubHostSource({ delayMs: 15 });
-  const first = await openSessionRuntime({
+  const first = await openTestSession({
     identity,
     models: new HostModelAdapter(source),
   });
@@ -143,7 +143,7 @@ it("caps come from delegates.json and survive a reopen", async () => {
   } finally {
     await first.close();
   }
-  const second = await openSessionRuntime({ identity, models: new HostModelAdapter(source) });
+  const second = await openTestSession({ identity, models: new HostModelAdapter(source) });
   try {
     assert.strictEqual(second.config.laneCap, 2);
     await launch(
@@ -158,7 +158,7 @@ it("caps come from delegates.json and survive a reopen", async () => {
 
 it("fail-fast admits no child after the failing one", async () => {
   const source = stubHostSource({ failAt: [1] });
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity: await identityFor("s-1"),
     models: new HostModelAdapter(source),
     config: config({ laneCap: 1, sessionCeiling: 8 }),
@@ -179,7 +179,7 @@ it("fail-fast admits no child after the failing one", async () => {
 
 it("the policy defaults to allSettled", async () => {
   const source = stubHostSource({ failAt: [2] });
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity: await identityFor("s-1"),
     models: new HostModelAdapter(source),
   });
@@ -199,7 +199,7 @@ it("the policy defaults to allSettled", async () => {
 it("a single launch over the ceiling parks queued and is admitted later", async () => {
   const hold = deferred();
   const source = stubHostSource({ hold: () => hold.promise });
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity: await identityFor("s-1"),
     models: new HostModelAdapter(source),
     config: config({ sessionCeiling: 1 }),
@@ -283,7 +283,7 @@ it("a fanout reserves another fanout's created-but-pending children", async () =
   };
   const { registry, tasks } = createDelegatesRegistry({
     admission,
-    skills: emptySkills(),
+    skills: SkillsCatalogue.make(),
   });
   const harness = await Harness.open(
     new MemoryStorage(),
@@ -373,7 +373,7 @@ it("admission arithmetic never exceeds either difference", () => {
 });
 
 it("status reports one row per child and lane counts", async () => {
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity: await identityFor("s-1"),
     models: new HostModelAdapter(stubHostSource()),
   });
@@ -396,7 +396,7 @@ it("status reports one row per child and lane counts", async () => {
 });
 
 it("a run with a missing toolkit name reports the diagnostic", async () => {
-  const runtime = await openSessionRuntime({
+  const runtime = await openTestSession({
     identity: await identityFor("s-1"),
     models: new HostModelAdapter(stubHostSource()),
   });
