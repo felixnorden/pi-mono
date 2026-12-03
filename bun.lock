@@ -19,7 +19,7 @@
     },
     "packages/delegates": {
       "name": "@ftrdotdev/pi-delegates",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "dependencies": {
         "@earendil-works/chord": "catalog:pi",
         "@earendil-works/pi-codemode": "catalog:pi",
