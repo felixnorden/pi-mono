@@ -18,7 +18,8 @@ Delegate when:
 - The task needs its own context, and only a summary must return.
 - Two or more tasks are independent and can run at once.
 - The task needs a narrower toolset than this session.
-- The task should keep working after this turn.
+- The task should keep working after this turn. Launch it with
+  `"execution": "detached"`.
 
 Do not delegate:
 
@@ -87,6 +88,26 @@ result is the aggregate disposition. Call `delegate_status` to read child
 answers and reviewer notes. A review task must contain the diff or the files to
 read. Reviewers do not see this conversation.
 
+A `waiting` group with no gate is a fanout whose children still run. Poll
+`delegate_status`. There is nothing to decide.
+
+## Detached runs
+
+`"execution": "detached"` returns the run id at claim, with no wait and no
+deadline. Use it when the turn should continue while the child works.
+
+Two things can follow a detached launch:
+
+- One status notice arrives when the run settles. It starts no turn.
+  It needs no reply. Call `delegate_status` when you need the answer.
+- A gate or request alert starts a turn. It needs a decision, so answer it.
+
+A detached group waits up to 5 seconds for its children to start, so the answer
+names one row per child. Read child answers from `delegate_status`, not from the
+launch answer.
+
+Full rules are in [references/launch.md](references/launch.md).
+
 ## Turn budget
 
 One round is one tool round, not one message: a `read`, a `bash` call and an
@@ -120,8 +141,10 @@ retry, and `retryable: true` on a failure means durable already retried.
 
 Call `delegate_status` with `{}` to list the newest 50 runs. Pass `run` or
 `lane` to narrow the view. It prints one line per run, the gate names in the
-line of a waiting run, child answers, lane counts and reviews. A final line
-counts the older runs it left out.
+line of a waiting run, child answers, lane counts and reviews. A run line ends
+with `· detached` for a detached run and `· turns N` for its budget. A failed
+run shows `failed (reason): detail`. A final line counts the older runs it left
+out.
 
 `delegate_control` supports `steer`, `stop`, `resume`, `approve` and `deny`.
 Exact arguments, resume rules and error recovery are in

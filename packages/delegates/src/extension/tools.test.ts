@@ -178,6 +178,31 @@ it("the launch schema carries the budget floor on every maxTurns field", async (
   }
 });
 
+it("the launch tool carries the sizing and notice rules as prompt guidelines", async () => {
+  // An agent that never opens the skill still needs the sizing rule, so the
+  // rules ride with the tool declaration and appear only while it is active.
+  const runtime = await open();
+  try {
+    const tool = registeredTools(runtime).registrations.toolDefinitions.get("delegate_launch") as {
+      promptGuidelines?: readonly string[];
+    };
+    const guidelines = tool.promptGuidelines ?? [];
+    assert.ok(guidelines.length >= 3, `the tool declares guidelines: ${guidelines.length}`);
+    const text = guidelines.join("\n");
+    assert.ok(text.includes("one round is one tool call"), "the guidelines define a round");
+    assert.ok(text.includes("120"), "the guidelines state the default budget");
+    assert.ok(text.includes("400"), "the guidelines state the ceiling");
+    assert.ok(text.includes("maxTurns"), "the guidelines name the field to raise");
+    assert.ok(text.includes("pi-delegates skill"), "the guidelines point at the skill");
+    assert.ok(
+      text.includes("starts no turn") && text.includes("needs no reply"),
+      "the guidelines state how to treat a settle notice",
+    );
+  } finally {
+    await runtime.close();
+  }
+});
+
 it("the control parameters require the field of each action", async () => {
   const runtime = await open();
   try {

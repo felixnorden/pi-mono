@@ -7,6 +7,7 @@
 - Inline definition
 - Fanout
 - Review
+- Detached execution
 - Waiting and deadlines
 - Mistakes to avoid
 
@@ -137,9 +138,10 @@ prompt. Paste the diff into `task`, or name the files they must read.
 ## Detached execution
 
 `"execution": "detached"` returns the run id and the opening status at once,
-with no wait and no deadline; `delegate_status` and one status notice report the
-run afterwards. `"execution": "wait"` and an absent field are the same request
-and the same run. Single, fanout and review requests all accept the field.
+with no wait and no deadline. `delegate_status` and one status notice report the
+run afterwards. The notice is status only: it starts no turn and needs no answer.
+`"execution": "wait"` and an absent field are the same request and the same run.
+Single, fanout and review requests all accept the field.
 
 A workflow script's `launch` and `launch_many` take the same field. They answer
 the run id, the opening status and an empty answer, so a script can start a

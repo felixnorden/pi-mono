@@ -107,16 +107,18 @@ const executionSchema = opt(
   oneOf(["wait", "detached"], {
     description:
       "Absent or wait: wait for the run. detached: return the run id at once and do other " +
-      "work; a status notice arrives when the run settles.",
+      "work; one status notice arrives when the run settles and needs no reply.",
   }),
 );
 
 const budgetSchema = opt(
   num({
     description:
-      "The turn budget for this call or child: one round is one tool round. A child's value " +
-      "wins over the request's, which wins over the definition's; every value is clamped to " +
-      "the configured ceiling and never goes below one round.",
+      "The turn budget for this call or child. One round is one tool round: a read, a bash " +
+      "call or an edit each uses one. Absent: the definition's value, else the configured " +
+      "default of 120. A child's value wins over the request's, which wins over the " +
+      "definition's; every value is clamped to the configured ceiling (400 by default) and " +
+      "never goes below one round.",
   }),
 );
 
@@ -349,7 +351,16 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
     label: "Delegate launch",
     description:
       "Delegate work to a named agent. Returns the answer, or a run id when the run is still " +
-      "working or waits for a gate.",
+      "working or waits for a gate. Read the pi-delegates skill before the first launch: it " +
+      "states how to size the turn budget, the failure remedies and the detached rules.",
+    promptGuidelines: [
+      "Size the turn budget before you launch: one round is one tool call, the default is 120 " +
+        "rounds, and the ceiling defaults to 400.",
+      "Split a task that needs more rounds than its budget, or raise `maxTurns` on the request.",
+      "Read the pi-delegates skill before your first launch: it states the sizing rule, the " +
+        "failure remedies and the detached rules.",
+      "A `[delegates.settled]` notice is status only: it starts no turn and needs no reply.",
+    ],
     parameters: launchParameters,
     async execute(_toolCallId, rawParams, signal, _onUpdate, ctx) {
       try {

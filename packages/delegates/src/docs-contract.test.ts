@@ -52,6 +52,17 @@ it("the skill teaches the budget and the remedies", async () => {
     failures.includes("retryable") && failures.toLowerCase().includes("already"),
     "the failures section states that retryable means durable already retried",
   );
+
+  // The asynchronous half must be on the page an agent reads first, not only in
+  // the reference: an agent that never opens the reference still launches work.
+  assert.ok(skill.includes('"execution": "detached"'), "the skill names the detached value");
+  const detached = skill.slice(skill.indexOf("## Detached runs"), skill.indexOf("## Turn budget"));
+  assert.ok(detached.length > 0, "the skill has a Detached runs section");
+  for (const part of ["starts no turn", "needs no reply", "delegate_status", "5 seconds"]) {
+    assert.ok(detached.includes(part), `the detached section states ${part}`);
+  }
+  assert.ok(skill.includes("`· detached`"), "the skill states the detached status marker");
+  assert.ok(skill.includes("`· turns N`"), "the skill states the budget marker");
 });
 
 it("the reference documents execution and the empty answer", async () => {
@@ -69,6 +80,10 @@ it("the reference documents execution and the empty answer", async () => {
   assert.ok(
     reference.includes("the status at claim, which is `queued`"),
     "the reference states the scripted detached status",
+  );
+  assert.ok(
+    reference.includes("starts no turn") && reference.includes("needs no answer"),
+    "the reference states that a settle notice needs no answer",
   );
   assert.ok(
     reference.includes("absent") && reference.includes("wait"),
