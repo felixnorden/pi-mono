@@ -1,5 +1,16 @@
 # @ftrdotdev/pi-tracker
 
+## 0.9.1
+
+### Patch Changes
+
+- a7f50b9: Write the README screenshots as Markdown images instead of raw HTML `<img>`
+  tags. The published pages keep the same absolute `raw.githubusercontent.com`
+  URLs, but npm's README renderer handles Markdown images, and the HTML form left
+  the screenshots off the package page.
+- Updated dependencies [a7f50b9]
+  - @ftrdotdev/pi-tui@0.9.1
+
 ## 0.9.0
 
 ### Minor Changes

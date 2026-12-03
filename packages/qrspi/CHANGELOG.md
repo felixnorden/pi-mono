@@ -1,5 +1,12 @@
 # @ftrdotdev/pi-qrspi
 
+## 0.2.7
+
+### Patch Changes
+
+- d2a31ff: Ship the `LICENSE` file in the tarball and point `repository.directory` at
+  `packages/qrspi`, so npm shows the license text and links to the right tree.
+
 ## 0.2.6
 
 ### Patch Changes

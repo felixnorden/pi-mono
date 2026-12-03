@@ -1,5 +1,56 @@
 # @ftrdotdev/pi-delegates
 
+## 0.2.0
+
+### Minor Changes
+
+- Run delegates asynchronously. A launch accepts `"execution": "detached"` and
+  returns the run id with its opening status at claim, so a turn can start more
+  work while the child runs. When the runs settle, one status notice names them,
+  the group and each child's parent; it starts no turn, while a gate or request
+  alert still does.
+
+  A run now carries a turn budget. `maxTurns` resolves from a fanout child, then
+  the request, then the agent definition, then `defaults.maxTurns` (120), and every
+  value is clamped to `caps.maxTurns` (400); `maxTurns: 0` still runs one round.
+
+  A failed run keeps its reason. `delegate_status` prints
+  `failed (turn_limit): 1 turn`, every failed run logs one `run.failed` line with
+  `reason`, `retryable`, `remedy` and `detail`, and each scheduled durable retry
+  logs one `run.retry` line. A scripted detached launch answers
+  `{ run, answer: "", status: "queued" }`, and a v1 or v2 store opens as v3.
+
+- 4fb9f00: Show the inspector's state in Pi's footer. The line reads `delegates off ·
+  /delegates` while the inspector is off, `delegates idle · ctrl+space` while it is
+  on and quiet, and names the live counters while work is pending. It follows the
+  `/delegates` toggle, the restore at session start, and every publication; an
+  unchanged publication writes nothing, and a reload or shutdown clears the line
+  instead of leaving a stale one. A session that never enabled the inspector shows
+  no line at all.
+
+  The README screenshot is a Markdown image now, so npm renders it.
+
+  The inspector shortcut now refuses with the same hint `/delegates:overlay`
+  prints when the inspector is off. A silent key read as a broken one, while the
+  real answer is `/delegates`.
+
+  The `Delegates` box above the editor now stays mounted from activation to
+  teardown instead of appearing only while work runs. An idle box reads `idle —
+  ctrl+space`, so the first delegate launch no longer changes whether the box
+  exists, only what it says. Zero counters no longer print, in the box or in the
+  footer: both read the same formatter, so the two surfaces cannot drift.
+
+### Patch Changes
+
+- 0c040e3: Declare every host-provided peer with a `"*"` range, including
+  `@earendil-works/pi-coding-agent`, as the other packages and Pi's package guide
+  do. The exact `1.6.0` pin rejected a newer host for no runtime benefit: the load
+  check already compares the host's `@earendil-works/pi-ai` against the version
+  `pi-durable` pins, and Pi suppresses peer installation for managed packages. A
+  plain `npm install` still resolves the peer, but no longer to one fixed version.
+- Updated dependencies [a7f50b9]
+  - @ftrdotdev/pi-tui@0.9.1
+
 ## 0.1.0
 
 ### Minor Changes
