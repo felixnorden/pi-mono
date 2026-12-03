@@ -3,11 +3,13 @@ import type { JsonObject, Observer, WatchCall, WatchEnd } from "@earendil-works/
 import type { SessionRuntime } from "../src/runtime/session.ts";
 import { nullLogSink, type LogSink } from "../src/runtime/log.ts";
 import type { Timers } from "../src/runtime/clock.ts";
+import { makeSettleSignal } from "../src/domain/settlement.ts";
 
 /** The token shape the double reads: the address and, for a family, its key. */
 interface DocToken {
   readonly definition: {
     readonly kind: string;
+    readonly scope?: string;
     readonly family?: true;
     initial(seed?: never): Record<string, unknown>;
   };
@@ -37,11 +39,17 @@ export interface FakeDocRuntime {
   readonly advances: () => number;
 }
 
+/** A family key or a conversation id is part of an address; a session document has no key. */
+const keyOf = (token: DocToken, key: string | number | undefined): string | undefined =>
+  token.definition.family === true || token.definition.scope === "conversation"
+    ? String(key)
+    : undefined;
+
 /** The address a token and its optional key name in the double. */
-export const docAddress = (token: DocToken, key?: string): string =>
-  token.definition.family === true
-    ? `${token.definition.kind}:${key ?? ""}`
-    : token.definition.kind;
+export const docAddress = (token: DocToken, key?: string | number): string => {
+  const resolved = keyOf(token, key);
+  return resolved === undefined ? token.definition.kind : `${token.definition.kind}:${resolved}`;
+};
 
 /**
  * A runtime double for push-based reads: one document store, one observer per
@@ -77,12 +85,12 @@ export const fakeDocRuntime = (
     },
   };
 
-  const snapshot = async <T>(token: DocToken, key?: string): Promise<T | undefined> =>
+  const snapshot = async <T>(token: DocToken, key?: string | number): Promise<T | undefined> =>
     store.get(docAddress(token, key)) as T | undefined;
 
   const observe = (
     token: DocToken,
-    key: string | undefined,
+    key: string | number | undefined,
     observer: Observer<Readonly<JsonObject>>,
   ): { readonly value: Readonly<JsonObject>; readonly detach: () => void } | undefined => {
     const address = docAddress(token, key);
@@ -104,19 +112,57 @@ export const fakeDocRuntime = (
   const harness = {
     observeDoc: async (
       token: DocToken,
-      keyOrObserver: string | Observer<Readonly<JsonObject>>,
+      keyOrObserver: string | number | Observer<Readonly<JsonObject>>,
       observerOrContext: Observer<Readonly<JsonObject>> | object,
     ) => {
-      const family = token.definition.family === true;
-      return family
+      const keyed = token.definition.family === true || token.definition.scope === "conversation";
+      return keyed
         ? observe(
             token,
-            keyOrObserver as string,
+            keyOrObserver as string | number,
             observerOrContext as Observer<Readonly<JsonObject>>,
           )
         : observe(token, undefined, keyOrObserver as Observer<Readonly<JsonObject>>);
     },
     waitForTask: () => new Promise<never>(() => {}),
+    commit: async (
+      change: (tx: {
+        doc: (
+          token: DocToken,
+          keyOrSeed?: string | number | Record<string, unknown>,
+          seed?: Record<string, unknown>,
+        ) => Promise<Record<string, unknown>>;
+      }) => unknown,
+      _context?: object,
+    ): Promise<unknown> => {
+      const touched = new Map<string, Record<string, unknown>>();
+      const tx = {
+        doc: async (
+          token: DocToken,
+          keyOrSeed?: string | number | Record<string, unknown>,
+          seed?: Record<string, unknown>,
+        ): Promise<Record<string, unknown>> => {
+          const keyed =
+            token.definition.family === true || token.definition.scope === "conversation";
+          const key = keyed ? (keyOrSeed as string | number) : undefined;
+          const theSeed = keyed ? seed : (keyOrSeed as Record<string, unknown> | undefined);
+          const address = docAddress(token, key);
+          const existing = touched.get(address) ?? store.get(address);
+          const value =
+            existing !== undefined
+              ? { ...existing }
+              : { ...token.definition.initial(theSeed as never) };
+          touched.set(address, value);
+          return value;
+        },
+      };
+      const result = await change(tx);
+      for (const [address, value] of touched) {
+        store.set(address, value);
+        notify(address);
+      }
+      return result;
+    },
   };
 
   const run = <A>(
@@ -132,8 +178,10 @@ export const fakeDocRuntime = (
       Promise.resolve(operation(BACKGROUND_CONTEXT)).then(resolve, reject);
     });
 
+  const settle = makeSettleSignal();
   const runtime = {
     snapshot,
+    settle,
     now: options.now ?? (() => 0),
     log: options.log ?? nullLogSink,
     timers,

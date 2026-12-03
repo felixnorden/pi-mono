@@ -64,6 +64,8 @@ export interface StubHostOptions {
   readonly delayAt?: Readonly<Record<number, number>>;
   /** 1-based call numbers whose stream ends in an error. */
   readonly failAt?: readonly number[];
+  /** The error text a failed call reports; default `scripted failure`. */
+  readonly failMessage?: string;
   /** Resolves before the stream ends; lets a test hold a generation open. */
   readonly hold?: () => Promise<void>;
   /** 1-based call numbers to hold; omitted: every call when `hold` is set. */
@@ -106,6 +108,7 @@ const scriptedStream = (
     readonly signal: AbortSignal | undefined;
     readonly delayMs: number | undefined;
     readonly fails: boolean;
+    readonly failMessage: string | undefined;
     readonly hold: (() => Promise<void>) | undefined;
     readonly toolCall:
       | { readonly name: string; readonly arguments: Record<string, unknown> }
@@ -140,7 +143,11 @@ const scriptedStream = (
       stream.push({
         type: "error",
         reason: "error",
-        error: { ...final, stopReason: "error", errorMessage: "scripted failure" },
+        error: {
+          ...final,
+          stopReason: "error",
+          errorMessage: options.failMessage ?? "scripted failure",
+        },
       });
     } else if (toolMessage !== undefined) {
       stream.push({ type: "done", reason: "toolUse", message: toolMessage });
@@ -240,6 +247,7 @@ export const stubHostSource = (options: StubHostOptions = {}): StubModelSource =
       signal: undefined as AbortSignal | undefined,
       delayMs: options.delayAt?.[calls.length] ?? options.delayMs,
       fails: failAt.includes(calls.length),
+      failMessage: options.failMessage,
       hold:
         options.hold !== undefined &&
         (options.holdAt === undefined || options.holdAt.includes(calls.length))

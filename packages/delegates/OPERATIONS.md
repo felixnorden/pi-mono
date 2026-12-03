@@ -8,7 +8,8 @@ agent definitions, see [README.md](./README.md).
 The package writes `<sessionDir>/delegates.log`, one JSON object per line. It
 records harness reports, config diagnostics, unverified version notes, swallowed
 tool and command errors, a launch with no host model, a control refusal for a
-stale toolkit name, and every wait outcome other than `settled`.
+stale toolkit name, every wait outcome other than `settled`, every scheduled
+durable retry, every failed run and every settle notice.
 
 Nothing rotates the file. A session writes short lines, so it stays small. A log
 that reaches 5 MB is a roadmap item, not a current behaviour.
@@ -32,9 +33,33 @@ Each entry has `ts`, `level`, `code` and primitive fields. `level` is `debug`,
 - `tool.not_ready`
 - `launch.host_model_missing`
 - `control.missing_names`
+- `run.retry`, `run.failed` and `run.settled` for a run's lifecycle.
+- `settle.notify_failed`, `retry.observer_failed` and `settle.scan_truncated`
+  for the observers' own narrow failures.
 
-`detail` holds the error message, truncated to 200 characters. It is for a
-person to read. No code path parses it or classifies state from it.
+### Run lifecycle codes
+
+- `run.retry` — `warn`: one warning per scheduled retry attempt, so a retried
+  generation leaves as many lines as attempts were scheduled (durable's own
+  retry). Fields: `runId`, `attempt`, `at`, `detail`.
+- `run.failed` — `error`: exactly one line per failed run. Fields: `runId`,
+  `reason`, the canonical 200-character `detail`, `retryable` (derived from the
+  observed retry count) and `remedy` (`relaunch`, `narrow` or `fix_config`). A
+  fanout or review group writes no second line: the failed child writes its own.
+- `run.settled` — `info`: the headless settle notice, one line per coalesced
+  batch. Fields: `runs`, `detail`.
+- `settle.notify_failed` — `warn`: a settle message the host refused
+  synchronously; the runs stay unannounced and the next window retries.
+  `pi.sendMessage` is fire-and-forget, so a later rejection is not visible here.
+- `retry.observer_failed` — `warn`: the retry observer could not start; no retry
+  is counted in that session.
+- `settle.scan_truncated` — `info`: the start scan looked at the newest 200 run
+  ids only, and `omitted` names how many it skipped.
+
+`detail` holds the error message, at most 200 characters. It is for a person to
+read. No code path parses it or classifies state from it. A failure detail keeps
+both ends — 120 characters from the head, then `...`, then the tail — because a
+provider error leads with the status that matters.
 
 An entry never holds the request, the task text, an answer, a prompt or a
 command.

@@ -24,6 +24,8 @@ import {
   type RunState,
 } from "../run-records.ts";
 import { bindToolkit } from "../toolkit.ts";
+import { resolveMaxTurns } from "../turn-budget.ts";
+import { Execution } from "../failure.ts";
 import { FanoutRequest, type FanoutChild, type FanoutInput, type FanoutPolicy } from "./fanout.ts";
 import { REVIEW_INSTRUCTION } from "./review.ts";
 import { CODING_EXTENSION } from "../names.ts";
@@ -36,14 +38,33 @@ export const SingleRequest = Schema.Struct({
   agent: Schema.String,
   task: Schema.String,
   definition: Schema.optional(InlineDefinition),
+  /** The turn budget for this call; a child's own value wins over it. */
+  maxTurns: Schema.optional(Schema.Finite),
+  /** Absent: `wait`. Part of the request, so part of the run's identity. */
+  execution: Schema.optional(Execution),
 });
 export type SingleRequest = typeof SingleRequest.Type;
+
+/** The one normalization: `wait` and absent hash identically, so they are one run. */
+export const requestForIdentity = <T extends { readonly execution?: Execution | undefined }>(
+  request: T,
+): T => (request.execution !== "wait" ? request : { ...request, execution: undefined });
 
 export const ReviewRequest = Schema.Struct({
   kind: Schema.Literal("review"),
   task: Schema.String,
-  reviewers: Schema.Array(Schema.Struct({ agent: Schema.String })),
+  reviewers: Schema.Array(
+    Schema.Struct({
+      agent: Schema.String,
+      /** This reviewer's own budget. */
+      maxTurns: Schema.optional(Schema.Finite),
+    }),
+  ),
+  /** The budget for every reviewer this request does not name one for. */
+  maxTurns: Schema.optional(Schema.Finite),
   lane: Schema.optional(Schema.String),
+  /** Absent: `wait`. */
+  execution: Schema.optional(Execution),
 });
 export type ReviewRequest = typeof ReviewRequest.Type;
 
@@ -249,9 +270,10 @@ export const textFor = (view: RunView): string => {
         ...(view.gates.length > 0 ? [`gate ${view.gates.join(", ")}`] : []),
         ...(view.requests.length > 0 ? [`request ${view.requests.join(", ")}`] : []),
       ];
+      // Waiting with nothing named is a group whose children run, not a decision.
       return parts.length > 0
         ? `Run ${view.runId} waits for ${parts.join(" and ")}.`
-        : `Run ${view.runId} waits.`;
+        : `Run ${view.runId} is running.`;
     }
     case "running":
       return `Run ${view.runId} is running.`;
@@ -289,6 +311,64 @@ const finish = async (
     await runtime.run((context) => runtime.harness.waitForTask(toTaskId(taskId), context));
   }
   const view = await viewRun(runId, runtime);
+  return { view, text: textFor(view) };
+};
+
+/** One child's budget: child level, request level, definition, then the config default. */
+const budgetOf = (input: {
+  readonly child?: number | undefined;
+  readonly request?: number | undefined;
+  readonly definition: AgentDefinition;
+  readonly deps: LaunchDeps;
+}): number =>
+  resolveMaxTurns({
+    ...(input.child === undefined ? {} : { child: input.child }),
+    ...(input.request === undefined ? {} : { request: input.request }),
+    ...(input.definition.maxTurns === undefined ? {} : { definition: input.definition.maxTurns }),
+    configDefault: input.deps.runtime.config.maxTurns,
+    ceiling: input.deps.runtime.config.maxTurnsCeiling,
+  });
+
+/** A detached group returns once its children exist; admission is short, never the run. */
+export const DETACHED_ADMIT_MS = 5_000;
+
+/** Waits, bounded, until the run's children are claimed: a detached group's whole wait. */
+export const awaitChildren = async (
+  runtime: SessionRuntime,
+  runId: string,
+  count: number,
+  boundMs: number = DETACHED_ADMIT_MS,
+): Promise<void> => {
+  const deadline = runtime.now() + boundMs;
+  while (runtime.now() < deadline) {
+    const doc = await runtime.snapshot(RunDoc, runId);
+    if ((doc?.childRunIds.length ?? 0) >= count) return;
+    await new Promise<void>((resolve) => {
+      runtime.timers.setTimeout(resolve, 10);
+    });
+  }
+};
+
+/**
+ * Wait enters the frozen wait unchanged; detached returns the opening view at
+ * claim, or once a group's children exist so the view names one row per child.
+ */
+const afterClaim = async (
+  execution: Execution | undefined,
+  runId: string,
+  deps: LaunchDeps,
+  children: number = 0,
+): Promise<LaunchResult> => {
+  if (execution !== "detached") return finish(runId, deps.runtime, deps.waitMs, deps.signal);
+  if (children > 0) {
+    await awaitChildren(
+      deps.runtime,
+      runId,
+      children,
+      Math.min(deps.waitMs > 0 ? deps.waitMs : DETACHED_ADMIT_MS, DETACHED_ADMIT_MS),
+    );
+  }
+  const view = await viewRun(runId, deps.runtime);
   return { view, text: textFor(view) };
 };
 
@@ -346,6 +426,8 @@ export interface SingleClaimRequest {
   readonly conversationId: ConversationId;
   readonly ownership: TaskOptions["ownership"];
   readonly mode: RunMode;
+  /** The launch kind the run document records; absent: `wait`. */
+  readonly execution?: Execution;
   /** The workflow run whose child this is: recorded as `parentRunId` and appended to its list. */
   readonly parent?: {
     readonly runId: string;
@@ -379,6 +461,7 @@ export const claimSingle = async (
       definition: request.input.definition.name,
       lane: request.input.lane,
       mode: request.mode,
+      ...(request.execution === undefined ? {} : { execution: request.execution }),
       ...(request.parent === undefined ? {} : { parentRunId: request.parent.runId }),
     };
     const claimed = await claimLaunch(tx, {
@@ -410,6 +493,7 @@ export const claimSingle = async (
     doc.attempt = claimed.attempt;
     doc.taskId = taskId;
     doc.gateRunId = gateRunId;
+    doc.maxTurns = input.maxTurns;
     if (request.parent !== undefined) {
       doc.parentRunId = request.parent.runId;
       const parentDoc = await tx.doc(RunDoc, request.parent.runId, {
@@ -444,8 +528,14 @@ const launchSingle = async (
     assertWorkflowOnly(request.agent, plan.definition);
   }
   await validateToolkit(plan.definition, deps);
-  const identity = requestId(deps.runtime.sessionId, resolved);
+  const identity = requestId(deps.runtime.sessionId, requestForIdentity(resolved));
   const lane = options.lane;
+  const maxTurns = resolveMaxTurns({
+    ...(resolved.maxTurns === undefined ? {} : { request: resolved.maxTurns }),
+    ...(plan.definition.maxTurns === undefined ? {} : { definition: plan.definition.maxTurns }),
+    configDefault: deps.runtime.config.maxTurns,
+    ceiling: deps.runtime.config.maxTurnsCeiling,
+  });
 
   const claim = await deps.runtime.run((context) =>
     claimSingle((change) => deps.runtime.harness.commit(change, deps.context ?? context), {
@@ -456,17 +546,18 @@ const launchSingle = async (
         task: request.task,
         host: deps.host,
         lane,
-        maxTurns: deps.runtime.config.maxTurns,
+        maxTurns,
       },
       requestedAgent: request.agent,
       conversationId: deps.runtime.root.id,
       ownership: { kind: "conversation" },
       mode: options.mode,
+      ...(request.execution === undefined ? {} : { execution: request.execution }),
       index: true,
     }),
   );
 
-  return finish(claim.runId, deps.runtime, deps.waitMs, deps.signal);
+  return afterClaim(request.execution, claim.runId, deps);
 };
 
 const startGroup = async (
@@ -482,8 +573,17 @@ const startGroup = async (
     readonly label: string;
   },
 ): Promise<LaunchResult> => {
-  const identity = requestId(deps.runtime.sessionId, request);
-  const seed = { definition: group.definition, lane: group.lane, mode: group.mode };
+  const identity = requestId(
+    deps.runtime.sessionId,
+    requestForIdentity(request as LaunchRequest & { readonly execution?: Execution }),
+  );
+  const execution = "execution" in request ? request.execution : undefined;
+  const seed = {
+    definition: group.definition,
+    lane: group.lane,
+    mode: group.mode,
+    ...(execution === undefined ? {} : { execution }),
+  };
 
   const claim = await deps.runtime.run((context) =>
     deps.runtime.harness.commit(async (tx) => {
@@ -501,6 +601,7 @@ const startGroup = async (
         children: group.children,
         host: deps.host,
         maxTurns: deps.runtime.config.maxTurns,
+        ...(execution === undefined ? {} : { execution }),
         policy: group.policy,
         review: group.review,
       };
@@ -509,6 +610,7 @@ const startGroup = async (
         conversationId: deps.runtime.root.id,
       });
       const doc = await tx.doc(RunDoc, claimed.runId, seed);
+      doc.execution = execution ?? "wait";
       doc.requestedAgent = group.lane;
       doc.task = `${group.label}: ${group.children.length} children`;
       doc.requestId = identity;
@@ -521,7 +623,7 @@ const startGroup = async (
     }, deps.context ?? context),
   );
 
-  return finish(claim.runId, deps.runtime, deps.waitMs, deps.signal);
+  return afterClaim(execution, claim.runId, deps, group.children.length);
 };
 
 const launchFanout = async (request: FanoutRequest, deps: LaunchDeps): Promise<LaunchResult> => {
@@ -530,7 +632,17 @@ const launchFanout = async (request: FanoutRequest, deps: LaunchDeps): Promise<L
     const plan = await planFor({ kind: "single", agent: entry.agent, task: entry.task }, deps);
     assertWorkflowOnly(entry.agent, plan.definition);
     await validateToolkit(plan.definition, deps);
-    children.push({ agent: entry.agent, task: entry.task, definition: plan.definition });
+    children.push({
+      agent: entry.agent,
+      task: entry.task,
+      definition: plan.definition,
+      maxTurns: budgetOf({
+        child: entry.maxTurns,
+        request: request.maxTurns,
+        definition: plan.definition,
+        deps,
+      }),
+    });
   }
   return startGroup(request, deps, {
     lane: request.lane,
@@ -559,6 +671,12 @@ const launchReview = async (request: ReviewRequest, deps: LaunchDeps): Promise<L
           role: `${plan.definition.prompt.role}\n\n${REVIEW_INSTRUCTION}`,
         },
       },
+      maxTurns: budgetOf({
+        child: reviewer.maxTurns,
+        request: request.maxTurns,
+        definition: plan.definition,
+        deps,
+      }),
     });
   }
   return startGroup(request, deps, {

@@ -25,7 +25,9 @@
           "agent": "deployer",
           "status": "waiting",
           "answer": null,
-          "durationMs": null
+          "durationMs": null,
+          "maxTurns": 120,
+          "failure": null
         }
       ],
       "missing": [],
@@ -33,7 +35,10 @@
         "deploy"
       ],
       "requests": [],
-      "diagnostic": null
+      "diagnostic": null,
+      "execution": "wait",
+      "maxTurns": 120,
+      "failure": null
     }
   }
 }

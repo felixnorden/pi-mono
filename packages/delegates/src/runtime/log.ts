@@ -24,6 +24,18 @@ export class LogSinkService extends Context.Service<LogSinkService, LogSink>()(
 /** `detail` is display-only: it is never parsed and never classifies state. */
 export const DETAIL_LIMIT = 200;
 
+export const DETAIL_ELISION = "...";
+/** Chars kept from the head: provider text leads with the status that matters. */
+export const DETAIL_HEAD = 120;
+
+/** The one failure detail: at most 200 chars, middle elided, or null when absent. */
+export const failureDetailText = (detail: string | undefined): string | null => {
+  if (detail === undefined || detail === "") return null;
+  if (detail.length <= DETAIL_LIMIT) return detail;
+  const tail = DETAIL_LIMIT - DETAIL_HEAD - DETAIL_ELISION.length;
+  return `${detail.slice(0, DETAIL_HEAD)}${DETAIL_ELISION}${detail.slice(-tail)}`;
+};
+
 export const truncate = (text: string, max: number): string =>
   text.length <= max ? text : text.slice(0, max);
 

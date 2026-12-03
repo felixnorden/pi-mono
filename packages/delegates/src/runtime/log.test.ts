@@ -2,6 +2,8 @@ import { assert, it } from "@effect/vitest";
 import { join, makeTempDir, readText, writeText } from "../../test-support/platform.ts";
 import type { Report } from "@earendil-works/pi-durable";
 import {
+  errorFields,
+  failureDetailText,
   fileLogSink,
   logReport,
   reasonOf,
@@ -41,6 +43,19 @@ it("truncate keeps at most its maximum and reasonOf reads a message", () => {
   assert.strictEqual(truncate("short", 200), "short");
   assert.strictEqual(reasonOf(new Error("boom")), "boom");
   assert.strictEqual(reasonOf("text"), "text");
+});
+
+it("the failure detail elides the middle and keeps both ends", () => {
+  const long = `429: rate limit exceeded ${"x".repeat(300)} request_id=abc123`;
+  const text = failureDetailText(long);
+  assert.strictEqual(text?.length, 200);
+  assert.ok(text?.startsWith("429: rate limit exceeded"), text ?? "");
+  assert.ok(text?.endsWith("request_id=abc123"), text ?? "");
+  assert.ok(text?.includes("..."), text ?? "");
+  assert.strictEqual(failureDetailText(undefined), null);
+  assert.strictEqual(failureDetailText(""), null);
+  assert.strictEqual(failureDetailText("120 turns"), "120 turns");
+  assert.strictEqual(String(errorFields(new Error("y".repeat(500))).detail).length, 200);
 });
 
 const reportTask = { id: 7 as never, kind: "delegates.run", conversationId: 3 as never };

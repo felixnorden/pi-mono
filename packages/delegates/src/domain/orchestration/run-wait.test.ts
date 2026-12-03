@@ -76,6 +76,9 @@ const waitingView = (input: Partial<RunView> = {}): RunView => ({
   gates: [],
   requests: [],
   diagnostic: null,
+  execution: "wait",
+  maxTurns: null,
+  failure: null,
   ...input,
 });
 

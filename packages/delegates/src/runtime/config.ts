@@ -12,7 +12,10 @@ export interface ConfigDiagnostic {
 export interface DelegatesConfig {
   readonly laneCap: number;
   readonly sessionCeiling: number;
+  /** The budget a child gets when no level declares one. */
   readonly maxTurns: number;
+  /** The one ceiling every resolved budget is clamped to. */
+  readonly maxTurnsCeiling: number;
   readonly launchWaitMs: number;
   readonly diagnostics: readonly ConfigDiagnostic[];
 }
@@ -20,7 +23,8 @@ export interface DelegatesConfig {
 export const DEFAULTS: Omit<DelegatesConfig, "diagnostics"> = {
   laneCap: 4,
   sessionCeiling: 8,
-  maxTurns: 40,
+  maxTurns: 120,
+  maxTurnsCeiling: 400,
   launchWaitMs: 600_000,
 };
 
@@ -81,6 +85,7 @@ export const readDelegatesConfig = (
     laneCap: pick(caps.laneCap, DEFAULTS.laneCap, "caps.laneCap"),
     sessionCeiling: pick(caps.sessionCeiling, DEFAULTS.sessionCeiling, "caps.sessionCeiling"),
     maxTurns: pick(defaults.maxTurns, DEFAULTS.maxTurns, "defaults.maxTurns"),
+    maxTurnsCeiling: pick(caps.maxTurns, DEFAULTS.maxTurnsCeiling, "caps.maxTurns"),
     launchWaitMs: pick(defaults.launchWaitMs, DEFAULTS.launchWaitMs, "defaults.launchWaitMs"),
     diagnostics,
   };

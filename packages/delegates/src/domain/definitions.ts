@@ -53,6 +53,8 @@ export const AgentDefinition = Schema.Struct({
   skills: Schema.Array(Schema.String).pipe(Schema.optional),
   /** Set to `runs` to let a workflow launch run a script in this definition's conversation. */
   codemode: Schema.optional(Schema.Literal("runs")),
+  /** The turn budget for every run of this agent; a request or child value wins. */
+  maxTurns: Schema.optional(Schema.Finite),
 });
 export type AgentDefinition = typeof AgentDefinition.Type;
 
@@ -71,7 +73,7 @@ export class DefinitionFieldNotAllowed extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("DefinitionFieldNotAllowed", { field: Schema.String, message: Schema.String }) {}
 
-const OWNER_ONLY_FIELDS = ["extensions", "approval", "skills", "codemode"] as const;
+const OWNER_ONLY_FIELDS = ["extensions", "approval", "skills", "codemode", "maxTurns"] as const;
 
 /** Pre-decode guard: only a registered definition owns these fields. */
 export const assertInlineDefinition = (input: unknown): void => {

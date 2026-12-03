@@ -26,10 +26,20 @@ import {
 } from "./toolkit.ts";
 import type { Context } from "@earendil-works/chord/context";
 import { conversationId, taskId } from "./ids.ts";
-import { reasonOf } from "../runtime/log.ts";
+import { nullLogSink, reasonOf, type LogSink } from "../runtime/log.ts";
+import {
+  logRunFailed,
+  nullSettleSignal,
+  reasonFor,
+  recordSettlement,
+  type SettleSignal,
+} from "./settlement.ts";
+import type { FailureReason } from "./failure.ts";
 import type { McpPresence } from "../runtime/mcp.ts";
+import type { SessionRuntime } from "../runtime/session.ts";
 import { GateDoc, GateIndexDoc, type GateRecord } from "./orchestration/gates.ts";
 import { RequestDoc, RequestIndexDoc, type RequestRecord } from "./orchestration/requests.ts";
+import { Execution, FailureFact, Resolution } from "./failure.ts";
 
 export const RunMode = Schema.Literals(["single", "fanout", "review", "workflow"]);
 export type RunMode = typeof RunMode.Type;
@@ -49,6 +59,18 @@ export const RunMetadata = Schema.Struct({
   parentRunId: Schema.NullOr(Schema.String),
   childRunIds: Schema.Array(Schema.String),
   diagnostics: Schema.Array(Schema.String),
+  /** The launch kind; `wait` for a document written before version 3. */
+  execution: Execution,
+  /** The budget the child ran with; `null` while no claim resolved one. */
+  maxTurns: Schema.NullOr(Schema.Finite),
+  /** The settle outcome, one per task; `null` until the task ends. */
+  resolution: Schema.NullOr(Resolution),
+  /** `null` unless the run failed. */
+  failure: Schema.NullOr(FailureFact),
+  /** The task whose settlement was announced; `null` until a notice is delivered. */
+  settledTaskId: Schema.NullOr(Schema.Finite),
+  /** Durable retries observed on the child conversation. */
+  retryCount: Schema.Finite,
 });
 export type RunMetadata = typeof RunMetadata.Type;
 
@@ -59,22 +81,38 @@ export interface RunDocSeed {
   readonly lane: string;
   /** Absent: a root run. */
   readonly parentRunId?: string;
+  /** Absent: `wait`. */
+  readonly execution?: Execution;
 }
 
 const VERSION_WITH_MODE = 2;
+const VERSION_WITH_TERMINAL_FACTS = 3;
 
-/** One migration: version 1 may predate the run mode and the parent run id, or already carry them. */
+/**
+ * Two migrations: version 1 may predate the run mode and the parent run id, or
+ * already carry them; a version 2 document predates every terminal fact.
+ */
 export const migrateRun = (value: JsonObject, fromVersion: number): RunMetadata & JsonObject =>
   ({
     ...value,
     ...(fromVersion < VERSION_WITH_MODE
       ? { mode: value.mode ?? "single", parentRunId: value.parentRunId ?? null }
       : {}),
+    ...(fromVersion < VERSION_WITH_TERMINAL_FACTS
+      ? {
+          execution: value.execution ?? "wait",
+          maxTurns: value.maxTurns ?? null,
+          resolution: value.resolution ?? null,
+          failure: value.failure ?? null,
+          settledTaskId: value.settledTaskId ?? null,
+          retryCount: value.retryCount ?? 0,
+        }
+      : {}),
   }) as unknown as RunMetadata & JsonObject;
 
 export const RunDoc = defineDocFamily<RunMetadata & JsonObject, RunDocSeed & JsonObject>({
   kind: "delegates.run",
-  version: VERSION_WITH_MODE,
+  version: VERSION_WITH_TERMINAL_FACTS,
   scope: "session",
   family: true,
   initial: (seed) => ({
@@ -91,6 +129,12 @@ export const RunDoc = defineDocFamily<RunMetadata & JsonObject, RunDocSeed & Jso
     parentRunId: seed.parentRunId ?? null,
     childRunIds: [],
     diagnostics: [],
+    execution: seed.execution ?? "wait",
+    maxTurns: null,
+    resolution: null,
+    failure: null,
+    settledTaskId: null,
+    retryCount: 0,
   }),
   migrate: migrateRun,
   checkpointWhen: () => true,
@@ -216,6 +260,41 @@ export const resolverFor = (deps: {
 
 const failed = (diagnostic: string): RunResult => ({ status: "failed", diagnostic });
 
+/** A package-native failure: one terminal commit, one fact and one log line. */
+const internalFailure = async (
+  task: { readonly input: RunInput },
+  runtime: TaskRuntime<RunInput, RunState, RunResult, RunHooks>,
+  context: Context,
+  diagnostic: string,
+  log: LogSink,
+  settleSignal: SettleSignal,
+): Promise<void> => {
+  let recorded: Awaited<ReturnType<typeof recordSettlement>>;
+  await runtime.commit(async (tx) => {
+    const doc = await tx.doc(RunDoc, task.input.runId, {
+      definition: task.input.definition.name,
+      lane: task.input.lane,
+    });
+    recorded = await recordSettlement(doc, {
+      resolution: "failed",
+      reason: "internal",
+      rawDetail: diagnostic,
+    });
+    return {
+      status: "terminal",
+      outcome: {
+        status: "failed",
+        error: { message: diagnostic },
+        result: failed(diagnostic),
+      },
+    };
+  }, context);
+  if (recorded !== undefined) {
+    logRunFailed(log, task.input.runId, recorded.failure, recorded.retryable);
+  }
+  settleSignal.emit({ runId: task.input.runId });
+};
+
 const bind = async (
   task: RunningTask<RunInput, Extract<RunState, { phase: "bind" }>, RunResult>,
   runtime: TaskRuntime<RunInput, RunState, RunResult, RunHooks>,
@@ -223,6 +302,8 @@ const bind = async (
   admission: AdmissionHost,
   skills: SkillsCatalogue["Service"],
   mcpPresence: () => McpPresence | undefined,
+  log: LogSink,
+  settleSignal: SettleSignal,
 ): Promise<void> => {
   const inspection = await admission.inspect();
   const ownedTasks = await runtime.ownedTasks(context);
@@ -255,18 +336,7 @@ const bind = async (
   try {
     bound = await Effect.runPromise(bindToolkit(task.input.definition, resolver));
   } catch (error) {
-    const diagnostic = reasonOf(error);
-    await runtime.commit(
-      () => ({
-        status: "terminal",
-        outcome: {
-          status: "failed",
-          error: { message: diagnostic },
-          result: failed(diagnostic),
-        },
-      }),
-      context,
-    );
+    await internalFailure(task, runtime, context, reasonOf(error), log, settleSignal);
     return;
   }
 
@@ -300,23 +370,21 @@ const submit = async (
   task: RunningTask<RunInput, Extract<RunState, { phase: "submit" }>, RunResult>,
   runtime: TaskRuntime<RunInput, RunState, RunResult, RunHooks>,
   context: Context,
+  log: LogSink,
+  settleSignal: SettleSignal,
 ): Promise<void> => {
   const conversation = await runtime.conversation(
     conversationId(task.state.checkpoint.childId),
     context,
   );
   if (conversation === undefined) {
-    const diagnostic = "child conversation is missing";
-    await runtime.commit(
-      () => ({
-        status: "terminal",
-        outcome: {
-          status: "failed",
-          error: { message: diagnostic },
-          result: failed(diagnostic),
-        },
-      }),
+    await internalFailure(
+      task,
+      runtime,
       context,
+      "child conversation is missing",
+      log,
+      settleSignal,
     );
     return;
   }
@@ -375,9 +443,13 @@ const settle = async (
   task: RunningTask<RunInput, Extract<RunState, { phase: "settle" }>, RunResult>,
   runtime: TaskRuntime<RunInput, RunState, RunResult, RunHooks>,
   context: Context,
+  log: LogSink,
+  settleSignal: SettleSignal,
 ): Promise<void> => {
   const signal = await runtime.readSignal(SubmissionSettled, task.input.submissionKey, context);
   let result: RunResult;
+  let failureReason: FailureReason | undefined;
+  let rawDetail: string | undefined;
   if (signal === undefined || "expired" in signal) {
     result = failed("missing_settlement");
   } else {
@@ -415,22 +487,39 @@ const settle = async (
       );
       result =
         last?.status === "denied" ? { status: "denied" } : failed(record.reason ?? "unanswered");
+      if (result.status === "failed") {
+        failureReason = reasonFor(record.reason);
+        rawDetail = typeof record.detail === "string" ? record.detail : undefined;
+      }
     }
   }
-  await runtime.commit(
-    () =>
-      result.status === "failed"
-        ? {
-            status: "terminal",
-            outcome: {
-              status: "failed",
-              error: { message: result.diagnostic },
-              result,
-            },
-          }
-        : { status: "terminal", outcome: { status: "completed", result } },
-    context,
-  );
+  let recorded: Awaited<ReturnType<typeof recordSettlement>>;
+  await runtime.commit(async (tx) => {
+    const doc = await tx.doc(RunDoc, task.input.runId, {
+      definition: task.input.definition.name,
+      lane: task.input.lane,
+    });
+    recorded = await recordSettlement(doc, {
+      resolution: result.status,
+      ...(failureReason === undefined ? {} : { reason: failureReason }),
+      ...(rawDetail === undefined ? {} : { rawDetail }),
+    });
+    return result.status === "failed"
+      ? {
+          status: "terminal",
+          outcome: {
+            status: "failed",
+            error: { message: result.diagnostic },
+            result,
+          },
+        }
+      : { status: "terminal", outcome: { status: "completed", result } };
+  }, context);
+  // After the commit resolves: one line per failed run, then the settle event.
+  if (recorded !== undefined) {
+    logRunFailed(log, task.input.runId, recorded.failure, recorded.retryable);
+  }
+  settleSignal.emit({ runId: task.input.runId });
 };
 
 export const createRunTask = (
@@ -438,6 +527,10 @@ export const createRunTask = (
   skills: SkillsCatalogue["Service"],
   /** The runtime's MCP presence, read at each bind; absent in a read-only runtime. */
   mcpPresence: () => McpPresence | undefined = () => undefined,
+  /** The session sink: one `run.failed` line per failed run. */
+  log: LogSink = nullLogSink,
+  /** The in-process settle signal: every terminal commit emits once. */
+  settleSignal: SettleSignal = nullSettleSignal,
 ) =>
   defineTask<RunInput, RunState, RunResult, RunHooks>({
     name: "delegates.run",
@@ -445,18 +538,24 @@ export const createRunTask = (
     initial: (input) => ({ phase: "bind", input }),
     phases: {
       bind: (task, runtime, context) =>
-        bind(task, runtime, context, admission, skills, mcpPresence),
-      submit,
-      settle,
+        bind(task, runtime, context, admission, skills, mcpPresence, log, settleSignal),
+      submit: (task, runtime, context) => submit(task, runtime, context, log, settleSignal),
+      settle: (task, runtime, context) => settle(task, runtime, context, log, settleSignal),
     },
-    abort: async (_task, runtime, context) =>
-      runtime.commit(
-        () => ({
+    abort: async (task, runtime, context) => {
+      await runtime.commit(async (tx) => {
+        const doc = await tx.doc(RunDoc, task.input.runId, {
+          definition: task.input.definition.name,
+          lane: task.input.lane,
+        });
+        await recordSettlement(doc, { resolution: "stopped" });
+        return {
           status: "terminal",
           outcome: { status: "aborted", reason: "stopped", result: { status: "stopped" } },
-        }),
-        context,
-      ),
+        };
+      }, context);
+      settleSignal.emit({ runId: task.input.runId });
+    },
   });
 
 export interface LaunchIndexAttempt {
@@ -525,3 +624,66 @@ export const claimLaunch = async (
 export type RunConfig = Pick<DelegatesConfig, "maxTurns"> & { readonly cwd?: string };
 
 export type { TaskRecord };
+
+export interface ListedRuns {
+  readonly runIds: readonly string[];
+  /** Indexed runs older than the window; zero when every indexed run is listed. */
+  readonly omitted: number;
+  /**
+   * The documents read while listing, keyed by the indexed run they belong to.
+   * A child reached through its parent's `childRunIds` has no entry: a caller
+   * that needs it reads it once.
+   */
+  readonly docs: ReadonlyMap<string, RunMetadata & JsonObject>;
+}
+
+/**
+ * The runs a session-scoped reader enumerates: the newest `limit` indexed run
+ * ids, each followed by its group's children. A fanout or review child is never
+ * indexed, so its parent document is the only way to reach it.
+ *
+ * Every windowed run is read, watched or not: a workflow commits its children to
+ * `childRunIds` only after it starts, so skipping a watched parent would hide
+ * every child that appears later. The read documents are returned, letting a
+ * caller that also needs them pay one snapshot instead of two.
+ */
+export const listedRuns = async (
+  runtime: SessionRuntime,
+  options: { readonly limit?: number } = {},
+): Promise<ListedRuns> => {
+  const index = await runtime.snapshot(RunIndexDoc);
+  const indexed = index?.runIds ?? [];
+  // The index is in creation order, so the tail is the newest.
+  const window = options.limit === undefined ? indexed : indexed.slice(-options.limit);
+  const runIds: string[] = [];
+  const docs = new Map<string, RunMetadata & JsonObject>();
+  const add = (runId: string): void => {
+    if (!runIds.includes(runId)) runIds.push(runId);
+  };
+  for (const runId of window) {
+    add(runId);
+    const doc = await runtime.snapshot(RunDoc, runId);
+    if (doc === undefined) continue;
+    docs.set(runId, doc);
+    for (const childRunId of doc.childRunIds) add(childRunId);
+  }
+  return { runIds, omitted: indexed.length - window.length, docs };
+};
+
+/**
+ * The only committer of the announced marker: the recorder's announcement path.
+ * The snapshot guard keeps a vanished run from being re-created from a seed.
+ */
+export const recordAnnouncement = async (
+  runtime: SessionRuntime,
+  runId: string,
+  taskId: number,
+): Promise<void> => {
+  if ((await runtime.snapshot(RunDoc, runId)) === undefined) return;
+  await runtime.run((context) =>
+    runtime.harness.commit(async (tx) => {
+      const doc = await tx.doc(RunDoc, runId, { definition: "", lane: "default" });
+      doc.settledTaskId = taskId;
+    }, context),
+  );
+};

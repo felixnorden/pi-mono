@@ -126,7 +126,7 @@ it("the workspace pins one effect version", async () => {
   }
 });
 
-it("the package ships at least one changeset and a grouped roadmap", async () => {
+it("the package ships a changeset or a changelog entry, and a grouped roadmap", async () => {
   const changesetDir = join(WORKSPACE_ROOT, ".changeset");
   const entries = await readDir(changesetDir);
   const fixed = ["@ftrdotdev/pi-tui", "@ftrdotdev/pi-tracker", "@ftrdotdev/pi-inquiry"];
@@ -141,7 +141,21 @@ it("the package ships at least one changeset and a grouped roadmap", async () =>
       assert.ok(!frontmatter.includes(`"${name}"`), `${entry} names ${name}`);
     }
   }
-  assert.ok(namingDelegates.length >= 1, "no @ftrdotdev/pi-delegates changeset");
+
+  // `changeset version` consumes the pending entries into the changelog, and the
+  // release script publishes from the tree it leaves behind. A versioned tree
+  // therefore proves the same rule the other way: the newest heading is the
+  // version the manifest ships, so no version reaches npm without an entry.
+  if (namingDelegates.length === 0) {
+    const manifest = await readManifest(PACKAGE_MANIFEST);
+    const changelog = await readText(join(PACKAGE_ROOT, "CHANGELOG.md"));
+    const newest = /^## (\S+)$/m.exec(changelog)?.[1] ?? "";
+    assert.strictEqual(
+      newest,
+      manifest.version,
+      "no pending @ftrdotdev/pi-delegates changeset and no changelog heading for the shipped version",
+    );
+  }
 
   const roadmap = await readText(join(PACKAGE_ROOT, "ROADMAP.md"));
   for (const heading of [

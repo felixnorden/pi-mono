@@ -30,6 +30,7 @@ import {
 import { ReviewDoc, ReviewRecord } from "./orchestration/review.ts";
 import type { McpPresence } from "../runtime/mcp.ts";
 import { conversationId as toConversationId, taskId as toTaskId } from "./ids.ts";
+import { Execution, FailureFact } from "./failure.ts";
 
 /**
  * Everything a listing reads. A live session and the read-only viewer both
@@ -78,6 +79,10 @@ export const ChildView = Schema.Struct({
   answer: Schema.NullOr(Schema.String),
   /** `endedAt - startedAt` once terminal; null while live or without timestamps. */
   durationMs: Schema.NullOr(Schema.Finite),
+  /** The budget the child ran with; null while no claim resolved one. */
+  maxTurns: Schema.NullOr(Schema.Finite),
+  /** The recorded failure fact; null unless the run failed. */
+  failure: Schema.NullOr(FailureFact),
 });
 export type ChildView = typeof ChildView.Type;
 
@@ -109,6 +114,12 @@ export const RunView = Schema.Struct({
   /** Request ids the run waits on, oldest first; empty unless `status` is `waiting`. */
   requests: Schema.Array(Schema.String),
   diagnostic: Schema.NullOr(Schema.String),
+  /** The launch kind; `wait` for a document written before version 3. */
+  execution: Execution,
+  /** The budget the run's child ran with; null while no claim resolved one. */
+  maxTurns: Schema.NullOr(Schema.Finite),
+  /** The recorded failure fact; null unless the run failed. */
+  failure: Schema.NullOr(FailureFact),
 });
 export type RunView = typeof RunView.Type;
 
@@ -213,6 +224,9 @@ export const viewOf = (input: {
   readonly children?: readonly ChildView[];
   readonly gates?: readonly string[];
   readonly requests?: readonly string[];
+  readonly execution: Execution;
+  readonly maxTurns: number | null;
+  readonly failure: FailureFact | null;
 }): RunView => {
   const recordedStatus = statusOf(input.task);
   const waiting = (input.gates?.length ?? 0) > 0 || (input.requests?.length ?? 0) > 0;
@@ -239,12 +253,17 @@ export const viewOf = (input: {
         status,
         answer,
         durationMs: durationOf(input.task),
+        maxTurns: input.maxTurns,
+        failure: input.failure,
       },
     ],
     missing: input.missing,
     gates: input.gates ?? [],
     requests: input.requests ?? [],
     diagnostic: diagnosticOf(input.task),
+    execution: input.execution,
+    maxTurns: input.maxTurns,
+    failure: input.failure,
   };
 };
 
@@ -298,6 +317,8 @@ const childView = async (
       status,
       answer: result?.status === "answered" ? result.answer : null,
       durationMs: durationOf(task),
+      maxTurns: doc?.maxTurns ?? null,
+      failure: doc?.failure ?? null,
     },
     missing,
   };
@@ -376,6 +397,9 @@ export const viewRun = async (
       children,
       gates,
       requests,
+      execution: doc.execution,
+      maxTurns: doc.maxTurns,
+      failure: doc.failure,
     });
   }
 
@@ -403,6 +427,9 @@ export const viewRun = async (
     missing,
     gates,
     requests,
+    execution: doc.execution,
+    maxTurns: doc.maxTurns,
+    failure: doc.failure,
   });
 };
 

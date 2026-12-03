@@ -28,6 +28,7 @@ import { reasonOf, type LogSink } from "./log.ts";
 import type { McpHost, McpPresence } from "./mcp.ts";
 import { SkillsCatalogue } from "../domain/skills.ts";
 import type { Timers } from "./clock.ts";
+import type { SettleSignal } from "../domain/settlement.ts";
 
 export interface SessionIdentity {
   readonly sessionId: string;
@@ -70,6 +71,8 @@ export interface SessionRuntime {
   readonly now: () => number;
   /** The timer source the domain reads, shared with the harness. */
   readonly timers: Timers;
+  /** The one in-process settle signal: the recorder emits, the batcher listens. */
+  readonly settle: SettleSignal;
   readonly state: RuntimeState;
   readonly onState: (listener: (state: RuntimeState) => void) => () => void;
   snapshot<T extends JsonObject>(token: SessionDocToken<T>): Promise<Readonly<T> | undefined>;
@@ -145,6 +148,7 @@ export interface HarnessParts extends RuntimeStateMachine {
   readonly mcpPresence: McpPresence;
   readonly now: () => number;
   readonly timers: Timers;
+  readonly settle: SettleSignal;
   readonly snapshot: SessionSnapshot;
   readonly close: () => Promise<void>;
   readonly holder: RuntimeHolder;

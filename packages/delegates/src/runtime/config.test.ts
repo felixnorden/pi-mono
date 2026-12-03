@@ -15,6 +15,7 @@ it("delegates.json overrides the caps and default turn limit", async () => {
     laneCap: 2,
     sessionCeiling: 3,
     maxTurns: 7,
+    maxTurnsCeiling: 400,
     launchWaitMs: 1000,
     diagnostics: [],
   });
@@ -39,4 +40,24 @@ it("a malformed file yields the defaults plus one diagnostic naming the path", a
   assert.strictEqual(config.diagnostics.length, 1);
   assert.strictEqual(config.diagnostics[0]?.code, "config.invalid_json");
   assert.ok(config.diagnostics[0]?.detail.includes(path), String(config.diagnostics[0]?.detail));
+});
+
+it("the default budget is 120 and the ceiling 400", () => {
+  const config = readDelegatesConfig("/does/not/exist");
+  assert.strictEqual(config.maxTurns, 120);
+  assert.strictEqual(config.maxTurnsCeiling, 400);
+  assert.deepStrictEqual(config.diagnostics, []);
+});
+
+it("an unusable caps value falls back with one diagnostic", () => {
+  const config = readDelegatesConfig("/agent", () =>
+    JSON.stringify({ caps: { maxTurns: 0 }, defaults: { maxTurns: "many" } }),
+  );
+  assert.strictEqual(config.maxTurnsCeiling, DEFAULTS.maxTurnsCeiling);
+  assert.strictEqual(config.maxTurns, DEFAULTS.maxTurns);
+  const invalid = config.diagnostics.filter((entry) => entry.code === "config.invalid_value");
+  assert.strictEqual(invalid.length, 2);
+  const details = invalid.map((entry) => entry.detail).join("\n");
+  assert.ok(details.includes("caps.maxTurns"), details);
+  assert.ok(details.includes("defaults.maxTurns"), details);
 });

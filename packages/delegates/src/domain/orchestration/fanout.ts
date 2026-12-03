@@ -13,15 +13,28 @@ import {
 } from "../run-records.ts";
 import { taskId as toTaskId } from "../ids.ts";
 import { ReviewDoc, reviewRecord, reviewRow } from "./review.ts";
+import { Execution } from "../failure.ts";
+import { nullSettleSignal, recordResolution, type SettleSignal } from "../settlement.ts";
 
 export type FanoutPolicy = "failFast" | "allSettled";
 
 export const FanoutRequest = Schema.Struct({
   kind: Schema.Literal("fanout"),
   lane: Schema.String,
-  agents: Schema.Array(Schema.Struct({ agent: Schema.String, task: Schema.String })),
+  agents: Schema.Array(
+    Schema.Struct({
+      agent: Schema.String,
+      task: Schema.String,
+      /** This child's own budget; a request, definition or default value wins over nothing else. */
+      maxTurns: Schema.optional(Schema.Finite),
+    }),
+  ),
+  /** The budget for every child this request does not name one for. */
+  maxTurns: Schema.optional(Schema.Finite),
   /** Absent: `allSettled`. */
   policy: Schema.optional(Schema.Literals(["failFast", "allSettled"])),
+  /** Absent: `wait`. */
+  execution: Schema.optional(Execution),
 });
 export type FanoutRequest = typeof FanoutRequest.Type;
 
@@ -29,6 +42,8 @@ export interface FanoutChild {
   readonly agent: string;
   readonly task: string;
   readonly definition: AgentDefinition;
+  /** Resolved at the launch boundary, before the group input is built. */
+  readonly maxTurns: number;
 }
 
 export const FanoutInputSchema = Schema.Struct({
@@ -39,10 +54,15 @@ export const FanoutInputSchema = Schema.Struct({
       agent: Schema.String,
       task: Schema.String,
       definition: AgentDefinitionSchema,
+      /** The budget this child runs with, resolved by the launch. */
+      maxTurns: Schema.Finite,
     }),
   ),
   host: HostDefaultsSchema,
+  /** The group's fallback budget; each child's resolved value wins. */
   maxTurns: Schema.Finite,
+  /** The launch kind; the group and every child document record it. */
+  execution: Schema.optional(Execution),
   policy: Schema.Literals(["failFast", "allSettled"]),
   /** A review parses each child's answer into one disposition row. */
   review: Schema.Boolean,
@@ -121,9 +141,14 @@ const aggregate = (input: FanoutInput, outcomes: readonly TaskOutcome<unknown>[]
   return { status: "answered", answer: `${answered} children answered` };
 };
 
+/** The seed for a group document; the claim already created it, so the seed is ignored. */
+const groupSeed = (lane: string) => ({ definition: "fanout", lane });
+
 export const createFanoutTask = (
   host: AdmissionHost,
   runTask: Task<RunInput, RunState, RunResult, FanoutHooks>,
+  /** The in-process settle signal: the group is a run, so its end is announced too. */
+  settleSignal: SettleSignal = nullSettleSignal,
 ) =>
   defineTask<FanoutInput, FanoutState, RunResult, FanoutHooks>({
     name: "delegates.fanout",
@@ -165,13 +190,15 @@ export const createFanoutTask = (
             const childTaskIds = state.childTaskIds.filter((id): id is number => id !== null);
             const settled = await runtime.outcomes(childTaskIds.map(toTaskId), context);
             const result = aggregate(input, settled);
-            await runtime.commit(
-              () => ({
-                status: "terminal",
-                outcome: { status: "completed", result },
-              }),
-              context,
-            );
+            await runtime.commit(async (tx) => {
+              const doc = await tx.doc(RunDoc, input.runId, groupSeed(input.lane));
+              recordResolution(doc, result.status);
+              return {
+                status: "terminal" as const,
+                outcome: { status: "completed" as const, result },
+              };
+            }, context);
+            settleSignal.emit({ runId: input.runId });
             return;
           }
         }
@@ -238,7 +265,7 @@ export const createFanoutTask = (
               task: child.task,
               host: input.host,
               lane: input.lane,
-              maxTurns: input.maxTurns,
+              maxTurns: child.maxTurns,
               submissionKey: `${input.submissionKeyPrefix ?? input.runId}:child:${index}:task`,
             };
             const taskId = await tx.createTask(runTask, childInput, {
@@ -248,11 +275,14 @@ export const createFanoutTask = (
             const doc = await tx.doc(RunDoc, runId, {
               definition: child.definition.name,
               lane: input.lane,
-              ...(input.parentRunId === undefined ? {} : { parentRunId: input.parentRunId }),
+              ...(input.execution === undefined ? {} : { execution: input.execution }),
+              // A session-level group is the child's parent too: the notice marks it that way.
+              parentRunId: input.parentRunId ?? input.runId,
             });
             doc.requestedAgent = child.agent;
             doc.task = child.task;
             doc.requestId = runId;
+            doc.maxTurns = childInput.maxTurns;
             doc.attempt = 1;
             doc.taskId = taskId;
             doc.gateRunId = input.parentRunId ?? input.runId;
@@ -303,6 +333,8 @@ export const createFanoutTask = (
             const doc = await tx.doc(ReviewDoc, task.input.runId, { runId: task.input.runId });
             doc.reviewers = [...record.reviewers];
             doc.aggregate = record.aggregate;
+            const run = await tx.doc(RunDoc, task.input.runId, groupSeed(task.input.lane));
+            recordResolution(run, "answered");
             return {
               status: "terminal" as const,
               outcome: {
@@ -311,23 +343,29 @@ export const createFanoutTask = (
               },
             };
           }, context);
+          settleSignal.emit({ runId: task.input.runId });
           return;
         }
         const result = aggregate(task.input, outcomes);
-        await runtime.commit(
-          () => ({ status: "terminal", outcome: { status: "completed", result } }),
-          context,
-        );
+        await runtime.commit(async (tx) => {
+          const doc = await tx.doc(RunDoc, task.input.runId, groupSeed(task.input.lane));
+          recordResolution(doc, result.status);
+          return { status: "terminal" as const, outcome: { status: "completed" as const, result } };
+        }, context);
+        settleSignal.emit({ runId: task.input.runId });
       },
     },
-    abort: async (_task, runtime, context) =>
-      runtime.commit(
-        () => ({
-          status: "terminal",
-          outcome: { status: "aborted", reason: "stopped", result: { status: "stopped" } },
-        }),
-        context,
-      ),
+    abort: async (task, runtime, context) => {
+      await runtime.commit(async (tx) => {
+        const doc = await tx.doc(RunDoc, task.input.runId, groupSeed(task.input.lane));
+        recordResolution(doc, "stopped");
+        return {
+          status: "terminal" as const,
+          outcome: { status: "aborted" as const, reason: "stopped", result: { status: "stopped" } },
+        };
+      }, context);
+      settleSignal.emit({ runId: task.input.runId });
+    },
   });
 
 /** A fanout document's seed; used where only a definition name is known. */

@@ -17,7 +17,9 @@ import {
   ReviewDoc,
   type Disposition as DispositionType,
 } from "./review.ts";
-import { viewSession } from "../view.ts";
+import { viewRun, viewSession } from "../view.ts";
+import { RunDoc } from "../run-records.ts";
+import { waitFor } from "../../../test-support/wait.ts";
 import { DEFAULTS } from "../../runtime/config.ts";
 import { HostModelAdapter } from "../../runtime/models.ts";
 import { type SessionIdentity } from "../../runtime/session.ts";
@@ -211,3 +213,80 @@ it("chooses the last valid object after prose with two objects", () => {
     note: "fix it",
   });
 });
+
+const deferred = (): { readonly promise: Promise<void>; readonly release: () => void } => {
+  let release: () => void = () => {};
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, release };
+};
+
+it("a detached review returns the group status without waiting", async () => {
+  const held = deferred();
+  const runtime = await openTestSession({
+    identity: await identityFor("s-detached"),
+    models: new HostModelAdapter(
+      stubHostSource({
+        text: '{"disposition":"accepted"}',
+        hold: () => held.promise,
+        holdAt: [1, 2],
+      }),
+    ),
+    storage: new MemoryStorage(),
+  });
+  try {
+    const result = await launch(
+      {
+        kind: "review",
+        task: "review the diff",
+        reviewers: [{ agent: "reviewer" }, { agent: "reviewer" }],
+        execution: "detached",
+      },
+      { runtime, catalogue: createCatalogue(), host, waitMs: 5_000 },
+    );
+    assert.notStrictEqual(result.view.status, "answered");
+    assert.strictEqual(await runtime.snapshot(ReviewDoc, result.view.runId), undefined);
+    assert.strictEqual((await runtime.snapshot(RunDoc, result.view.runId))?.execution, "detached");
+    held.release();
+    await waitFor(
+      async () => (await viewRun(result.view.runId, runtime)).status === "answered",
+      "the detached review settles",
+      10_000,
+    );
+  } finally {
+    await runtime.close();
+  }
+}, 20_000);
+
+it("a review honours a reviewer's own budget", async () => {
+  const runtime = await openTestSession({
+    identity: await identityFor("s-budget"),
+    models: new HostModelAdapter(
+      corpus(['{"disposition":"accepted"}', '{"disposition":"accepted"}']),
+    ),
+    storage: new MemoryStorage(),
+  });
+  try {
+    const result = await launch(
+      {
+        kind: "review",
+        task: "review the diff",
+        maxTurns: 120,
+        reviewers: [{ agent: "reviewer", maxTurns: 40 }, { agent: "reviewer" }],
+      },
+      { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+    );
+    const parent = await runtime.snapshot(RunDoc, result.view.runId);
+    const docs = [];
+    for (const runId of parent?.childRunIds ?? []) {
+      docs.push(await runtime.snapshot(RunDoc, runId));
+    }
+    assert.deepStrictEqual(
+      docs.map((doc) => doc?.maxTurns),
+      [40, 120],
+    );
+  } finally {
+    await runtime.close();
+  }
+}, 20_000);

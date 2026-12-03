@@ -15,6 +15,9 @@ import { registerDelegatesCommand } from "./commands.ts";
 import { coexistenceVerdict } from "./guard.ts";
 import { startGateAlerts, type GateAlertWatch } from "./gate-alerts.ts";
 import { requestHostFor, startRequestAlerts, type RequestAlertWatch } from "./request-alerts.ts";
+import { startRetryObserver, type RetryObserverWatch } from "./retry-observer.ts";
+import { settleHostFor, startSettleAlerts, type SettleAlertWatch } from "./settle-alerts.ts";
+import { recordAnnouncement } from "../domain/run-records.ts";
 import {
   ensureInspector,
   hostFor,
@@ -101,6 +104,8 @@ export const createDelegatesExtension =
     const current = Ref.makeUnsafe<SessionHandle | undefined>(undefined);
     let gateAlerts: GateAlertWatch | undefined;
     let requestAlerts: RequestAlertWatch | undefined;
+    let retryObserver: RetryObserverWatch | undefined;
+    let settleAlerts: SettleAlertWatch | undefined;
     const state: RevocationState = {};
     let surface: "none" | "commands" | "full" = "none";
     /** Runtimes whose close outlived the bound; `session_shutdown` drains them. */
@@ -122,6 +127,18 @@ export const createDelegatesExtension =
     const stopRequestAlerts = async (): Promise<void> => {
       const current = requestAlerts;
       requestAlerts = undefined;
+      await current?.close();
+    };
+
+    const stopRetryObserver = async (): Promise<void> => {
+      const current = retryObserver;
+      retryObserver = undefined;
+      await current?.close();
+    };
+
+    const stopSettleAlerts = async (): Promise<void> => {
+      const current = settleAlerts;
+      settleAlerts = undefined;
       await current?.close();
     };
 
@@ -206,6 +223,8 @@ export const createDelegatesExtension =
       }
       await stopGateAlerts();
       await stopRequestAlerts();
+      await stopRetryObserver();
+      await stopSettleAlerts();
       await teardownInspector({ markOff: false });
       const previous = handle;
       handle = undefined;
@@ -245,6 +264,8 @@ export const createDelegatesExtension =
       // must tear the previous activation down before its runtime closes.
       await stopGateAlerts();
       await stopRequestAlerts();
+      await stopRetryObserver();
+      await stopSettleAlerts();
       await teardownInspector({ markOff: false });
       currentHost = hostFrom(ctx, fallbackHost);
       const previous = handle;
@@ -304,6 +325,29 @@ export const createDelegatesExtension =
           detail: error instanceof Error ? error.message : String(error),
         });
       }
+      try {
+        retryObserver = startRetryObserver({
+          runtime: handle.runtime,
+          log: handle.runtime.log,
+        });
+      } catch (error) {
+        handle.runtime.log.write("warn", "retry.observer_failed", {
+          detail: error instanceof Error ? error.message : String(error),
+        });
+      }
+      const runtime = handle.runtime;
+      try {
+        settleAlerts = startSettleAlerts({
+          runtime,
+          host: settleHostFor(ctx.mode, inspectorDeps().host(ctx), runtime.log),
+          announce: (runId, taskId) => recordAnnouncement(runtime, runId, taskId),
+          log: runtime.log,
+        });
+      } catch (error) {
+        runtime.log.write("warn", "inspector.settle_alert_failed", {
+          detail: error instanceof Error ? error.message : String(error),
+        });
+      }
       await restoreInspector(inspectorDeps(), ctx, {
         reason: event.reason,
       });
@@ -324,6 +368,8 @@ export const createDelegatesExtension =
     pi.on("session_shutdown", async () => {
       await stopGateAlerts();
       await stopRequestAlerts();
+      await stopRetryObserver();
+      await stopSettleAlerts();
       await teardownInspector({ markOff: false });
       await handle?.close();
       handle = undefined;

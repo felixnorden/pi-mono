@@ -61,6 +61,8 @@ it("the view shapes decode their values", () => {
     status: "answered",
     answer: "done",
     durationMs: 3_000,
+    maxTurns: null,
+    failure: null,
   });
   const lane = Schema.decodeSync(LaneView)({
     name: "default",
@@ -78,6 +80,9 @@ it("the view shapes decode their values", () => {
     status: "answered",
     answer: "done",
     durationMs: 3_000,
+    execution: "wait",
+    maxTurns: null,
+    failure: null,
     children: [child],
     missing: [],
     gates: [],
@@ -162,4 +167,19 @@ it("a valid inline definition carries no extensions or approval", () => {
   });
   assert.ok(!("extensions" in decoded));
   assert.ok(!("approval" in decoded));
+});
+
+it("an inline definition cannot declare a turn budget", () => {
+  let caught: unknown;
+  try {
+    decodeInlineDefinition({ ...inlineValue, maxTurns: 500 });
+  } catch (error) {
+    caught = error;
+  }
+  assert.ok(
+    caught instanceof DefinitionFieldNotAllowed &&
+      caught.field === "maxTurns" &&
+      caught.message.includes("maxTurns"),
+    "maxTurns was not refused",
+  );
 });

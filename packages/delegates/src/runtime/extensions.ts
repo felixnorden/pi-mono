@@ -38,6 +38,7 @@ import type { AdmissionHost } from "../domain/orchestration/admission.ts";
 import type { Ref } from "effect";
 import type { SessionHandle } from "../runtime/handle.ts";
 import { nullLogSink, type LogSink } from "./log.ts";
+import type { SettleSignal } from "../domain/settlement.ts";
 import { systemTimers, type Timers } from "./clock.ts";
 import { mcpTool, type McpHost, type McpPresence } from "./mcp.ts";
 
@@ -63,6 +64,8 @@ export interface RegistryDeps {
   readonly log?: LogSink;
   /** The timer source an MCP call bounds itself with; default `systemTimers`. */
   readonly timers?: Timers;
+  /** The session's settle signal, emitted by every terminal run commit. */
+  readonly settle?: SettleSignal;
 }
 
 export interface DelegatesTasks {
@@ -93,8 +96,15 @@ const skillsSection = (skills: SkillsCatalogue["Service"]) =>
  * before the run tools, which it exposes to scripts.
  */
 export const createDelegatesRegistry = (deps: RegistryDeps): DelegatesInstallation => {
-  const run = createRunTask(deps.admission, deps.skills, deps.mcpPresence ?? (() => undefined));
-  const fanout = createFanoutTask(deps.admission, run);
+  const log = deps.log ?? nullLogSink;
+  const run = createRunTask(
+    deps.admission,
+    deps.skills,
+    deps.mcpPresence ?? (() => undefined),
+    log,
+    deps.settle,
+  );
+  const fanout = createFanoutTask(deps.admission, run, deps.settle);
   const sandbox = diagnosticSandbox(deps.sandbox ?? new CodemodeSandbox());
   const registry = createRegistry();
   registry.install(CodingTools);

@@ -53,18 +53,18 @@ The cost is a whole extra parent turn per segment: re-derive state from
 2. **Let the task choose.** Accept `maxTurns` at three levels and resolve
    first-wins, child before group:
 
-   | Level | Field | Scope |
-   | --- | --- | --- |
-   | child | `agents[i].maxTurns`, `reviewers[i].maxTurns` | that one child |
-   | request | `maxTurns` on the launch request | every child of that call |
-   | definition | `maxTurns` on the agent definition | every run of that agent |
-   | config | `defaults.maxTurns` | everything else |
+   | Level      | Field                                         | Scope                    |
+   | ---------- | --------------------------------------------- | ------------------------ |
+   | child      | `agents[i].maxTurns`, `reviewers[i].maxTurns` | that one child           |
+   | request    | `maxTurns` on the launch request              | every child of that call |
+   | definition | `maxTurns` on the agent definition            | every run of that agent  |
+   | config     | `defaults.maxTurns`                           | everything else          |
 
    Clamp the resolved value to a ceiling so one launch cannot park a lane for an
    hour. The group shape is `{ agent, task, definition }`
    (`src/domain/orchestration/fanout.ts:39-43`) and the group input carries one
    `maxTurns: Schema.Finite` for all of it (`fanout.ts:45`), so the per-child
-   field is new in the schema *and* in the group input; a review request is
+   field is new in the schema _and_ in the group input; a review request is
    `reviewers: Array<{ agent }>` (`launch.ts:45`) and needs the same addition.
    A resumed child starts its count at 0, so the stored value carries the only
    bound it has.
@@ -74,6 +74,7 @@ The cost is a whole extra parent turn per segment: re-derive state from
    next to `lane` and `agents`. That is the same per-child line that
    `docs/issues/failure-detail.md` wants the failure detail on; land them
    together and the line is written once.
+
 3. **Teach the skill.** A `Turn budget` section in
    `skills/pi-delegates/SKILL.md`, with:
    - one round = one tool round, not one message: a read, a bash call or an

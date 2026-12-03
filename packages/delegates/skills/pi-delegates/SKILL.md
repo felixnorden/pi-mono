@@ -87,6 +87,35 @@ result is the aggregate disposition. Call `delegate_status` to read child
 answers and reviewer notes. A review task must contain the diff or the files to
 read. Reviewers do not see this conversation.
 
+## Turn budget
+
+One round is one tool round, not one message: a `read`, a `bash` call and an
+`edit` each consume one. `maxTurns` bounds the rounds one child may take;
+reaching it ends the run `failed (turn_limit)` after that round's tools ran, so
+the edits and the tool results survive.
+
+Size it; do not raise a global number: about one round per file edit, three to
+six for a long reference document, five to ten for a verify-and-report cycle.
+Pass `maxTurns` on the request for the whole call, or on one fanout child or
+reviewer for one child. A child's value wins over the request's, which wins over
+the definition's, which wins over `defaults.maxTurns` (120); every value is
+clamped to `caps.maxTurns` (400), and a budget never goes below one round.
+
+## Failures
+
+A failed run carries `(reason): detail` in `delegate_status` and on its child
+line. Durable retries the generation it can retry: the package logs one line per
+retry, and `retryable: true` on a failure means durable already retried.
+
+| Reason                                                                    | What to do                                                                                                             |
+| ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `model_error`                                                             | Read `retryable`. True: relaunch once, and do not fan out four at a time. False: read the detail and report it.        |
+| `turn_limit`                                                              | Read the tree before relaunching; the work is there. Relaunch only the remaining scope, or split it into two children. |
+| `no_model`                                                                | Fix the configuration (`fix_config`): the definition has no usable model.                                              |
+| `internal`                                                                | A package-side failure: read the detail, report it, and relaunch only if the task is still worth running.              |
+| `interrupted`, `faulted`, `orphaned`, `restart_limit`, `aborted`, `reset` | Relaunch once after reading the detail; these are transient or host-side.                                              |
+| `nothing_to_answer`                                                       | Narrow the task: give the child a concrete deliverable.                                                                |
+
 ## Status and control
 
 Call `delegate_status` with `{}` to list the newest 50 runs. Pass `run` or

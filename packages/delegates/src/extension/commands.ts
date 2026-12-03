@@ -9,7 +9,7 @@ import {
   requestState,
   type RequestRecord,
 } from "../domain/orchestration/requests.ts";
-import { laneLine, runStatusLine } from "../presentation/wording.ts";
+import { detachedPart, laneLine, runStatusLine } from "../presentation/wording.ts";
 import { errorFields, fileLogSink, type LogSink } from "../runtime/log.ts";
 import type { SessionHandle } from "../runtime/handle.ts";
 import { Effect, Ref } from "effect";
@@ -123,7 +123,8 @@ const runLines = (runs: readonly RunView[]): string[] =>
   runs.map(
     (run) =>
       `${run.runId} ${runStatusLine(run)}` +
-      (run.diagnostic === null ? "" : ` (${run.diagnostic})`),
+      (run.diagnostic === null ? "" : ` (${run.diagnostic})`) +
+      detachedPart(run.execution),
   );
 
 /** Pending requests as list lines, oldest first; a viewer derives expiry from the deadline. */

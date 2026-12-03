@@ -427,10 +427,14 @@ diagnostic.
 
 ```json
 {
-  "caps": { "laneCap": 4, "sessionCeiling": 8 },
-  "defaults": { "maxTurns": 40, "launchWaitMs": 600000 }
+  "caps": { "laneCap": 4, "sessionCeiling": 8, "maxTurns": 400 },
+  "defaults": { "maxTurns": 120, "launchWaitMs": 600000 }
 }
 ```
+
+`defaults.maxTurns` is the budget a child gets when no request or definition
+names one. `caps.maxTurns` is the ceiling every resolved budget is clamped to,
+and no budget goes below one round.
 
 ## Failure log
 

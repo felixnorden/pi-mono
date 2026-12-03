@@ -32,6 +32,7 @@ import {
   requestAgentMessage,
   requestToastLine,
   type GateNotice,
+  settleAgentMessage,
   type RequestNotice,
 } from "../presentation/wording.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
@@ -42,6 +43,7 @@ import type { Timers } from "../runtime/clock.ts";
 import { Ref } from "effect";
 import type { SessionView } from "../domain/view.ts";
 import type { GateAlertHost } from "./gate-alerts.ts";
+import type { SettleAlertHost } from "./settle-alerts.ts";
 import type { RequestAlertHost } from "./request-alerts.ts";
 
 /** The session-metadata key. Entries are appended, never removed, so the **last** one wins. */
@@ -102,7 +104,7 @@ export const readRequestAlerts = (entries: readonly SessionEntry[]): ReadonlySet
   return ids;
 };
 
-export interface InspectorHost extends GateAlertHost, RequestAlertHost {
+export interface InspectorHost extends GateAlertHost, RequestAlertHost, SettleAlertHost {
   readonly ui: Pick<ExtensionUIContext, "setWidget" | "custom" | "notify" | "setStatus">;
   readonly mode: ExtensionContext["mode"];
   readonly appendActivation: (active: boolean) => void;
@@ -205,6 +207,27 @@ export const hostFor = (
       log().write("warn", "inspector.notify_failed", {
         requestId: notice.requestId,
         surface: "agent",
+        ...errorFields(error),
+      });
+    }
+  },
+  notifySettled: (notice, omitted = 0) => {
+    try {
+      pi.sendMessage(
+        {
+          customType: "delegates.settled",
+          content: settleAgentMessage(notice, omitted),
+          display: true,
+          details: { runIds: notice.rows.map((row) => row.runId) },
+        },
+        { deliverAs: "followUp", triggerTurn: false },
+      );
+    } catch (error) {
+      // `pi.sendMessage` is fire-and-forget: it returns a promise whose rejection the host
+      // swallows, so only a synchronous throw — an inactive session refusing the append —
+      // reaches this line.
+      log().write("warn", "settle.notify_failed", {
+        runs: notice.rows.map((row) => row.runId).join(","),
         ...errorFields(error),
       });
     }

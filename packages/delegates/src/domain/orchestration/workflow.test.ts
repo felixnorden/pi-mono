@@ -6,7 +6,7 @@ import type { Message } from "@earendil-works/pi-ai";
 import { assert, it } from "@effect/vitest";
 import { makeTempDir } from "../../../test-support/platform.ts";
 import { rejects, throws } from "../../../test-support/assertions.ts";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Ref } from "effect";
 import { stubHostSource, type StubModelSource } from "../../../test-support/stub-model-source.ts";
 import { createCatalogue, defineAgent, decodeInlineDefinition } from "../definitions.ts";
 import { RUN_TOOL_NAMES, CODING_EXTENSION } from "../names.ts";
@@ -28,8 +28,15 @@ import {
   launch,
   type HostDefaults,
 } from "./launch.ts";
-import { settleOutcome, WorkflowService, WorkflowRefused, type WorkflowError } from "./workflow.ts";
+import {
+  runTools,
+  settleOutcome,
+  WorkflowService,
+  WorkflowRefused,
+  type WorkflowError,
+} from "./workflow.ts";
 import { openTestSession, type TestSession } from "../../../test-support/seams.ts";
+import type { SessionHandle } from "../../runtime/handle.ts";
 
 /** The layer the session graph provides, with this test's runtime standing in. */
 const workflowLayerFor = (runtime: SessionRuntime) =>
@@ -1437,4 +1444,123 @@ it("the settle outcome classifies a refusal as a Result when the effect refuses"
   assert.strictEqual(result._tag, "Failure");
   assert.strictEqual(result.failure?.output?.[0]?.text, "Run r-1 not found.");
   await rejects(settleOutcome(Effect.die(new Error("boom"))), /boom/);
+});
+
+/**
+ * One scripted workflow whose child generations are held: only the workflow's
+ * own generations run. The gate is chosen per generation from the system prompt,
+ * so a child holds and the workflow never does.
+ */
+const heldChildrenSource = (script: string) => {
+  let release = (): void => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let gate: Promise<void> = Promise.resolve();
+  const source = stubHostSource({
+    hold: () => gate,
+    respond: ({ systemPrompt, messages }) => {
+      const workflow = systemPrompt.includes("verbatim");
+      gate = workflow ? Promise.resolve() : held;
+      if (!workflow) return { text: "child" };
+      const answered = messages.some((message) => message.role === "toolResult");
+      return answered
+        ? { text: lastToolText(messages) }
+        : { toolCall: { name: "codemode", arguments: { code: script } } };
+    },
+  });
+  return { source, release: () => release() };
+};
+
+it("a detached script launch returns the run id, status and an empty answer", async () => {
+  const script =
+    'const a = await tools.launch({ agent: "scout", task: "slow", execution: "detached" }); ' +
+    'return [a.run, a.answer === "" ? "empty" : a.answer, a.status].join("|");';
+  const { source, release } = heldChildrenSource(script);
+  const runtime = await open({ source });
+  try {
+    const launched = launch({ kind: "workflow", agent: "composer", script }, deps(runtime));
+    // The script reached its next effect while the child's generation is held: the run exists.
+    const parent = await waitFor(async () => {
+      try {
+        const run = await workflowRun(runtime);
+        return run.childRunIds.length === 1 ? run : undefined;
+      } catch {
+        return undefined;
+      }
+    });
+    const childRunId = parent.childRunIds[0] ?? "";
+    const opening = await viewRun(childRunId, runtime);
+    assert.strictEqual(opening.answer, null);
+    assert.strictEqual((await runDoc(runtime, childRunId))?.execution, "detached");
+
+    release();
+    const result = await launched;
+    assert.strictEqual(result.view.status, "answered", result.view.diagnostic ?? "");
+    assert.match(result.view.answer ?? "", /\|empty\|queued$/);
+  } finally {
+    await runtime.close();
+  }
+}, 60_000);
+
+it("a detached script group returns one empty-answer entry per child", async () => {
+  const script =
+    'const r = await tools.launch_many({ children: [{ agent: "scout", task: "a" }, ' +
+    '{ agent: "scout", task: "b" }], execution: "detached" }); ' +
+    'return r.runs.map((x) => (x.answer === "" ? "empty" : x.answer) + ":" + x.status).join(",");';
+  const { source, release } = heldChildrenSource(script);
+  const runtime = await open({ source });
+  try {
+    const launched = launch({ kind: "workflow", agent: "composer", script }, deps(runtime));
+    const parent = await waitFor(async () => {
+      try {
+        const run = await workflowRun(runtime);
+        return run.childRunIds.length === 2 ? run : undefined;
+      } catch {
+        return undefined;
+      }
+    });
+    for (const runId of parent.childRunIds) {
+      assert.strictEqual((await runDoc(runtime, runId))?.execution, "detached");
+    }
+
+    release();
+    const result = await launched;
+    assert.strictEqual(result.view.status, "answered", result.view.diagnostic ?? "");
+    const answer = result.view.answer ?? "";
+    assert.ok(answer.includes("empty:queued,empty:queued"), answer);
+    const last = answer.trimEnd().split("\n").at(-1) ?? "";
+    assert.strictEqual(last.split(",").length, 2, answer);
+  } finally {
+    await runtime.close();
+  }
+}, 60_000);
+
+it("a script launch budgets per child", async () => {
+  const script =
+    'await tools.launch_many({ children: [{ agent: "scout", task: "a", maxTurns: 60 }, ' +
+    '{ agent: "scout", task: "b" }] }); return "done";';
+  const runtime = await open({ source: scriptedSource(script, (task) => `answer ${task}`) });
+  try {
+    const result = await launch({ kind: "workflow", agent: "composer", script }, deps(runtime));
+    assert.strictEqual(result.view.status, "answered", result.view.diagnostic ?? "");
+    const parent = await workflowRun(runtime);
+    const docs = await children(runtime, parent);
+    assert.deepStrictEqual(
+      docs.map((entry) => entry.doc?.maxTurns),
+      [60, 120],
+    );
+  } finally {
+    await runtime.close();
+  }
+}, 60_000);
+
+it("the script tool descriptions state the detached answer", () => {
+  const current = Ref.makeUnsafe<SessionHandle | undefined>(undefined);
+  const descriptions = new Map(runTools(current).map((tool) => [tool.name, tool.description]));
+  for (const name of ["launch", "launch_many"]) {
+    const description = descriptions.get(name) ?? "";
+    assert.ok(description.includes('execution: "detached"'), description);
+    assert.ok(description.includes("empty"), description);
+  }
 });

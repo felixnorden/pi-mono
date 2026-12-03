@@ -110,6 +110,9 @@ const runView = (
   gates: [],
   requests: [],
   diagnostic: null,
+  execution: "wait",
+  maxTurns: null,
+  failure: null,
   ...input,
 });
 
@@ -122,6 +125,8 @@ const childView = (
   status: "running",
   answer: null,
   durationMs: null,
+  maxTurns: null,
+  failure: null,
   ...input,
 });
 

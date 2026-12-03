@@ -24,7 +24,15 @@ import { declared, decode, type DeclaredSchema } from "../tool-schema.ts";
 import { control, RunNotFound, RunNotResumable, RunNotRunning } from "./control.ts";
 import type { FanoutInput } from "./fanout.ts";
 import { DAY_MS, decisionOf, GateDecision, GateDoc, gateKey, requestGate } from "./gates.ts";
-import { HostModelMissing, claimSingle, planLaunch, WorkflowOnly } from "./launch.ts";
+import {
+  awaitChildren,
+  HostModelMissing,
+  claimSingle,
+  planLaunch,
+  WorkflowOnly,
+} from "./launch.ts";
+import { resolveMaxTurns } from "../turn-budget.ts";
+import { Execution } from "../failure.ts";
 import { workflowSection } from "./workflow-section.ts";
 
 /** One child of a workflow, as a script reads it: a failed child is a value, not an exception. */
@@ -68,11 +76,21 @@ const LaunchArgs = Schema.Struct({
   agent: Schema.String,
   task: Schema.String,
   lane: Schema.optional(Schema.String),
+  execution: Schema.optional(Execution),
+  maxTurns: Schema.optional(Schema.Finite),
 });
 
 const ManyArgs = Schema.Struct({
-  children: Schema.Array(Schema.Struct({ agent: Schema.String, task: Schema.String })),
+  children: Schema.Array(
+    Schema.Struct({
+      agent: Schema.String,
+      task: Schema.String,
+      maxTurns: Schema.optional(Schema.Finite),
+    }),
+  ),
   lane: Schema.optional(Schema.String),
+  execution: Schema.optional(Execution),
+  maxTurns: Schema.optional(Schema.Finite),
 });
 
 const LaneArgs = Schema.Struct({ name: Schema.String });
@@ -221,6 +239,23 @@ const planChild = async (
   return plan;
 };
 
+/** One child's budget: child level, request level, definition, then the config default. */
+const budgetFor = (
+  runtime: SessionRuntime,
+  input: {
+    readonly child?: number | undefined;
+    readonly request?: number | undefined;
+    readonly definition: AgentDefinition;
+  },
+): number =>
+  resolveMaxTurns({
+    ...(input.child === undefined ? {} : { child: input.child }),
+    ...(input.request === undefined ? {} : { request: input.request }),
+    ...(input.definition.maxTurns === undefined ? {} : { definition: input.definition.maxTurns }),
+    configDefault: runtime.config.maxTurns,
+    ceiling: runtime.config.maxTurnsCeiling,
+  });
+
 const childOutcome = async (runtime: SessionRuntime, runId: string): Promise<ChildOutcome> => {
   const view = await viewRun(runId, runtime);
   return { run: runId, answer: view.answer ?? "", status: view.status };
@@ -255,6 +290,11 @@ const launchChild = async (
     task: args.task,
     workflow: toolkit.runId,
     call: api.callId,
+    ...(args.execution === "detached" ? { execution: "detached" as const } : {}),
+  });
+  const maxTurns = budgetFor(runtime, {
+    request: args.maxTurns,
+    definition: plan.definition,
   });
 
   const claimed = await claimSingle((change) => api.commit(change, context), {
@@ -265,12 +305,13 @@ const launchChild = async (
       task: args.task,
       host: runtime.host(),
       lane,
-      maxTurns: runtime.config.maxTurns,
+      maxTurns,
     },
     requestedAgent: args.agent,
     conversationId: owner,
     ownership: { kind: "task", taskId: toTaskId(toolkit.runTaskId) },
     mode: "single",
+    ...(args.execution === undefined ? {} : { execution: args.execution }),
     parent: {
       runId: toolkit.runId,
       definition: parent.definition,
@@ -280,6 +321,11 @@ const launchChild = async (
     index: true,
   });
 
+  // A detached launch answers the run id, the opening status and an empty answer; the
+  // notice reports the end. Reading the task here would race the child's own start.
+  if (args.execution === "detached") {
+    return { run: claimed.runId, answer: "", status: "queued" };
+  }
   await api.waitForTask(toTaskId(claimed.taskId), context);
   return childOutcome(runtime, claimed.runId);
 };
@@ -296,16 +342,31 @@ const launchGroup = async (
   const parent = await workflowDocOf(runtime, toolkit.runId);
   const lane = args.lane ?? parent.lane;
   const owner = await ownerConversation(api, toolkit.runTaskId, context);
-  const children: { agent: string; task: string; definition: AgentDefinition }[] = [];
+  const children: {
+    agent: string;
+    task: string;
+    definition: AgentDefinition;
+    maxTurns: number;
+  }[] = [];
   for (const child of args.children) {
     const plan = await planChild(runtime, api, child.agent, child.task);
-    children.push({ agent: child.agent, task: child.task, definition: plan.definition });
+    children.push({
+      agent: child.agent,
+      task: child.task,
+      definition: plan.definition,
+      maxTurns: budgetFor(runtime, {
+        ...(child.maxTurns === undefined ? {} : { child: child.maxTurns }),
+        request: args.maxTurns,
+        definition: plan.definition,
+      }),
+    });
   }
   const identity = requestId(runtime.sessionId, {
     kind: "fanout",
     workflow: toolkit.runId,
     call: api.callId,
     agents: args.children,
+    ...(args.execution === "detached" ? { execution: "detached" as const } : {}),
   });
 
   const claimed: ClaimedChild = await api.commit(async (tx) => {
@@ -313,6 +374,7 @@ const launchGroup = async (
       definition: "fanout",
       lane,
       mode: "fanout" as const,
+      ...(args.execution === undefined ? {} : { execution: args.execution }),
       parentRunId: toolkit.runId,
     };
     const claim = await claimLaunch(tx, {
@@ -329,6 +391,7 @@ const launchGroup = async (
       children,
       host: runtime.host(),
       maxTurns: runtime.config.maxTurns,
+      ...(args.execution === undefined ? {} : { execution: args.execution }),
       policy: "allSettled",
       review: false,
       parentRunId: toolkit.runId,
@@ -353,7 +416,12 @@ const launchGroup = async (
 
   const taskId = claimed.reuseTaskId ?? claimed.createdTaskId;
   if (taskId === undefined) throw new Error("The workflow group task was not created.");
-  await api.waitForTask(toTaskId(taskId), context);
+  // A detached group answers its children's run ids: the notice reports their ends.
+  if (args.execution === "detached") {
+    await awaitChildren(runtime, claimed.runId, children.length);
+  } else {
+    await api.waitForTask(toTaskId(taskId), context);
+  }
   const group = await workflowDocOf(runtime, claimed.runId);
   const childRunIds = [...group.childRunIds];
   // The workflow nests the group's children: one list the stop path and the view read.
@@ -463,6 +531,16 @@ const workflowMethods = (runtime: SessionRuntime): WorkflowService["Service"] =>
   launch: (args, api, context) => step(() => launchChild(runtime, args, api, context)),
   launchMany: Effect.fnUntraced(function* (args, api, context) {
     const started = yield* step(() => launchGroup(runtime, args, api, context));
+    // A detached group answers one opening entry per child without reading a task.
+    if (args.execution === "detached") {
+      return {
+        runs: started.childRunIds.map((runId) => ({
+          run: runId,
+          answer: "",
+          status: "queued" as const,
+        })),
+      };
+    }
     const runs = yield* Effect.forEach(
       started.childRunIds,
       (runId) => step(() => childOutcome(runtime, runId)),
@@ -581,7 +659,8 @@ export const runTools = (
     name: "launch",
     description:
       "Start one child run in the workflow's lane, wait for it, and return its run id, " +
-      "answer and status.",
+      'answer and status. With execution: "detached" it answers the run id, the empty ' +
+      "string and the opening status without waiting.",
     parameters: declared(LaunchArgs),
     output: declared(ChildOutcome),
     execute: (args, api, context) =>
@@ -594,7 +673,8 @@ export const runTools = (
     name: "launch_many",
     description:
       "Start a group of child runs in one lane, wait for all of them, and return one " +
-      "run id, answer and status per child.",
+      'run id, answer and status per child. With execution: "detached" each child answers ' +
+      "the empty string and the opening status.",
     parameters: declared(ManyArgs),
     output: declared(ChildOutcomes),
     execute: (args, api, context) =>

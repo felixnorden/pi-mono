@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
-import type { LaneView } from "../domain/view.ts";
+import type { LaneView, RunView } from "../domain/view.ts";
+import { renderStatusText } from "../extension/tools.ts";
 import type { GateRow, InspectorRow, RequestRow } from "./snapshot.ts";
 import {
   GATES_HEADER,
@@ -8,6 +9,7 @@ import {
   RUNS_HEADER,
   childLine,
   countersLine,
+  detachedPart,
   formatElapsed,
   gateAgentMessage,
   gateDetailLine,
@@ -21,6 +23,7 @@ import {
   requestToastLine,
   rowLine,
   runStatusLine,
+  settleAgentMessage,
   type RequestNotice,
 } from "./wording.ts";
 
@@ -111,15 +114,134 @@ it("rowLine joins the status with children, activity and gates", () => {
   );
 });
 
+const statusRow = (overrides: Partial<RunView> = {}): RunView => ({
+  runId: "r1",
+  definition: "scout",
+  mode: "single",
+  lane: "default",
+  conversationId: null,
+  taskId: null,
+  status: "stopped",
+  answer: null,
+  durationMs: null,
+  children: [],
+  missing: [],
+  gates: [],
+  requests: [],
+  diagnostic: null,
+  execution: "wait",
+  maxTurns: null,
+  failure: null,
+  ...overrides,
+});
+
 it("runStatusLine drops the mode for a single run", () => {
   assert.strictEqual(
-    runStatusLine({ definition: "fanout", mode: "single", status: "running" }),
+    runStatusLine({
+      definition: "fanout",
+      mode: "single",
+      status: "running",
+    }),
     "fanout · running",
   );
   assert.strictEqual(
-    runStatusLine({ definition: "fanout", mode: "workflow", status: "waiting" }),
+    runStatusLine({
+      definition: "fanout",
+      mode: "workflow",
+      status: "waiting",
+    }),
     "fanout · workflow · waiting",
   );
+});
+
+it("a failed detached row keeps the marker after the failure and before the budget", () => {
+  const view = renderStatusText({
+    runs: [
+      statusRow({
+        runId: "r1",
+        status: "failed",
+        execution: "detached",
+        maxTurns: 1,
+        failure: { reason: "turn_limit", detail: "1 turn" },
+      }),
+    ],
+    lanes: [],
+    gates: [],
+    requests: [],
+    reviews: [],
+  });
+  assert.strictEqual(view, "r1 scout · failed (turn_limit): 1 turn · detached · turns 1");
+});
+
+it("the run line marks a detached run and child lines do not", () => {
+  assert.strictEqual(detachedPart("detached"), " · detached");
+  assert.strictEqual(detachedPart("wait"), "");
+  assert.strictEqual(
+    `${runStatusLine({
+      definition: "scout",
+      mode: "single",
+      status: "running",
+    })}${detachedPart("detached")}`,
+    "scout · running · detached",
+  );
+  assert.strictEqual(
+    runStatusLine({
+      definition: "scout",
+      mode: "single",
+      status: "running",
+    }),
+    "scout · running",
+  );
+
+  const children = [0, 1].map((child) => ({
+    child,
+    runId: `r1:child:${child}`,
+    conversationId: null,
+    taskId: null,
+    agent: "scout",
+    status: "running" as const,
+    answer: null,
+    durationMs: null,
+    maxTurns: null,
+    failure: null,
+  }));
+  const view = renderStatusText({
+    runs: [
+      statusRow({
+        runId: "r1",
+        definition: "fanout",
+        mode: "fanout",
+        status: "running",
+        execution: "detached",
+        children,
+      }),
+    ],
+    lanes: [],
+    gates: [],
+    requests: [],
+    reviews: [],
+  });
+  const lines = view.split("\n");
+  assert.ok(lines[0]?.includes(" · detached"), view);
+  assert.strictEqual(view.split("detached").length - 1, 1, view);
+  for (const line of lines.slice(1)) assert.ok(!line.includes("detached"), line);
+});
+
+it("a stopped or denied run records no failure fact and renders as today", () => {
+  const denied = statusRow({
+    runId: "r1",
+    status: "denied",
+    diagnostic: "request 12:c1 was declined",
+  });
+  const stopped = statusRow({ runId: "r2", status: "stopped" });
+  const view = renderStatusText({
+    runs: [denied, stopped],
+    lanes: [],
+    gates: [],
+    requests: [],
+    reviews: [],
+  });
+  assert.strictEqual(view, "r2 scout · stopped\nr1 scout · denied (request 12:c1 was declined)");
 });
 
 it("the lane, omitted and header lines are exact", () => {
@@ -241,4 +363,26 @@ it("requestDetailLines wraps the prompt, labels and deadline to the box", () => 
   assert.ok(text.includes("options staging, production"), text);
   assert.ok(text.includes(`deadline ${new Date(1_000).toISOString()}`), text);
   assert.ok(lines.length > 2, lines.join("\n"));
+});
+
+it("the notice text is status only and names each run", () => {
+  const message = settleAgentMessage({
+    rows: [
+      { runId: "r#1", definition: "scout", outcome: "answered", failure: null, parentRunId: null },
+      {
+        runId: "r#2",
+        definition: "builder",
+        outcome: "failed",
+        failure: { reason: "turn_limit", detail: "120 turns" },
+        parentRunId: "r#0",
+      },
+    ],
+  });
+  assert.strictEqual(
+    message,
+    "2 runs settled.\nrun r#1 scout answered\n" +
+      "run r#2 builder failed (turn_limit): 120 turns · parent r#0\n" +
+      "These are status notices; nothing is required.",
+  );
+  for (const word of ["Resume", "Relaunch", "Poll"]) assert.ok(!message.includes(word), message);
 });

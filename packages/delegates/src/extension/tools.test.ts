@@ -39,6 +39,8 @@ const open = async (
     readonly hang?: boolean;
     readonly text?: string;
     readonly failAt?: readonly number[];
+    readonly failMessage?: string;
+    readonly log?: LogSink;
     readonly catalogue?: DefinitionCatalogue;
     readonly source?: StubModelSource;
   } = {},
@@ -51,9 +53,11 @@ const open = async (
           ...(options.hang === undefined ? {} : { hang: options.hang }),
           ...(options.text === undefined ? {} : { text: options.text }),
           ...(options.failAt === undefined ? {} : { failAt: options.failAt }),
+          ...(options.failMessage === undefined ? {} : { failMessage: options.failMessage }),
         }),
     ),
     ...(options.storage === undefined ? {} : { storage: options.storage }),
+    ...(options.log === undefined ? {} : { log: options.log }),
     ...(options.catalogue === undefined ? {} : { catalogue: options.catalogue }),
   });
 
@@ -127,6 +131,53 @@ it("delegate_launch accepts a workflow request", async () => {
   }
 }, 30_000);
 
+/** Every `maxTurns` description the schema carries, wherever a request shape nests it. */
+const maxTurnsDescriptions = (value: unknown, found: string[] = []): string[] => {
+  if (Array.isArray(value)) {
+    for (const item of value) maxTurnsDescriptions(item, found);
+    return found;
+  }
+  if (value === null || typeof value !== "object") return found;
+  const record = value as Record<string, unknown>;
+  const properties = record.properties;
+  if (properties !== null && typeof properties === "object") {
+    const budget = (properties as Record<string, unknown>).maxTurns;
+    if (budget !== null && typeof budget === "object") {
+      const description = (budget as Record<string, unknown>).description;
+      if (typeof description === "string") found.push(description);
+    }
+  }
+  for (const child of Object.values(record)) maxTurnsDescriptions(child, found);
+  return found;
+};
+
+it("the launch schema carries the budget floor on every maxTurns field", async () => {
+  // An agent sizes a budget from the wire text, so every budget field carries it.
+  const runtime = await open();
+  try {
+    const stub = registeredTools(runtime);
+    const tool = stub.registrations.toolDefinitions.get("delegate_launch") as {
+      parameters: object;
+    };
+    const descriptions = maxTurnsDescriptions(tool.parameters);
+    // One per shape that takes a budget: single, fanout child, fanout request,
+    // reviewer and review request.
+    assert.strictEqual(descriptions.length, 5, "every request shape has one maxTurns field");
+    for (const description of descriptions) {
+      assert.ok(
+        description.includes("never goes below one round"),
+        `the budget description states the floor: ${description}`,
+      );
+      assert.ok(
+        description.includes("configured ceiling"),
+        `the budget description states the ceiling: ${description}`,
+      );
+    }
+  } finally {
+    await runtime.close();
+  }
+});
+
 it("the control parameters require the field of each action", async () => {
   const runtime = await open();
   try {
@@ -173,6 +224,9 @@ it("the control card reads a decline or refusal line instead of a launch placeho
       gates: [],
       requests: [],
       diagnostic: null,
+      execution: "wait",
+      maxTurns: null,
+      failure: null,
     };
     assert.strictEqual(
       tool.renderResult({ content: [], details: { run } }, { expanded: false }).render()[0],
@@ -270,7 +324,9 @@ it("status prints the answer of an answered single run", async () => {
       stub.context,
     );
     assert.ok(
-      (status.content[0]?.text ?? "").includes(`${result.view.runId} scout · answered: done`),
+      (status.content[0]?.text ?? "").includes(
+        `${result.view.runId} scout · answered · turns 120: done`,
+      ),
       status.content[0]?.text ?? "",
     );
   } finally {
@@ -336,7 +392,7 @@ it("launching a preset writes its toolkit into the child conversation", async ()
     assert.deepStrictEqual(agent?.extensions, [CODING_EXTENSION]);
     assert.deepStrictEqual(agent?.model, host.model);
     assert.strictEqual(agent?.thinkingLevel, "low");
-    assert.strictEqual(agent?.maxTurns, 40);
+    assert.strictEqual(agent?.maxTurns, 120);
     assert.ok(agent?.instructions?.includes("You explore"), String(agent?.instructions));
 
     const toolkit = await runtime.harness.snapshot(
@@ -906,7 +962,7 @@ it("status reads only the requested run", async () => {
     const counted = countingRuntime(runtime);
     const status = await runStatus(counted.runtime, { run: target.view.runId });
     const text = status.content[0]?.text ?? "";
-    assert.ok(text.includes(`${target.view.runId} scout · answered: done`), text);
+    assert.ok(text.includes(`${target.view.runId} scout · answered · turns 120: done`), text);
     for (const other of [first.view.runId, third.view.runId]) {
       assert.strictEqual(counted.count("delegates.run", other), 0, other);
     }
@@ -975,6 +1031,9 @@ it("the launch card prints the run mode in both forms", async () => {
       gates: [],
       requests: [],
       diagnostic: null,
+      execution: "wait",
+      maxTurns: null,
+      failure: null,
     };
     assert.strictEqual(
       tool.renderResult({ details: { run } }, { expanded: false }).render()[0],
@@ -1033,3 +1092,203 @@ it("a tool call registered before a swap runs in the new session", async () => {
     await second.close();
   }
 }, 20_000);
+
+it("status prints the detail after the reason on the run and child lines", async () => {
+  const { sink, entries } = recordingSink();
+  const runtime = await open({
+    text: "ok",
+    failAt: [2],
+    failMessage: "invalid request: unknown field",
+    log: sink,
+  });
+  try {
+    const fanout = await launch(
+      {
+        kind: "fanout",
+        lane: "review",
+        agents: [
+          { agent: "scout", task: "first" },
+          { agent: "scout", task: "second" },
+        ],
+      },
+      depsFor(runtime),
+    );
+    const stub = registeredTools(runtime);
+    const statusTool = stub.registrations.toolDefinitions.get("delegate_status") as {
+      execute: (
+        id: string,
+        params: unknown,
+        signal: undefined,
+        onUpdate: undefined,
+        ctx: unknown,
+      ) => Promise<{ content: readonly { readonly text: string }[] }>;
+    };
+    const status = await statusTool.execute(
+      "",
+      { run: fanout.view.runId },
+      undefined,
+      undefined,
+      stub.context,
+    );
+    const text = status.content[0]?.text ?? "";
+    assert.ok(
+      new RegExp(
+        `child 1 ${fanout.view.runId}:child:1 scout failed \\(model_error\\): invalid request: unknown field`,
+      ).test(text),
+      text,
+    );
+    assert.strictEqual(text.split("failed (model_error)").length - 1, 1, text);
+    assert.strictEqual(entries.filter((entry) => entry.code === "run.failed").length, 1);
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("the launch wire schema accepts execution and rejects an unknown value", async () => {
+  const runtime = await open();
+  try {
+    const tool = registeredTools(runtime).registrations.toolDefinitions.get("delegate_launch") as {
+      parameters: object;
+    };
+    const validator = compile(tool.parameters);
+    for (const execution of ["detached", "wait"]) {
+      assert.strictEqual(
+        validator.check({
+          request: { kind: "single", agent: "scout", task: "look", execution },
+        }),
+        true,
+        execution,
+      );
+    }
+    assert.strictEqual(
+      validator.check({
+        request: { kind: "single", agent: "scout", task: "look", execution: "later" },
+      }),
+      false,
+    );
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("status prints the resolved budget on the child line", async () => {
+  const runtime = await open({ text: "done" });
+  try {
+    const fanout = await launch(
+      {
+        kind: "fanout",
+        lane: "review",
+        agents: [
+          { agent: "scout", task: "first" },
+          { agent: "scout", task: "second" },
+        ],
+      },
+      depsFor(runtime),
+    );
+    const stub = registeredTools(runtime);
+    const statusTool = stub.registrations.toolDefinitions.get("delegate_status") as {
+      execute: (
+        id: string,
+        params: unknown,
+        signal: undefined,
+        onUpdate: undefined,
+        ctx: unknown,
+      ) => Promise<{ content: readonly { readonly text: string }[] }>;
+    };
+    const status = await statusTool.execute(
+      "",
+      { run: fanout.view.runId },
+      undefined,
+      undefined,
+      stub.context,
+    );
+    const text = status.content[0]?.text ?? "";
+    for (const child of [0, 1]) {
+      assert.ok(
+        text.includes(
+          `child ${child} ${fanout.view.runId}:child:${child} scout answered · turns 120`,
+        ),
+        text,
+      );
+    }
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("status prints a single run's budget on its run line", async () => {
+  const runtime = await open({ text: "done" });
+  try {
+    const single = await launch(
+      { kind: "single", agent: "scout", task: "look", maxTurns: 60 },
+      depsFor(runtime),
+    );
+    const stub = registeredTools(runtime);
+    const statusTool = stub.registrations.toolDefinitions.get("delegate_status") as {
+      execute: (
+        id: string,
+        params: unknown,
+        signal: undefined,
+        onUpdate: undefined,
+        ctx: unknown,
+      ) => Promise<{ content: readonly { readonly text: string }[] }>;
+    };
+    const status = await statusTool.execute(
+      "",
+      { run: single.view.runId },
+      undefined,
+      undefined,
+      stub.context,
+    );
+    const text = status.content[0]?.text ?? "";
+    // A single run prints no child line, so its budget rides on the run line.
+    assert.ok(text.includes("scout · answered · turns 60: done"), text);
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("the group wire schemas accept execution and a per-child budget", async () => {
+  const runtime = await open();
+  try {
+    const tool = registeredTools(runtime).registrations.toolDefinitions.get("delegate_launch") as {
+      parameters: object;
+    };
+    const validator = compile(tool.parameters);
+    assert.strictEqual(
+      validator.check({
+        request: {
+          kind: "fanout",
+          lane: "review",
+          agents: [{ agent: "scout", task: "a", maxTurns: 60 }],
+          execution: "detached",
+        },
+      }),
+      true,
+    );
+    assert.strictEqual(
+      validator.check({
+        request: {
+          kind: "review",
+          task: "review",
+          reviewers: [{ agent: "reviewer", maxTurns: 40 }],
+          execution: "detached",
+        },
+      }),
+      true,
+    );
+    assert.strictEqual(
+      validator.check({
+        request: {
+          kind: "fanout",
+          lane: "review",
+          agents: [{ agent: "scout", task: "a" }],
+          execution: "later",
+        },
+      }),
+      false,
+    );
+  } finally {
+    await runtime.close();
+  }
+});

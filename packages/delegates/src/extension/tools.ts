@@ -1,10 +1,17 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { MODEL_THINKING_LEVELS } from "@earendil-works/pi-ai/providers/model-schema";
-import { arr, lit, obj, oneOf, opt, str, union, type Static } from "@earendil-works/pi-schema";
+import { arr, lit, num, obj, oneOf, opt, str, union, type Static } from "@earendil-works/pi-schema";
 import { Option, Predicate, Ref, Schema } from "effect";
 import type { SessionRuntime } from "../runtime/session.ts";
 import type { SessionHandle } from "../runtime/handle.ts";
-import { laneLine, omittedLine, runStatusLine } from "../presentation/wording.ts";
+import {
+  detachedPart,
+  failurePart,
+  laneLine,
+  omittedLine,
+  runStatusLine,
+  turnsPart,
+} from "../presentation/wording.ts";
 import { errorFields, type LogSink } from "../runtime/log.ts";
 import {
   assertInlineDefinition,
@@ -96,34 +103,57 @@ export type _DefinitionSchemaMatchesInline = Assert<
     : false
 >;
 
+const executionSchema = opt(
+  oneOf(["wait", "detached"], {
+    description:
+      "Absent or wait: wait for the run. detached: return the run id at once and do other " +
+      "work; a status notice arrives when the run settles.",
+  }),
+);
+
+const budgetSchema = opt(
+  num({
+    description:
+      "The turn budget for this call or child: one round is one tool round. A child's value " +
+      "wins over the request's, which wins over the definition's; every value is clamped to " +
+      "the configured ceiling and never goes below one round.",
+  }),
+);
+
 const singleRequestSchema = obj({
   kind: lit("single"),
   agent: str({ description: 'Registered agent or preset name, for example "scout".' }),
   task: str({ description: "The task the delegated agent must do." }),
   definition: opt(definitionSchema),
+  maxTurns: budgetSchema,
+  execution: executionSchema,
 });
 
 const fanoutRequestSchema = obj({
   kind: lit("fanout"),
   lane: str({ description: "The lane this fanout runs in." }),
-  agents: arr(obj({ agent: str(), task: str() }), {
+  agents: arr(obj({ agent: str(), task: str(), maxTurns: budgetSchema }), {
     description: "One entry per child run, in order.",
   }),
+  maxTurns: budgetSchema,
   policy: opt(
     oneOf(["allSettled", "failFast"], {
       description:
         "Absent: allSettled. failFast aborts the other children after the first failing child.",
     }),
   ),
+  execution: executionSchema,
 });
 
 const reviewRequestSchema = obj({
   kind: lit("review"),
   task: str({ description: "What the reviewers review." }),
-  reviewers: arr(obj({ agent: str() }), {
+  reviewers: arr(obj({ agent: str(), maxTurns: budgetSchema }), {
     description: "One reviewer per entry, in order.",
   }),
+  maxTurns: budgetSchema,
   lane: opt(str({ description: "The lane; default review." })),
+  execution: executionSchema,
 });
 
 const workflowRequestSchema = obj({
@@ -258,7 +288,14 @@ export const renderStatusText = (view: SessionView, lane?: string): string => {
       `${run.runId} ${runStatusLine(run)}` +
         (run.gates.length > 0 ? ` waiting on gate ${run.gates.join(", ")}` : "") +
         (run.requests.length > 0 ? ` waiting on request ${run.requests.join(", ")}` : "") +
-        (run.diagnostic === null ? "" : ` (${run.diagnostic})`) +
+        (run.failure === null
+          ? run.diagnostic === null
+            ? ""
+            : ` (${run.diagnostic})`
+          : failurePart(run.failure)) +
+        detachedPart(run.execution) +
+        // A group's children carry their own budget; a single run has no child line.
+        (group ? "" : turnsPart(run.maxTurns)) +
         (run.children.length > 1 ? ` · ${run.children.length} children` : "") +
         (!group && run.answer !== null ? `: ${run.answer}` : ""),
     );
@@ -267,7 +304,8 @@ export const renderStatusText = (view: SessionView, lane?: string): string => {
     if (showChildren) {
       for (const child of run.children) {
         lines.push(
-          `  child ${child.child} ${child.runId} ${child.agent} ${child.status}` +
+          `  child ${child.child} ${child.runId} ${child.agent} ${child.status}${failurePart(child.failure)}` +
+            `${turnsPart(child.maxTurns)}` +
             (child.answer === null ? "" : `: ${child.answer}`),
         );
       }

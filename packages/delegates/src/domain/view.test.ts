@@ -34,7 +34,7 @@ import {
   RequestIndexDoc,
   requestState,
 } from "./orchestration/requests.ts";
-import { RunDocV1, RunDocV1WithMode } from "../../test-support/run-doc-v1.ts";
+import { RunDocV1, RunDocV1WithMode, RunDocV2 } from "../../test-support/run-doc-fixtures.ts";
 import { openTestSession, type TestSession } from "../../test-support/seams.ts";
 
 const host: HostDefaults = {
@@ -130,6 +130,9 @@ it("a terminal view reports the fixed task duration", () => {
     task,
     missing: [],
     gates: [],
+    execution: "wait",
+    maxTurns: null,
+    failure: null,
   });
   assert.strictEqual(view.durationMs, 3_000);
   assert.strictEqual(view.children[0]?.durationMs, 3_000);
@@ -147,6 +150,9 @@ it("a live view has no fixed duration", () => {
     task: recordOf({ status: "running", signals: 0, outcome: "none" }),
     missing: [],
     gates: [],
+    execution: "wait",
+    maxTurns: null,
+    failure: null,
   });
   assert.strictEqual(view.durationMs, null);
   assert.strictEqual(view.children[0]?.durationMs, null);
@@ -287,12 +293,17 @@ it("status text shows gates, missing names, children and reviews", () => {
         status: "waiting",
         answer: null,
         durationMs: null,
+        maxTurns: null,
+        failure: null,
       },
     ],
     missing: ["coding-tools"],
     gates: ["deploy"],
     requests: [],
     diagnostic: null,
+    execution: "wait",
+    maxTurns: null,
+    failure: null,
   };
   const text = renderStatusText({
     runs: [run],
@@ -484,6 +495,12 @@ it("an old run document reads with mode single and no parent", async () => {
     const doc = await runtime.snapshot(RunDoc, "run:old");
     assert.strictEqual(doc?.mode, "single");
     assert.strictEqual(doc?.parentRunId, null);
+    assert.strictEqual(doc?.execution, "wait");
+    assert.strictEqual(doc?.maxTurns, null);
+    assert.strictEqual(doc?.resolution, null);
+    assert.strictEqual(doc?.failure, null);
+    assert.strictEqual(doc?.settledTaskId, null);
+    assert.strictEqual(doc?.retryCount, 0);
   } finally {
     await runtime.close();
   }
@@ -516,11 +533,38 @@ it("a version 1 workflow run keeps its mode and parent", async () => {
     const child = await runtime.snapshot(RunDoc, "run:wf#1");
     assert.strictEqual(child?.parentRunId, "run:wf");
     assert.strictEqual(child?.mode, "single");
+    assert.strictEqual(child?.execution, "wait");
+    assert.strictEqual(child?.resolution, null);
+    assert.strictEqual(child?.retryCount, 0);
     const session = await viewSession(runtime);
     assert.deepStrictEqual(
       session.runs.map((run) => run.runId),
       ["run:wf"],
     );
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("an older run document reads with the new facts absent", async () => {
+  const runtime = await openView();
+  try {
+    await runtime.harness.commit(async (tx) => {
+      const doc = await tx.doc(RunDocV2, "run:v2", { definition: "scout", lane: "default" });
+      doc.requestedAgent = "scout";
+      const index = await tx.doc(RunIndexDoc);
+      index.runIds.push("run:v2");
+    }, BACKGROUND_CONTEXT);
+
+    const doc = await runtime.snapshot(RunDoc, "run:v2");
+    assert.strictEqual(doc?.maxTurns, null);
+    assert.strictEqual(doc?.resolution, null);
+    assert.strictEqual(doc?.failure, null);
+    assert.strictEqual(doc?.settledTaskId, null);
+    assert.strictEqual(doc?.retryCount, 0);
+    assert.strictEqual(doc?.execution, "wait");
+    const view = await viewRun("run:v2", runtime);
+    assert.strictEqual(view.status, "queued");
   } finally {
     await runtime.close();
   }
@@ -541,6 +585,9 @@ const viewRow = (runId: string, status: RunStatus): RunView => ({
   gates: [],
   requests: [],
   diagnostic: null,
+  execution: "wait",
+  maxTurns: null,
+  failure: null,
 });
 
 it("status lists waiting runs before finished ones", () => {
@@ -701,6 +748,9 @@ it("a request-parked run reads waiting", () => {
     missing: [],
     gates: [],
     requests: ["12:c1"],
+    execution: "wait",
+    maxTurns: null,
+    failure: null,
   });
   assert.strictEqual(view.status, "waiting");
   assert.deepStrictEqual(view.requests, ["12:c1"]);

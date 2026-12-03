@@ -27,6 +27,7 @@ import type { AdmissionHost } from "./domain/orchestration/admission.ts";
 import { readDelegatesConfig } from "./runtime/config.ts";
 import { conversationEnv } from "./runtime/execution-env.ts";
 import { logReport } from "./runtime/log.ts";
+import { makeSettleSignal } from "./domain/settlement.ts";
 import { WorkflowService } from "./domain/orchestration/workflow.ts";
 import { createDelegatesRegistry } from "./runtime/extensions.ts";
 import {
@@ -158,6 +159,7 @@ const openParts = (
     }
 
     const { state, setState, onState } = makeRuntimeState();
+    const settle = makeSettleSignal();
 
     const holder: RuntimeHolder = {};
     const catalogue = config.catalogue ?? createCatalogue([]);
@@ -183,6 +185,7 @@ const openParts = (
       timers,
       mcpPresence: () => holder.runtime?.mcpPresence,
       session: current,
+      settle,
     });
 
     let opened: Harness | undefined;
@@ -279,6 +282,7 @@ const openParts = (
       mcpPresence: mcp.presence,
       now,
       timers,
+      settle,
       state,
       setState,
       onState,

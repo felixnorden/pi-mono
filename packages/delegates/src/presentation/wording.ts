@@ -1,5 +1,8 @@
 import { isTerminalStatus, type LaneView, type RunStatus } from "../domain/view.ts";
 import type { RunMode } from "../domain/run-records.ts";
+import type { FailureFact } from "../domain/failure.ts";
+import type { Execution } from "../domain/failure.ts";
+import type { Resolution } from "../domain/failure.ts";
 import { truncate } from "../runtime/log.ts";
 import { DEFAULT_INSPECT_SHORTCUT } from "./shortcut.ts";
 import type { GateRow, InspectorRow, InspectorSnapshot, RequestRow } from "./snapshot.ts";
@@ -95,9 +98,62 @@ export const runStatusLine = (run: {
 }): string =>
   [run.definition, ...(run.mode === "single" ? [] : [run.mode]), run.status].join(" · ");
 
+/** ` · detached` — after the status and its failure part, before the budget. */
+export const detachedPart = (execution: Execution): string =>
+  execution === "detached" ? " · detached" : "";
+
 /** `coding: running 1, queued 0, answered 2` — the same function `tools.ts` renders. */
 export const laneLine = (lane: LaneView): string =>
   `${lane.name}: running ${lane.running}, queued ${lane.queued}, answered ${lane.answered}`;
+
+/** ` (model_error): 429: rate limit exceeded` — reason, then the canonical detail. */
+export const failurePart = (failure: FailureFact | null): string =>
+  failure === null
+    ? ""
+    : ` (${failure.reason})${failure.detail === null ? "" : `: ${failure.detail}`}`;
+
+/** One settle notice lists at most this many rows; the rest wait for the next window. */
+export const SETTLE_MAX_ROWS = 20;
+
+/** `· turns 120` — the resolved budget a child ran with; empty when unrecorded. */
+export const turnsPart = (maxTurns: number | null): string =>
+  maxTurns === null ? "" : ` · turns ${maxTurns}`;
+
+/** One settle row: a run that settled, its outcome and its failure fact. */
+export interface SettleRow {
+  readonly runId: string;
+  readonly definition: string;
+  readonly outcome: Resolution;
+  readonly failure: FailureFact | null;
+  readonly parentRunId: string | null;
+}
+
+/** One coalesced batch of settled detached runs. */
+export interface SettleNotice {
+  readonly rows: readonly SettleRow[];
+}
+
+/** The one sentence that keeps a status notice from reading as an instruction. */
+export const STATUS_ONLY_NOTE = "These are status notices; nothing is required.";
+
+export const settleHeadline = (count: number): string =>
+  `${count} ${count === 1 ? "run" : "runs"} settled.`;
+
+/** `run r#2 builder failed (turn_limit): 120 turns · parent r#0` — one settled run. */
+export const settleRunLine = (row: SettleRow): string =>
+  `run ${row.runId} ${row.definition} ${row.outcome}${failurePart(row.failure)}` +
+  (row.parentRunId === null ? "" : ` · parent ${row.parentRunId}`);
+
+export const settleTailLine = (omitted: number): string => `${omitted} more settled, not listed.`;
+
+/** The injected agent message: status only, never a command. */
+export const settleAgentMessage = (notice: SettleNotice, omitted = 0): string =>
+  [
+    settleHeadline(notice.rows.length),
+    ...notice.rows.map(settleRunLine),
+    ...(omitted === 0 ? [] : [settleTailLine(omitted)]),
+    STATUS_ONLY_NOTE,
+  ].join("\n");
 
 /** `5 older runs not shown.` — the sentence the status tool already prints. */
 export const omittedLine = (omitted: number): string => `${omitted} older runs not shown.`;

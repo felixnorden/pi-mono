@@ -41,9 +41,11 @@ const hoisted = it.layer(layerKit(counting));
 hoisted("the kit builds one layer per suite when the layer factory is hoisted", (it) => {
   it.effect("two scenarios share one construction and one store", () =>
     Effect.gen(function* () {
+      // Relative counts, so a shuffled suite order cannot change the result.
+      const built = counter.builds;
       yield* scenario("first");
       yield* scenario("second");
-      assert.strictEqual(counter.builds, 1);
+      assert.strictEqual(counter.builds, built, "one build serves the whole suite");
       assert.deepStrictEqual((yield* Built).rows, ["first", "second"]);
     }),
   );
@@ -56,11 +58,12 @@ perTest(
   (it) => {
     it.effect("the build is a new instance with an empty store", () =>
       Effect.gen(function* () {
-        assert.strictEqual(counter.builds, 2, "the hoisted suite's instance was not reused");
+        // Relative counts, so a shuffled suite order cannot change the result.
+        const built = counter.builds;
         assert.deepStrictEqual((yield* Built).rows, [], "the store did not carry a row over");
         yield* scenario("third");
         yield* scenario("fourth");
-        assert.strictEqual(counter.builds, 2, "one build serves every scenario in this test");
+        assert.strictEqual(counter.builds, built, "one build serves every scenario in this test");
         assert.deepStrictEqual((yield* Built).rows, ["third", "fourth"]);
       }),
     );

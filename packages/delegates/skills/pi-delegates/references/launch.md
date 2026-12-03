@@ -134,6 +134,34 @@ The aggregate alone does not say what to change. Call `delegate_status` with
 The review does not capture a diff. Reviewers see only `task` and their role
 prompt. Paste the diff into `task`, or name the files they must read.
 
+## Detached execution
+
+`"execution": "detached"` returns the run id and the opening status at once,
+with no wait and no deadline; `delegate_status` and one status notice report the
+run afterwards. `"execution": "wait"` and an absent field are the same request
+and the same run. Single, fanout and review requests all accept the field.
+
+A workflow script's `launch` and `launch_many` take the same field. They answer
+the run id, the opening status and an empty answer, so a script can start a
+child and keep working. `launch_many` answers one entry per child. A scripted
+detached launch reports the status at claim, which is `queued`; reading the child
+would race its own start. A detached group also waits until its children are
+claimed (at most 5 seconds), so the answer names one entry per child.
+
+```json
+{
+  "request": {
+    "kind": "single",
+    "agent": "builder",
+    "task": "Run the full test suite and report the failures.",
+    "execution": "detached"
+  }
+}
+```
+
+A gate or request alert still starts a turn, for a detached run too: it needs a
+decision, so it cannot wait for you to type.
+
 ## Waiting and deadlines
 
 A launch returns as soon as one of these happens:

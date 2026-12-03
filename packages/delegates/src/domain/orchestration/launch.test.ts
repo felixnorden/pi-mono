@@ -1,10 +1,13 @@
-import { MemoryStorage } from "@earendil-works/pi-durable";
+import { AgentDoc, MemoryStorage } from "@earendil-works/pi-durable";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { assert, it } from "@effect/vitest";
 import { makeTempDir } from "../../../test-support/platform.ts";
 import { rejects } from "../../../test-support/assertions.ts";
-import { stubHostSource } from "../../../test-support/stub-model-source.ts";
+import { stubHostSource, type StubModelSource } from "../../../test-support/stub-model-source.ts";
+import { waitFor } from "../../../test-support/wait.ts";
 import { createCatalogue, defineAgent } from "../definitions.ts";
-import { RunIndexDoc } from "../run-records.ts";
+import { RunDoc, RunIndexDoc } from "../run-records.ts";
+import { viewRun } from "../view.ts";
 import { CODING_EXTENSION } from "../names.ts";
 import { control } from "./control.ts";
 import { HostModelAdapter } from "../../runtime/models.ts";
@@ -30,6 +33,15 @@ const deployer = defineAgent({
 
 const catalogue = createCatalogue([deployer]);
 
+const scoutDefinition = defineAgent({
+  name: "scout",
+  role: "Read-only explorer",
+  prompt: { role: "You explore the repository." },
+  tools: ["read"],
+  extensions: [CODING_EXTENSION],
+  approval: { gates: [] },
+});
+
 const recordingSink = () => {
   const entries: { level: LogLevel; code: string; fields: LogFields }[] = [];
   const sink: LogSink = {
@@ -45,13 +57,15 @@ const open = async (
   options: {
     readonly hang?: boolean;
     readonly text?: string;
+    readonly source?: StubModelSource;
     readonly toolCall?: { readonly name: string; readonly arguments: Record<string, unknown> };
   } = {},
 ): Promise<TestSession> => {
   const sessionDir = await makeTempDir("delegates-launch-");
+  const { source, ...stub } = options;
   return openTestSession({
     identity: { sessionId: "s-1", sessionDir, cwd: sessionDir, agentDir: sessionDir },
-    models: new HostModelAdapter(stubHostSource(options)),
+    models: new HostModelAdapter(source ?? stubHostSource(stub)),
     storage: new MemoryStorage(),
     ...(log === undefined ? {} : { log }),
   });
@@ -167,6 +181,191 @@ it("a cancelled launch logs aborted and ends stopped", async () => {
       waits.map((entry) => [entry.code, entry.fields.runId]),
       [["wait.aborted", result.view.runId]],
     );
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("a detached single launch returns before the child answers", async () => {
+  let release = (): void => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const source = stubHostSource({ text: "late answer", hold: () => held, holdAt: [1] });
+  const runtime = await open(undefined, { source });
+  try {
+    const result = await launch(
+      { kind: "single", agent: "scout", task: "look", execution: "detached" },
+      deps(runtime),
+    );
+    assert.strictEqual(result.view.answer, null);
+    assert.ok(
+      result.view.status === "queued" || result.view.status === "running",
+      result.view.status,
+    );
+    assert.match(result.text, /^Run .* is (queued|running)\.$/);
+    await waitFor(() => source.active === 1, "the child generation started while held");
+    assert.ok(
+      result.view.status === "queued" || result.view.status === "running",
+      result.view.status,
+    );
+    release();
+    await waitFor(
+      async () => (await viewRun(result.view.runId, runtime)).status === "answered",
+      "the detached run settles",
+    );
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("a detached launch arms no deadline and writes no wait line", async () => {
+  let release = (): void => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const source = stubHostSource({ text: "done", hold: () => held, holdAt: [1] });
+  const { sink, entries } = recordingSink();
+  const runtime = await open(sink, { source });
+  try {
+    const result = await launch(
+      { kind: "single", agent: "scout", task: "look", execution: "detached" },
+      deps(runtime),
+    );
+    await waitFor(() => source.active === 1, "the child generation started while held");
+    release();
+    await waitFor(
+      async () => (await runtime.snapshot(RunDoc, result.view.runId))?.resolution === "answered",
+      "the detached run settles",
+    );
+    assert.deepStrictEqual(
+      entries.filter((entry) => entry.code.startsWith("wait.")).map((entry) => entry.code),
+      [],
+    );
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("an absent execution and execution wait share one request identity", async () => {
+  let release = (): void => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const source = stubHostSource({ text: "ok", hold: () => held, holdAt: [1] });
+  const runtime = await open(undefined, { source });
+  try {
+    const first = launch({ kind: "single", agent: "scout", task: "look" }, deps(runtime));
+    await waitFor(
+      async () => ((await runtime.snapshot(RunIndexDoc))?.runIds.length ?? 0) === 1,
+      "the first run is claimed",
+    );
+    const second = launch(
+      { kind: "single", agent: "scout", task: "look", execution: "wait" },
+      deps(runtime),
+    );
+    release();
+    const [absent, waited] = await Promise.all([first, second]);
+    assert.strictEqual(absent.view.runId, waited.view.runId);
+    assert.deepStrictEqual((await runtime.snapshot(RunIndexDoc))?.runIds, [absent.view.runId]);
+
+    const third = await launch({ kind: "single", agent: "scout", task: "look" }, deps(runtime));
+    assert.notStrictEqual(third.view.runId, absent.view.runId);
+    assert.ok(third.view.runId.endsWith("#2"), third.view.runId);
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("a detached and a wait launch of one request are two runs", async () => {
+  const runtime = await open(undefined, { text: "ok" });
+  try {
+    const detached = await launch(
+      { kind: "single", agent: "scout", task: "look", execution: "detached" },
+      deps(runtime),
+    );
+    const waited = await launch({ kind: "single", agent: "scout", task: "look" }, deps(runtime));
+    assert.notStrictEqual(detached.view.runId, waited.view.runId);
+    const index = await runtime.snapshot(RunIndexDoc);
+    assert.deepStrictEqual(
+      [...(index?.runIds ?? [])].sort(),
+      [detached.view.runId, waited.view.runId].sort(),
+    );
+    assert.strictEqual(
+      (await runtime.snapshot(RunDoc, detached.view.runId))?.execution,
+      "detached",
+    );
+    assert.strictEqual((await runtime.snapshot(RunDoc, waited.view.runId))?.execution, "wait");
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("a request without execution still waits for the answer", async () => {
+  const runtime = await open(undefined, { text: "hello" });
+  try {
+    const result = await launch({ kind: "single", agent: "scout", task: "look" }, deps(runtime));
+    assert.strictEqual(result.view.status, "answered");
+    assert.strictEqual(result.text, "hello");
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("a detached launch refuses an unknown definition before claiming", async () => {
+  const runtime = await open(undefined, { text: "ok" });
+  try {
+    await rejects(
+      launch({ kind: "single", agent: "nope", task: "x", execution: "detached" }, deps(runtime)),
+      (error: unknown) => error instanceof Error && error.message.includes("nope"),
+    );
+    assert.deepStrictEqual((await runtime.snapshot(RunIndexDoc))?.runIds ?? [], []);
+  } finally {
+    await runtime.close();
+  }
+});
+
+const childAgentOf = async (runtime: TestSession, childId: number) =>
+  runtime.harness.snapshot(AgentDoc, childId as never, BACKGROUND_CONTEXT);
+
+it("a request budget reaches the conversation and the document", async () => {
+  const runtime = await open(undefined, { text: "ok" });
+  try {
+    const result = await launch(
+      { kind: "single", agent: "scout", task: "look", maxTurns: 60 },
+      deps(runtime),
+    );
+    const doc = await runtime.snapshot(RunDoc, result.view.runId);
+    assert.strictEqual(doc?.maxTurns, 60);
+    assert.ok(doc?.childConversationId !== null && doc?.childConversationId !== undefined);
+    const agent = await childAgentOf(runtime, doc.childConversationId);
+    assert.strictEqual(agent?.maxTurns, 60);
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("a definition budget applies and a request budget overrides it", async () => {
+  const runtime = await open(undefined, { text: "ok" });
+  const budgeted = createCatalogue([defineAgent({ ...scoutDefinition, maxTurns: 100 })]);
+  try {
+    const fromDefinition = await launch(
+      { kind: "single", agent: "scout", task: "look" },
+      { runtime, catalogue: budgeted, host, waitMs: 5_000 },
+    );
+    assert.strictEqual((await runtime.snapshot(RunDoc, fromDefinition.view.runId))?.maxTurns, 100);
+
+    const fromRequest = await launch(
+      { kind: "single", agent: "scout", task: "look", maxTurns: 60 },
+      { runtime, catalogue: budgeted, host, waitMs: 5_000 },
+    );
+    assert.strictEqual((await runtime.snapshot(RunDoc, fromRequest.view.runId))?.maxTurns, 60);
+
+    const fromDefault = await launch(
+      { kind: "single", agent: "scout", task: "another" },
+      deps(runtime),
+    );
+    assert.strictEqual((await runtime.snapshot(RunDoc, fromDefault.view.runId))?.maxTurns, 120);
   } finally {
     await runtime.close();
   }

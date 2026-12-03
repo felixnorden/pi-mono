@@ -22,6 +22,7 @@ import { SkillsCatalogue } from "../skills.ts";
 import type { FanoutInput, FanoutState } from "./fanout.ts";
 import { RunDoc, RunIndexDoc } from "../run-records.ts";
 import { viewRun, viewSession } from "../view.ts";
+import { waitFor } from "../../../test-support/wait.ts";
 import { openTestSession } from "../../../test-support/seams.ts";
 
 const host: HostDefaults = {
@@ -299,8 +300,8 @@ it("a fanout reserves another fanout's created-but-pending children", async () =
       runId: "run:probe#1",
       lane: "review",
       children: [
-        { agent: "scout", task: "first", definition: presets[0]! },
-        { agent: "scout", task: "second", definition: presets[0]! },
+        { agent: "scout", task: "first", definition: presets[0]!, maxTurns: 10 },
+        { agent: "scout", task: "second", definition: presets[0]!, maxTurns: 10 },
       ],
       host,
       maxTurns: 10,
@@ -417,3 +418,107 @@ it("a run with a missing toolkit name reports the diagnostic", async () => {
     await runtime.close();
   }
 });
+
+it("a detached fanout returns one entry per child with an empty answer", async () => {
+  const held = deferred();
+  const source = stubHostSource({ text: "done", hold: () => held.promise, holdAt: [1, 2] });
+  const runtime = await openTestSession({
+    identity: await identityFor("s-detached"),
+    models: new HostModelAdapter(source),
+    storage: new MemoryStorage(),
+  });
+  const settled: string[] = [];
+  runtime.settle.on((event) => settled.push(event.runId));
+  try {
+    const result = await launch(
+      {
+        kind: "fanout",
+        lane: "review",
+        agents: [
+          { agent: "scout", task: "first" },
+          { agent: "scout", task: "second" },
+        ],
+        execution: "detached",
+      },
+      { runtime, catalogue: createCatalogue(), host, waitMs: 5_000 },
+    );
+    assert.ok(
+      result.view.status === "queued" ||
+        result.view.status === "running" ||
+        result.view.status === "waiting",
+      result.view.status,
+    );
+    assert.strictEqual(result.view.children.length, 2);
+    // A detached group is at work, not blocked on a decision: the launch text says so.
+    assert.match(result.text, /^Run .* is (queued|running)\.$/, result.text);
+    for (const child of result.view.children) {
+      assert.strictEqual(child.answer, null);
+      assert.ok(child.status === "queued" || child.status === "running", child.status);
+    }
+    const parent = await runtime.snapshot(RunDoc, result.view.runId);
+    assert.strictEqual(parent?.execution, "detached");
+    assert.strictEqual(parent?.childRunIds.length, 2);
+    for (const runId of parent?.childRunIds ?? []) {
+      const child = await runtime.snapshot(RunDoc, runId);
+      assert.strictEqual(child?.execution, "detached");
+      // The notice marks a child with ` · parent <run id>`; the group is that parent.
+      assert.strictEqual(child?.parentRunId, result.view.runId);
+    }
+    held.release();
+    await waitFor(
+      async () => (await viewRun(result.view.runId, runtime)).status === "answered",
+      "the detached fanout settles",
+      10_000,
+    );
+    // The group is a run of its own: its resolution admits it to the settle notice.
+    const group = await runtime.snapshot(RunDoc, result.view.runId);
+    assert.strictEqual(group?.resolution, "answered");
+    assert.strictEqual(group?.failure, null);
+    assert.ok(settled.includes(result.view.runId), settled.join(","));
+  } finally {
+    await runtime.close();
+  }
+}, 20_000);
+
+it("per-child budgets resolve per child inside one group", async () => {
+  const runtime = await openTestSession({
+    identity: await identityFor("s-budget"),
+    models: new HostModelAdapter(stubHostSource({ text: "ok" })),
+    storage: new MemoryStorage(),
+    config: config({ maxTurnsCeiling: 150 }),
+  });
+  try {
+    const result = await launch(
+      {
+        kind: "fanout",
+        lane: "review",
+        maxTurns: 200,
+        agents: [
+          { agent: "scout", task: "first", maxTurns: 60 },
+          { agent: "scout", task: "second" },
+        ],
+      },
+      { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+    );
+    const parent = await runtime.snapshot(RunDoc, result.view.runId);
+    const docs = [];
+    for (const runId of parent?.childRunIds ?? []) {
+      docs.push(await runtime.snapshot(RunDoc, runId));
+    }
+    assert.deepStrictEqual(
+      docs.map((doc) => doc?.maxTurns),
+      [60, 150],
+    );
+    for (const doc of docs) {
+      assert.ok(doc?.childConversationId !== null && doc?.childConversationId !== undefined);
+      const agent = await runtime.harness.snapshot(
+        AgentDoc,
+        doc.childConversationId as never,
+        BACKGROUND_CONTEXT,
+      );
+      assert.strictEqual(agent?.maxTurns, doc.maxTurns);
+    }
+  } finally {
+    await runtime.close();
+  }
+}, 20_000);
