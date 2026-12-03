@@ -64,6 +64,7 @@
     "@earendil-works/pi-tui": "*"
   },
   "pi": {
+    "image": "https://raw.githubusercontent.com/felixnorden/pi-mono/main/docs/images/pi-inquiry.png",
     "extensions": [
       "./index.ts"
     ]

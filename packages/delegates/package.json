@@ -86,6 +86,7 @@
     "node": ">=22.19.0"
   },
   "pi": {
+    "image": "https://raw.githubusercontent.com/felixnorden/pi-mono/main/docs/images/pi-delegates.png",
     "extensions": [
       "./index.ts"
     ],
