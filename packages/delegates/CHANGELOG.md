@@ -1,5 +1,14 @@
 # @ftrdotdev/pi-delegates
 
+## 0.2.1
+
+### Patch Changes
+
+- 4fd0168: Declare `pi.image` so the Pi package gallery shows the inspector screenshot on
+  the package card.
+- Updated dependencies [4fd0168]
+  - @ftrdotdev/pi-tui@0.9.2
+
 ## 0.2.0
 
 ### Minor Changes

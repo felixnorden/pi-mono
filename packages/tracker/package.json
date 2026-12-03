@@ -1,6 +1,6 @@
 {
   "name": "@ftrdotdev/pi-tracker",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "Session-persistent todolist extension for Pi",
   "keywords": [
     "effect",
@@ -61,7 +61,7 @@
     "@earendil-works/pi-schema": "catalog:pi",
     "@effect/platform-node": "catalog:effect",
     "@effect/platform-node-shared": "catalog:effect",
-    "@ftrdotdev/pi-tui": "^0.9.1",
+    "@ftrdotdev/pi-tui": "^0.9.2",
     "effect": "catalog:effect"
   },
   "devDependencies": {

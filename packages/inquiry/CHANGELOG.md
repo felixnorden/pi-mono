@@ -1,5 +1,14 @@
 # @ftrdotdev/pi-inquiry
 
+## 0.9.2
+
+### Patch Changes
+
+- 4fd0168: Declare `pi.image` so the Pi package gallery shows each package's screenshot on
+  its card.
+- Updated dependencies [4fd0168]
+  - @ftrdotdev/pi-tui@0.9.2
+
 ## 0.9.1
 
 ### Patch Changes
