@@ -20,9 +20,10 @@ const childOrder = (row: InspectorRow): number =>
 /**
  * One to three content lines, never blank: the counters line, then at most two
  * live child lines. `countersLine` renders `idle — ctrl+space` rather than an
- * empty string, so the box stays on screen from activation to teardown. The
- * candidates are the live rows in reverse projection order (the projection is
- * newest first), so a newly launched child never evicts the oldest.
+ * empty string, so a mounted box is never blank; the inspector mounts the box
+ * only while a counter is non-zero. The candidates are the live rows in reverse
+ * projection order (the projection is newest first), so a newly launched child
+ * never evicts the oldest.
  */
 export const stripLines = (
   snapshot: InspectorSnapshot,

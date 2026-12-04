@@ -184,7 +184,7 @@ it("more running children than the budget renders the pinned overflow suffix", (
   assert.ok(lines.at(-1)?.endsWith("+3 more"), lines.at(-1));
 });
 
-it("a snapshot with no live work and no gates renders the idle line", () => {
+it("the idle content stays non-blank if it is mounted", () => {
   const snapshot = snapshotOf([runView({ runId: "run:answered", status: "answered" })]);
   assert.deepStrictEqual(stripLines(snapshot), ["idle — ctrl+space"]);
   const strip = makeDelegatesStrip({ getSnapshot: () => snapshot, theme: plainTheme });

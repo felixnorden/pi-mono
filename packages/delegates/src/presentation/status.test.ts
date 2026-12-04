@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { activeStatus, offStatus, STATUS_KEY } from "./status.ts";
+import { activeStatus, isIdle, offStatus, STATUS_KEY } from "./status.ts";
 
 const counts = (
   input: Partial<Record<"running" | "queued" | "waiting" | "gates" | "requests", number>>,
@@ -36,6 +36,19 @@ it("zero counters never print", () => {
     activeStatus(counts({ running: 1, queued: 0, waiting: 0, gates: 0, requests: 0 })),
     "delegates running 1 · ctrl+space",
   );
+});
+
+it("isIdle is true only when every counter is zero", () => {
+  assert.strictEqual(isIdle(counts({})), true);
+  for (const input of [
+    { running: 1 },
+    { queued: 1 },
+    { waiting: 1 },
+    { gates: 1 },
+    { requests: 1 },
+  ]) {
+    assert.strictEqual(isIdle(counts(input)), false, JSON.stringify(input));
+  }
 });
 
 it("a custom shortcut replaces the default in the line", () => {

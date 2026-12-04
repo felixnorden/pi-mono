@@ -475,29 +475,39 @@ it("an activation whose last marker is already true appends nothing", async () =
   }
 });
 
-it("the strip mounts once at activation and follows a live push", async () => {
+it("the strip mounts on live work and hides when the run settles", async () => {
   const stub = makeStubPi({ mode: "tui" });
   const runtime = await openRuntime();
   const fake = fakeObservations();
-  const views = sequence([answeredView(), liveView()]);
+  const views = sequence([answeredView(), liveView(), liveView(), answeredView()]);
   try {
     await runDelegatesCommand(
       depsOf(stub, runtime, { observe: fake, view: views.read }),
       ctxOf(stub),
     );
-    assert.strictEqual(stub.widgetCalls.length, 1);
-    assert.strictEqual(typeof stub.widgetCalls[0]?.content, "function");
+    // Idle at activation: the footer says so and no box takes the screen.
+    assert.strictEqual(stub.widgetCalls.length, 0);
     assert.strictEqual(stub.statusCalls[0]?.text, "delegates idle · ctrl+space");
 
     fake.push(RUN_INDEX_ADDRESS);
     await waitFor(() => stub.statusCalls.length === 2, "the live push published");
     assert.strictEqual(stub.widgetCalls.length, 1);
+    assert.strictEqual(typeof stub.widgetCalls[0]?.content, "function");
+    assert.deepStrictEqual(stub.widgetCalls[0]?.options, { placement: STRIP_PLACEMENT });
     assert.strictEqual(stub.statusCalls[1]?.text, "delegates running 1 · ctrl+space");
 
     // Same snapshot again: the footer already reads this, so nothing is written.
     fake.push(RUN_INDEX_ADDRESS);
     await new Promise((resolve) => setTimeout(resolve, 60));
     assert.strictEqual(stub.statusCalls.length, 2, "an unchanged publication writes no line");
+    assert.strictEqual(stub.widgetCalls.length, 1, "the live box stays mounted");
+
+    // Back to idle: the box leaves, the footer stays.
+    fake.push(RUN_INDEX_ADDRESS);
+    await waitFor(() => stub.statusCalls.length === 3, "the settle published");
+    assert.strictEqual(stub.statusCalls[2]?.text, "delegates idle · ctrl+space");
+    assert.strictEqual(stub.widgetCalls.length, 2);
+    assert.strictEqual(stub.widgetCalls[1]?.content, undefined);
   } finally {
     await reset();
     await runtime.close();
@@ -1325,9 +1335,7 @@ it("a second activation reads the store again instead of reusing the first snaps
   try {
     await runDelegatesCommand(deps, ctxOf(stub));
     assert.strictEqual(views.reads(), 1);
-    assert.ok(
-      !widgetFactory(stub)(makeStubTui(), plainTheme).render(80).join("\n").includes("deployer"),
-    );
+    assert.strictEqual(stub.widgetCalls.length, 0, "the idle first snapshot mounts no strip");
 
     await runDelegatesCommand(deps, ctxOf(stub));
     await runDelegatesCommand(deps, ctxOf(stub));

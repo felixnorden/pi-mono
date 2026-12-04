@@ -54,10 +54,10 @@ inspector is off, the key prints a hint that names `/delegates`, the same notice
 state in one line: `delegates off · /delegates` when off, `delegates idle ·
 ctrl+space` when on and quiet, and the live counters (`delegates running 2 ·
 gates 1 · ctrl+space`) while work is pending. A session that never enabled the
-inspector shows no footer line. The `Delegates` box above the editor stays
-mounted from activation to teardown: `idle — ctrl+space` when nothing is
-running, then the non-zero counters and up to two live child lines while work
-runs.
+inspector shows no footer line. The `Delegates` box above the editor appears
+only while work is live: the non-zero counters and up to two live child lines.
+When nothing is running, the box is hidden and `delegates idle · ctrl+space`
+on the footer is the only Delegates line.
 
 When a gate becomes pending, one warning notice names the gate and any waiting
 child, and one message enters the parent session. The message tells the agent to

@@ -17,6 +17,10 @@ const LABEL = "delegates";
  */
 export const offStatus = (): string => `${LABEL} off · /delegates`;
 
+/** True when nothing is live: the footer says `idle` and the inspector hides the strip. */
+export const isIdle = (counts: InspectorSnapshot["counts"]): boolean =>
+  counterParts(counts).length === 0;
+
 /**
  * The footer line while the inspector is on. Idle says so instead of printing
  * zero for every counter; live work names the counters the strip may hide.
@@ -26,5 +30,5 @@ export const activeStatus = (
   shortcut = DEFAULT_INSPECT_SHORTCUT,
 ): string => {
   const parts = counterParts(counts);
-  return `${LABEL} ${parts.length === 0 ? "idle" : parts.join(" · ")} · ${shortcut}`;
+  return `${LABEL} ${isIdle(counts) ? "idle" : parts.join(" · ")} · ${shortcut}`;
 };

@@ -24,7 +24,7 @@ import {
   type OverlayVerb,
 } from "../presentation/overlay.ts";
 import type { InspectorSnapshot } from "../presentation/snapshot.ts";
-import { activeStatus, offStatus, STATUS_KEY } from "../presentation/status.ts";
+import { activeStatus, isIdle, offStatus, STATUS_KEY } from "../presentation/status.ts";
 import { makeDelegatesStrip, STRIP_KEY, STRIP_PLACEMENT } from "../presentation/strip.ts";
 import {
   gateAgentMessage,
@@ -320,6 +320,15 @@ const mountStrip = (current: Activation): void => {
   );
 };
 
+/** The strip is a live-work surface: mount it when a counter turns non-zero, hide it when idle. */
+const syncStrip = (current: Activation): void => {
+  if (isIdle(current.latest.counts)) {
+    if (current.stripMounted) unmountStrip(current);
+    return;
+  }
+  if (!current.stripMounted) mountStrip(current);
+};
+
 /**
  * Writes the footer line only when it changed. Both high-frequency paths — a
  * publication and an activation — go through here; an unchanged snapshot costs
@@ -337,6 +346,7 @@ const writeStatus = (current: Activation, text: string): void => {
 const publish = (current: Activation, next: InspectorSnapshot): void => {
   current.latest = next;
   writeStatus(current, activeStatus(next.counts, current.shortcut));
+  syncStrip(current);
   // A publication repaints mounted surfaces; it never runs the overlay's close handle.
   for (const [key, sink] of current.sinks) {
     if (key !== "overlay:close") sink();
@@ -393,7 +403,7 @@ const activate = async (
   activation = current;
   if (options.writeMarker && !alreadyMarked) host.appendActivation(true);
   writeStatus(current, activeStatus(snapshot.counts, current.shortcut));
-  mountStrip(current);
+  syncStrip(current);
   current.subscription = await current.fork(
     Stream.runForEach(
       // The replay is the snapshot this activation already shows; a publication that
