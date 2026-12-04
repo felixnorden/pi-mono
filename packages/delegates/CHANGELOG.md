@@ -1,5 +1,21 @@
 # @ftrdotdev/pi-delegates
 
+## 0.2.3
+
+### Patch Changes
+
+- 559b21e: Resume a failed or stopped run with a larger `maxTurns`. The budget now reaches the reused
+  child conversation's agent document, so a run that failed `turn_limit` continues on the
+  same conversation with fresh rounds instead of repeating finished work. The rule is
+  raise-only, a run at the ceiling is refused because no larger value exists, and a group
+  resume refuses a budget. A resume without a budget is unchanged. The failed launch answer
+  names the budget and points at resume with `delegate_control`, and the skill, control and
+  launch references document the override, the ceiling, the group limit and the answer form.
+- 0d02c30: Hide the `Delegates` strip while the inspector is on and no delegation is live. The strip now
+  mounts on the first non-zero counter — running, queued, waiting, a pending gate or a pending
+  request — and unmounts when the work settles. The footer keeps `delegates idle · ctrl+space`,
+  so the inspector stays discoverable while the box no longer takes screen space when idle.
+
 ## 0.2.2
 
 ### Patch Changes
