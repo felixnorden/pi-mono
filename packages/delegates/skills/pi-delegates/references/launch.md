@@ -176,6 +176,10 @@ A launch returns as soon as one of these happens:
 The default deadline is 10 minutes. A running or queued run is not lost. Poll
 `delegate_status` or wait for the user to ask again.
 
+A failed run answers `Run <id> failed: <reason>.`. A single run that hit
+`turn_limit` also names the budget it ran with and adds
+`Resume it with delegate_control and a larger maxTurns, or split the task.`
+
 ## Mistakes to avoid
 
 - `kind` at the top level instead of inside `request`.

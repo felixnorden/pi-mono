@@ -151,18 +151,28 @@ const maxTurnsDescriptions = (value: unknown, found: string[] = []): string[] =>
   return found;
 };
 
-it("the launch schema carries the budget floor on every maxTurns field", async () => {
+it("every tool schema carries the budget floor on every maxTurns field", async () => {
   // An agent sizes a budget from the wire text, so every budget field carries it.
   const runtime = await open();
   try {
     const stub = registeredTools(runtime);
-    const tool = stub.registrations.toolDefinitions.get("delegate_launch") as {
+    const launchTool = stub.registrations.toolDefinitions.get("delegate_launch") as {
       parameters: object;
     };
-    const descriptions = maxTurnsDescriptions(tool.parameters);
-    // One per shape that takes a budget: single, fanout child, fanout request,
-    // reviewer and review request.
-    assert.strictEqual(descriptions.length, 5, "every request shape has one maxTurns field");
+    const controlTool = stub.registrations.toolDefinitions.get("delegate_control") as {
+      parameters: object;
+    };
+    const descriptions = [
+      ...maxTurnsDescriptions(launchTool.parameters),
+      ...maxTurnsDescriptions(controlTool.parameters),
+    ];
+    // One per launch shape that takes a budget (single, fanout child, fanout
+    // request, reviewer, review request) plus the control resume budget.
+    assert.strictEqual(
+      descriptions.length,
+      6,
+      "every shape that takes a budget has one maxTurns field",
+    );
     for (const description of descriptions) {
       assert.ok(
         description.includes("never goes below one round"),
@@ -221,6 +231,94 @@ it("the control parameters require the field of each action", async () => {
     await runtime.close();
   }
 });
+
+it("the control resume action admits an optional budget", async () => {
+  const runtime = await open();
+  try {
+    const tool = registeredTools(runtime).registrations.toolDefinitions.get("delegate_control") as {
+      parameters: object;
+    };
+    const validator = compile(tool.parameters);
+    assert.strictEqual(validator.check({ action: "resume", run: "r-1" }), true);
+    assert.strictEqual(validator.check({ action: "resume", run: "r-1", maxTurns: 5 }), true);
+    assert.strictEqual(validator.check({ action: "resume", run: "r-1", maxTurns: "x" }), false);
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("a turn-limit run resumed through the tools raises the child budget, keeps the conversation and continues on it", async () => {
+  const transcripts: { readonly callNumber: number; readonly roles: readonly string[] }[] = [];
+  const source = stubHostSource({
+    respond: ({ callNumber, messages }) => {
+      transcripts.push({ callNumber, roles: messages.map((message) => message.role) });
+      return callNumber <= 3
+        ? { toolCall: { name: "read", arguments: { path: `f${callNumber}` } } }
+        : { text: "resumed and done" };
+    },
+  });
+  const runtime = await open({ source });
+  try {
+    const stub = registeredTools(runtime);
+    type ToolHandle = {
+      execute: (
+        id: string,
+        params: unknown,
+        signal: undefined,
+        onUpdate: undefined,
+        ctx: unknown,
+      ) => Promise<{ details?: { readonly run?: RunView } }>;
+    };
+    const launchTool = stub.registrations.toolDefinitions.get("delegate_launch") as ToolHandle;
+    const controlTool = stub.registrations.toolDefinitions.get("delegate_control") as ToolHandle;
+
+    const launched = await launchTool.execute(
+      "",
+      { request: { kind: "single", agent: "scout", task: "look", maxTurns: 1 } },
+      undefined,
+      undefined,
+      stub.context,
+    );
+    const runId = launched.details?.run?.runId;
+    assert.ok(runId !== undefined, "the launch returned a run id");
+    const before = await runtime.snapshot(RunDoc, runId);
+    const childId = before?.childConversationId;
+    assert.ok(childId !== null && childId !== undefined, "the launch bound a child conversation");
+    assert.strictEqual(launched.details?.run?.status, "failed");
+    assert.deepStrictEqual(before?.failure, { reason: "turn_limit", detail: "1 turn" });
+    assert.strictEqual(before?.maxTurns, 1);
+    assert.strictEqual((await childAgent(runtime.harness, childId))?.maxTurns, 1);
+
+    const resumed = await controlTool.execute(
+      "",
+      { action: "resume", run: runId, maxTurns: 5 },
+      undefined,
+      undefined,
+      stub.context,
+    );
+    const view = resumed.details?.run;
+    assert.strictEqual(view?.status, "answered");
+    assert.strictEqual(view?.answer, "resumed and done");
+    assert.strictEqual(view?.maxTurns, 5);
+    const after = await runtime.snapshot(RunDoc, runId);
+    assert.strictEqual(after?.childConversationId, childId);
+    assert.strictEqual((await childAgent(runtime.harness, childId))?.maxTurns, 5);
+
+    // The resumed attempt continues the conversation: generation 2 receives the
+    // tool result the failed attempt produced; generation 1 received none.
+    assert.strictEqual(
+      transcripts.find((entry) => entry.callNumber === 1)?.roles.includes("toolResult"),
+      false,
+    );
+    assert.strictEqual(
+      transcripts.find((entry) => entry.callNumber === 2)?.roles.includes("toolResult"),
+      true,
+    );
+    assert.strictEqual(source.calls.length, 4, "four rounds ran under the raised budget");
+  } finally {
+    await runtime.close();
+  }
+}, 30_000);
 
 it("the control card reads a decline or refusal line instead of a launch placeholder", async () => {
   const runtime = await open();

@@ -119,3 +119,25 @@ it("the README sample matches the defaults", async () => {
   );
   assert.match(readme, /no\s+budget\s+goes\s+below\s+one\s+round/, "the README states the floor");
 });
+
+it("the control reference documents the resume budget, the ceiling and the group limit", async () => {
+  const reference = await read("skills/pi-delegates/references/control.md");
+  assert.ok(reference.includes("optional `maxTurns`"), "the actions table names the resume budget");
+  assert.ok(reference.includes("larger `maxTurns`"), "the reference states the raise rule");
+  assert.ok(reference.includes("not supported yet"), "the reference states the group limit");
+  assert.ok(reference.includes("ceiling"), "the reference states the clamp and its refusal");
+  assert.ok(
+    reference.includes("resume needs a larger maxTurns"),
+    "the errors table names the raise refusal",
+  );
+  assert.ok(reference.includes("cannot add rounds"), "the errors table names the ceiling refusal");
+});
+
+it("the launch reference states the failed answer form", async () => {
+  const reference = await read("skills/pi-delegates/references/launch.md");
+  assert.ok(reference.includes("failed:"), "the reference states the failed answer form");
+  assert.ok(
+    reference.includes("Resume it with delegate_control"),
+    "the reference names the resume remedy",
+  );
+});

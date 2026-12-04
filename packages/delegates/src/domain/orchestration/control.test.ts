@@ -1330,3 +1330,298 @@ it("control names run last when the action is complete but the run is absent", a
     await runtime.close();
   }
 });
+
+const childAgent = async (runtime: SessionRuntime, childId: number) =>
+  runtime.harness.snapshot(AgentDoc, childId as never, BACKGROUND_CONTEXT);
+
+it("resume refuses a budget that does not raise the recorded budget", async () => {
+  const runtime = await openTestSession({
+    identity: await identityFor("s-budget"),
+    models: new HostModelAdapter(
+      stubHostSource({ toolCall: { name: "read", arguments: { path: "x" } }, text: "resumed" }),
+    ),
+  });
+  try {
+    const result = await launch(
+      { kind: "single", agent: "scout", task: "look", maxTurns: 1 },
+      { ...deps(runtime), waitMs: 10_000 },
+    );
+    assert.strictEqual(result.view.status, "failed");
+    const before = await runtime.snapshot(RunDoc, result.view.runId);
+    assert.strictEqual(before?.maxTurns, 1);
+
+    await rejects(
+      control(
+        { action: "resume", run: result.view.runId, maxTurns: 1 },
+        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      ),
+      (error: unknown) =>
+        error instanceof RunNotResumable &&
+        error.message ===
+          `Run ${result.view.runId} ran with maxTurns 1; resume needs a larger maxTurns.`,
+    );
+
+    // A refusal writes nothing: the same task still owns the run.
+    const after = await runtime.snapshot(RunDoc, result.view.runId);
+    assert.strictEqual(after?.taskId, before?.taskId);
+    assert.strictEqual(after?.resolution, before?.resolution);
+    assert.strictEqual((await viewRun(result.view.runId, runtime)).status, "failed");
+  } finally {
+    await runtime.close();
+  }
+}, 20_000);
+
+it("resume refuses a group that carries a budget", async () => {
+  const hold = deferred();
+  const runtime = await openTestSession({
+    identity: await identityFor("s-budget-group"),
+    models: new HostModelAdapter(stubHostSource({ hold: () => hold.promise })),
+  });
+  try {
+    const result = await launch(
+      {
+        kind: "fanout",
+        lane: "review",
+        agents: [
+          { agent: "scout", task: "first" },
+          { agent: "scout", task: "second" },
+        ],
+      },
+      { ...deps(runtime), waitMs: 50 },
+    );
+    await control(
+      { action: "stop", run: result.view.runId },
+      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    );
+    hold.release();
+    const before = await runtime.snapshot(RunDoc, result.view.runId);
+
+    await rejects(
+      control(
+        { action: "resume", run: result.view.runId, maxTurns: 5 },
+        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      ),
+      (error: unknown) =>
+        error instanceof RunNotResumable &&
+        error.message ===
+          `Run ${result.view.runId} is a group; resume with a larger maxTurns is not supported yet.`,
+    );
+
+    const after = await runtime.snapshot(RunDoc, result.view.runId);
+    assert.strictEqual(after?.taskId, before?.taskId);
+    assert.strictEqual((await viewRun(result.view.runId, runtime)).status, "stopped");
+  } finally {
+    await runtime.close();
+  }
+}, 30_000);
+
+it("a resume that cannot add rounds is refused naming the ceiling", async () => {
+  const hold = deferred();
+  const runtime = await openTestSession({
+    identity: await identityFor("s-ceiling"),
+    models: new HostModelAdapter(stubHostSource({ text: "clamped", hold: () => hold.promise })),
+  });
+  try {
+    const result = await launch(
+      { kind: "single", agent: "scout", task: "look", maxTurns: 400 },
+      { ...deps(runtime), waitMs: 50 },
+    );
+    await control(
+      { action: "stop", run: result.view.runId },
+      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    );
+    hold.release();
+    const before = await runtime.snapshot(RunDoc, result.view.runId);
+    assert.strictEqual(before?.maxTurns, 400);
+    const refusal =
+      `Run ${result.view.runId} is at the ceiling (400); resume cannot add rounds. ` +
+      `Split the task.`;
+
+    // Above the ceiling and exactly at it: no larger value exists either way.
+    for (const budget of [9000, 400]) {
+      await rejects(
+        control(
+          { action: "resume", run: result.view.runId, maxTurns: budget },
+          { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+        ),
+        (error: unknown) => error instanceof RunNotResumable && error.message === refusal,
+      );
+    }
+
+    const after = await runtime.snapshot(RunDoc, result.view.runId);
+    assert.strictEqual(after?.taskId, before?.taskId);
+    assert.strictEqual((await viewRun(result.view.runId, runtime)).status, "stopped");
+  } finally {
+    await runtime.close();
+  }
+}, 30_000);
+
+it("a resume above the ceiling clamps when the run recorded less than the ceiling", async () => {
+  const hold = deferred();
+  const runtime = await openTestSession({
+    identity: await identityFor("s-clamp"),
+    models: new HostModelAdapter(stubHostSource({ text: "clamped", hold: () => hold.promise })),
+  });
+  try {
+    const result = await launch(
+      { kind: "single", agent: "scout", task: "look", maxTurns: 5 },
+      { ...deps(runtime), waitMs: 50 },
+    );
+    await control(
+      { action: "stop", run: result.view.runId },
+      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    );
+    hold.release();
+
+    const resumed = await control(
+      { action: "resume", run: result.view.runId, maxTurns: 9000 },
+      { runtime, wait: { policy: "settle", waitMs: 20_000 } },
+    );
+    assert.strictEqual(resumed.view?.status, "answered");
+    const doc = await runtime.snapshot(RunDoc, result.view.runId);
+    assert.strictEqual(doc?.maxTurns, 400);
+    assert.ok(doc?.childConversationId !== null && doc?.childConversationId !== undefined);
+    assert.strictEqual((await childAgent(runtime, doc.childConversationId))?.maxTurns, 400);
+  } finally {
+    await runtime.close();
+  }
+}, 30_000);
+
+it("a resume falls back to the stored input when the run document recorded no budget", async () => {
+  const runtime = await openTestSession({
+    identity: await identityFor("s-legacy"),
+    models: new HostModelAdapter(
+      stubHostSource({ toolCall: { name: "read", arguments: { path: "x" } }, text: "resumed" }),
+    ),
+  });
+  try {
+    const result = await launch(
+      { kind: "single", agent: "scout", task: "look", maxTurns: 1 },
+      { ...deps(runtime), waitMs: 10_000 },
+    );
+    const runId = result.view.runId;
+    const before = await runtime.snapshot(RunDoc, runId);
+    assert.strictEqual(before?.maxTurns, 1);
+    assert.ok(before !== undefined);
+    // A migrated document records no budget; the stored input still holds one.
+    await runtime.run((context) =>
+      runtime.harness.commit(async (tx) => {
+        const doc = await tx.doc(RunDoc, runId, {
+          definition: before.definition,
+          lane: before.lane,
+        });
+        doc.maxTurns = null;
+      }, context),
+    );
+
+    await rejects(
+      control(
+        { action: "resume", run: runId, maxTurns: 1 },
+        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      ),
+      (error: unknown) =>
+        error instanceof RunNotResumable &&
+        error.message === `Run ${runId} ran with maxTurns 1; resume needs a larger maxTurns.`,
+    );
+
+    const resumed = await control(
+      { action: "resume", run: runId, maxTurns: 2 },
+      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    );
+    assert.strictEqual(resumed.view?.status, "answered");
+    assert.strictEqual((await runtime.snapshot(RunDoc, runId))?.maxTurns, 2);
+  } finally {
+    await runtime.close();
+  }
+}, 30_000);
+
+it("a resume without a budget leaves the reused child's agent document unchanged", async () => {
+  const hold = deferred();
+  const runtime = await openTestSession({
+    identity: await identityFor("s-nobudget"),
+    models: new HostModelAdapter(stubHostSource({ text: "answered", hold: () => hold.promise })),
+  });
+  try {
+    const result = await launch(
+      { kind: "single", agent: "scout", task: "look", maxTurns: 5 },
+      { ...deps(runtime), waitMs: 50 },
+    );
+    const before = await runtime.snapshot(RunDoc, result.view.runId);
+    const childId = before?.childConversationId;
+    assert.ok(childId !== null && childId !== undefined);
+    const agentBefore = await childAgent(runtime, childId);
+    await control(
+      { action: "stop", run: result.view.runId },
+      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    );
+    hold.release();
+
+    const resumed = await control(
+      { action: "resume", run: result.view.runId },
+      { runtime, wait: { policy: "settle", waitMs: 20_000 } },
+    );
+    assert.strictEqual(resumed.view?.status, "answered");
+    const after = await runtime.snapshot(RunDoc, result.view.runId);
+    assert.strictEqual(after?.childConversationId, childId);
+    assert.deepStrictEqual(await childAgent(runtime, childId), agentBefore);
+  } finally {
+    await runtime.close();
+  }
+}, 30_000);
+
+it("a chained resume takes its baseline from the budget the previous resume wrote", async () => {
+  const runtime = await openTestSession({
+    identity: await identityFor("s-chained"),
+    models: new HostModelAdapter(
+      stubHostSource({
+        respond: ({ callNumber }) =>
+          callNumber <= 6
+            ? { toolCall: { name: "read", arguments: { path: `f${callNumber}` } } }
+            : { text: "answered after eight" },
+      }),
+    ),
+  });
+  try {
+    const result = await launch(
+      { kind: "single", agent: "scout", task: "walk", maxTurns: 1 },
+      { ...deps(runtime), waitMs: 10_000 },
+    );
+    const runId = result.view.runId;
+    const doc = await runtime.snapshot(RunDoc, runId);
+    assert.strictEqual(result.view.status, "failed");
+    assert.strictEqual(doc?.maxTurns, 1);
+    const childId = doc?.childConversationId;
+    assert.ok(childId !== null && childId !== undefined);
+
+    const atFive = await control(
+      { action: "resume", run: runId, maxTurns: 5 },
+      { runtime, wait: { policy: "settle", waitMs: 20_000 } },
+    );
+    assert.strictEqual(atFive.view?.status, "failed");
+    assert.strictEqual(atFive.view?.maxTurns, 5);
+    assert.deepStrictEqual(atFive.view?.failure, { reason: "turn_limit", detail: "5 turns" });
+    assert.strictEqual((await runtime.snapshot(RunDoc, runId))?.maxTurns, 5);
+
+    // The baseline is the budget the first resume wrote, not the launch's 1.
+    await rejects(
+      control(
+        { action: "resume", run: runId, maxTurns: 5 },
+        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      ),
+      (error: unknown) =>
+        error instanceof RunNotResumable &&
+        error.message === `Run ${runId} ran with maxTurns 5; resume needs a larger maxTurns.`,
+    );
+
+    const atEight = await control(
+      { action: "resume", run: runId, maxTurns: 8 },
+      { runtime, wait: { policy: "settle", waitMs: 20_000 } },
+    );
+    assert.strictEqual(atEight.view?.status, "answered");
+    assert.strictEqual(atEight.view?.answer, "answered after eight");
+    assert.strictEqual(atEight.view?.maxTurns, 8);
+    assert.strictEqual((await runtime.snapshot(RunDoc, runId))?.childConversationId, childId);
+  } finally {
+    await runtime.close();
+  }
+}, 40_000);

@@ -31,6 +31,7 @@ import { REVIEW_INSTRUCTION } from "./review.ts";
 import { CODING_EXTENSION } from "../names.ts";
 import { waitForRun } from "./run-wait.ts";
 import { viewRun, type RunView } from "../view.ts";
+import { failedText } from "../../presentation/wording.ts";
 import { taskId as toTaskId } from "../ids.ts";
 
 export const SingleRequest = Schema.Struct({
@@ -286,7 +287,7 @@ export const textFor = (view: RunView): string => {
         ? `Run ${view.runId} was denied.`
         : `Run ${view.runId} was denied: ${view.diagnostic}.`;
     case "failed":
-      return `Run ${view.runId} failed: ${view.diagnostic ?? "unknown reason"}.`;
+      return failedText(view);
   }
 };
 

@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import type { LaneView, RunView } from "../domain/view.ts";
 import { renderStatusText } from "../extension/tools.ts";
+import { textFor } from "../domain/orchestration/launch.ts";
 import type { GateRow, InspectorRow, RequestRow } from "./snapshot.ts";
 import {
   GATES_HEADER,
@@ -385,4 +386,80 @@ it("the notice text is status only and names each run", () => {
       "These are status notices; nothing is required.",
   );
   for (const word of ["Resume", "Relaunch", "Poll"]) assert.ok(!message.includes(word), message);
+});
+
+it("a failed single turn limit names the budget and points at resume", () => {
+  assert.strictEqual(
+    textFor(
+      statusRow({
+        status: "failed",
+        mode: "single",
+        diagnostic: "turn_limit",
+        maxTurns: 40,
+        failure: { reason: "turn_limit", detail: "40 turns" },
+      }),
+    ),
+    "Run r1 failed: turn_limit · turns 40. Resume it with delegate_control and a larger " +
+      "maxTurns, or split the task.",
+  );
+});
+
+it("a failed turn limit omits the budget clause when the run recorded none", () => {
+  assert.strictEqual(
+    textFor(
+      statusRow({
+        status: "failed",
+        mode: "single",
+        diagnostic: "turn_limit",
+        maxTurns: null,
+        failure: { reason: "turn_limit", detail: "40 turns" },
+      }),
+    ),
+    "Run r1 failed: turn_limit. Resume it with delegate_control and a larger maxTurns, " +
+      "or split the task.",
+  );
+});
+
+it("a group's turn limit keeps today's line", () => {
+  for (const mode of ["fanout", "review"] as const) {
+    assert.strictEqual(
+      textFor(statusRow({ status: "failed", mode, diagnostic: "turn_limit", failure: null })),
+      "Run r1 failed: turn_limit.",
+    );
+  }
+});
+
+it("another failure reason keeps today's line", () => {
+  assert.strictEqual(
+    textFor(
+      statusRow({
+        status: "failed",
+        diagnostic: "model_error",
+        failure: { reason: "model_error", detail: "429" },
+      }),
+    ),
+    "Run r1 failed: model_error.",
+  );
+});
+
+it("a turn limit with unresolved names keeps today's line", () => {
+  assert.strictEqual(
+    textFor(
+      statusRow({
+        status: "failed",
+        diagnostic: "turn_limit",
+        maxTurns: 40,
+        missing: ["gone"],
+        failure: { reason: "turn_limit", detail: "40 turns" },
+      }),
+    ),
+    "Run r1 failed: turn_limit.",
+  );
+});
+
+it("a failed run without a failure fact keeps the unknown-reason fallback", () => {
+  assert.strictEqual(
+    textFor(statusRow({ status: "failed", diagnostic: null, failure: null })),
+    "Run r1 failed: unknown reason.",
+  );
 });

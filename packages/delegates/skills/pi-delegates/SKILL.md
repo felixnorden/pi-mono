@@ -78,7 +78,8 @@ the group summary.
 | `stopped`  | Resume when the work still matters.                                      |
 | `denied`   | Report the denial. Do not retry the same call.                           |
 
-A resume starts a new attempt. If it returns `stopped` again, read the
+A resume starts a new attempt. Pass a larger `maxTurns` to give a turn-limited
+run more rounds without repeating its work. If it returns `stopped` again, read the
 per-child cause with `delegate_status` or relaunch a narrower task. Do not
 resume in a loop.
 
@@ -128,14 +129,14 @@ A failed run carries `(reason): detail` in `delegate_status` and on its child
 line. Durable retries the generation it can retry: the package logs one line per
 retry, and `retryable: true` on a failure means durable already retried.
 
-| Reason                                                                    | What to do                                                                                                             |
-| ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `model_error`                                                             | Read `retryable`. True: relaunch once, and do not fan out four at a time. False: read the detail and report it.        |
-| `turn_limit`                                                              | Read the tree before relaunching; the work is there. Relaunch only the remaining scope, or split it into two children. |
-| `no_model`                                                                | Fix the configuration (`fix_config`): the definition has no usable model.                                              |
-| `internal`                                                                | A package-side failure: read the detail, report it, and relaunch only if the task is still worth running.              |
-| `interrupted`, `faulted`, `orphaned`, `restart_limit`, `aborted`, `reset` | Relaunch once after reading the detail; these are transient or host-side.                                              |
-| `nothing_to_answer`                                                       | Narrow the task: give the child a concrete deliverable.                                                                |
+| Reason                                                                    | What to do                                                                                                                                                 |
+| ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model_error`                                                             | Read `retryable`. True: relaunch once, and do not fan out four at a time. False: read the detail and report it.                                            |
+| `turn_limit`                                                              | Resume with a larger `maxTurns`; the work is kept and the run gets fresh rounds. If the run already sits at the ceiling, split the task into two children. |
+| `no_model`                                                                | Fix the configuration (`fix_config`): the definition has no usable model.                                                                                  |
+| `internal`                                                                | A package-side failure: read the detail, report it, and relaunch only if the task is still worth running.                                                  |
+| `interrupted`, `faulted`, `orphaned`, `restart_limit`, `aborted`, `reset` | Relaunch once after reading the detail; these are transient or host-side.                                                                                  |
+| `nothing_to_answer`                                                       | Narrow the task: give the child a concrete deliverable.                                                                                                    |
 
 ## Status and control
 

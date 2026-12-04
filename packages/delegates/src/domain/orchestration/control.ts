@@ -5,11 +5,12 @@ import { FanoutInputSchema, type FanoutInput } from "./fanout.ts";
 import { statusOf, viewRun, declaredSkills, type RunView } from "../view.ts";
 import { resolverFor } from "../run-records.ts";
 import { resolveStoredToolkit } from "../toolkit.ts";
-import { AgentDoc, type TaskId, type Tx } from "@earendil-works/pi-durable";
+import { AgentDoc, configure, type TaskId, type Tx } from "@earendil-works/pi-durable";
 import { decideGate } from "./gates.ts";
 import { answerRequest, cancelRequests, declineRequest } from "./requests.ts";
 import { waitForRun, waitForTask } from "./run-wait.ts";
 import { conversationId, taskId } from "../ids.ts";
+import { resolveMaxTurns } from "../turn-budget.ts";
 
 export class RunNotFound extends Schema.TaggedError<
   RunNotFound,
@@ -41,7 +42,11 @@ export const ControlRequest = Schema.Union([
     message: Schema.String,
   }),
   Schema.Struct({ action: Schema.Literal("stop"), run: Schema.String }),
-  Schema.Struct({ action: Schema.Literal("resume"), run: Schema.String }),
+  Schema.Struct({
+    action: Schema.Literal("resume"),
+    run: Schema.String,
+    maxTurns: Schema.optional(Schema.Finite),
+  }),
   Schema.Struct({
     action: Schema.Literals(["approve", "deny"]),
     run: Schema.String,
@@ -387,18 +392,66 @@ export const control = async (input: unknown, deps: ControlDeps): Promise<Contro
         message: `Run ${request.run} has no recorded input to resume.`,
       });
     }
+    const requested = request.maxTurns;
+    // A group records a resolved budget per child; one request-level number cannot say which
+    // child it applies to. The refusal precedes every write.
+    if (requested !== undefined && previousTask.kind === "delegates.fanout") {
+      throw RunNotResumable.make({
+        message: `Run ${request.run} is a group; resume with a larger maxTurns is not supported yet.`,
+      });
+    }
     const previousTaskId = previousTask.id;
     const seed = { definition: doc.definition, lane: doc.lane };
-    /** One commit creates the resumed task and points the run document at it. */
-    const commitResumed = async (create: (tx: Tx) => Promise<TaskId>): Promise<number> =>
+    /** One commit creates the resumed task, points the run document at it, and — only when a
+     *  budget was requested — records the budget and re-configures the reused child. */
+    const commitResumed = async (
+      create: (tx: Tx) => Promise<TaskId>,
+      maxTurns: number | undefined,
+    ): Promise<number> =>
       runtime.run((context) =>
         runtime.harness.commit(async (tx) => {
           const created = await create(tx);
           const run = await tx.doc(RunDoc, request.run, seed);
           run.taskId = created;
+          if (maxTurns !== undefined) {
+            run.maxTurns = maxTurns;
+            // The child id is read inside this transaction, not from the pre-commit `doc`.
+            if (run.childConversationId !== null) {
+              await configure(tx, conversationId(run.childConversationId), { maxTurns });
+            }
+          }
           return created;
         }, context),
       );
+
+    /**
+     * Raise-only resolution for a single resume: exactly one resolution, and the resolved
+     * number is the only one that is stored or forwarded.
+     */
+    const resolvedFor = (previous: RunInput): number | undefined => {
+      if (requested === undefined) return undefined;
+      const resolved = resolveMaxTurns({
+        child: requested,
+        request: previous.maxTurns,
+        definition: previous.definition.maxTurns,
+        configDefault: runtime.config.maxTurns,
+        ceiling: runtime.config.maxTurnsCeiling,
+      });
+      // The baseline is what the run recorded, falling back to the stored input when a migrated
+      // document records none. The comparison uses the resolved value, so a request the ceiling
+      // would swallow is refused rather than accepted as a no-op.
+      const baseline = doc.maxTurns ?? previous.maxTurns;
+      if (resolved <= baseline) {
+        throw RunNotResumable.make({
+          message:
+            baseline >= runtime.config.maxTurnsCeiling
+              ? `Run ${request.run} is at the ceiling (${runtime.config.maxTurnsCeiling}); ` +
+                `resume cannot add rounds. Split the task.`
+              : `Run ${request.run} ran with maxTurns ${baseline}; resume needs a larger maxTurns.`,
+        });
+      }
+      return resolved;
+    };
     let resumedTaskId: number;
 
     if (previousTask.kind === "delegates.fanout") {
@@ -420,23 +473,30 @@ export const control = async (input: unknown, deps: ControlDeps): Promise<Contro
         submissionKeyPrefix: `${request.run}:resume:${previousTaskId}`,
         ...(answeredChildren.length === 0 ? {} : { answeredChildren }),
       };
-      resumedTaskId = await commitResumed((tx) =>
-        tx.createTask(runtime.tasks.fanout, resumed, {
-          ownership: { kind: "conversation" },
-          conversationId: runtime.root.id,
-        }),
+      resumedTaskId = await commitResumed(
+        (tx) =>
+          tx.createTask(runtime.tasks.fanout, resumed, {
+            ownership: { kind: "conversation" },
+            conversationId: runtime.root.id,
+          }),
+        // The guard chain never reaches this branch with a budget, so no child is touched.
+        undefined,
       );
     } else {
       const previous = decodeStoredInput(RunInputSchema, previousTask.input, request.run);
+      const resolved = resolvedFor(previous);
       const resumed: RunInput = {
         ...previous,
         submissionKey: `${request.run}:resume:${previousTaskId}`,
+        ...(resolved === undefined ? {} : { maxTurns: resolved }),
       };
-      resumedTaskId = await commitResumed((tx) =>
-        tx.createTask(runtime.tasks.run, resumed, {
-          ownership: { kind: "conversation" },
-          conversationId: runtime.root.id,
-        }),
+      resumedTaskId = await commitResumed(
+        (tx) =>
+          tx.createTask(runtime.tasks.run, resumed, {
+            ownership: { kind: "conversation" },
+            conversationId: runtime.root.id,
+          }),
+        resolved,
       );
     }
 

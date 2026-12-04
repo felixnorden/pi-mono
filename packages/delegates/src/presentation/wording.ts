@@ -1,4 +1,4 @@
-import { isTerminalStatus, type LaneView, type RunStatus } from "../domain/view.ts";
+import { isTerminalStatus, type LaneView, type RunStatus, type RunView } from "../domain/view.ts";
 import type { RunMode } from "../domain/run-records.ts";
 import type { FailureFact } from "../domain/failure.ts";
 import type { Execution } from "../domain/failure.ts";
@@ -118,6 +118,24 @@ export const SETTLE_MAX_ROWS = 20;
 /** `· turns 120` — the resolved budget a child ran with; empty when unrecorded. */
 export const turnsPart = (maxTurns: number | null): string =>
   maxTurns === null ? "" : ` · turns ${maxTurns}`;
+
+/** The remedy for a turn-limit failure whose single run can actually resume. */
+export const RESUME_REMEDY =
+  "Resume it with delegate_control and a larger maxTurns, or split the task.";
+
+/**
+ * The failed run line. A single run that hit the turn limit with no missing names names the
+ * budget it ran with and adds the remedy; a group or review run, any other reason, an
+ * unresolved toolkit and a run with no failure fact keep the plain line. `review` is not
+ * named: a review parent takes the fanout task and writes no failure fact, so the branch
+ * could never fire for it. The mode guard stays as defence in depth.
+ */
+export const failedText = (view: RunView): string => {
+  const headline = `Run ${view.runId} failed: ${view.diagnostic ?? "unknown reason"}`;
+  const resumable =
+    view.failure?.reason === "turn_limit" && view.mode === "single" && view.missing.length === 0;
+  return resumable ? `${headline}${turnsPart(view.maxTurns)}. ${RESUME_REMEDY}` : `${headline}.`;
+};
 
 /** One settle row: a run that settled, its outcome and its failure fact. */
 export interface SettleRow {

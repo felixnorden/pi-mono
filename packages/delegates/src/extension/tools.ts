@@ -122,6 +122,19 @@ const budgetSchema = opt(
   }),
 );
 
+// The launch description states the four-level precedence and "absent means the definition's
+// value"; on resume the absent case means "unchanged" and no precedence applies, so the resume
+// field carries its own text.
+const resumeBudgetSchema = opt(
+  num({
+    description:
+      "A larger turn budget for the resumed attempt. One round is one tool round: a read, a " +
+      "bash call or an edit each uses one. It must exceed the budget the run recorded, and a " +
+      "value never goes below one round and is clamped to the configured ceiling (400 by " +
+      "default). Absent: resume with the recorded budget.",
+  }),
+);
+
 const singleRequestSchema = obj({
   kind: lit("single"),
   agent: str({ description: 'Registered agent or preset name, for example "scout".' }),
@@ -191,7 +204,11 @@ const controlParameters = union([
     message: str({ description: "The steer message." }),
   }),
   obj({ action: lit("stop", { description: "The control verb to run." }), run: runParameter }),
-  obj({ action: lit("resume", { description: "The control verb to run." }), run: runParameter }),
+  obj({
+    action: lit("resume", { description: "The control verb to run." }),
+    run: runParameter,
+    maxTurns: resumeBudgetSchema,
+  }),
   obj({
     action: lit("approve", { description: "The control verb to run." }),
     run: runParameter,
@@ -360,6 +377,8 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
       "Read the pi-delegates skill before your first launch: it states the sizing rule, the " +
         "failure remedies and the detached rules.",
       "A `[delegates.settled]` notice is status only: it starts no turn and needs no reply.",
+      "A run that fails `turn_limit` keeps its child conversation: resume it with a larger " +
+        "`maxTurns` instead of relaunching.",
     ],
     parameters: launchParameters,
     async execute(_toolCallId, rawParams, signal, _onUpdate, ctx) {
@@ -411,7 +430,10 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
     name: "delegate_control",
     label: "Delegate control",
     description:
-      "Steer, stop, resume, approve or deny a delegation run, or answer or decline its request.",
+      "Steer, stop, resume, approve or deny a delegation run, or answer or decline its request. " +
+      "A resume of a failed or stopped run may pass a larger `maxTurns` to give it more rounds " +
+      "on the same child conversation. A run that fails `turn_limit` keeps its child " +
+      "conversation: resume it with a larger `maxTurns` instead of relaunching.",
     parameters: controlParameters,
     async execute(_toolCallId, rawParams, signal, _onUpdate, _ctx) {
       let action = "unknown";

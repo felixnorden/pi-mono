@@ -370,3 +370,24 @@ it("a definition budget applies and a request budget overrides it", async () => 
     await runtime.close();
   }
 });
+
+it("a turn-limit launch names the budget and points at resume", async () => {
+  const runtime = await open(undefined, {
+    text: "done",
+    toolCall: { name: "read", arguments: { path: "x" } },
+  });
+  try {
+    const result = await launch(
+      { kind: "single", agent: "scout", task: "look", maxTurns: 1 },
+      deps(runtime),
+    );
+    assert.strictEqual(result.view.status, "failed");
+    assert.strictEqual(
+      result.text,
+      `Run ${result.view.runId} failed: turn_limit · turns 1. Resume it with ` +
+        `delegate_control and a larger maxTurns, or split the task.`,
+    );
+  } finally {
+    await runtime.close();
+  }
+}, 20_000);

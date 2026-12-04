@@ -18,7 +18,7 @@
 | --------- | ------------------------------ |
 | `steer`   | `run`, `message`               |
 | `stop`    | `run`                          |
-| `resume`  | `run`                          |
+| `resume`  | `run`, optional `maxTurns`     |
 | `approve` | `run`, `gate`, optional `note` |
 | `deny`    | `run`, `gate`, optional `note` |
 | `answer`  | `run`, `request`, `answer`     |
@@ -79,6 +79,16 @@ starts a new attempt that continues the same child conversation.
 - A resume fails when the definition's tools or extensions cannot resolve now.
   The message lists the missing names and the available ones. Report it. The
   definition owner must fix the registration.
+- A resume may carry a larger `maxTurns` than the run recorded. The value applies
+  to the same child conversation, so finished work is kept and the run gets fresh
+  rounds. It is raise-only: a value at or below the recorded budget is refused,
+  and the message names that budget. A resume with no `maxTurns` resumes exactly
+  as before. A value above the configured ceiling is clamped to it, so a value
+  above the ceiling on a run already at it is refused: no larger value exists,
+  and the remedy is to split the task.
+- A fanout or review resume cannot carry `maxTurns`: a group records a budget per
+  child, so one number cannot say which child it applies to. Such a resume is
+  refused before any write. Per-child resume budgets are not supported yet.
 - Do not resume an `answered` run. It already has a result.
 - Do not resume a `running` run. Poll it.
 
@@ -126,23 +136,25 @@ user's behalf unless the user asked you to decide.
 
 These arrive as the tool text, not as an exception.
 
-| Message starts with                                       | Meaning                                                   | Action                                       |
-| --------------------------------------------------------- | --------------------------------------------------------- | -------------------------------------------- |
-| `Definition "..." not found`                              | The agent name is unknown                                 | Use a listed name or an inline definition    |
-| `Unresolved toolkit names:`                               | A tool or extension is not loaded                         | Report it; the owner must fix the definition |
-| `Run ... not found`                                       | The run id is unknown, or status was asked for a child id | Use the run line's id for status             |
-| `Run ... is ..., not running; nothing to steer`           | The run is not live                                       | Read its status                              |
-| `Run ... has no child conversation to steer`              | A fanout or review parent cannot be steered               | Steer a child run instead                    |
-| `Run ... is ...; only a failed or stopped run can resume` | The run is not resumable                                  | Read its status                              |
-| `Run ... is missing ...; extensions: ...; tools: ...`     | The definition cannot resolve now                         | Report the missing and available names       |
-| `Gate ... of run ... not found`                           | The run id and gate name do not match                     | List the pending gates                       |
-| `Request ... not found`                                   | The run id and request id do not match                    | List the pending requests                    |
-| `Request ... is already answered`                         | Another answer won                                        | Read status; do not answer again             |
-| `Request ... is cancelled: declined` or `... expired ...` | The user declined, or the deadline passed                 | Report it; do not answer again               |
-| `An answer must be one of: ...`                           | The text matches no label and free text is off            | Ask again, or use one of the labels          |
-| `Gate ... is already ...` or `Gate ... expired ...`       | Another decision won, or the gate expired                 | Read status; do not repeat the decision      |
-| `An inline definition cannot set "..."`                   | The inline definition used an owner-only field            | Remove `extensions` or `approval`            |
-| `Inline definition "..." adds tools ...`                  | The inline tools exceed the registered set                | Narrow `tools` to the registered set         |
+| Message starts with                                             | Meaning                                                   | Action                                       |
+| --------------------------------------------------------------- | --------------------------------------------------------- | -------------------------------------------- |
+| `Definition "..." not found`                                    | The agent name is unknown                                 | Use a listed name or an inline definition    |
+| `Unresolved toolkit names:`                                     | A tool or extension is not loaded                         | Report it; the owner must fix the definition |
+| `Run ... not found`                                             | The run id is unknown, or status was asked for a child id | Use the run line's id for status             |
+| `Run ... is ..., not running; nothing to steer`                 | The run is not live                                       | Read its status                              |
+| `Run ... has no child conversation to steer`                    | A fanout or review parent cannot be steered               | Steer a child run instead                    |
+| `Run ... is ...; only a failed or stopped run can resume`       | The run is not resumable                                  | Read its status                              |
+| `Run ... ran with maxTurns ...; resume needs a larger maxTurns` | The requested budget does not raise the recorded one      | Pass a larger value                          |
+| `Run ... is at the ceiling (...); resume cannot add rounds`     | The run already sits at the configured ceiling            | Split the task; no larger value exists       |
+| `Run ... is missing ...; extensions: ...; tools: ...`           | The definition cannot resolve now                         | Report the missing and available names       |
+| `Gate ... of run ... not found`                                 | The run id and gate name do not match                     | List the pending gates                       |
+| `Request ... not found`                                         | The run id and request id do not match                    | List the pending requests                    |
+| `Request ... is already answered`                               | Another answer won                                        | Read status; do not answer again             |
+| `Request ... is cancelled: declined` or `... expired ...`       | The user declined, or the deadline passed                 | Report it; do not answer again               |
+| `An answer must be one of: ...`                                 | The text matches no label and free text is off            | Ask again, or use one of the labels          |
+| `Gate ... is already ...` or `Gate ... expired ...`             | Another decision won, or the gate expired                 | Read status; do not repeat the decision      |
+| `An inline definition cannot set "..."`                         | The inline definition used an owner-only field            | Remove `extensions` or `approval`            |
+| `Inline definition "..." adds tools ...`                        | The inline tools exceed the registered set                | Narrow `tools` to the registered set         |
 
 ## Restart
 
