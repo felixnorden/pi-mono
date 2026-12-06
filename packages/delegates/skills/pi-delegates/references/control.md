@@ -90,7 +90,8 @@ starts a new attempt that continues the same child conversation.
   child, so one number cannot say which child it applies to. Such a resume is
   refused before any write. Per-child resume budgets are not supported yet.
 - Do not resume an `answered` run. It already has a result.
-- Do not resume a `running` run. Poll it.
+- Do not resume a `running` run. Keep its id; the settle notice starts the next
+  turn.
 
 ## Questions
 
@@ -120,7 +121,7 @@ it was requested.
    `waiting on gate` text.
 2. Send `approve` or `deny` with the user's choice. Put their reason in `note`.
 3. On success, the control result shows the new run status. If the run is still
-   `running`, poll again later.
+   `running`, end the turn; the settle notice starts the next one.
 4. On `GateAlreadyDecided`, the gate expired or another decision won. Read
    `delegate_status` and report the run status. Do not send the same decision
    again.
@@ -162,7 +163,8 @@ Runs, gates, decisions, questions and answers are durable. After a Pi restart:
 
 1. Call `delegate_status` with `{}`.
 2. For a `waiting` run, show its gate or its question to the user.
-3. For a `running` run, poll until it settles.
+3. For a `running` run, keep its id and end the turn; the settle notice starts
+   the next one.
 4. Resume a `failed` or `stopped` run only when the work still matters.
 5. Do not relaunch an `answered` run. Status shows a single answer, and child
    answers or review notes for a group.

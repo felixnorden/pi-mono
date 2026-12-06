@@ -8,6 +8,16 @@ that work is not deferred.
 
 ## Shipped
 
+- **Asynchronous launches.** A request accepts `execution: "detached"` and a
+  launch returns the run id at claim, so a turn starts work and keeps going.
+  Every run the caller still holds carries `noticePending` in its document; a
+  detached launch sets it at claim, and a launch or control action sets it when
+  it returns at its deadline. When such a run settles, one notice names it and
+  starts a turn, exactly as a gate or request alert does. The coalescing window
+  is one second, and `settledTaskId` keeps one run from being announced twice.
+  Remaining gaps: a `delegate_wait` tool for the case where the agent has
+  nothing else to do, and a workflow `wait` script tool that parks on a
+  run-settled signal instead of polling `status`.
 - **MCP servers.** The package reads `mcp.json` and, when the project is
   trusted, `.pi/mcp.json`, with the host's override rules. Only servers a
   registered definition references connect; an inline definition can use them
@@ -84,7 +94,7 @@ that work is not deferred.
   prints how many it left out. A paging cursor, a wider bound and concurrent
   reads wait until sessions routinely exceed 50 runs.
 - **Progress inside the parent conversation.** A delegate reports a final
-  answer or a status row, and the parent polls. Streaming partial text into the
+  answer, or a settle notice that starts a turn. Streaming partial text into the
   parent turn needs an event path from a child conversation to the host, which
   the durable task model does not carry today.
 - **A setup check.** `/delegates` lists runs and nothing else. No command
@@ -141,10 +151,12 @@ that work is not deferred.
   repositories are not supported.
 - **Nested delegation.** `delegates-control` is not installed in the first
   release, so a definition that names it fails as an unresolved name.
-- **A non-blocking launch.** `delegate_launch` waits up to `launchWaitMs` and
-  returns a run id at the deadline. Returning at once and reading the run with
-  `delegate_status` is a UX change that needs evidence; the inline wait exists
-  because a person asked for the result.
+- **A `delegate_wait` tool and a workflow `wait`.** `delegate_launch` waits up to
+  `launchWaitMs` or returns at once with `execution: "detached"`; the settle
+  notice then starts the next turn. A tool that blocks on one run is deferred
+  until an agent has nothing else to do, because it holds the turn open. A
+  workflow script has the same gap: it can read `status`, but it cannot park on
+  a run-settled signal the way `gate` parks on a decision.
 
 ## Rejected by design
 

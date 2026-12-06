@@ -34,7 +34,12 @@ import {
   RequestIndexDoc,
   requestState,
 } from "./orchestration/requests.ts";
-import { RunDocV1, RunDocV1WithMode, RunDocV2 } from "../../test-support/run-doc-fixtures.ts";
+import {
+  RunDocV1,
+  RunDocV1WithMode,
+  RunDocV2,
+  RunDocV3,
+} from "../../test-support/run-doc-fixtures.ts";
 import { openTestSession, type TestSession } from "../../test-support/seams.ts";
 
 const host: HostDefaults = {
@@ -501,6 +506,7 @@ it("an old run document reads with mode single and no parent", async () => {
     assert.strictEqual(doc?.failure, null);
     assert.strictEqual(doc?.settledTaskId, null);
     assert.strictEqual(doc?.retryCount, 0);
+    assert.strictEqual(doc?.noticePending, false);
   } finally {
     await runtime.close();
   }
@@ -563,8 +569,39 @@ it("an older run document reads with the new facts absent", async () => {
     assert.strictEqual(doc?.settledTaskId, null);
     assert.strictEqual(doc?.retryCount, 0);
     assert.strictEqual(doc?.execution, "wait");
+    assert.strictEqual(doc?.noticePending, false);
     const view = await viewRun("run:v2", runtime);
     assert.strictEqual(view.status, "queued");
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("a version 3 detached run keeps its settle notice and a wait run gains none", async () => {
+  const runtime = await openView();
+  try {
+    await runtime.harness.commit(async (tx) => {
+      const detached = await tx.doc(RunDocV3, "run:v3-detached", {
+        definition: "scout",
+        lane: "default",
+        execution: "detached",
+      });
+      detached.requestedAgent = "scout";
+      const awaited = await tx.doc(RunDocV3, "run:v3-wait", {
+        definition: "scout",
+        lane: "default",
+      });
+      awaited.requestedAgent = "scout";
+      const index = await tx.doc(RunIndexDoc);
+      index.runIds.push("run:v3-detached", "run:v3-wait");
+    }, BACKGROUND_CONTEXT);
+
+    const detached = await runtime.snapshot(RunDoc, "run:v3-detached");
+    assert.strictEqual(detached?.execution, "detached");
+    assert.strictEqual(detached?.noticePending, true);
+    const awaited = await runtime.snapshot(RunDoc, "run:v3-wait");
+    assert.strictEqual(awaited?.execution, "wait");
+    assert.strictEqual(awaited?.noticePending, false);
   } finally {
     await runtime.close();
   }

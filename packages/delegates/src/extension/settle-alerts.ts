@@ -11,6 +11,12 @@ import {
 /** One coalescing window: every settlement inside it arrives as one message. */
 export const SETTLE_COALESCE_MS = 1_000;
 
+/**
+ * The windows one announced marker is retried for. Past this the row is left to
+ * the start scan, because a commit that keeps failing would log every window.
+ */
+export const MARKER_RETRY_LIMIT = 3;
+
 /** The start scan reads the newest this many run ids; the rest are not enumerated. */
 export const SETTLE_SCAN_LIMIT = 200;
 
@@ -22,7 +28,7 @@ export interface SettleAlertHost {
 export interface SettleAlertDeps {
   readonly runtime: SessionRuntime;
   readonly host: SettleAlertHost;
-  /** The only committer of the announced marker: the recorder's announcement path. */
+  /** The committer of the announced marker: the recorder's path, or a control result that carried the outcome. */
   readonly announce: (runId: string, taskId: number) => Promise<void>;
   readonly log: LogSink;
   /** Overrides `SETTLE_COALESCE_MS` in tests. */
@@ -38,13 +44,18 @@ interface PendingRow {
   readonly runId: string;
   readonly taskId: number;
   readonly row: SettleRow;
+  /** Windows whose marker commit already failed; a bounded retry keeps the rest for the scan. */
+  readonly markerAttempts: number;
 }
 
 /**
  * One session-level settle watcher. It never observes a run document: the
  * recorder emits in-process after its commit landed, and the start scan covers
  * a run that settled while Pi was closed. It holds no announcement state — the
- * marker is the run document's — so one run is announced once.
+ * marker is the run document's — so one run is announced once. The document's
+ * `noticePending` flag decides which settlement earns a notice: a detached
+ * launch marks it at claim, and a launch or a control action marks it when its
+ * result leaves the run unfinished.
  */
 export const startSettleAlerts = (deps: SettleAlertDeps): SettleAlertWatch => {
   let closed = false;
@@ -64,13 +75,14 @@ export const startSettleAlerts = (deps: SettleAlertDeps): SettleAlertWatch => {
   const roleOf = (value: unknown): string =>
     typeof value === "string" && value.length > 0 ? value : "unknown";
 
-  /** Admit one run when it is detached, settled and not yet announced for this task. */
+  /** Admit one run when a caller still holds it, it settled and this task was not announced. */
   const admit = async (runId: string): Promise<void> => {
     if (closed) return;
     const doc = await deps.runtime.snapshot(RunDoc, runId);
     if (doc === undefined) return;
     const taskId = doc.taskId;
-    if (doc.execution !== "detached") return;
+    // A run that no caller holds — an awaited launch — reports nothing.
+    if (doc.noticePending !== true) return;
     if (doc.resolution === null) return;
     if (taskId === null || doc.settledTaskId === taskId) return;
     const row: SettleRow = {
@@ -81,8 +93,8 @@ export const startSettleAlerts = (deps: SettleAlertDeps): SettleAlertWatch => {
       parentRunId: doc.parentRunId,
     };
     const existing = pending.findIndex((entry) => entry.runId === runId);
-    if (existing >= 0) pending.splice(existing, 1, { runId, taskId, row });
-    else pending.push({ runId, taskId, row });
+    if (existing >= 0) pending.splice(existing, 1, { runId, taskId, row, markerAttempts: 0 });
+    else pending.push({ runId, taskId, row, markerAttempts: 0 });
     arm();
   };
 
@@ -94,29 +106,60 @@ export const startSettleAlerts = (deps: SettleAlertDeps): SettleAlertWatch => {
     }, deps.intervalMs ?? SETTLE_COALESCE_MS);
   };
 
-  /** One window: hand at most `SETTLE_MAX_ROWS` rows to the host, then commit each marker. */
-  const deliver = async (): Promise<void> => {
-    if (closed || pending.length === 0) return;
-    const batch = pending.slice(0, SETTLE_MAX_ROWS);
-    const omitted = pending.length - batch.length;
-    const runs = batch.map((entry) => entry.runId).join(",");
-    try {
-      deps.host.notifySettled({ rows: batch.map((entry) => entry.row) }, omitted);
-    } catch (error) {
-      deps.log.write("warn", "settle.notify_failed", { runs, ...errorFields(error) });
-      // Nothing was delivered: the rows stay pending for the next window.
-      arm();
-      return;
-    }
-    pending.splice(0, batch.length);
-    for (const entry of batch) {
+  /** Rows whose notice landed but whose announced marker did not: only the marker is retried. */
+  const unmarked: PendingRow[] = [];
+
+  const commitMarkers = async (rows: readonly PendingRow[]): Promise<void> => {
+    for (const entry of rows) {
       try {
         await deps.announce(entry.runId, entry.taskId);
       } catch (error) {
         log(error);
+        const markerAttempts = entry.markerAttempts + 1;
+        // Past the bound the start scan announces the row; retrying forever would log every window.
+        if (markerAttempts < MARKER_RETRY_LIMIT) unmarked.push({ ...entry, markerAttempts });
       }
     }
-    if (pending.length > 0) arm();
+  };
+
+  /** One window: hand at most `SETTLE_MAX_ROWS` rows to the host, then commit each marker. */
+  const deliver = async (): Promise<void> => {
+    if (closed) return;
+    // A notice that landed before its marker failed is retried without a second notice.
+    if (unmarked.length > 0) await commitMarkers(unmarked.splice(0, unmarked.length));
+    if (pending.length > 0) {
+      const window = pending.slice(0, SETTLE_MAX_ROWS);
+      const omitted = pending.length - window.length;
+      const batch: PendingRow[] = [];
+      try {
+        for (const entry of window) {
+          const doc = await deps.runtime.snapshot(RunDoc, entry.runId);
+          // An announced marker means a synchronous tool result already carried this outcome.
+          if (doc !== undefined && doc.settledTaskId === entry.taskId) continue;
+          batch.push(entry);
+        }
+      } catch (error) {
+        // A read that fails keeps every row: only what the host took may leave `pending`.
+        log(error);
+        arm();
+        return;
+      }
+      pending.splice(0, window.length);
+      if (batch.length > 0) {
+        const runs = batch.map((entry) => entry.runId).join(",");
+        let delivered = true;
+        try {
+          deps.host.notifySettled({ rows: batch.map((entry) => entry.row) }, omitted);
+        } catch (error) {
+          delivered = false;
+          deps.log.write("warn", "settle.notify_failed", { runs, ...errorFields(error) });
+          // Nothing was delivered: the rows stay pending for the next window.
+          pending.unshift(...batch);
+        }
+        if (delivered) await commitMarkers(batch);
+      }
+    }
+    if (pending.length > 0 || unmarked.length > 0) arm();
   };
 
   /**

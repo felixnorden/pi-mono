@@ -108,7 +108,9 @@ export interface SettleEvent {
 /**
  * The in-process carrier between the recorder (inside a run task) and the
  * batcher (a session-level observer). One per session, so it cannot leak
- * across sessions.
+ * across sessions. A caller that marks a run which had already settled emits
+ * the same event, because the recorder's event was spent on the unmarked
+ * document.
  */
 export interface SettleSignal {
   readonly emit: (event: SettleEvent) => void;

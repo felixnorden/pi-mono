@@ -123,9 +123,13 @@ tools, never `delegate_control`.
 
 Three routes exist today.
 
-1. **An orchestrator session or codemode block.** A block can call
-   `delegate_launch`, poll with `delegate_status`, apply a rule, then call
-   `delegate_control`. Nothing in the mechanism requires a human.
+1. **An orchestrator session or codemode block.** A session calls
+   `delegate_launch`, reads the run with `delegate_status` when the settle notice
+   arrives, applies a rule, then calls `delegate_control`. A codemode block has
+   no turn to be woken in: it launches without `"execution": "detached"` so the
+   call waits for the run, up to the launch wait, or it starts a detached child
+   and reads `delegate_status` before it returns. Nothing in the mechanism
+   requires a human.
 2. **An extension tool around `decideGate`.** An embedder can map evidence to
    approve or deny. This imports an internal module path, so it is not a
    supported API.

@@ -139,7 +139,9 @@ prompt. Paste the diff into `task`, or name the files they must read.
 
 `"execution": "detached"` returns the run id and the opening status at once,
 with no wait and no deadline. `delegate_status` and one status notice report the
-run afterwards. The notice is status only: it starts no turn and needs no answer.
+run afterwards. The notice starts a turn, so it can continue the plan, and it
+needs no answer: read the run with `delegate_status` and end the turn when
+nothing is scheduled.
 `"execution": "wait"` and an absent field are the same request and the same run.
 Single, fanout and review requests all accept the field.
 
@@ -161,6 +163,9 @@ claimed (at most 5 seconds), so the answer names one entry per child.
 }
 ```
 
+A settle notice starts a turn too, for a detached run or a run whose launch or
+control returned before it finished.
+
 A gate or request alert still starts a turn, for a detached run too: it needs a
 decision, so it cannot wait for you to type.
 
@@ -173,8 +178,9 @@ A launch returns as soon as one of these happens:
 - A gate becomes pending. The result is `waiting` with `gates`.
 - The wait deadline passes. The result is `running` or `queued` with the run id.
 
-The default deadline is 10 minutes. A running or queued run is not lost. Poll
-`delegate_status` or wait for the user to ask again.
+The default deadline is 10 minutes. A running or queued run is not lost: its
+settle notice arrives when it ends. End the turn, call `delegate_status` when you
+need the state before then, and never run `sleep` or a poll loop.
 
 A failed run answers `Run <id> failed: <reason>.`. A single run that hit
 `turn_limit` also names the budget it ran with and adds
@@ -184,7 +190,8 @@ A failed run answers `Run <id> failed: <reason>.`. A single run that hit
 
 - `kind` at the top level instead of inside `request`.
 - A fanout without `lane`.
-- Launching the same task twice after a timeout. Poll the first run.
+- Launching the same task twice after a timeout. Keep the first run id; its
+  settle notice arrives.
 - Reading only the fanout count or review aggregate. Call `delegate_status` to
   read child answers and reviewer notes.
 - Sending `extensions` or `approval` in an inline definition.

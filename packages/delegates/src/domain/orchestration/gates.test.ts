@@ -560,6 +560,11 @@ it("a fanout child's gate belongs to the parent run and can be approved", async 
     );
     assert.strictEqual(approved.view!.status, "answered");
     assert.strictEqual(approved.view!.children[0]?.answer, "deployed");
+    // The approve result carried the group and the child, so neither settlement needs a notice.
+    const group = await runtime.snapshot(RunDoc, result.view.runId);
+    assert.strictEqual(group?.settledTaskId, group?.taskId);
+    const child = await runtime.snapshot(RunDoc, result.view.children[0]?.runId ?? "");
+    assert.strictEqual(child?.settledTaskId, child?.taskId);
   } finally {
     await runtime.close();
   }

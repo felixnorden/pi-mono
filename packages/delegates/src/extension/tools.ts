@@ -107,7 +107,7 @@ const executionSchema = opt(
   oneOf(["wait", "detached"], {
     description:
       "Absent or wait: wait for the run. detached: return the run id at once and do other " +
-      "work; one status notice arrives when the run settles and needs no reply.",
+      "work; one status notice arrives when the run settles and starts the next turn.",
   }),
 );
 
@@ -376,7 +376,10 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
       "Split a task that needs more rounds than its budget, or raise `maxTurns` on the request.",
       "Read the pi-delegates skill before your first launch: it states the sizing rule, the " +
         "failure remedies and the detached rules.",
-      "A `[delegates.settled]` notice is status only: it starts no turn and needs no reply.",
+      "A `[delegates.settled]` notice starts a turn: continue your plan with " +
+        "delegate_status, then end the turn when nothing is scheduled.",
+      "Never run `sleep` or poll `delegate_status` for a delegated run: the settle notice is " +
+        "the signal that the run is done.",
       "A run that fails `turn_limit` keeps its child conversation: resume it with a larger " +
         "`maxTurns` instead of relaunching.",
     ],

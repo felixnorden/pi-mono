@@ -163,6 +163,40 @@ it("a timeout and a gate are logged with the run id, and settled is not", async 
   }
 }, 20_000);
 
+it("a timed-out wait launch marks its run for one settle notice", async () => {
+  const slow = await open(undefined, { hang: true });
+  try {
+    const timed = await launch({ kind: "single", agent: "scout", task: "slow" }, deps(slow, 50));
+    assert.notStrictEqual(timed.view.status, "answered");
+    const doc = await slow.snapshot(RunDoc, timed.view.runId);
+    assert.strictEqual(doc?.noticePending, true);
+  } finally {
+    await slow.close();
+  }
+
+  const detachedRuntime = await open(undefined, { hang: true });
+  try {
+    const detached = await launch(
+      { kind: "single", agent: "scout", task: "slow", execution: "detached" },
+      deps(detachedRuntime),
+    );
+    const doc = await detachedRuntime.snapshot(RunDoc, detached.view.runId);
+    assert.strictEqual(doc?.noticePending, true);
+  } finally {
+    await detachedRuntime.close();
+  }
+
+  const done = await open(undefined, { text: "done" });
+  try {
+    const answered = await launch({ kind: "single", agent: "scout", task: "look" }, deps(done));
+    assert.strictEqual(answered.view.status, "answered");
+    const doc = await done.snapshot(RunDoc, answered.view.runId);
+    assert.strictEqual(doc?.noticePending, false);
+  } finally {
+    await done.close();
+  }
+}, 30_000);
+
 it("a cancelled launch logs aborted and ends stopped", async () => {
   const { sink, entries } = recordingSink();
   const runtime = await open(sink, { hang: true });

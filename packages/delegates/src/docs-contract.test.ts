@@ -58,9 +58,13 @@ it("the skill teaches the budget and the remedies", async () => {
   assert.ok(skill.includes('"execution": "detached"'), "the skill names the detached value");
   const detached = skill.slice(skill.indexOf("## Detached runs"), skill.indexOf("## Turn budget"));
   assert.ok(detached.length > 0, "the skill has a Detached runs section");
-  for (const part of ["starts no turn", "needs no reply", "delegate_status", "5 seconds"]) {
+  for (const part of ["starts a turn", "needs no decision", "delegate_status", "5 seconds"]) {
     assert.ok(detached.includes(part), `the detached section states ${part}`);
   }
+  assert.ok(
+    skill.includes("Never run `sleep`"),
+    "the skill forbids sleeping inside the turn while a run works",
+  );
   assert.ok(skill.includes("`· detached`"), "the skill states the detached status marker");
   assert.ok(skill.includes("`· turns N`"), "the skill states the budget marker");
 });
@@ -82,8 +86,8 @@ it("the reference documents execution and the empty answer", async () => {
     "the reference states the scripted detached status",
   );
   assert.ok(
-    reference.includes("starts no turn") && reference.includes("needs no answer"),
-    "the reference states that a settle notice needs no answer",
+    reference.includes("starts a turn") && reference.includes("needs no answer"),
+    "the reference states that a settle notice starts a turn and needs no answer",
   );
   assert.ok(
     reference.includes("absent") && reference.includes("wait"),
@@ -140,4 +144,29 @@ it("the launch reference states the failed answer form", async () => {
     reference.includes("Resume it with delegate_control"),
     "the reference names the resume remedy",
   );
+});
+
+it("no agent-facing doc teaches polling a delegated run", async () => {
+  // The settle notice starts a turn, so a poll loop is never the instruction. A
+  // doc may name polling only to forbid it.
+  const files = [
+    "skills/pi-delegates/SKILL.md",
+    "skills/pi-delegates/references/control.md",
+    "skills/pi-delegates/references/definitions.md",
+    "skills/pi-delegates/references/gates.md",
+    "skills/pi-delegates/references/launch.md",
+    "TESTING.md",
+    "examples/README.md",
+  ];
+  for (const file of files) {
+    const text = await read(file);
+    for (const [index, line] of text.split("\n").entries()) {
+      if (!/\bpoll/i.test(line)) continue;
+      assert.match(
+        line,
+        /\bnever\b|\bdo\s+not\b/i,
+        `${file}:${index + 1} teaches polling: ${line}`,
+      );
+    }
+  }
 });

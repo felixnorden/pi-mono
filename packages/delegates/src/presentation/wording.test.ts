@@ -366,7 +366,7 @@ it("requestDetailLines wraps the prompt, labels and deadline to the box", () => 
   assert.ok(lines.length > 2, lines.join("\n"));
 });
 
-it("the notice text is status only and names each run", () => {
+it("the notice names each run and states the one next step", () => {
   const message = settleAgentMessage({
     rows: [
       { runId: "r#1", definition: "scout", outcome: "answered", failure: null, parentRunId: null },
@@ -383,7 +383,7 @@ it("the notice text is status only and names each run", () => {
     message,
     "2 runs settled.\nrun r#1 scout answered\n" +
       "run r#2 builder failed (turn_limit): 120 turns · parent r#0\n" +
-      "These are status notices; nothing is required.",
+      "Continue your own plan with delegate_status; end the turn when nothing is scheduled.",
   );
   for (const word of ["Resume", "Relaunch", "Poll"]) assert.ok(!message.includes(word), message);
 });

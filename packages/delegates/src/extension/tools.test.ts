@@ -205,8 +205,12 @@ it("the launch tool carries the sizing and notice rules as prompt guidelines", a
     assert.ok(text.includes("maxTurns"), "the guidelines name the field to raise");
     assert.ok(text.includes("pi-delegates skill"), "the guidelines point at the skill");
     assert.ok(
-      text.includes("starts no turn") && text.includes("needs no reply"),
+      text.includes("starts a turn") && text.includes("end the turn"),
       "the guidelines state how to treat a settle notice",
+    );
+    assert.ok(
+      text.includes("Never run `sleep`"),
+      "the guidelines forbid sleeping while a run works",
     );
   } finally {
     await runtime.close();

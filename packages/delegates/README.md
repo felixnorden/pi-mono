@@ -112,6 +112,25 @@ Presets use the host session's model and thinking level at launch. They carry
 no approval rules. Gates are opt-in and belong to the user who registers the
 definition. See [Register an agent with a gate](#register-an-agent-with-a-gate).
 
+### Asynchronous runs
+
+A request accepts `"execution": "detached"`. The launch then returns the run id
+and the opening status at claim, with no deadline, so the turn starts more work
+while the child runs. `"execution": "wait"` and an absent field are the same
+request.
+
+A run the caller still holds carries that fact in its document. A detached
+launch writes it at claim; a launch or a control action writes it when it
+returns a run that is still unfinished. When such a run settles, the package
+posts one status notice with its run id, definition, outcome and parent. The
+notice starts a turn, like a gate alert or a request alert, so the agent can
+continue its plan; it names the next step and the agent ends the turn when
+nothing is scheduled. Rows that settle inside one second arrive as one message.
+A `settledTaskId` marker on the run keeps one settlement from being announced
+twice, and a control result that already carried a settlement commits the same
+marker, so that settlement is not announced again. A v3 store opens as v4: a
+detached run keeps its notice, and a `wait` run that was awaited gains none.
+
 ## MCP servers
 
 The package reads `mcp.json` from the agent directory and, when Pi marks the

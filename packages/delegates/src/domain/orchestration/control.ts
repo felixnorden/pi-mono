@@ -1,8 +1,14 @@
 import { Match, Option, Predicate, Result, Schema } from "effect";
 import type { SessionRuntime } from "../../runtime/session.ts";
-import { RunDoc, RunInputSchema, type RunInput } from "../run-records.ts";
+import {
+  announceOrLog,
+  RunDoc,
+  RunInputSchema,
+  recordNoticePending,
+  type RunInput,
+} from "../run-records.ts";
 import { FanoutInputSchema, type FanoutInput } from "./fanout.ts";
-import { statusOf, viewRun, declaredSkills, type RunView } from "../view.ts";
+import { isTerminalStatus, statusOf, viewRun, declaredSkills, type RunView } from "../view.ts";
 import { resolverFor } from "../run-records.ts";
 import { resolveStoredToolkit } from "../toolkit.ts";
 import { AgentDoc, configure, type TaskId, type Tx } from "@earendil-works/pi-durable";
@@ -175,7 +181,26 @@ const resultOf = async (
   gate?: GateOutcome,
 ): Promise<ControlResult> => {
   const result: { view?: RunView; gate?: GateOutcome } = {};
-  if (deps.wait.policy === "settle") result.view = await viewRun(runId, deps.runtime);
+  if (deps.wait.policy === "settle") {
+    const view = await viewRun(runId, deps.runtime);
+    result.view = view;
+    if (isTerminalStatus(view.status)) {
+      // This result already carries the outcome, so the settlement needs no notice.
+      const doc = await deps.runtime.snapshot(RunDoc, runId);
+      if (doc !== undefined && doc.taskId !== null) {
+        await announceOrLog(deps.runtime, runId, doc.taskId);
+      }
+      // A group result lists every child's outcome, so their rows need no notice either.
+      for (const child of view.children) {
+        if (child.runId === runId) continue;
+        if (child.taskId === null || !isTerminalStatus(child.status)) continue;
+        await announceOrLog(deps.runtime, child.runId, child.taskId);
+      }
+    } else {
+      // A run that is still unfinished when the action returns keeps its notice.
+      await recordNoticePending(deps.runtime, runId);
+    }
+  }
   if (gate !== undefined) result.gate = gate;
   return result;
 };

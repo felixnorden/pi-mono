@@ -152,7 +152,12 @@ export interface SettleNotice {
 }
 
 /** The one sentence that keeps a status notice from reading as an instruction. */
-export const STATUS_ONLY_NOTE = "These are status notices; nothing is required.";
+/**
+ * The settle message's last line. The notice may start a turn, so it names the
+ * next step instead of telling the agent that nothing is required.
+ */
+export const SETTLE_NEXT_STEP =
+  "Continue your own plan with delegate_status; end the turn when nothing is scheduled.";
 
 export const settleHeadline = (count: number): string =>
   `${count} ${count === 1 ? "run" : "runs"} settled.`;
@@ -164,13 +169,13 @@ export const settleRunLine = (row: SettleRow): string =>
 
 export const settleTailLine = (omitted: number): string => `${omitted} more settled, not listed.`;
 
-/** The injected agent message: status only, never a command. */
+/** The injected agent message: what settled, and the one step that follows. */
 export const settleAgentMessage = (notice: SettleNotice, omitted = 0): string =>
   [
     settleHeadline(notice.rows.length),
     ...notice.rows.map(settleRunLine),
     ...(omitted === 0 ? [] : [settleTailLine(omitted)]),
-    STATUS_ONLY_NOTE,
+    SETTLE_NEXT_STEP,
   ].join("\n");
 
 /** `5 older runs not shown.` — the sentence the status tool already prints. */

@@ -172,6 +172,9 @@ it("stopping ends the run as stopped and keeps its record", async () => {
     );
     assert.strictEqual(stopped.view!.status, "stopped");
     assert.ok((await runtime.snapshot(RunDoc, result.view.runId)) !== undefined);
+    // The stop result carried the outcome, so the settlement needs no notice.
+    const doc = await runtime.snapshot(RunDoc, result.view.runId);
+    assert.strictEqual(doc?.settledTaskId, doc?.taskId);
     await rejects(
       control(
         { action: "steer", run: result.view.runId, message: "go on" },

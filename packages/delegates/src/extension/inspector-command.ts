@@ -213,6 +213,8 @@ export const hostFor = (
   },
   notifySettled: (notice, omitted = 0) => {
     try {
+      // A settle is the signal an orchestrator waits for, so it may start a turn,
+      // exactly as a gate alert or a request alert does.
       pi.sendMessage(
         {
           customType: "delegates.settled",
@@ -220,7 +222,7 @@ export const hostFor = (
           display: true,
           details: { runIds: notice.rows.map((row) => row.runId) },
         },
-        { deliverAs: "followUp", triggerTurn: false },
+        { deliverAs: "followUp", triggerTurn: true },
       );
     } catch (error) {
       // `pi.sendMessage` is fire-and-forget: it returns a promise whose rejection the host

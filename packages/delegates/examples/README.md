@@ -82,8 +82,8 @@ Approve:
 { "action": "approve", "run": "<run id>", "gate": "vault-access", "note": "example" }
 ```
 
-Expect `approve <run id>: <status>`. If the status is still `running`, poll
-`delegate_status`. The parked `bash` call now runs.
+Expect `approve <run id>: <status>`. If the status is still `running`, end the
+turn; the settle notice starts the next one. The parked `bash` call now runs.
 
 Deny instead:
 

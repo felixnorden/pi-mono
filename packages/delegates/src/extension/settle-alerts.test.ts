@@ -11,6 +11,7 @@ import { HostModelAdapter } from "../runtime/models.ts";
 import type { LogFields, LogLevel, LogSink } from "../runtime/log.ts";
 import { openTestSession, type TestSession } from "../../test-support/seams.ts";
 import {
+  MARKER_RETRY_LIMIT,
   SETTLE_COALESCE_MS,
   SETTLE_SCAN_LIMIT,
   settleHostFor,
@@ -48,6 +49,7 @@ const runDoc = (input: Record<string, unknown> = {}): Record<string, unknown> =>
   childRunIds: [],
   diagnostics: [],
   execution: "detached",
+  noticePending: true,
   maxTurns: null,
   resolution: "answered",
   failure: null,
@@ -169,7 +171,35 @@ it("two detached runs inside one window arrive as one message", async () => {
   }
 });
 
-it("a sync run is never noticed", async () => {
+it("a wait run that no caller holds is never noticed", async () => {
+  const fake = fakeDocRuntime({
+    docs: {
+      "delegates.run-index": { runIds: ["r#1"] },
+      "delegates.run:r#1": runDoc({ execution: "wait", noticePending: false }),
+    },
+  });
+  const spied = spyHost();
+  const announced = announceSpy();
+  const watch = startSettleAlerts({
+    runtime: fake.runtime,
+    host: spied.host,
+    announce: announced.announce,
+    log: recordingSink().sink,
+  });
+  try {
+    await flush();
+    fake.runtime.settle.emit({ runId: "r#1" });
+    fake.fireDelay(SETTLE_COALESCE_MS);
+    await flush();
+    assert.deepStrictEqual(spied.notices, []);
+    assert.strictEqual(announced.announced.length, 0);
+  } finally {
+    await watch.close();
+  }
+});
+
+it("a wait run a caller still holds is noticed when it settles", async () => {
+  // A launch or a control action returned before the run finished and kept the run id.
   const fake = fakeDocRuntime({
     docs: {
       "delegates.run-index": { runIds: ["r#1"] },
@@ -189,8 +219,207 @@ it("a sync run is never noticed", async () => {
     fake.runtime.settle.emit({ runId: "r#1" });
     fake.fireDelay(SETTLE_COALESCE_MS);
     await flush();
+    assert.deepStrictEqual(
+      spied.notices[0]?.rows.map((row) => row.runId),
+      ["r#1"],
+    );
+    assert.deepStrictEqual(announced.announced, [["r#1", 7]]);
+  } finally {
+    await watch.close();
+  }
+});
+
+it("a settlement a control result already announced is not noticed", async () => {
+  const fake = fakeDocRuntime({
+    docs: {
+      "delegates.run-index": { runIds: ["r#1"] },
+      "delegates.run:r#1": runDoc(),
+    },
+  });
+  const spied = spyHost();
+  const announced = announceSpy();
+  const watch = startSettleAlerts({
+    runtime: fake.runtime,
+    host: spied.host,
+    announce: announced.announce,
+    log: recordingSink().sink,
+  });
+  try {
+    await flush();
+    fake.runtime.settle.emit({ runId: "r#1" });
+    await flush();
+    // A control call that waited for the settlement commits the marker before the window.
+    fake.commitDoc("delegates.run:r#1", runDoc({ settledTaskId: 7 }));
+    fake.fireDelay(SETTLE_COALESCE_MS);
+    await flush();
     assert.deepStrictEqual(spied.notices, []);
     assert.strictEqual(announced.announced.length, 0);
+  } finally {
+    await watch.close();
+  }
+});
+
+it("a notice whose marker fails is retried without a second notice", async () => {
+  const fake = fakeDocRuntime({
+    docs: {
+      "delegates.run-index": { runIds: ["r#1"] },
+      "delegates.run:r#1": runDoc(),
+    },
+  });
+  const spied = spyHost();
+  const attempts: [string, number][] = [];
+  const announce = async (runId: string, taskId: number): Promise<void> => {
+    attempts.push([runId, taskId]);
+    if (attempts.length === 1) throw new Error("the store refused the commit");
+  };
+  const recorder = recordingSink();
+  const watch = startSettleAlerts({
+    runtime: fake.runtime,
+    host: spied.host,
+    announce,
+    log: recorder.sink,
+  });
+  try {
+    await flush();
+    fake.runtime.settle.emit({ runId: "r#1" });
+    fake.fireDelay(SETTLE_COALESCE_MS);
+    await flush();
+    assert.strictEqual(spied.notices.length, 1);
+    assert.strictEqual(attempts.length, 1);
+    assert.ok(recorder.entries.some((entry) => entry.code === "settle.notify_failed"));
+
+    fake.fireDelay(SETTLE_COALESCE_MS);
+    await flush();
+    assert.strictEqual(spied.notices.length, 1);
+    assert.deepStrictEqual(attempts, [
+      ["r#1", 7],
+      ["r#1", 7],
+    ]);
+  } finally {
+    await watch.close();
+  }
+});
+
+it("a control result for a group suppresses its children's rows too", async () => {
+  const fake = fakeDocRuntime({
+    docs: {
+      "delegates.run-index": { runIds: ["r#1"] },
+      "delegates.run:r#1": runDoc({ childRunIds: ["r#1:child:0"] }),
+      "delegates.run:r#1:child:0": runDoc({ taskId: 8, parentRunId: "r#1" }),
+    },
+  });
+  const spied = spyHost();
+  const announced = announceSpy();
+  const watch = startSettleAlerts({
+    runtime: fake.runtime,
+    host: spied.host,
+    announce: announced.announce,
+    log: recordingSink().sink,
+  });
+  try {
+    fake.runtime.settle.emit({ runId: "r#1" });
+    fake.runtime.settle.emit({ runId: "r#1:child:0" });
+    await flush();
+    // The control result carried the group and every child's outcome.
+    fake.commitDoc("delegates.run:r#1", runDoc({ childRunIds: ["r#1:child:0"], settledTaskId: 7 }));
+    fake.commitDoc(
+      "delegates.run:r#1:child:0",
+      runDoc({ taskId: 8, parentRunId: "r#1", settledTaskId: 8 }),
+    );
+    fake.fireDelay(SETTLE_COALESCE_MS);
+    await flush();
+    assert.deepStrictEqual(spied.notices, []);
+    assert.strictEqual(announced.announced.length, 0);
+  } finally {
+    await watch.close();
+  }
+});
+
+it("a delivery read that fails keeps the rows for the next window", async () => {
+  const fake = fakeDocRuntime({
+    docs: {
+      "delegates.run-index": { runIds: ["r#1"] },
+      "delegates.run:r#1": runDoc(),
+    },
+  });
+  const spied = spyHost();
+  const announced = announceSpy();
+  let fail = false;
+  const runtime = new Proxy(fake.runtime, {
+    get(target, property, receiver) {
+      if (property === "snapshot") {
+        return async (token: { readonly definition: { readonly kind: string } }, key?: string) => {
+          if (fail && token.definition.kind === "delegates.run")
+            throw new Error("the store failed");
+          return (target.snapshot as (token: unknown, key?: string) => Promise<unknown>)(
+            token,
+            key,
+          );
+        };
+      }
+      return Reflect.get(target, property, receiver);
+    },
+  });
+  const watch = startSettleAlerts({
+    runtime,
+    host: spied.host,
+    announce: announced.announce,
+    log: recordingSink().sink,
+  });
+  try {
+    await flush();
+    fake.runtime.settle.emit({ runId: "r#1" });
+    await flush();
+    fail = true;
+    fake.fireDelay(SETTLE_COALESCE_MS);
+    await flush();
+    assert.deepStrictEqual(spied.notices, []);
+
+    fail = false;
+    fake.fireDelay(SETTLE_COALESCE_MS);
+    await flush();
+    assert.deepStrictEqual(
+      spied.notices[0]?.rows.map((row) => row.runId),
+      ["r#1"],
+    );
+    assert.deepStrictEqual(announced.announced, [["r#1", 7]]);
+  } finally {
+    await watch.close();
+  }
+});
+
+it("a marker that keeps failing is retried three times", async () => {
+  const fake = fakeDocRuntime({
+    docs: {
+      "delegates.run-index": { runIds: ["r#1"] },
+      "delegates.run:r#1": runDoc(),
+    },
+  });
+  const spied = spyHost();
+  let attempts = 0;
+  const announce = async (): Promise<void> => {
+    attempts += 1;
+    throw new Error("the store refused the commit");
+  };
+  const watch = startSettleAlerts({
+    runtime: fake.runtime,
+    host: spied.host,
+    announce,
+    log: recordingSink().sink,
+  });
+  try {
+    await flush();
+    fake.runtime.settle.emit({ runId: "r#1" });
+    for (let window = 0; window < MARKER_RETRY_LIMIT; window += 1) {
+      fake.fireDelay(SETTLE_COALESCE_MS);
+      await flush();
+    }
+    assert.strictEqual(attempts, MARKER_RETRY_LIMIT);
+    assert.strictEqual(spied.notices.length, 1);
+
+    fake.fireDelay(SETTLE_COALESCE_MS);
+    await flush();
+    assert.strictEqual(attempts, MARKER_RETRY_LIMIT);
   } finally {
     await watch.close();
   }

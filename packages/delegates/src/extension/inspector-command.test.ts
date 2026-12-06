@@ -42,7 +42,7 @@ import {
   type InspectorCommandDeps,
 } from "./inspector-command.ts";
 import { OVERLAY_OPTIONS } from "../presentation/overlay.ts";
-import type { RequestNotice } from "../presentation/wording.ts";
+import type { RequestNotice, SettleNotice } from "../presentation/wording.ts";
 import { DEFAULT_INSPECT_SHORTCUT } from "../presentation/shortcut.ts";
 import { openTestSession, type TestSession } from "../../test-support/seams.ts";
 import type { SessionHandle } from "../runtime/handle.ts";
@@ -1223,6 +1223,40 @@ it("the Pi surface posts one bounded toast and one follow-up message", () => {
   assert.ok(sent.content.includes("Do not answer for them"), sent.content);
   assert.ok(sent.content.includes('"action":"decline"'), sent.content);
   assert.ok(!sent.content.includes('"label":"staging"' + "x"), sent.content);
+  assert.deepStrictEqual(stub.messages[0]?.options, {
+    deliverAs: "followUp",
+    triggerTurn: true,
+  });
+});
+
+it("a settle notice starts a turn, like a gate or a request", () => {
+  const stub = makeStubPi();
+  stub.activate();
+  const host = hostFor(stub.api, ctxOf(stub));
+  const notice: SettleNotice = {
+    rows: [
+      {
+        runId: "run:1",
+        definition: "scout",
+        outcome: "answered",
+        failure: null,
+        parentRunId: null,
+      },
+    ],
+  };
+  host.notifySettled(notice);
+
+  assert.strictEqual(stub.notices.length, 0);
+  assert.strictEqual(stub.messages.length, 1);
+  const sent = stub.messages[0]?.message as {
+    readonly customType: string;
+    readonly content: string;
+    readonly details: unknown;
+  };
+  assert.strictEqual(sent.customType, "delegates.settled");
+  assert.deepStrictEqual(sent.details, { runIds: ["run:1"] });
+  assert.ok(sent.content.includes("1 run settled."), sent.content);
+  assert.ok(sent.content.includes("end the turn when nothing is scheduled"), sent.content);
   assert.deepStrictEqual(stub.messages[0]?.options, {
     deliverAs: "followUp",
     triggerTurn: true,

@@ -26,7 +26,7 @@ import {
 } from "./toolkit.ts";
 import type { Context } from "@earendil-works/chord/context";
 import { conversationId, taskId } from "./ids.ts";
-import { nullLogSink, reasonOf, type LogSink } from "../runtime/log.ts";
+import { errorFields, nullLogSink, reasonOf, type LogSink } from "../runtime/log.ts";
 import {
   logRunFailed,
   nullSettleSignal,
@@ -61,6 +61,8 @@ export const RunMetadata = Schema.Struct({
   diagnostics: Schema.Array(Schema.String),
   /** The launch kind; `wait` for a document written before version 3. */
   execution: Execution,
+  /** A caller returned while this run was unfinished, so its settlement earns one notice. */
+  noticePending: Schema.Boolean,
   /** The budget the child ran with; `null` while no claim resolved one. */
   maxTurns: Schema.NullOr(Schema.Finite),
   /** The settle outcome, one per task; `null` until the task ends. */
@@ -87,20 +89,23 @@ export interface RunDocSeed {
 
 const VERSION_WITH_MODE = 2;
 const VERSION_WITH_TERMINAL_FACTS = 3;
+const VERSION_WITH_NOTICE_PENDING = 4;
 
 /**
- * Two migrations: version 1 may predate the run mode and the parent run id, or
- * already carry them; a version 2 document predates every terminal fact.
+ * Three migrations: version 1 may predate the run mode and the parent run id, or
+ * already carry them; a version 2 document predates every terminal fact; a
+ * version 3 document announced its detached runs and no wait run.
  */
-export const migrateRun = (value: JsonObject, fromVersion: number): RunMetadata & JsonObject =>
-  ({
+export const migrateRun = (value: JsonObject, fromVersion: number): RunMetadata & JsonObject => {
+  const execution = (value.execution ?? "wait") as Execution;
+  return {
     ...value,
     ...(fromVersion < VERSION_WITH_MODE
       ? { mode: value.mode ?? "single", parentRunId: value.parentRunId ?? null }
       : {}),
     ...(fromVersion < VERSION_WITH_TERMINAL_FACTS
       ? {
-          execution: value.execution ?? "wait",
+          execution,
           maxTurns: value.maxTurns ?? null,
           resolution: value.resolution ?? null,
           failure: value.failure ?? null,
@@ -108,11 +113,15 @@ export const migrateRun = (value: JsonObject, fromVersion: number): RunMetadata 
           retryCount: value.retryCount ?? 0,
         }
       : {}),
-  }) as unknown as RunMetadata & JsonObject;
+    ...(fromVersion < VERSION_WITH_NOTICE_PENDING
+      ? { noticePending: value.noticePending ?? execution === "detached" }
+      : {}),
+  } as unknown as RunMetadata & JsonObject;
+};
 
 export const RunDoc = defineDocFamily<RunMetadata & JsonObject, RunDocSeed & JsonObject>({
   kind: "delegates.run",
-  version: VERSION_WITH_TERMINAL_FACTS,
+  version: VERSION_WITH_NOTICE_PENDING,
   scope: "session",
   family: true,
   initial: (seed) => ({
@@ -130,6 +139,7 @@ export const RunDoc = defineDocFamily<RunMetadata & JsonObject, RunDocSeed & Jso
     childRunIds: [],
     diagnostics: [],
     execution: seed.execution ?? "wait",
+    noticePending: seed.execution === "detached",
     maxTurns: null,
     resolution: null,
     failure: null,
@@ -671,8 +681,53 @@ export const listedRuns = async (
 };
 
 /**
- * The only committer of the announced marker: the recorder's announcement path.
- * The snapshot guard keeps a vanished run from being re-created from a seed.
+ * Marks a run the caller still holds, and the children of a group it holds, so
+ * the settlement earns one notice. A detached run is marked at claim; a wait
+ * launch or a control action marks the run when it returns unfinished.
+ * Never clears: the announced marker is the one that bounds the notices. A run
+ * that settled before the marker landed emits one settle event here, because
+ * the recorder's event was spent on the unmarked document. Best effort: the
+ * caller already holds the run, so a commit that fails logs once and returns.
+ */
+export const recordNoticePending = async (
+  runtime: SessionRuntime,
+  runId: string,
+): Promise<void> => {
+  try {
+    const current = await runtime.snapshot(RunDoc, runId);
+    if (current === undefined || current.noticePending) return;
+    const children: string[] = [];
+    for (const childRunId of current.childRunIds) {
+      if ((await runtime.snapshot(RunDoc, childRunId)) !== undefined) children.push(childRunId);
+    }
+    const marked = [runId, ...children];
+    await runtime.run((context) =>
+      runtime.harness.commit(async (tx) => {
+        const doc = await tx.doc(RunDoc, runId, { definition: "", lane: "default" });
+        doc.noticePending = true;
+        for (const childRunId of children) {
+          const child = await tx.doc(RunDoc, childRunId, { definition: "", lane: "default" });
+          child.noticePending = true;
+        }
+      }, context),
+    );
+    // A run can settle between the first read and this commit. Its one settle
+    // event is already spent on a document that carried no marker, so the marker
+    // that just landed has to announce itself.
+    for (const markedRunId of marked) {
+      const doc = await runtime.snapshot(RunDoc, markedRunId);
+      if (doc !== undefined && doc.resolution !== null) runtime.settle.emit({ runId: markedRunId });
+    }
+  } catch (error) {
+    // The run is claimed or controlled already; a lost marker costs one notice.
+    runtime.log.write("warn", "settle.notify_failed", { runId, ...errorFields(error) });
+  }
+};
+
+/**
+ * The committers of the announced marker: the recorder's announcement path,
+ * and a control call whose result already carried the terminal outcome. The
+ * snapshot guard keeps a vanished run from being re-created from a seed.
  */
 export const recordAnnouncement = async (
   runtime: SessionRuntime,
@@ -686,4 +741,21 @@ export const recordAnnouncement = async (
       doc.settledTaskId = taskId;
     }, context),
   );
+};
+
+/**
+ * The announcement a tool result makes on its own behalf. It is bookkeeping: a
+ * commit that fails costs one notice and never the call, so it logs and
+ * returns. The settle watcher keeps the throwing form, because it retries.
+ */
+export const announceOrLog = async (
+  runtime: SessionRuntime,
+  runId: string,
+  taskId: number,
+): Promise<void> => {
+  try {
+    await recordAnnouncement(runtime, runId, taskId);
+  } catch (error) {
+    runtime.log.write("warn", "settle.notify_failed", { runId, ...errorFields(error) });
+  }
 };

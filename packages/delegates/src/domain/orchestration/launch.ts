@@ -15,6 +15,7 @@ import {
 } from "../definitions.ts";
 import {
   claimLaunch,
+  recordNoticePending,
   resolverFor,
   RunDoc,
   RunIndexDoc,
@@ -30,7 +31,7 @@ import { FanoutRequest, type FanoutChild, type FanoutInput, type FanoutPolicy } 
 import { REVIEW_INSTRUCTION } from "./review.ts";
 import { CODING_EXTENSION } from "../names.ts";
 import { waitForRun } from "./run-wait.ts";
-import { viewRun, type RunView } from "../view.ts";
+import { isTerminalStatus, viewRun, type RunView } from "../view.ts";
 import { failedText } from "../../presentation/wording.ts";
 import { taskId as toTaskId } from "../ids.ts";
 
@@ -312,6 +313,8 @@ const finish = async (
     await runtime.run((context) => runtime.harness.waitForTask(toTaskId(taskId), context));
   }
   const view = await viewRun(runId, runtime);
+  // The caller keeps a run id for an unfinished run, so its settlement must reach it.
+  if (!isTerminalStatus(view.status)) await recordNoticePending(runtime, runId);
   return { view, text: textFor(view) };
 };
 

@@ -74,3 +74,33 @@ export const RunDocV2 = defineDocFamily<JsonObject, JsonObject>({
   }),
   checkpointWhen: () => true,
 });
+
+/** The run document as version 3 wrote it: every terminal fact, and no notice marker. */
+export const RunDocV3 = defineDocFamily<JsonObject, JsonObject>({
+  kind: "delegates.run",
+  version: 3,
+  scope: "session",
+  family: true,
+  initial: (seed) => ({
+    definition: seed.definition ?? "",
+    mode: seed.mode ?? "single",
+    lane: seed.lane ?? "default",
+    requestedAgent: "",
+    task: "",
+    requestId: "",
+    attempt: 1,
+    childConversationId: null,
+    taskId: null,
+    gateRunId: "",
+    parentRunId: seed.parentRunId ?? null,
+    childRunIds: [],
+    diagnostics: [],
+    execution: seed.execution ?? "wait",
+    maxTurns: null,
+    resolution: null,
+    failure: null,
+    settledTaskId: null,
+    retryCount: 0,
+  }),
+  checkpointWhen: () => true,
+});

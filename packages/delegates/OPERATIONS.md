@@ -48,9 +48,13 @@ Each entry has `ts`, `level`, `code` and primitive fields. `level` is `debug`,
   fanout or review group writes no second line: the failed child writes its own.
 - `run.settled` — `info`: the headless settle notice, one line per coalesced
   batch. Fields: `runs`, `detail`.
-- `settle.notify_failed` — `warn`: a settle message the host refused
-  synchronously; the runs stay unannounced and the next window retries.
-  `pi.sendMessage` is fire-and-forget, so a later rejection is not visible here.
+- `settle.notify_failed` — `warn`: the host refused a settle message
+  synchronously, so its rows stay pending for the next window, or the announced
+  marker did not commit. The settle watcher retries a failed marker for at most
+  three windows without repeating the notice; past that the row is left to the
+  start scan. A marker a launch or a control result writes is best effort: it
+  logs once and never fails that call. `pi.sendMessage` is fire-and-forget, so a
+  later rejection is not visible here.
 - `retry.observer_failed` — `warn`: the retry observer could not start; no retry
   is counted in that session.
 - `settle.scan_truncated` — `info`: the start scan looked at the newest 200 run

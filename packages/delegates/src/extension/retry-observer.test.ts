@@ -45,6 +45,7 @@ const runDoc = (input: Record<string, unknown> = {}): Record<string, unknown> =>
   childRunIds: [],
   diagnostics: [],
   execution: "wait",
+  noticePending: false,
   maxTurns: null,
   resolution: null,
   failure: null,

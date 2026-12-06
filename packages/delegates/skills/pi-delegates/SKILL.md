@@ -72,8 +72,8 @@ the group summary.
 | ---------- | ------------------------------------------------------------------------ |
 | `answered` | Use the answer. Relay it with its evidence.                              |
 | `waiting`  | Ask the user about the gate, unless they asked you to decide. See Gates. |
-| `running`  | Keep the run id, do other work, then poll `delegate_status`.             |
-| `queued`   | Wait for a slot. Keep the run id and poll `delegate_status`.             |
+| `running`  | Keep the run id. End the turn; the settle notice starts the next one.    |
+| `queued`   | Keep the run id. End the turn; the settle notice starts the next one.    |
 | `failed`   | Read the diagnostic. Resume or report. Do not retry blindly.             |
 | `stopped`  | Resume when the work still matters.                                      |
 | `denied`   | Report the denial. Do not retry the same call.                           |
@@ -89,8 +89,13 @@ result is the aggregate disposition. Call `delegate_status` to read child
 answers and reviewer notes. A review task must contain the diff or the files to
 read. Reviewers do not see this conversation.
 
-A `waiting` group with no gate is a fanout whose children still run. Poll
-`delegate_status`. There is nothing to decide.
+A `waiting` group with no gate is a fanout whose children still run. Keep the
+run id, end the turn, and let the settle notice wake you. There is nothing to
+decide.
+
+Do not wait inside your turn. Never run `sleep`, and never poll
+`delegate_status` in a loop: the settle notice is the signal that the run is
+done, and it starts a turn of its own.
 
 ## Detached runs
 
@@ -99,9 +104,10 @@ deadline. Use it when the turn should continue while the child works.
 
 Two things can follow a detached launch:
 
-- One status notice arrives when the run settles. It starts no turn.
-  It needs no reply. Call `delegate_status` when you need the answer.
-- A gate or request alert starts a turn. It needs a decision, so answer it.
+- One status notice arrives when the run settles. It starts a turn, so it can
+  continue your plan. It needs no decision; read the answer with
+  `delegate_status`, then end the turn when nothing is scheduled.
+- A gate or request alert starts a turn too. It needs a decision, so answer it.
 
 A detached group waits up to 5 seconds for its children to start, so the answer
 names one row per child. Read child answers from `delegate_status`, not from the

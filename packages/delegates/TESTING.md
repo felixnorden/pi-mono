@@ -322,7 +322,8 @@ Then:
 { "action": "steer", "run": "<run id>", "message": "stop the command and answer now" }
 ```
 
-Expect `steer <run id>: <status>`. Poll until answered. Start another long run.
+Expect `steer <run id>: <status>`. End the turn; the settle notice starts the
+next one when the child answers. Start another long run.
 Call `{ "action": "stop", "run": "<run id>" }` and expect
 `stop <run id>: stopped`.
 Resume it with `{ "action": "resume", "run": "<run id>" }`. Expect the same
@@ -335,6 +336,26 @@ with delegate_control and a larger maxTurns, or split the task.` Resume it with
 `{ "action": "resume", "run": "<run id>", "maxTurns": 5 }`. Expect the same run
 id, a settled status, and `· turns 5` on its run line. Resume again with
 `"maxTurns": 5` and expect a refusal naming `maxTurns 5`.
+
+**`G8` — the settle notice.** Launch a detached builder; the deadline does not
+apply:
+
+```json
+{
+  "request": {
+    "kind": "single",
+    "agent": "builder",
+    "task": "run the shell command sleep 15, then reply with late",
+    "execution": "detached"
+  }
+}
+```
+
+Expect `Run <run id> is running.` or `Run <run id> is queued.` at once, with no
+long block, and `· detached` at the end of the run line in `delegate_status`.
+End the turn. Expect one settle message naming the run and `answered`, and a new
+turn that starts without a user prompt. Expect that turn to read the run with
+`delegate_status`, report the answer and end.
 
 ## 6. Admission (`A`)
 
