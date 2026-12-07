@@ -1,6 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { JsonObject, Observer, WatchCall, WatchEnd } from "@earendil-works/pi-durable";
+import type { JsonObject, Observer, WatchCall } from "@earendil-works/pi-durable";
 import type { SessionRuntime } from "../src/runtime/session.ts";
+import type { RetryPolicy } from "../src/runtime/retry.ts";
 import { nullLogSink, type LogSink } from "../src/runtime/log.ts";
 import type { Timers } from "../src/runtime/clock.ts";
 import { makeSettleSignal } from "../src/domain/settlement.ts";
@@ -37,6 +38,8 @@ export interface FakeDocRuntime {
   readonly attached: () => readonly string[];
   /** Every observer advance the double delivered. */
   readonly advances: () => number;
+  /** Every retry policy the double was given, in call order. */
+  readonly retries: () => readonly RetryPolicy[];
 }
 
 /** A family key or a conversation id is part of an address; a session document has no key. */
@@ -179,6 +182,21 @@ export const fakeDocRuntime = (
     });
 
   const settle = makeSettleSignal();
+  const retries: RetryPolicy[] = [];
+  // The double retries without waiting: a test proves a policy crossed the
+  // seam, and `retry.test.ts` proves the policy's timing on a test clock.
+  const retry = async <A>(operation: () => Promise<A>, policy: RetryPolicy): Promise<A> => {
+    retries.push(policy);
+    let last: unknown;
+    for (let attempt = 1; attempt <= Math.max(1, policy.attempts); attempt += 1) {
+      try {
+        return await operation();
+      } catch (error) {
+        last = error;
+      }
+    }
+    throw last;
+  };
   const runtime = {
     snapshot,
     settle,
@@ -188,6 +206,7 @@ export const fakeDocRuntime = (
     state: { kind: "ready" },
     onState: () => () => {},
     run,
+    retry,
     harness,
   } as unknown as SessionRuntime;
 
@@ -230,11 +249,12 @@ export const fakeDocRuntime = (
       if (observer === undefined) return;
       observers.delete(address);
       observes.delete(address);
-      observer.end({ kind: "ended" } as WatchEnd);
+      observer.end({ kind: "ended" });
     },
     attaches,
     detaches,
     attached: () => [...observers.keys()],
     advances: () => advances,
+    retries: () => [...retries],
   };
 };

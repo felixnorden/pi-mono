@@ -38,7 +38,7 @@ export const countingRuntime = (runtime: SessionRuntime): CountingRuntime => {
       const value = Reflect.get(target, property, target) as unknown;
       return typeof value === "function" ? value.bind(target) : value;
     },
-  }) as SessionRuntime;
+  });
   return {
     runtime: proxy,
     reads,

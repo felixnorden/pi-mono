@@ -4,6 +4,7 @@ import type { Timers } from "../../runtime/clock.ts";
 import { fakeDocRuntime } from "../../../test-support/fake-doc-runtime.ts";
 import { textFor } from "./launch.ts";
 import { ATTENTION_BACKSTOP_MS, ATTENTION_RETRY_MS, waitForRun, waitForTask } from "./run-wait.ts";
+import { READ_ATTEMPTS, READ_RETRY_MS } from "../../runtime/retry.ts";
 import { gateKey } from "./gates.ts";
 import type { RequestIndexRow } from "./requests.ts";
 import type { RunView } from "../view.ts";
@@ -46,6 +47,7 @@ const neverRuntime = (state: { aborted: boolean }): SessionRuntime =>
         if (signal?.aborted ?? false) abort();
         else signal?.addEventListener("abort", abort, { once: true });
       }),
+    retry: <A>(operation: () => Promise<A>): Promise<A> => operation(),
     harness: { waitForTask: () => new Promise(() => {}) },
   }) as unknown as SessionRuntime;
 
@@ -188,6 +190,46 @@ it("an absent index attaches on a retry, not a read loop", async () => {
     fake.delays().join(","),
   );
   assert.ok(!fake.delays().includes(50), fake.delays().join(","));
+});
+
+it("a failed check retries on its own policy before the backstop", async () => {
+  const fake = fakeDocRuntime({ now: () => 1_500, docs: emptyIndexes });
+  let failures = 1;
+  const runtime = new Proxy(fake.runtime, {
+    get(target, property) {
+      if (property === "snapshot") {
+        return (token: unknown, key?: string) => {
+          if (failures > 0) {
+            failures -= 1;
+            return Promise.reject(new Error("read failed"));
+          }
+          return (target.snapshot as (doc: unknown, docKey?: string) => Promise<unknown>)(
+            token,
+            key,
+          );
+        };
+      }
+      const value = Reflect.get(target, property, target) as unknown;
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  }) as SessionRuntime;
+  const pending = waitForRun(
+    { runtime, timers: fake.timers },
+    { runId: "run:abc", taskId: 7, waitMs: 5_000 },
+  );
+  await flush();
+
+  assert.deepStrictEqual(fake.retries()[0], { attempts: READ_ATTEMPTS, everyMs: READ_RETRY_MS });
+  assert.strictEqual(failures, 0);
+  fake.commitDoc("delegates.request-index", { rows: [requestRow()] });
+
+  assert.strictEqual(await pending, "request");
+  // The backstop arms the only wall-clock timer; the retry owns its own wait.
+  assert.deepStrictEqual(
+    fake.delays().filter((delay) => delay !== ATTENTION_BACKSTOP_MS),
+    [],
+    fake.delays().join(","),
+  );
 });
 
 it("a gate wakes the wait and stops the poll", async () => {

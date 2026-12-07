@@ -261,13 +261,14 @@ export interface LaunchResult {
 }
 
 /** The run text one tool returns: the answer, the waiting reason or the status. */
-export const textFor = (view: RunView): string => {
-  switch (view.status) {
-    case "answered":
-      return view.mode === "fanout" || view.mode === "review"
+export const textFor = (view: RunView): string =>
+  Match.value(view.status).pipe(
+    Match.when("answered", () =>
+      view.mode === "fanout" || view.mode === "review"
         ? `Run ${view.runId}: ${view.answer ?? ""}`
-        : (view.answer ?? "");
-    case "waiting": {
+        : (view.answer ?? ""),
+    ),
+    Match.when("waiting", () => {
       const parts = [
         ...(view.gates.length > 0 ? [`gate ${view.gates.join(", ")}`] : []),
         ...(view.requests.length > 0 ? [`request ${view.requests.join(", ")}`] : []),
@@ -276,21 +277,18 @@ export const textFor = (view: RunView): string => {
       return parts.length > 0
         ? `Run ${view.runId} waits for ${parts.join(" and ")}.`
         : `Run ${view.runId} is running.`;
-    }
-    case "running":
-      return `Run ${view.runId} is running.`;
-    case "queued":
-      return `Run ${view.runId} is queued.`;
-    case "stopped":
-      return `Run ${view.runId} is stopped. Resume it with delegate_control.`;
-    case "denied":
-      return view.diagnostic === null
+    }),
+    Match.when("running", () => `Run ${view.runId} is running.`),
+    Match.when("queued", () => `Run ${view.runId} is queued.`),
+    Match.when("stopped", () => `Run ${view.runId} is stopped. Resume it with delegate_control.`),
+    Match.when("denied", () =>
+      view.diagnostic === null
         ? `Run ${view.runId} was denied.`
-        : `Run ${view.runId} was denied: ${view.diagnostic}.`;
-    case "failed":
-      return failedText(view);
-  }
-};
+        : `Run ${view.runId} was denied: ${view.diagnostic}.`,
+    ),
+    Match.when("failed", () => failedText(view)),
+    Match.exhaustive,
+  );
 
 const finish = async (
   runId: string,

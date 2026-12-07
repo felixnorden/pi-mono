@@ -1,5 +1,9 @@
 {
   "extends": "../../tsconfig.json",
+  // The root program leaves the manual snippet out, because it imports the
+  // published name that only this package maps. Keep it here, so `tsc` in this
+  // package checks the fixture against the real API.
+  "exclude": ["**/.worktrees/**"],
   "compilerOptions": {
     // The manual fixture at `scripts/manual/` imports the package by name, the
     // same way a copied fixture does. Map the name to the package entry points

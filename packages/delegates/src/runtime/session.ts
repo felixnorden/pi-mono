@@ -16,6 +16,7 @@ import { Effect } from "effect";
 import { join } from "node:path";
 import { DurableBridge, type HarnessCalls } from "./bridge.ts";
 import { type DelegatesConfig } from "./config.ts";
+import { RetryAttemptFailed, retryPromise, type RetryPolicy } from "./retry.ts";
 import { createDelegatesRegistry, type DelegatesTasks } from "./extensions.ts";
 import type { DefinitionCatalogue } from "../domain/definitions.ts";
 import { sweepRequests } from "../domain/orchestration/requests.ts";
@@ -50,6 +51,8 @@ export interface SessionRuntime {
     operation: (context: Context) => Promise<A>,
     signal?: AbortSignal,
   ) => Promise<A>;
+  /** One operation, retried on the session's clock; the last failure wins. */
+  readonly retry: <A>(operation: () => Promise<A>, policy: RetryPolicy) => Promise<A>;
   readonly config: DelegatesConfig;
   /** The one log sink a surface writes diagnostics and failures to. */
   readonly log: LogSink;
@@ -166,6 +169,14 @@ export const buildSessionRuntime = async (
   const run = <A>(operation: (context: Context) => Promise<A>, signal?: AbortSignal): Promise<A> =>
     Effect.runPromise(bridge.call(operation), signal === undefined ? undefined : { signal });
 
+  // The retry policy lives on the session's clock, so the domain never arms a
+  // second timer for a failed attempt.
+  const retry = <A>(operation: () => Promise<A>, policy: RetryPolicy): Promise<A> =>
+    Effect.runPromise(retryPromise(operation, policy)).catch((error: unknown): never => {
+      // A promise boundary keeps the operation's own error, as `run` does.
+      throw error instanceof RetryAttemptFailed ? error.cause : error;
+    });
+
   core.setState({ kind: "ready" });
   core.harness.resume();
 
@@ -192,6 +203,7 @@ export const buildSessionRuntime = async (
     ...shared,
     bridge,
     run,
+    retry,
     get state() {
       return state();
     },

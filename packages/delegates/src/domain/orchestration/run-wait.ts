@@ -3,6 +3,7 @@ import type { SessionRuntime } from "../../runtime/session.ts";
 import type { Timers } from "../../runtime/clock.ts";
 import { observeSessionDoc, type Detach } from "../../runtime/observe.ts";
 import { errorFields } from "../../runtime/log.ts";
+import { READ_ATTEMPTS, READ_RETRY_MS } from "../../runtime/retry.ts";
 import { GateIndexDoc, pendingGates } from "./gates.ts";
 import { RequestIndexDoc } from "./requests.ts";
 import { taskId as toTaskId } from "../ids.ts";
@@ -73,9 +74,9 @@ const abortRacer = (signal: AbortSignal | undefined): Racer<"aborted"> => {
  * One racer over both indexes. It attaches to the gate index and the request
  * index; an advance only records, and one check outside the sink resolves when
  * this run has a pending gate or request. A retry attaches again while an index
- * is absent, and a backstop re-checks after a missed push. Only a found gate or
- * request resolves the racer; `cancel` clears both timers and detaches both
- * observations.
+ * is absent, a failed check retries on `runtime.retry`, and a backstop
+ * re-checks after a missed push. Only a found gate or request resolves the
+ * racer; `cancel` clears both timers and detaches both observations.
  */
 const attention = (
   runtime: SessionRuntime,
@@ -106,23 +107,28 @@ const attention = (
   };
 
   const check = (): Promise<void> => {
+    /** One decision pass; a read that fails throws, so the retry re-runs the pass. */
+    const evaluate = async (): Promise<void> => {
+      if (cancelled || settled) return;
+      const index = await runtime.snapshot(RequestIndexDoc);
+      if (cancelled || settled) return;
+      const now = runtime.now();
+      const waiting = (index?.rows ?? []).some(
+        (row) =>
+          row.runId === runId &&
+          row.status === "pending" &&
+          (row.deadline <= 0 || now < row.deadline),
+      );
+      const gates = await pendingGates(runtime, runId);
+      if (cancelled || settled) return;
+      // A pending gate keeps precedence over a request, so approve/deny ordering is unchanged.
+      if (gates.length > 0) settle("gate");
+      else if (waiting) settle("request");
+    };
+
     chain = chain
       .then(async () => {
-        if (cancelled || settled) return;
-        const index = await runtime.snapshot(RequestIndexDoc);
-        if (cancelled || settled) return;
-        const now = runtime.now();
-        const waiting = (index?.rows ?? []).some(
-          (row) =>
-            row.runId === runId &&
-            row.status === "pending" &&
-            (row.deadline <= 0 || now < row.deadline),
-        );
-        const gates = await pendingGates(runtime, runId);
-        if (cancelled || settled) return;
-        // A pending gate keeps precedence over a request, so approve/deny ordering is unchanged.
-        if (gates.length > 0) settle("gate");
-        else if (waiting) settle("request");
+        await runtime.retry(evaluate, { attempts: READ_ATTEMPTS, everyMs: READ_RETRY_MS });
       })
       .catch(log);
     return chain;

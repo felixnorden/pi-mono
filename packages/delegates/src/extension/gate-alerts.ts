@@ -2,6 +2,7 @@ import type { Detach } from "../runtime/observe.ts";
 import { observeSessionDoc } from "../runtime/observe.ts";
 import { GateDoc, GateIndexDoc } from "../domain/orchestration/gates.ts";
 import { errorFields } from "../runtime/log.ts";
+import { READ_ATTEMPTS, READ_RETRY_MS } from "../runtime/retry.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
 import type { GateNotice } from "../presentation/wording.ts";
 
@@ -29,7 +30,9 @@ export interface GateAlertWatch {
  * One session-level gate watcher. It starts with the runtime, not with the
  * inspector, so turning the inspector off does not silence an approval. The
  * gate index attaches when it exists; while it is absent, one timer retries.
- * Announced ids are session entries, so a reload does not repeat an alert.
+ * A failed read pass retries on `runtime.retry`, so a transient failure does
+ * not drop the alert until the next change. Announced ids are session entries,
+ * so a reload does not repeat an alert.
  */
 export const startGateAlerts = (deps: GateAlertDeps): GateAlertWatch => {
   let closed = false;
@@ -49,34 +52,39 @@ export const startGateAlerts = (deps: GateAlertDeps): GateAlertWatch => {
     log(error);
   }
 
+  /** One alert pass; a read that fails throws, so the retry re-runs the pass. */
+  const announce = async (): Promise<void> => {
+    if (closed) return;
+    const index = await deps.runtime.snapshot(GateIndexDoc);
+    if (index === undefined) return;
+    for (const key of index.keys) {
+      if (closed) return;
+      const record = await deps.runtime.snapshot(GateDoc, key);
+      if (record?.status !== "pending") continue;
+      const id = `gate:${record.runId}:${record.gate}`;
+      if (announced.has(id)) continue;
+      announced.add(id);
+      try {
+        deps.host.notifyGate(
+          {
+            id,
+            runId: record.runId,
+            gate: record.gate,
+            childRunIds: [...record.childRunIds],
+          },
+          deps.shortcut,
+        );
+        deps.host.appendGateAlert(id);
+      } catch (error) {
+        log(error);
+      }
+    }
+  };
+
   const check = (): Promise<void> => {
     chain = chain
       .then(async () => {
-        if (closed) return;
-        const index = await deps.runtime.snapshot(GateIndexDoc);
-        if (index === undefined) return;
-        for (const key of index.keys) {
-          if (closed) return;
-          const record = await deps.runtime.snapshot(GateDoc, key);
-          if (record?.status !== "pending") continue;
-          const id = `gate:${record.runId}:${record.gate}`;
-          if (announced.has(id)) continue;
-          announced.add(id);
-          try {
-            deps.host.notifyGate(
-              {
-                id,
-                runId: record.runId,
-                gate: record.gate,
-                childRunIds: [...record.childRunIds],
-              },
-              deps.shortcut,
-            );
-            deps.host.appendGateAlert(id);
-          } catch (error) {
-            log(error);
-          }
-        }
+        await deps.runtime.retry(announce, { attempts: READ_ATTEMPTS, everyMs: READ_RETRY_MS });
       })
       .catch(log);
     return chain;

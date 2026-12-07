@@ -123,7 +123,7 @@ const scriptedStream = (
   const toolMessage: AssistantMessage | undefined =
     options.toolCall === undefined
       ? undefined
-      : ({
+      : {
           ...answerMessage("", model),
           content: [
             {
@@ -134,7 +134,7 @@ const scriptedStream = (
             },
           ],
           stopReason: "toolUse",
-        } as AssistantMessage);
+        };
   let ended = false;
   const finish = (): void => {
     if (ended) return;

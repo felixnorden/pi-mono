@@ -47,8 +47,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
-    "lint": "oxlint && oxlint --type-aware -A all -D typescript/unbound-method",
-    "lint:fix": "oxlint --fix",
+    "lint": "oxlint --deny-warnings && oxlint --type-aware -A all -D typescript/unbound-method",
+    "lint:fix": "oxlint --fix --deny-warnings",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
     "check:identity": "bun run scripts/check-dependency-identity.ts"

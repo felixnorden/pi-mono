@@ -135,6 +135,43 @@ it("the watcher attaches after the first gate creates the index", async () => {
   }
 });
 
+it("a failed read pass retries and still alerts", async () => {
+  const stub = makeStubPi({ mode: "tui" });
+  const session = await openRuntime();
+  await seedEmptyIndex(session);
+  const state = { failures: 0 };
+  // The first gate-record read fails; only the retry on the clock can recover it.
+  const runtime = new Proxy(session, {
+    get(target, property) {
+      if (property === "snapshot") {
+        return (token: unknown, key?: string) => {
+          if (token === GateDoc && key !== undefined && state.failures === 0) {
+            state.failures = 1;
+            return Promise.reject(new Error("read failed"));
+          }
+          return (target.snapshot as (doc: unknown, docKey?: string) => Promise<unknown>)(
+            token,
+            key,
+          );
+        };
+      }
+      const value = Reflect.get(target, property, target) as unknown;
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  }) as TestSession;
+  const watch = start(stub, runtime);
+  try {
+    await seedGate(runtime, { runId: "run:fan", gate: "deploy" });
+
+    await waitFor(() => stub.notices.length === 1, "the retried pass alerted", 3_000);
+    assert.strictEqual(state.failures, 1);
+    assert.strictEqual(stub.messages.length, 1);
+  } finally {
+    await watch.close();
+    await session.close();
+  }
+});
+
 it("a restarted watcher does not repeat an announced gate", async () => {
   const stub = makeStubPi({ mode: "tui" });
   const runtime = await openRuntime();
@@ -189,6 +226,50 @@ it("the active inspector does not duplicate the watcher's alert", async () => {
     await teardownInspector({ markOff: false });
     await watch.close();
     await runtime.close();
+  }
+});
+
+it("a read that never recovers logs the read error, not the retry wrapper", async () => {
+  const stub = makeStubPi({ mode: "tui" });
+  const entries: { level: LogLevel; code: string; fields: LogFields }[] = [];
+  const sink: LogSink = {
+    write: (level, code, fields = {}) => {
+      entries.push({ level, code, fields });
+    },
+  };
+  const session = await openRuntime(sink);
+  await seedEmptyIndex(session);
+  // Every attempt on the gate record fails, so the retry runs out and the
+  // watcher logs the failure its pass carried.
+  const runtime = new Proxy(session, {
+    get(target, property) {
+      if (property === "snapshot") {
+        return (token: unknown, key?: string) =>
+          token === GateDoc && key !== undefined
+            ? Promise.reject(new Error("read failed"))
+            : (target.snapshot as (doc: unknown, docKey?: string) => Promise<unknown>)(token, key);
+      }
+      const value = Reflect.get(target, property, target) as unknown;
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  }) as TestSession;
+  const watch = start(stub, runtime);
+  try {
+    await seedGate(runtime, { runId: "run:fan", gate: "deploy" });
+
+    await waitFor(
+      () => entries.some((entry) => entry.code === "inspector.gate_alert_failed"),
+      "the failed pass was logged",
+      3_000,
+    );
+    const failure = entries.find((entry) => entry.code === "inspector.gate_alert_failed");
+    assert.strictEqual(failure?.level, "warn");
+    assert.strictEqual(failure?.fields.error, "Error");
+    assert.strictEqual(failure?.fields.detail, "read failed");
+    assert.strictEqual(stub.notices.length, 0);
+  } finally {
+    await watch.close();
+    await session.close();
   }
 });
 
