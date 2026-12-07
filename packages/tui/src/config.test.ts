@@ -28,6 +28,12 @@ import {
 
 const TEST_PATH = "/tmp/tui-test/tui.json";
 
+/**
+ * A fixture file's text: arbitrary JSON, because some fixtures are deliberately
+ * invalid and no config schema can encode them.
+ */
+const jsonText = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
 it("the defaults are the registry's defaults", () => {
   // Arrange: the registry-derived expected values. Each mapping is explicit
   // because the flag name and the fact key are not always the same.
@@ -203,7 +209,7 @@ it.effect("load twice returns the same defaults", () =>
 
 it.effect("load applies a top-level partial override", () =>
   Effect.gen(function* () {
-    const mem = makeMemFs({ [TEST_PATH]: JSON.stringify({ enabled: false }) });
+    const mem = makeMemFs({ [TEST_PATH]: jsonText({ enabled: false }) });
     const cfg = yield* runWithMem(
       mem,
       Effect.gen(function* () {
@@ -221,7 +227,7 @@ it.effect("load applies a top-level partial override", () =>
 
 it.effect("load returns vim on when the file stores it", () =>
   Effect.gen(function* () {
-    const mem = makeMemFs({ [TEST_PATH]: JSON.stringify({ vim: true }) });
+    const mem = makeMemFs({ [TEST_PATH]: jsonText({ vim: true }) });
     const cfg = yield* runWithMem(
       mem,
       Effect.gen(function* () {
@@ -240,7 +246,7 @@ it.effect("load returns vim on when the file stores it", () =>
 
 it.effect("load defaults vim to off when the file omits it", () =>
   Effect.gen(function* () {
-    const mem = makeMemFs({ [TEST_PATH]: JSON.stringify({ enabled: true }) });
+    const mem = makeMemFs({ [TEST_PATH]: jsonText({ enabled: true }) });
     const cfg = yield* runWithMem(
       mem,
       Effect.gen(function* () {
@@ -254,7 +260,7 @@ it.effect("load defaults vim to off when the file omits it", () =>
 
 it.effect("load applies a nested partial override", () =>
   Effect.gen(function* () {
-    const mem = makeMemFs({ [TEST_PATH]: JSON.stringify({ icons: { mode: "nerd" } }) });
+    const mem = makeMemFs({ [TEST_PATH]: jsonText({ icons: { mode: "nerd" } }) });
     const cfg = yield* runWithMem(
       mem,
       Effect.gen(function* () {
@@ -271,7 +277,7 @@ it.effect("load applies a nested partial override", () =>
 it.effect("load applies a partial footer override", () =>
   Effect.gen(function* () {
     const mem = makeMemFs({
-      [TEST_PATH]: JSON.stringify({ footerSegments: { cwd: false, gitCommit: true } }),
+      [TEST_PATH]: jsonText({ footerSegments: { cwd: false, gitCommit: true } }),
     });
     const cfg = yield* runWithMem(
       mem,
@@ -289,7 +295,7 @@ it.effect("load applies a partial footer override", () =>
 
 it.effect("load accepts an explicit valid settingsLanguage", () =>
   Effect.gen(function* () {
-    const mem = makeMemFs({ [TEST_PATH]: JSON.stringify({ settingsLanguage: "en" }) });
+    const mem = makeMemFs({ [TEST_PATH]: jsonText({ settingsLanguage: "en" }) });
     const cfg = yield* runWithMem(
       mem,
       Effect.gen(function* () {
@@ -304,7 +310,7 @@ it.effect("load accepts an explicit valid settingsLanguage", () =>
 
 it.effect("load fails with ConfigParseError for an invalid icon mode", () =>
   Effect.gen(function* () {
-    const mem = makeMemFs({ [TEST_PATH]: JSON.stringify({ icons: { mode: "bogus" } }) });
+    const mem = makeMemFs({ [TEST_PATH]: jsonText({ icons: { mode: "bogus" } }) });
     const tag = yield* runWithMem(
       mem,
       Effect.gen(function* () {
@@ -342,7 +348,7 @@ it.effect("load fails with ConfigParseError for invalid JSON", () =>
 
 it.effect("load fails with ConfigParseError for a wrong-typed field", () =>
   Effect.gen(function* () {
-    const mem = makeMemFs({ [TEST_PATH]: JSON.stringify({ enabled: "yes" }) });
+    const mem = makeMemFs({ [TEST_PATH]: jsonText({ enabled: "yes" }) });
     const tag = yield* runWithMem(
       mem,
       Effect.gen(function* () {
@@ -361,7 +367,7 @@ it.effect("load fails with ConfigParseError for a wrong-typed field", () =>
 
 it.effect("load ignores unknown keys", () =>
   Effect.gen(function* () {
-    const mem = makeMemFs({ [TEST_PATH]: JSON.stringify({ enabled: true, futureKey: 1 }) });
+    const mem = makeMemFs({ [TEST_PATH]: jsonText({ enabled: true, futureKey: 1 }) });
     const cfg = yield* runWithMem(
       mem,
       Effect.gen(function* () {
@@ -411,7 +417,7 @@ it.effect("load fails with ConfigWriteError when creating the default file fails
 
 it.effect("load fails with ConfigParseError for an unsupported settingsLanguage", () =>
   Effect.gen(function* () {
-    const mem = makeMemFs({ [TEST_PATH]: JSON.stringify({ settingsLanguage: "zh" }) });
+    const mem = makeMemFs({ [TEST_PATH]: jsonText({ settingsLanguage: "zh" }) });
     const tag = yield* runWithMem(
       mem,
       Effect.gen(function* () {
@@ -440,7 +446,7 @@ it.effect("save writes the config and load reads it back", () =>
       }),
     );
     assert.deepStrictEqual(cfg, DEFAULT_CONFIG);
-    assert.strictEqual(mem.files.get(TEST_PATH), JSON.stringify(DEFAULT_CONFIG, null, 2) + "\n");
+    assert.strictEqual(mem.files.get(TEST_PATH), encodeConfig(DEFAULT_CONFIG) + "\n");
   }),
 );
 

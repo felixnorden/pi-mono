@@ -404,7 +404,7 @@ export class TuiConfigService extends Context.Service<
               ),
             );
           yield* fs
-            .writeFileString(path, JSON.stringify(config, null, 2) + "\n")
+            .writeFileString(path, encodeConfig(config) + "\n")
             .pipe(
               Effect.catch((err: PlatformError.PlatformError) =>
                 ConfigWriteError.make({ path, message: err.message }),

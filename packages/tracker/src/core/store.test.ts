@@ -1,8 +1,11 @@
 import { assert, layer } from "@effect/vitest";
-import { Effect, Option, Result } from "effect";
+import { Effect, Option, Result, Schema } from "effect";
 import { parseItemRef, componentsOf } from "./deps.ts";
 import { TodoList, TrackerState, decodeStateEffect, encodeState, migrateState } from "./domain.ts";
 import { TrackerStore, type TrackerError } from "./store.ts";
+
+/** A JSON string as `unknown`: the text an assertion message carries. */
+const JsonText = Schema.fromJsonString(Schema.Unknown);
 
 /**
  * `buildPerTest` gives every case its own store (`TrackerStore.layer` builds one
@@ -161,7 +164,8 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       const before = yield* store.state;
       for (const bad of [["a", ""], ["a", "   "], [""]]) {
         const result = yield* Effect.result(store.createList("Work", { initialItems: bad }));
-        if (!Result.isFailure(result)) assert.fail(JSON.stringify(bad));
+        const shown = yield* Schema.encodeEffect(JsonText)(bad);
+        if (!Result.isFailure(result)) assert.fail(shown);
         assert.strictEqual(Result.getFailure(result).pipe(Option.getOrThrow).reason, "EmptyText");
         // No list, no items, no counter movement.
         const after = yield* store.state;
@@ -353,7 +357,8 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
 
       for (const bad of [["a", ""], ["a", "   "], [""]]) {
         const result = yield* Effect.result(store.addItems(list.id, bad));
-        if (!Result.isFailure(result)) assert.fail(JSON.stringify(bad));
+        const shown = yield* Schema.encodeEffect(JsonText)(bad);
+        if (!Result.isFailure(result)) assert.fail(shown);
         assert.strictEqual(Result.getFailure(result).pipe(Option.getOrThrow).reason, "EmptyText");
         const after = yield* store.state;
         assert.deepStrictEqual(after, before);
@@ -1011,8 +1016,8 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
 
       for (const bad of ["nonsense", "Work:0", ":1"]) {
         const result = yield* Effect.result(store.addItem(list.id, "a", [bad]));
-        if (!Result.isFailure(result))
-          assert.fail(`expected ${JSON.stringify(bad)} to be rejected`);
+        const shown = yield* Schema.encodeEffect(JsonText)(bad);
+        if (!Result.isFailure(result)) assert.fail(`expected ${shown} to be rejected`);
         const failure = Result.getFailure(result).pipe(Option.getOrThrow);
         assert.strictEqual(failure.reason, "DependencyNotFound");
         assert.match(failure.message, /listName:id/);

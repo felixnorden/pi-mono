@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest";
 import { makeTempDir } from "../../test-support/platform.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { MemoryStorage, type Storage } from "@earendil-works/pi-durable";
-import { Context, Deferred, Effect, Exit, Fiber, Layer, Scope, Stream } from "effect";
+import { Context, Deferred, Effect, Exit, Fiber, Layer, Schema, Scope, Stream } from "effect";
 import { failingStorage } from "../../test-support/failing-storage.ts";
 import { fakeObservations } from "../../test-support/fake-observations.ts";
 import { inspectorClock } from "../../test-support/inspector-clock.ts";
@@ -16,6 +16,9 @@ import type { Timers } from "../runtime/clock.ts";
 import { endNotice, Inspector, RUN_INDEX_ADDRESS, type InspectorReadFailed } from "./inspector.ts";
 import type { InspectorDeps } from "./inspector.ts";
 import { openTestSession, type TestSession } from "../../test-support/seams.ts";
+
+/** A JSON string as `unknown`: the text an assertion message carries. */
+const JsonText = Schema.fromJsonString(Schema.Unknown);
 
 const runView = (input: Partial<RunView> & { readonly runId: string }): RunView => ({
   definition: "scout",
@@ -144,13 +147,14 @@ it.effect("failing then closed still completes one end event", () =>
     );
     yield* Effect.promise(() => runtime.harness.closed);
     const collected = yield* Fiber.join(ends);
+    const shown = yield* Schema.encodeEffect(JsonText)(collected);
     assert.strictEqual(collected.length, 1);
     assert.strictEqual(collected[0]?.kind, "runtime-ended");
     assert.ok(
       collected[0]?.kind === "runtime-ended" &&
         collected[0].reason !== undefined &&
         collected[0].reason.includes("storage failed"),
-      JSON.stringify(collected),
+      shown,
     );
     yield* close(built);
   }),

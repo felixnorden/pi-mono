@@ -22,7 +22,7 @@ import { getModelMeta } from "./state.ts";
 import { UsageTotalsService } from "./usage-totals-service.ts";
 import { createTuiSessionHost, makeTuiServices, type TuiSessionHost } from "./layers.ts";
 
-import { Effect } from "effect";
+import { Clock, Effect } from "effect";
 
 import { VimRouter } from "./vim/vim-router.ts";
 import { EditorTintService } from "./ui/editor-tint.ts";
@@ -183,7 +183,7 @@ const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI, host: TuiSession
       Effect.gen(function* () {
         lifecycle.start();
         host.ctx = ctx;
-        host.state.sessionStartEpoch = Date.now();
+        host.state.sessionStartEpoch = yield* Clock.currentTimeMillis;
         host.state.lastDoneIn = undefined;
         activity.reset();
         telemetry.reset();

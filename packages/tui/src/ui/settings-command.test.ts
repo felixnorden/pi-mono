@@ -3,7 +3,7 @@
 /* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it } from "@effect/vitest";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import { join } from "node:path";
@@ -23,6 +23,9 @@ import {
 // Pass-through theme: selections and the active tab are detected via
 // plain-text markers ("→ " prefix, "[Tab]" brackets) in the render output.
 const theme = themeDouble();
+
+/** A JSON string as `unknown`: the saved file and the contract fixture it is pinned against. */
+const JsonText = Schema.fromJsonString(Schema.Unknown);
 
 const RENDER_WIDTH = 120;
 
@@ -638,13 +641,17 @@ it.effect(
       // The written file carries the same smart-compaction keys as the shared
       // contract fixture the tracker reader is pinned against.
       const savedText = yield* fs.readFileString(path);
-      const saved = JSON.parse(savedText) as { smartCompaction?: Record<string, unknown> };
+      const saved = (yield* Schema.decodeEffect(JsonText)(savedText)) as {
+        smartCompaction?: Record<string, unknown>;
+      };
       const fixtureText = yield* fs.readFileString(
         fileURLToPath(
           new URL("../../../tracker/test-fixtures/tui-config.contract.json", import.meta.url),
         ),
       );
-      const fixture = JSON.parse(fixtureText) as { smartCompaction?: Record<string, unknown> };
+      const fixture = (yield* Schema.decodeEffect(JsonText)(fixtureText)) as {
+        smartCompaction?: Record<string, unknown>;
+      };
       assert.deepStrictEqual(
         Object.keys(saved.smartCompaction ?? {}).sort(),
         Object.keys(fixture.smartCompaction ?? {}).sort(),

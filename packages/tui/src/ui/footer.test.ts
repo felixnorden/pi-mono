@@ -718,6 +718,9 @@ it.effect("the split yields before the total on narrow widths", () => {
     assert.ok(wide.includes("▶"));
     assert.ok(wide.includes("✻"));
     assert.ok(wide.includes("⚙"));
+    // The renderer must read the faked system Date and leave it alone; the
+    // `Clock` service would read the real time this test never fakes.
+    // oxlint-disable-next-line effecttsgo/global-date-in-effect -- the test fakes `Date` and asserts the render leaves it alone
     assert.strictEqual(Date.now(), base);
   }).pipe(
     Effect.provide(

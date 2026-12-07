@@ -2,7 +2,7 @@
 // runs its effects inside it, so providing there is the pattern the rule allows.
 /* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it } from "@effect/vitest";
-import { Effect, Option, PlatformError } from "effect";
+import { Effect, Option, PlatformError, Schema } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import { fileURLToPath } from "node:url";
@@ -36,6 +36,13 @@ const TEST_PATH = "/tmp/tracker-settings-test/tui.json";
 const FIXTURE_PATH = fileURLToPath(
   new URL("../../test-fixtures/tui-config.contract.json", import.meta.url),
 );
+
+/**
+ * A fixture file's text: arbitrary JSON, because some fixtures are deliberately
+ * invalid and no settings schema can encode them.
+ */
+const JsonText = Schema.fromJsonString(Schema.Unknown);
+const jsonText = Schema.encodeSync(JsonText);
 
 /** Read the shared contract fixture through the FileSystem service. */
 const readFixture: Effect.Effect<string, PlatformError.PlatformError> = Effect.gen(function* () {
@@ -116,7 +123,7 @@ it.effect("load returns the fail-open defaults when the file is not JSON", () =>
 
 it.effect("load returns the fail-open defaults when the section has the wrong shape", () =>
   Effect.gen(function* () {
-    const mem = makeMemFs({ [TEST_PATH]: JSON.stringify({ smartCompaction: "on" }) });
+    const mem = makeMemFs({ [TEST_PATH]: jsonText({ smartCompaction: "on" }) });
     const settings = yield* runWithMem(mem, load());
     assert.strictEqual(settings.enabled, true);
     assert.strictEqual(Option.isNone(settings.chosen), true);
@@ -130,7 +137,7 @@ it.effect("load returns the fail-open defaults when the section has the wrong sh
 it.effect("load ignores an unrecognized enabled value and keeps a valid chosen classifier", () =>
   Effect.gen(function* () {
     const mem = makeMemFs({
-      [TEST_PATH]: JSON.stringify({
+      [TEST_PATH]: jsonText({
         smartCompaction: { enabled: "yes", classifier: "typesafe/jev-latest" },
       }),
     });
@@ -150,7 +157,7 @@ it.effect("load ignores an unrecognized enabled value and keeps a valid chosen c
 it.effect("load reads a valid needs-context probability threshold from the section", () =>
   Effect.gen(function* () {
     const mem = makeMemFs({
-      [TEST_PATH]: JSON.stringify({ smartCompaction: { needsContextProbabilityThreshold: 0.72 } }),
+      [TEST_PATH]: jsonText({ smartCompaction: { needsContextProbabilityThreshold: 0.72 } }),
     });
     const settings = yield* runWithMem(mem, load());
     assert.strictEqual(settings.needsContextProbabilityThreshold, 0.72);
@@ -163,7 +170,7 @@ it.effect(
     Effect.gen(function* () {
       for (const invalid of [0, 1, -0.1, 1.5, "0.5"]) {
         const mem = makeMemFs({
-          [TEST_PATH]: JSON.stringify({
+          [TEST_PATH]: jsonText({
             smartCompaction: { enabled: false, needsContextProbabilityThreshold: invalid },
           }),
         });
@@ -181,7 +188,7 @@ it.effect(
 it.effect("load reads a valid min answer confidence from the section", () =>
   Effect.gen(function* () {
     const mem = makeMemFs({
-      [TEST_PATH]: JSON.stringify({ smartCompaction: { minAnswerConfidence: 0.72 } }),
+      [TEST_PATH]: jsonText({ smartCompaction: { minAnswerConfidence: 0.72 } }),
     });
     const settings = yield* runWithMem(mem, load());
     assert.strictEqual(settings.minAnswerConfidence, 0.72);
@@ -194,7 +201,7 @@ it.effect(
     Effect.gen(function* () {
       for (const invalid of [0, 1, -0.1, 1.5, "0.5"]) {
         const mem = makeMemFs({
-          [TEST_PATH]: JSON.stringify({
+          [TEST_PATH]: jsonText({
             smartCompaction: { enabled: false, minAnswerConfidence: invalid },
           }),
         });
@@ -209,7 +216,7 @@ it.effect(
 it.effect("load reads the legacy probability keys when the current keys are absent", () =>
   Effect.gen(function* () {
     const mem = makeMemFs({
-      [TEST_PATH]: JSON.stringify({
+      [TEST_PATH]: jsonText({
         smartCompaction: {
           [LEGACY_KEEP_CONTEXT_THRESHOLD_KEY]: 0.72,
           [LEGACY_KEEP_CONTEXT_MIN_CONFIDENCE_KEY]: 0.31,
@@ -225,7 +232,7 @@ it.effect("load reads the legacy probability keys when the current keys are abse
 it.effect("load prefers the current probability keys over their legacy aliases", () =>
   Effect.gen(function* () {
     const mem = makeMemFs({
-      [TEST_PATH]: JSON.stringify({
+      [TEST_PATH]: jsonText({
         smartCompaction: {
           [NEEDS_CONTEXT_PROBABILITY_THRESHOLD_KEY]: 0.72,
           [LEGACY_KEEP_CONTEXT_THRESHOLD_KEY]: 0.31,
@@ -243,7 +250,7 @@ it.effect("load prefers the current probability keys over their legacy aliases",
 it.effect("load reads a valid max-candidates cap from the section", () =>
   Effect.gen(function* () {
     const mem = makeMemFs({
-      [TEST_PATH]: JSON.stringify({ smartCompaction: { maxCandidates: 3 } }),
+      [TEST_PATH]: jsonText({ smartCompaction: { maxCandidates: 3 } }),
     });
     const settings = yield* runWithMem(mem, load());
     assert.strictEqual(settings.maxCandidates, 3);
@@ -254,7 +261,7 @@ it.effect("load falls back alone when the cap is not an integer in range", () =>
   Effect.gen(function* () {
     for (const invalid of [0, 21, 5.5, "8", null]) {
       const mem = makeMemFs({
-        [TEST_PATH]: JSON.stringify({
+        [TEST_PATH]: jsonText({
           smartCompaction: { enabled: false, maxCandidates: invalid },
         }),
       });
@@ -287,7 +294,7 @@ it.effect("load resolves every value from the shared contract fixture", () =>
 it.effect("load reads the enabled, classifier, and probability keys the contract names", () =>
   Effect.gen(function* () {
     const fixtureText = yield* readFixture;
-    const parsed = JSON.parse(fixtureText) as {
+    const parsed = (yield* Schema.decodeEffect(JsonText)(fixtureText)) as {
       smartCompaction: Record<string, unknown>;
     };
     assert.strictEqual(SMART_COMPACTION_KEY in parsed, true);
@@ -317,7 +324,7 @@ it.effect("load reads the enabled, classifier, and probability keys the contract
 it.effect("the four threshold keys decode independently and a bad value falls back alone", () =>
   Effect.gen(function* () {
     const mem = makeMemFs({
-      [TEST_PATH]: JSON.stringify({
+      [TEST_PATH]: jsonText({
         smartCompaction: {
           enabled: false,
           minContextTokens: 120_000,
@@ -341,7 +348,7 @@ it.effect("a non-positive or non-integer token threshold falls back to the defau
   Effect.gen(function* () {
     for (const invalid of [0, -1, 1.5, "100000"]) {
       const mem = makeMemFs({
-        [TEST_PATH]: JSON.stringify({ smartCompaction: { minContextTokens: invalid } }),
+        [TEST_PATH]: jsonText({ smartCompaction: { minContextTokens: invalid } }),
       });
       const settings = yield* runWithMem(mem, load());
       assert.strictEqual(settings.minContextTokens, DEFAULT_MIN_CONTEXT_TOKENS);

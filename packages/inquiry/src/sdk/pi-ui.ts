@@ -10,7 +10,7 @@
  * core is pi-free.
  */
 
-import { Effect, Fiber, Queue, Schema } from "effect";
+import { Console, Effect, Fiber, Queue, Schema } from "effect";
 import { existsSync } from "fs";
 import { homedir } from "os";
 import { delimiter, join } from "path";
@@ -82,8 +82,8 @@ export const runQuestionUi = (
           Effect.provideService(Renderer, renderer),
           Effect.provideService(FileSuggestions, makeFileSuggestions(cwd)),
           Effect.catchCause((cause) =>
-            Effect.sync(() => {
-              console.error("question flow failed", cause);
+            Effect.gen(function* () {
+              yield* Console.error("question flow failed", cause);
               done(
                 QuestionResult.make({ questions: [...questions], answers: [], cancelled: true }),
               );

@@ -22,7 +22,7 @@ import type {
   JsonObject,
 } from "@earendil-works/pi-ai";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Schema } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import { trackerApiDouble, trackerCtxDouble } from "../test-support/doubles.ts";
@@ -130,6 +130,9 @@ const choiceResult = (
   };
 };
 
+/** A JSON string as `unknown`: the text a temporary `tui.json` holds. */
+const JsonText = Schema.fromJsonString(Schema.Unknown);
+
 /** Create a temp agent directory (and optional `tui.json`) via the FileSystem service. */
 const prepareAgentDir = (config: unknown): Promise<string> =>
   Effect.runPromise(
@@ -137,7 +140,8 @@ const prepareAgentDir = (config: unknown): Promise<string> =>
       const fs = yield* FileSystem.FileSystem;
       const directory = yield* fs.makeTempDirectory({ prefix: "tracker-smart-compaction-" });
       if (config !== undefined) {
-        yield* fs.writeFileString(join(directory, "tui.json"), JSON.stringify(config));
+        const text = yield* Schema.encodeEffect(JsonText)(config);
+        yield* fs.writeFileString(join(directory, "tui.json"), text);
       }
       return directory;
     }).pipe(Effect.provide(NodeFileSystem.layer)),
