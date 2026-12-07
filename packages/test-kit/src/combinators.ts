@@ -30,6 +30,6 @@ export const textFrom: {
         ),
         { minLength: options.minLength, maxLength: options.maxLength },
       ),
-      (indexes) => indexes.map((index) => alphabet[index]!).join(""),
+      (indexes) => indexes.map((index) => alphabet[index] ?? "").join(""),
     ),
 );

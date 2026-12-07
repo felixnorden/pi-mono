@@ -22,7 +22,8 @@
     }
   },
   "scripts": {
-    "lint": "oxlint",
+    "lint": "oxlint --deny-warnings",
+    "lint:fix": "oxlint --fix --deny-warnings",
     "fmt": "oxfmt",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"

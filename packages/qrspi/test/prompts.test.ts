@@ -8,14 +8,17 @@ const PROMPTS_DIR = join(PACKAGE_ROOT, "prompts");
 
 /** Replicates pi's frontmatter parsing for prompt templates. */
 function parseFrontmatter(raw: string) {
-  const m = raw.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
-  if (m === null) return null;
+  const match = raw.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
+  if (match === null) return null;
+  const [, head = "", body = ""] = match;
   const fm: Record<string, string> = {};
-  for (const line of m[1]!.split("\n")) {
+  for (const line of head.split("\n")) {
     const kv = line.match(/^([a-z-]+):\s*(.*)$/);
-    if (kv !== null) fm[kv[1]!] = kv[2]!;
+    if (kv === null) continue;
+    const [, key = "", value = ""] = kv;
+    fm[key] = value;
   }
-  return { fm, body: m[2]! };
+  return { fm, body };
 }
 
 /** Replicates pi's argument substitution to verify placeholders resolve. */
@@ -57,15 +60,16 @@ describe("prompt templates", () => {
     describe(file, () => {
       const raw = readFileSync(join(PROMPTS_DIR, file), "utf-8");
       const parsed = parseFrontmatter(raw);
+      // A prompt without frontmatter cannot answer the two tests below.
+      if (parsed === null) throw new Error(`${file} has no frontmatter`);
 
       test("has valid frontmatter with description and argument-hint", () => {
-        expect(parsed).not.toBeNull();
-        expect(parsed!.fm.description).toBeTruthy();
-        expect(parsed!.fm["argument-hint"]).toBeTruthy();
+        expect(parsed.fm.description).toBeTruthy();
+        expect(parsed.fm["argument-hint"]).toBeTruthy();
       });
 
       test("all placeholders resolve with representative arguments", () => {
-        const out = substitute(parsed!.body, [
+        const out = substitute(parsed.body, [
           "add-payment-flow",
           "Implement Stripe payments",
           "ENG-123",
@@ -74,7 +78,7 @@ describe("prompt templates", () => {
       });
 
       test("references only existing skill templates", () => {
-        const refs = [...raw.matchAll(/templates\/([a-z-]+)\.md/g)].map((m) => m[1]!);
+        const refs = [...raw.matchAll(/templates\/([a-z-]+)\.md/g)].map((m) => m[1] ?? "");
         const existing = readdirSync(
           join(PACKAGE_ROOT, "skills", "planning-workflow", "templates"),
         ).map((f) => f.replace(/\.md$/, ""));

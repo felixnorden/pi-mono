@@ -73,11 +73,12 @@ const atMostOneRecommendation = Schema.makeFilter((q: QuestionParams): Schema.Fi
   const recommended = q.options.flatMap((option, index) =>
     (option.recommended ?? false) ? [index] : [],
   );
-  if (recommended.length <= 1) return undefined;
+  const second = recommended[1];
+  if (second === undefined) return undefined;
   const name = q.label ?? q.id;
   const subject = name === undefined ? "this question" : `question "${name}"`;
   return {
-    path: ["options", recommended[1]!],
+    path: ["options", second],
     issue:
       `${subject} is single-choice but has ${recommended.length} recommended options; ` +
       `keep at most one recommended option, or set multiple: true`,

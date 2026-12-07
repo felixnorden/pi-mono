@@ -22,7 +22,12 @@ const SPECIFIER_PATTERNS = [
 ] as const;
 
 const specifiersOf = (text: string): readonly string[] =>
-  SPECIFIER_PATTERNS.flatMap((pattern) => [...text.matchAll(pattern)].map((match) => match[1]!));
+  SPECIFIER_PATTERNS.flatMap((pattern) =>
+    [...text.matchAll(pattern)].flatMap((match) => {
+      const specifier = match[1];
+      return specifier === undefined ? [] : [specifier];
+    }),
+  );
 
 /**
  * Every `src/core/` violation in the given sources: a forbidden import outside

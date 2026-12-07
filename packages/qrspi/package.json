@@ -42,8 +42,8 @@
     "pack": "bun pm pack --destination ./dist",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "lint": "oxlint",
-    "lint:fix": "oxlint --fix",
+    "lint": "oxlint --deny-warnings",
+    "lint:fix": "oxlint --fix --deny-warnings",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check"
   },

@@ -208,13 +208,10 @@ const edit = (state: MachineState, editor: EditorState): StepResult => ({
  * prefix, else the first item.
  */
 const bestSuggestionIndex = (items: readonly SuggestionItem[], prefix: string): number => {
-  for (let i = 0; i < items.length; i++) {
-    if (items[i]!.value === prefix) return i;
-  }
-  for (let i = 0; i < items.length; i++) {
-    if (items[i]!.value.startsWith(prefix)) return i;
-  }
-  return 0;
+  const exact = items.findIndex((item) => item.value === prefix);
+  if (exact !== -1) return exact;
+  const starting = items.findIndex((item) => item.value.startsWith(prefix));
+  return starting === -1 ? 0 : starting;
 };
 
 const stepInOptions = (state: MachineState, event: KeyEvent): StepResult => {
@@ -333,17 +330,23 @@ const chooseOption = (state: MachineState): StepResult => {
 const toggleMultiEntry = (state: MachineState, question: Question): StepResult => {
   const entry = multiEntries(state)[state.optionIndex];
   if (entry === undefined) return ignore(state);
-  switch (entry.kind) {
-    case "option":
-      return { state: toggleOption(state, question, entry.index), action: { type: "none" } };
-    case "custom":
-      return { state: removeCustom(state, question, entry.label), action: { type: "none" } };
-    case "add":
-      return {
+  return Match.value(entry).pipe(
+    Match.discriminators("kind")({
+      option: (choice): StepResult => ({
+        state: toggleOption(state, question, choice.index, choice.label),
+        action: { type: "none" },
+      }),
+      custom: (choice): StepResult => ({
+        state: removeCustom(state, question, choice.label),
+        action: { type: "none" },
+      }),
+      add: (): StepResult => ({
         state: { ...state, inputMode: true, editor: emptyEditor(), suggestions: null },
         action: { type: "none" },
-      };
-  }
+      }),
+    }),
+    Match.exhaustive,
+  );
 };
 
 /** Enter on a multi-select question: open the add-editor or confirm and move on. */
@@ -359,20 +362,26 @@ const confirmMultiple = (state: MachineState, question: Question): StepResult =>
   return answersFor(state, question).length === 0 ? ignore(state) : advanceAfterAnswer(state);
 };
 
-const stepInEditor = (state: MachineState, event: KeyEvent): StepResult =>
-  state.suggestions !== null
-    ? stepInEditorWithSuggestions(state, event)
-    : stepInEditorPlain(state, event);
+const stepInEditor = (state: MachineState, event: KeyEvent): StepResult => {
+  const suggestions = state.suggestions;
+  return suggestions === null
+    ? stepInEditorPlain(state, event)
+    : stepInEditorWithSuggestions(state, event, suggestions);
+};
 
 /**
  * Key handling while the completion popup is open. Navigation and selection
  * keys drive the popup; text and cursor keys fall through to normal editor
  * handling (the flow re-queries afterwards).
  */
-const stepInEditorWithSuggestions = (state: MachineState, event: KeyEvent): StepResult =>
+const stepInEditorWithSuggestions = (
+  state: MachineState,
+  event: KeyEvent,
+  suggestions: SuggestionState,
+): StepResult =>
   Match.valueTags(event, {
-    up: () => moveSuggestionSelection(state, -1),
-    down: () => moveSuggestionSelection(state, 1),
+    up: () => moveSuggestionSelection(state, -1, suggestions),
+    down: () => moveSuggestionSelection(state, 1, suggestions),
     tab: () => ({ state, action: { type: "applySuggestion" } as const }),
     enter: () => ({ state, action: { type: "applySuggestion" } as const }),
     escape: () => closeSuggestions(state),
@@ -411,8 +420,11 @@ const stepInEditorPlain = (state: MachineState, event: KeyEvent): StepResult =>
   });
 
 /** Move the popup highlight, wrapping at both ends. */
-const moveSuggestionSelection = (state: MachineState, dir: -1 | 1): StepResult => {
-  const suggestions = state.suggestions!;
+const moveSuggestionSelection = (
+  state: MachineState,
+  dir: -1 | 1,
+  suggestions: SuggestionState,
+): StepResult => {
   const count = suggestions.items.length;
   if (count === 0) return ignore(state);
   const selectedIndex = (((suggestions.selectedIndex + dir) % count) + count) % count;
@@ -460,6 +472,7 @@ const toggleOption = (
   state: MachineState,
   question: Question,
   optionIndex: number,
+  label: string,
 ): MachineState => {
   const current = answersFor(state, question);
   const answers = new Map(state.answers);
@@ -470,7 +483,7 @@ const toggleOption = (
   } else {
     const answer = Answer.make({
       id: question.id,
-      label: question.options[optionIndex]!.label,
+      label,
       wasCustom: false,
       index: optionIndex + 1,
     });

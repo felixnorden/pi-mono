@@ -109,7 +109,8 @@ export const stripLeadingEmoji = (text: string): string => {
       let lastEmoji = -1;
       let i = 0;
       while (i < segments.length) {
-        const seg = segments[i]!.segment;
+        const seg = segments[i]?.segment;
+        if (seg === undefined) break;
         if (seg.trim() === "") {
           i++;
           continue;
@@ -166,8 +167,10 @@ const wrapSegment = (segment: string, width: number): readonly string[] => {
         currentWidth = 0;
       }
       const broken = breakLongToken(token, width);
-      for (let i = 0; i < broken.length - 1; i++) lines.push(broken[i]!);
-      current = broken[broken.length - 1]!;
+      const last = broken.at(-1);
+      if (last === undefined) continue;
+      lines.push(...broken.slice(0, -1));
+      current = last;
       currentWidth = visibleWidth(current);
       continue;
     }

@@ -71,7 +71,7 @@ export const wrapLine = (content: SceneLine, width: number): readonly SceneLine[
         continue;
       }
       if (part !== "")
-        segments[segments.length - 1]!.push({
+        segments.at(-1)?.push({
           text: part,
           ...(s.style === undefined ? {} : { style: s.style }),
           ...(s.bold === undefined ? {} : { bold: s.bold }),
@@ -117,8 +117,10 @@ const wrapSegment = (segment: SceneLine, width: number): readonly SceneLine[] =>
         currentWidth = 0;
       }
       const broken = breakLongSpan(token, width);
-      for (let i = 0; i < broken.length - 1; i++) lines.push(broken[i]!);
-      current = broken[broken.length - 1]!;
+      const last = broken.at(-1);
+      if (last === undefined) continue;
+      lines.push(...broken.slice(0, -1));
+      current = last;
       currentWidth = visibleWidth(plain(current));
       continue;
     }
@@ -138,9 +140,9 @@ const wrapSegment = (segment: SceneLine, width: number): readonly SceneLine[] =>
 
 const trimEndLine = (spans: Span[]): Span[] => {
   const out = spans.slice();
-  while (out.length > 0 && out[out.length - 1]!.text.trim() === "") out.pop();
-  if (out.length === 0) return [];
-  const last = out[out.length - 1]!;
+  while (out.at(-1)?.text.trim() === "") out.pop();
+  const last = out.at(-1);
+  if (last === undefined) return [];
   out[out.length - 1] = { ...last, text: last.text.trimEnd() };
   return out;
 };
@@ -211,10 +213,8 @@ export const buildScene = (state: MachineState, width: number): Scene => {
       return;
     }
     const wrapped = wrapLine(content, contentWidth - prefixWidth);
-    for (let i = 0; i < wrapped.length; i++) {
-      lines.push(
-        i === 0 ? [...prefix, ...wrapped[i]!] : [span(" ".repeat(prefixWidth)), ...wrapped[i]!],
-      );
+    for (const [index, line] of wrapped.entries()) {
+      lines.push(index === 0 ? [...prefix, ...line] : [span(" ".repeat(prefixWidth)), ...line]);
     }
   };
 
@@ -223,8 +223,7 @@ export const buildScene = (state: MachineState, width: number): Scene => {
       renderMultiOptions();
       return;
     }
-    for (let i = 0; i < options.length; i++) {
-      const option = options[i]!;
+    for (const [i, option] of options.entries()) {
       const selected = i === state.optionIndex;
       const isOther = option.isOther;
       const labelText = `${i + 1}. ${option.label}${isOther && state.inputMode ? " ✎" : ""}`;
@@ -253,8 +252,7 @@ export const buildScene = (state: MachineState, width: number): Scene => {
    */
   const renderMultiOptions = (): void => {
     const entries = multiEntries(state);
-    for (let i = 0; i < entries.length; i++) {
-      const entry = entries[i]!;
+    for (const [i, entry] of entries.entries()) {
       const selected = i === state.optionIndex;
       const checked = isMultiEntrySelected(state, entry);
       let labelText: string;
@@ -281,8 +279,7 @@ export const buildScene = (state: MachineState, width: number): Scene => {
   // Tab bar (multi-question mode only)
   if (state.mode === "multi") {
     const tabs: Span[] = [span("← ")];
-    for (let i = 0; i < state.questions.length; i++) {
-      const q = state.questions[i]!;
+    for (const [i, q] of state.questions.entries()) {
       const active = i === state.currentTab;
       const answered = state.answers.has(q.id);
       // Active tab gets a bordered square (`▣`); finished tabs are solid
@@ -341,11 +338,12 @@ export const buildScene = (state: MachineState, width: number): Scene => {
       if (answers !== undefined && answers.length > 0) {
         // A single answer keeps the legacy bare label; a multi-select answer
         // lists each chosen option/alternative with its index.
+        const first = answers[0];
         const rendered =
-          answers.length === 1
-            ? answers[0]!.wasCustom
-              ? `(wrote) ${answers[0]!.label}`
-              : answers[0]!.label
+          answers.length === 1 && first !== undefined
+            ? first.wasCustom
+              ? `(wrote) ${first.label}`
+              : first.label
             : answers
                 .map((a) => (a.wasCustom ? `(wrote) ${a.label}` : `${a.index}. ${a.label}`))
                 .join(", ");
@@ -479,8 +477,7 @@ export const buildEditorRows = (
 
   const cursorUtf16 = chars.slice(0, cursor).join("").length;
   let cursorRow = rows.length - 1;
-  for (let i = 0; i < rows.length; i++) {
-    const row = rows[i]!;
+  for (const [i, row] of rows.entries()) {
     if (cursorUtf16 >= row.start && cursorUtf16 <= row.start + row.text.length) {
       cursorRow = i;
       break;
@@ -488,8 +485,7 @@ export const buildEditorRows = (
   }
 
   const out: SceneLine[] = [];
-  for (let i = 0; i < rows.length; i++) {
-    const row = rows[i]!;
+  for (const [i, row] of rows.entries()) {
     const rowChars = Array.from(row.text);
     let cursorAtEnd = false;
     let cursorCol = 0;
@@ -502,11 +498,11 @@ export const buildEditorRows = (
       }
     }
     const spans: Span[] = [];
-    for (let j = 0; j < rowChars.length; j++) {
+    for (const [j, char] of rowChars.entries()) {
       if (i === cursorRow && j === cursorCol && !cursorAtEnd) {
-        spans.push(span(rowChars[j]!, "cursor"));
+        spans.push(span(char, "cursor"));
       } else {
-        spans.push(span(rowChars[j]!));
+        spans.push(span(char));
       }
     }
     if (i === cursorRow && cursorAtEnd) {
@@ -556,8 +552,8 @@ export const buildSuggestionPopup = (
   const end = Math.min(start + maxVisible, items.length);
 
   const lines: SceneLine[] = [];
-  for (let i = start; i < end; i++) {
-    const item = items[i]!;
+  for (const [offset, item] of items.slice(start, end).entries()) {
+    const i = start + offset;
     const isSelected = i === selectedIndex;
     const marker = isSelected ? "→ " : "  ";
     const label = item.label;
@@ -627,10 +623,12 @@ const layoutChunks = (text: string, width: number): readonly LayoutChunk[] => {
         hasContent = false;
       }
       const pieces = breakLongString(token.text, width);
-      for (let i = 0; i < pieces.length - 1; i++) {
-        chunks.push({ text: pieces[i]!, start: token.start });
+      const tail = pieces.at(-1);
+      if (tail === undefined) continue;
+      for (const piece of pieces.slice(0, -1)) {
+        chunks.push({ text: piece, start: token.start });
       }
-      current = pieces[pieces.length - 1]!;
+      current = tail;
       currentStart = token.start + (token.text.length - current.length);
       currentWidth = visibleWidth(current);
       hasContent = true;

@@ -553,6 +553,15 @@ describe("file suggestions", () => {
     expect(state.editor.text).toBe(""); // navigation does not edit
   });
 
+  it("an arrow key with no popup open changes nothing", () => {
+    const state = openEditorWithSuggestions();
+    const closed = step(state, KeyEvent.escape).state;
+    expect(closed.suggestions).toBe(null);
+    const moved = step(closed, KeyEvent.up);
+    expect(moved.state).toBe(closed);
+    expect(moved.action.type).toBe("none");
+  });
+
   it("tab and enter ask to apply the highlighted suggestion", () => {
     const state = openEditorWithSuggestions();
     const tab = step(state, KeyEvent.tab);

@@ -129,7 +129,7 @@ export const singleCodePointArbitrary: Arbitrary.Arbitrary<string> = Arbitrary.m
   Arbitrary.schema(
     Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: codePointAlphabet.length - 1 })),
   ),
-  (index) => codePointAlphabet[index]!,
+  (index) => codePointAlphabet[index] ?? "a",
 );
 
 /** An insert payload: permitted text of a few graphemes. */
