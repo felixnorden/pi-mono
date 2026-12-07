@@ -1,7 +1,14 @@
+// The round-trip test is its own entry point: it builds one config layer for one
+// scenario and provides it there, which is the pattern the rule allows.
+/* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it } from "@effect/vitest";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import { Effect } from "effect";
-import { DEFAULT_CONFIG, type TuiConfig } from "../config.ts";
+import * as FileSystem from "effect/FileSystem";
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { DEFAULT_CONFIG, TuiConfigService, type TuiConfig } from "../config.ts";
 import { VimRouter } from "../vim/vim-router.ts";
 import {
   hasTrackerExtension,
@@ -595,6 +602,57 @@ it("Enter on a window fraction row steps the value up by 0.05", () => {
   assert.strictEqual(changes.length, 1);
   assert.strictEqual(changes[0]!.smartCompaction.nudgeContextFraction, 0.75);
 });
+
+it.effect(
+  "the four threshold rows write a file the config reader accepts, with the fixture's keys",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectory({ prefix: "tui-thresholds-" });
+      const path = join(directory, "tui.json");
+
+      // Step each of the four threshold rows once through the real dialog, then
+      // take the config the dialog hands to its `onChange`. The rows are
+      // consecutive, so one pass down the list reaches all four.
+      const { ui, changes } = makeUi();
+      goToCompaction(ui);
+      for (let step = 0; step < ROW_OFFSET.minContextTokens; step += 1) ui.handleInput("j");
+      for (let row = 0; row < 4; row += 1) {
+        if (row > 0) ui.handleInput("j");
+        ui.handleInput("\r");
+      }
+      const written = changes.at(-1);
+      assert.ok(written !== undefined);
+
+      // Save through the real service, then read the file back through it.
+      const config = yield* Effect.gen(function* () {
+        const service = yield* TuiConfigService;
+        yield* service.save(written);
+        return yield* service.load;
+      }).pipe(Effect.provide(TuiConfigService.layer(path)));
+      assert.strictEqual(config.smartCompaction.minContextTokens, 110_000);
+      assert.strictEqual(config.smartCompaction.minContextFraction, 0.25);
+      assert.strictEqual(config.smartCompaction.nudgeContextTokens, 460_000);
+      assert.strictEqual(config.smartCompaction.nudgeContextFraction, 0.75);
+
+      // The written file carries the same smart-compaction keys as the shared
+      // contract fixture the tracker reader is pinned against.
+      const savedText = yield* fs.readFileString(path);
+      const saved = JSON.parse(savedText) as { smartCompaction?: Record<string, unknown> };
+      const fixtureText = yield* fs.readFileString(
+        fileURLToPath(
+          new URL("../../../tracker/test-fixtures/tui-config.contract.json", import.meta.url),
+        ),
+      );
+      const fixture = JSON.parse(fixtureText) as { smartCompaction?: Record<string, unknown> };
+      assert.deepStrictEqual(
+        Object.keys(saved.smartCompaction ?? {}).sort(),
+        Object.keys(fixture.smartCompaction ?? {}).sort(),
+      );
+      assert.strictEqual(saved.smartCompaction?.["nudgeContextTokens"], 460_000);
+      assert.strictEqual(saved.smartCompaction?.["nudgeContextFraction"], 0.75);
+    }).pipe(Effect.provide(NodeFileSystem.layer)),
+);
 
 // ---------------------------------------------------------------------------
 // hasTrackerExtension: the gate itself
