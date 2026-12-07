@@ -203,7 +203,7 @@ const runMount = (): { component: { render(width: number): string[] } } => {
     setRequestRender: () => {},
     scheduleGitRefresh: () => {},
   };
-  const cleanup = installFooter(
+  installFooter(
     mountCtx,
     makePlainChromeProvider(mountCtx, {
       state: getState,
@@ -213,7 +213,6 @@ const runMount = (): { component: { render(width: number): string[] } } => {
     }),
     hooks,
   );
-  void cleanup;
   const component = capturedFactory!(undefined, plainTheme, footerData()) as {
     render(width: number): string[];
   };
@@ -308,7 +307,7 @@ it("installFooter registers the request-render hook and branch subscriber at mou
     },
   };
 
-  const cleanup = installFooter(
+  installFooter(
     mountCtx,
     makePlainChromeProvider(mountCtx, {
       state: getState,
@@ -318,8 +317,11 @@ it("installFooter registers the request-render hook and branch subscriber at mou
     }),
     hooks,
   );
-  void cleanup;
-  const tui = { requestRender: () => void renders++ };
+  const tui = {
+    requestRender: () => {
+      renders++;
+    },
+  };
   const component = capturedFactory!(tui, plainTheme, data) as { dispose: () => void };
 
   // Mount side effects (footer.ts:196-200): one recorded request-render

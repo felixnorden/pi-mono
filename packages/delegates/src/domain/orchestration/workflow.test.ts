@@ -407,10 +407,7 @@ it("closing a runtime closes its sandbox", async () => {
   const source = workflowSource();
   const runtime = await open({ source, sandbox });
   void runtime.harness.closed.then(() => order.push("harness-close"));
-  void (await launch(
-    { kind: "workflow", agent: "composer", script: "return 6 * 7" },
-    deps(runtime),
-  ));
+  await launch({ kind: "workflow", agent: "composer", script: "return 6 * 7" }, deps(runtime));
   await runtime.close();
   assert.deepStrictEqual(sandbox.events, ["start", "close"]);
   assert.deepStrictEqual(order, ["start", "harness-close", "close"]);

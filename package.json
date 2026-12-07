@@ -44,11 +44,11 @@
   },
   "catalogs": {
     "effect": {
-      "@effect/platform-node": "4.1.5",
-      "@effect/platform-node-shared": "4.1.5",
-      "@effect/tsgo": "0.73.4",
-      "@effect/vitest": "4.1.5",
-      "effect": "4.1.5"
+      "@effect/platform-node": "4.2.0",
+      "@effect/platform-node-shared": "4.2.0",
+      "@effect/tsgo": "0.74.2",
+      "@effect/vitest": "4.2.0",
+      "effect": "4.2.0"
     },
     "pi": {
       "@earendil-works/chord": "1.6.0",
@@ -61,12 +61,12 @@
     },
     "tooling": {
       "@types/bun": "latest",
-      "@vitest/coverage-v8": "^5.1.0",
+      "@vitest/coverage-v8": "^5.1.2",
       "oxfmt": "0.80.0",
-      "oxlint": "1.94.0",
-      "oxlint-tsgolint": "7.0.2008",
+      "oxlint": "1.95.0",
+      "oxlint-tsgolint": "7.0.2009",
       "typescript": "7.0.2",
-      "vitest": "^5.1.0"
+      "vitest": "^5.1.2"
     }
   }
 }
