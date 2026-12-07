@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/async-function -- imports no Effect module, so the Effect-native form is unavailable */
 import { control, type ControlRequest } from "../domain/orchestration/control.ts";
 import { errorFields, reasonOf } from "../runtime/log.ts";
 import type { SessionRuntime } from "../runtime/session.ts";

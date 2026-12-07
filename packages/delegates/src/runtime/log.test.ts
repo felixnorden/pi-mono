@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { assert, it } from "@effect/vitest";
 import { join, makeTempDir, readText, writeText } from "../../test-support/platform.ts";
 import type { Report } from "@earendil-works/pi-durable";

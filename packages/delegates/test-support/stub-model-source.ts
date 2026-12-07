@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/async-function, effecttsgo/global-timers, effecttsgo/new-promise, effecttsgo/prefer-effect-array -- imports no Effect module, so the Effect-native form is unavailable */
 import {
   createAssistantMessageEventStream,
   type AssistantImages,

@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/async-function, effecttsgo/global-date, effecttsgo/global-timers, effecttsgo/new-promise -- imports no Effect module, so the Effect-native form is unavailable */
 /**
  * Waits for a real outcome, bounded. Tests that drive a real harness have no
  * clock to advance, so they poll: this helper is the one loop, never a copy.

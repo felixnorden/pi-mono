@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/async-function, effecttsgo/global-json, effecttsgo/node-builtin-import, effecttsgo/prefer-effect-array -- imports no Effect module, so the Effect-native form is unavailable */
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

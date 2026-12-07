@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/prefer-effect-array -- imports no Effect module, so the Effect-native form is unavailable */
 import { listedRuns, RunDoc } from "../domain/run-records.ts";
 import { errorFields, truncate, type LogSink, DETAIL_LIMIT } from "../runtime/log.ts";
 import type { SessionRuntime } from "../runtime/session.ts";

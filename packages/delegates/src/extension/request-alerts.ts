@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/prefer-effect-array -- imports no Effect module, so the Effect-native form is unavailable */
 import type { Detach } from "../runtime/observe.ts";
 import { observeSessionDoc } from "../runtime/observe.ts";
 import {

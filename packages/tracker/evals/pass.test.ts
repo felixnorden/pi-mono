@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/node-builtin-import, effecttsgo/prefer-effect-array -- imports no Effect module, so the Effect-native form is unavailable */
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";

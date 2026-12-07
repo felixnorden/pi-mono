@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/global-date -- imports no Effect module, so the Effect-native form is unavailable */
 // The chrome input port (types only in Slice 1).
 //
 // Every member is a live getter: the pi render seam is synchronous, so a

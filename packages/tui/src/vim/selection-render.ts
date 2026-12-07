@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-string -- imports no Effect module, so the Effect-native form is unavailable */
 import { visibleWidth } from "@earendil-works/pi-tui";
 import type { Range } from "./text-model.ts";
 

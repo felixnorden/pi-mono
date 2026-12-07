@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { expect, it, vi } from "@effect/vitest";
 import { createVitest } from "vitest/node";
 import { dirEntries, join, readText, relativePath } from "../test-support/platform.ts";

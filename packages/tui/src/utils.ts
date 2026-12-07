@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/node-builtin-import, effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-string, effecttsgo/process-env -- imports no Effect module, so the Effect-native form is unavailable */
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { ThemeColor } from "@earendil-works/pi-coding-agent";
 import {

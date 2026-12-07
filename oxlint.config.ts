@@ -1,16 +1,30 @@
 import { defineConfig } from "oxlint";
-import { antipattern, correctness, recommended, style } from "@effect/tsgo/oxlint-presets";
+import {
+  antipattern,
+  correctness,
+  effectNative,
+  recommended,
+  style,
+} from "@effect/tsgo/oxlint-presets";
 
 // Team presets, shared by every workspace package:
 // - style, correctness and antipattern add the Effect rules that `recommended`
-//   leaves out. Together the four presets hold 125 distinct `effecttsgo` rules
-//   and every one is switched on; 124 report, because
-//   `missing-pipeable-signature` is switched off below. The 27 rules that only
-//   `effect-native` adds stay off (async-function, global-console/date/fetch/
-//   json/random/timers, new-promise, node-builtin-import,
-//   prefer-effect-array/record/string, process-env, and their `-in-effect`
-//   variants), because this repo follows the platform directly in its host
-//   adapters.
+//   leaves out. Together the four presets hold 126 distinct `effecttsgo` rules;
+//   124 report, because `missing-pipeable-signature` is switched off below.
+// - `effectNative` adds the 28 rules that keep Effect code off the platform
+//   directly. One of them, `abort-controller-in-effect`, is already in
+//   `recommended`. 18 of the 28 report on this tree, and 10 report nothing:
+//   `abort-controller-in-effect`, `crypto-random-uuid`,
+//   `crypto-random-uuid-in-effect`, `global-fetch`, `global-fetch-in-effect`,
+//   `global-random`, `global-random-in-effect`, `global-timers-in-effect`,
+//   `promise-all-in-effect`, `promise-race-in-effect`.
+// - the 18 `"off"` entries in `rules` are the migration work list. One entry is
+//   deleted per slice of `docs/handoffs/effect-native-lint.md`, in the same
+//   commit that converts its sites. Each names the count measured when the entry
+//   was added, so a stale entry is visible.
+// - a package with no Effect dependency cannot satisfy those rules, so the
+//   overrides switch the whole set off for `packages/qrspi`, `**/scripts/**`,
+//   `**/*.mjs`, and every file that carries a `no Effect module` header.
 // - `recommended` must stay last: oxlint applies a later `extends` entry over an
 //   earlier one, and only `recommended` marks its 13 correctness rules as error.
 //   Moving it earlier downgrades those rules to warning.
@@ -31,8 +45,43 @@ import { antipattern, correctness, recommended, style } from "@effect/tsgo/oxlin
 // false`, as the upstream Oxlint Setup guide recommends when the Effect Oxlint
 // plugin is enabled, and keeps only its refactors, quickinfo and Effect.fn
 // rewrites.
+
+// Every rule `effectNative` holds. A path with no Effect dependency switches the
+// whole set off rather than one rule at a time: there is no Effect API for it to
+// migrate to, and listing the 28 rules at each such path would drift.
+const effectNativeOff = {
+  "effecttsgo/abort-controller-in-effect": "off",
+  "effecttsgo/async-function": "off",
+  "effecttsgo/crypto-random-uuid": "off",
+  "effecttsgo/crypto-random-uuid-in-effect": "off",
+  "effecttsgo/extends-native-error": "off",
+  "effecttsgo/global-console": "off",
+  "effecttsgo/global-console-in-effect": "off",
+  "effecttsgo/global-date": "off",
+  "effecttsgo/global-date-in-effect": "off",
+  "effecttsgo/global-fetch": "off",
+  "effecttsgo/global-fetch-in-effect": "off",
+  "effecttsgo/global-json": "off",
+  "effecttsgo/global-json-in-effect": "off",
+  "effecttsgo/global-random": "off",
+  "effecttsgo/global-random-in-effect": "off",
+  "effecttsgo/global-timers": "off",
+  "effecttsgo/global-timers-in-effect": "off",
+  "effecttsgo/instance-of-schema": "off",
+  "effecttsgo/new-promise": "off",
+  "effecttsgo/node-builtin-import": "off",
+  "effecttsgo/prefer-effect-array": "off",
+  "effecttsgo/prefer-effect-record": "off",
+  "effecttsgo/prefer-effect-string": "off",
+  "effecttsgo/process-env": "off",
+  "effecttsgo/process-env-in-effect": "off",
+  "effecttsgo/promise-all-in-effect": "off",
+  "effecttsgo/promise-race-in-effect": "off",
+  "effecttsgo/schema-sync": "off",
+} as const;
+
 export default defineConfig({
-  extends: [style, correctness, antipattern, recommended],
+  extends: [style, correctness, antipattern, effectNative, recommended],
   jsPlugins: ["./oxlint-plugins/effect-conventions.ts"],
   ignorePatterns: [".worktrees/**", "**/dist/**"],
   rules: {
@@ -54,6 +103,26 @@ export default defineConfig({
     // call as data-last, so call sites such as `readDelegatesConfig(dir)` would
     // return a function at runtime. The rule also has no allow-list option.
     "effecttsgo/missing-pipeable-signature": "off",
+    // Migration work list. Delete an entry in the slice that converts its sites;
+    // `docs/handoffs/effect-native-lint.md` holds the slice table.
+    "effecttsgo/extends-native-error": "off", // 1 site, slice 2
+    "effecttsgo/global-json-in-effect": "off", // 40 sites, slice 3
+    "effecttsgo/global-console-in-effect": "off", // 1 site, slice 3
+    "effecttsgo/process-env-in-effect": "off", // 1 site, slice 3
+    "effecttsgo/global-date-in-effect": "off", // 2 sites, slice 3
+    "effecttsgo/instance-of-schema": "off", // 67 sites, slice 4
+    "effecttsgo/schema-sync": "off", // 30 sites, slice 5
+    "effecttsgo/process-env": "off", // 17 sites, slice 6
+    "effecttsgo/global-date": "off", // 19 sites, slice 7
+    "effecttsgo/global-timers": "off", // 38 sites, slice 8
+    "effecttsgo/global-console": "off", // 1 site, slice 9
+    "effecttsgo/new-promise": "off", // 51 sites, slice 10
+    "effecttsgo/node-builtin-import": "off", // 50 sites, slice 11
+    "effecttsgo/global-json": "off", // 140 sites, slice 12
+    "effecttsgo/prefer-effect-record": "off", // 61 sites, slice 13
+    "effecttsgo/prefer-effect-string": "off", // 928 sites, slice 14
+    "effecttsgo/prefer-effect-array": "off", // 1315 sites, slice 15
+    "effecttsgo/async-function": "off", // 356 sites, slice 16
   },
   overrides: [
     {
@@ -73,6 +142,30 @@ export default defineConfig({
         "effect-conventions/match-over-switch": "off",
         "typescript/no-unnecessary-type-assertion": "off",
         "typescript/no-non-null-assertion": "off",
+      },
+    },
+    {
+      // qrspi declares no `effect` dependency, so no Effect API is available.
+      files: ["packages/qrspi/**"],
+      rules: { ...effectNativeOff },
+    },
+    {
+      // Repository tooling runs outside any Effect runtime. `**/scripts/**`
+      // rather than `scripts/**`: the guarded tree also lives at
+      // `packages/delegates/scripts/`.
+      files: ["**/scripts/**", "**/*.mjs"],
+      rules: { ...effectNativeOff },
+    },
+    {
+      // The pi host calls these modules through a Promise API, and the repo
+      // accepts a Promise boundary there (see `docs/effect-conventions.md`,
+      // "Retry on the `Clock`"). Only the two Promise-shaped rules stop here:
+      // the data-helper rules still apply, because nothing about the host makes
+      // `String.includes` unavoidable.
+      files: ["packages/*/src/extension/**"],
+      rules: {
+        "effecttsgo/async-function": "off",
+        "effecttsgo/new-promise": "off",
       },
     },
   ],

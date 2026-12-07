@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-record -- imports no Effect module, so the Effect-native form is unavailable */
 /**
  * The ascii glyph laws as data, so the slice-7 test and the slice-11 final
  * cross-check assert the same rules instead of duplicating them.

@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { MemoryStorage } from "@earendil-works/pi-durable";
 import { assert, it } from "@effect/vitest";
 import { makeTempDir } from "../../test-support/platform.ts";

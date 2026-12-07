@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/global-timers, effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-string -- imports no Effect module, so the Effect-native form is unavailable */
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { LogSink } from "../runtime/log.ts";
 import type { CoexistenceVerdict } from "./guard.ts";

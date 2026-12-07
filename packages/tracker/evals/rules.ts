@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+/* oxlint-disable effecttsgo/global-console, effecttsgo/global-json, effecttsgo/node-builtin-import, effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-record, effecttsgo/prefer-effect-string -- imports no Effect module, so the Effect-native form is unavailable */
 /**
  * Score the reliance rule table against the human labels, per rule and per pass.
  *

@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/global-date -- imports no Effect module, so the Effect-native form is unavailable */
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { GitStatus } from "./commands/git-status.ts";
 import type { RuntimeInfo } from "./runtime.ts";

@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/async-function -- imports no Effect module, so the Effect-native form is unavailable */
 import type { JsonValue } from "@earendil-works/chord/json";
 import type {
   JsonObject,

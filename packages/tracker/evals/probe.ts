@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/node-builtin-import -- imports no Effect module, so the Effect-native form is unavailable */
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import type { FileProbe } from "../src/compaction/observations.ts";

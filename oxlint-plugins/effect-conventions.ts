@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-string -- this plugin imports no Effect module, so the Effect-native form is unavailable */
 /**
  * Local Oxlint rules for the Effect conventions in `docs/effect-conventions.md`.
  *

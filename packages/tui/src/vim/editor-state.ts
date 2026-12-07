@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/prefer-effect-string -- imports no Effect module, so the Effect-native form is unavailable */
 import { decodeKittyPrintable, Key, matchesKey } from "@earendil-works/pi-tui";
 import { makeRange, type Cursor, type Range, type VimTextModelShape } from "./text-model.ts";
 

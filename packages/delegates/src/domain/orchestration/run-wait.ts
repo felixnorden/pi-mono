@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/async-function, effecttsgo/new-promise, effecttsgo/prefer-effect-array -- imports no Effect module, so the Effect-native form is unavailable */
 import type { Context } from "@earendil-works/chord/context";
 import type { SessionRuntime } from "../../runtime/session.ts";
 import type { Timers } from "../../runtime/clock.ts";

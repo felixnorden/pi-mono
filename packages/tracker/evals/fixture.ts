@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/node-builtin-import, effecttsgo/prefer-effect-array -- imports no Effect module, so the Effect-native form is unavailable */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";

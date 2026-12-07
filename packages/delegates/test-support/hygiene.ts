@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-string -- imports no Effect module, so the Effect-native form is unavailable */
 /** One place the tree broke a composition rule. */
 export interface HygieneViolation {
   readonly kind: "node-import" | "layer-build" | "layer-call" | "hand-built-provider";

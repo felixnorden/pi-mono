@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/prefer-effect-array -- imports no Effect module, so the Effect-native form is unavailable */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { HostInstallSignals } from "./guard.ts";
 

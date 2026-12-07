@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-record, effecttsgo/prefer-effect-string -- imports no Effect module, so the Effect-native form is unavailable */
 /**
  * Architecture-law helpers shared by the core's tests (D15): the package keeps
  * non-test helpers under `test-support/`, beside `doubles.ts` and

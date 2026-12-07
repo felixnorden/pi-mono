@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/global-date, effecttsgo/global-json, effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-string -- imports no Effect module, so the Effect-native form is unavailable */
 import { isTerminalStatus, type LaneView, type RunStatus, type RunView } from "../domain/view.ts";
 import type { RunMode } from "../domain/run-records.ts";
 import type { FailureFact } from "../domain/failure.ts";

@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/prefer-effect-string -- imports no Effect module, so the Effect-native form is unavailable */
 /**
  * Pure box-frame model for the house rounded border (╭─╮│╰─╯).
  *
