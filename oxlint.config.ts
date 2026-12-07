@@ -105,7 +105,6 @@ export default defineConfig({
     "effecttsgo/missing-pipeable-signature": "off",
     // Migration work list. Delete an entry in the slice that converts its sites;
     // `docs/handoffs/effect-native-lint.md` holds the slice table.
-    "effecttsgo/extends-native-error": "off", // 1 site, slice 2
     "effecttsgo/global-json-in-effect": "off", // 40 sites, slice 3
     "effecttsgo/global-console-in-effect": "off", // 1 site, slice 3
     "effecttsgo/process-env-in-effect": "off", // 1 site, slice 3
