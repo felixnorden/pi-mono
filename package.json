@@ -19,12 +19,15 @@
     "publish:delegates": "cd packages/delegates && bun publish --ignore-scripts",
     "publish:packages": "bun run publish:tui && bun run publish:tracker && bun run publish:inquiry && bun run publish:qrspi && bun run publish:delegates",
     "lint": "bun run --filter \"./packages/*\" lint",
+    "lint:fix": "bun run --filter \"./packages/*\" lint:fix",
+    "lint:root": "oxlint --deny-warnings oxlint.config.ts oxlint-plugins",
     "typecheck": "bun run --filter \"./packages/*\" typecheck",
+    "typecheck:root": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
     "test:evals": "vitest run --config packages/tracker/evals/vitest.config.ts",
     "test:shuffle": "vitest run --sequence.shuffle --sequence.seed=4242 && vitest run --sequence.shuffle --sequence.seed=90210 && vitest run --sequence.shuffle --sequence.seed=7",
     "coverage": "vitest run --coverage",
-    "check": "bun run fmt:check && bun run typecheck && bun run lint && bun run test && bun run test:evals",
+    "check": "bun run fmt:check && bun run typecheck && bun run typecheck:root && bun run lint && bun run lint:root && bun run test && bun run test:evals",
     "fmt:check": "oxfmt --check ."
   },
   "devDependencies": {

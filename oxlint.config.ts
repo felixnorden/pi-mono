@@ -15,6 +15,13 @@ import { antipattern, correctness, recommended, style } from "@effect/tsgo/oxlin
 //   earlier one, and only `recommended` marks its 13 correctness rules as error.
 //   Moving it earlier downgrades those rules to warning.
 // - correctness rules from the presets fail the lint run, style rules warn
+// - `effect-fn-opportunity` fails instead of warns: a reusable function that
+//   returns `Effect.gen` where `Effect.fn` is due is a lost span, and the repo
+//   has no legitimate case (see `docs/effect-conventions.md`)
+// - `./oxlint-plugins/effect-conventions.ts` holds the rules the presets cannot
+//   express: an `{ ok: true } | { ok: false }` union is `Result` (error), and
+//   the layer name, the root namespace import and the constructor object are
+//   warnings
 // - TypeScript unbound methods fail, because they usually hide a lost `this`
 // - a type assertion the compiler already knows to be true, and a non-null
 //   assertion, fail: both hide a narrower type that a guard or a decode can keep
@@ -26,9 +33,20 @@ import { antipattern, correctness, recommended, style } from "@effect/tsgo/oxlin
 // rewrites.
 export default defineConfig({
   extends: [style, correctness, antipattern, recommended],
+  jsPlugins: ["./oxlint-plugins/effect-conventions.ts"],
   ignorePatterns: [".worktrees/**", "**/dist/**"],
   rules: {
     "typescript/unbound-method": "error",
+    // A `!` or a cast the compiler already knows to be true hides a narrower
+    // type that a guard or a decode can keep. Both hold off only in tests, where
+    // a fixture the test just built makes the assertion readable.
+    "typescript/no-unnecessary-type-assertion": "error",
+    "typescript/no-non-null-assertion": "error",
+    "effect-conventions/no-ok-union": "error",
+    "effect-conventions/layer-naming": "warn",
+    "effect-conventions/no-deep-effect-import": "warn",
+    "effect-conventions/match-over-switch": "warn",
+    "effecttsgo/effect-fn-opportunity": "error",
     // Every export here is an application helper called directly, not a
     // pipe-oriented library API. Converting the 243 exports to annotated
     // `Function.dual` wrappers was tried and reverted: `dual` rejects arity 1,
@@ -39,17 +57,20 @@ export default defineConfig({
   },
   overrides: [
     {
-      // Delegates opted into both rules first; other packages adopt them separately.
-      files: ["packages/delegates/src/**/*.ts"],
+      // The constructor-object rule starts in the tracker, where the convention
+      // was written; the other packages adopt it with their own cleanup.
+      files: ["packages/tracker/src/**/*.ts"],
       rules: {
-        "typescript/no-unnecessary-type-assertion": "error",
-        "typescript/no-non-null-assertion": "error",
+        "effect-conventions/union-constructor": "warn",
       },
     },
     {
-      // Tests assert on fixtures they just built; `!` keeps the assertion readable.
-      files: ["packages/delegates/src/**/*.test.ts"],
+      // One exemption, three rules, every test file: a test may dispatch on a
+      // fixture with a switch, and it may assert on a fixture it just built with
+      // `!`. The rules protect the production branch and the production guard.
+      files: ["**/*.test.ts"],
       rules: {
+        "effect-conventions/match-over-switch": "off",
         "typescript/no-unnecessary-type-assertion": "off",
         "typescript/no-non-null-assertion": "off",
       },

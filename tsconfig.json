@@ -65,5 +65,8 @@
     ]
   },
   // Worktree checkouts are full copies; the root program must not include them.
-  "exclude": ["**/.worktrees/**"]
+  // The manual snippet imports the published package by name. The delegates
+  // package maps that name in its own tsconfig and checks the snippet there, so
+  // the root program leaves it out and `tsc -p tsconfig.json` gates the rest.
+  "exclude": ["**/.worktrees/**", "packages/delegates/scripts/manual/**"]
 }

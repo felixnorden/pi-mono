@@ -7,11 +7,29 @@ TypeScript library.
 # Effect conventions
 
 Read [`docs/effect-conventions.md`](docs/effect-conventions.md) before you write
-Effect code. It holds the layer, naming and composition decisions that no linter
-or type checker enforces.
+Effect code. It holds the build order, the layer, naming and modelling
+decisions, and the lint rule or check that proves each one.
 
 Do not invent a pattern. The document names one exemplar service per case. Copy
 the exemplar's shape and names.
+
+# Before you commit
+
+Run the full gate from the repository root:
+
+```sh
+bun run check
+```
+
+It runs format check, the package and root typechecks, the package and root
+lints, tests and evals. Fix every failure before you commit.
+
+Fix every lint warning. Each `lint` and `lint:fix` script passes
+`--deny-warnings`, so one warning fails the run. Run `bun run lint:fix` for the
+fixes oxlint can apply, then fix the rest by hand. Add a suppression comment,
+and state the reason, only when the rule is wrong for that line.
+
+`bun run check` must exit 0. A warning is a failure, not a note.
 
 # Learning more about Effect
 
