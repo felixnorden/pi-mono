@@ -17,7 +17,7 @@
  */
 
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { Option } from "effect";
+import { DateTime, Option } from "effect";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -536,7 +536,7 @@ export const runHarvest = (options: HarvestRunOptions): { readonly manifest: Har
     listNames.set(entry.list.name, (listNames.get(entry.list.name) ?? 0) + 1);
 
   const manifest: HarvestManifest = {
-    generatedAt: new Date().toISOString(),
+    generatedAt: DateTime.formatIso(DateTime.nowUnsafe()),
     trackerVersion: trackerVersion(),
     root: redactPath(options.root, homedir()),
     candidateLimit: options.limit,

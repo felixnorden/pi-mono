@@ -1,5 +1,5 @@
 import type { Report } from "@earendil-works/pi-durable";
-import { Context, Layer } from "effect";
+import { Context, DateTime, Layer } from "effect";
 import { appendFileSync } from "node:fs";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
@@ -76,6 +76,11 @@ export const logReport = (sink: LogSink, report: Report): void => {
   sink.write(reportLevels[report.kind], `report.${report.kind}`, fields);
 };
 
+/** The wall clock in epoch millis: the sink is synchronous, so it reads the clock
+ * the `DateTime` module exposes for code with no Effect runtime.
+ */
+const nowMillis = (): number => DateTime.toEpochMillis(DateTime.nowUnsafe());
+
 /**
  * One JSON object per line under the session directory. No rotation: a session
  * writes a few short lines. A failed write is dropped, never thrown.
@@ -83,7 +88,7 @@ export const logReport = (sink: LogSink, report: Report): void => {
 export const fileLogSink = (path: string): LogSink => ({
   write: (level, code, fields) => {
     try {
-      appendFileSync(path, `${JSON.stringify({ ts: Date.now(), level, code, ...fields })}\n`);
+      appendFileSync(path, `${JSON.stringify({ ts: nowMillis(), level, code, ...fields })}\n`);
     } catch {
       // A logger never throws: a dropped line is better than a failed call.
     }

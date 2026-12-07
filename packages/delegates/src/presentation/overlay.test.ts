@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { DateTime } from "effect";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { VimRouter } from "@ftrdotdev/pi-tui";
@@ -542,7 +543,7 @@ it("the overlay names a request on its run row and in its own section", () => {
     detail.join("\n"),
   );
   assert.ok(
-    detail.some((line) => line.includes(new Date(9_000).toISOString())),
+    detail.some((line) => line.includes(DateTime.formatIso(DateTime.makeUnsafe(9_000)))),
     detail.join("\n"),
   );
   assert.ok(

@@ -1,7 +1,7 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { assert, it } from "@effect/vitest";
-import { Schema } from "effect";
+import { DateTime, Schema } from "effect";
 import { makeTempDir } from "../../../test-support/platform.ts";
 import { rejects } from "../../../test-support/assertions.ts";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
@@ -68,13 +68,16 @@ const deferred = (): { readonly promise: Promise<void>; readonly release: () => 
   return { promise, release };
 };
 
+/** The wall clock in epoch millis: these waits need a real deadline. */
+const nowMillis = (): number => DateTime.toEpochMillis(DateTime.nowUnsafe());
+
 const waitForGateTasks = async (
   runtime: Awaited<ReturnType<typeof openTestSession>>,
   key: string,
   count: number,
 ): Promise<GateRecord> => {
-  const started = Date.now();
-  while (Date.now() - started < 10_000) {
+  const started = nowMillis();
+  while (nowMillis() - started < 10_000) {
     const record = await runtime.snapshot(GateDoc, key);
     if (record !== undefined && record.taskIds.length >= count) return record;
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -491,7 +494,7 @@ it("every task parked on one gate is signaled", async () => {
 }, 20_000);
 
 it("the gate deadline reads the injected clock", async () => {
-  const start = Date.now() + 60 * 60 * 1000;
+  const start = nowMillis() + 60 * 60 * 1000;
   let clock = start;
   const runtime = await openRuntime(true, () => clock);
   try {
@@ -524,7 +527,7 @@ it("a decision after the gate deadline is refused", async () => {
     const key = gateKey(view.runId, "deploy");
     await runtime.harness.commit(async (tx) => {
       const doc = await tx.doc(GateDoc, key, { runId: view.runId, gate: "deploy" });
-      doc.deadline = Date.now() - 1;
+      doc.deadline = nowMillis() - 1;
     }, BACKGROUND_CONTEXT);
 
     await rejects(

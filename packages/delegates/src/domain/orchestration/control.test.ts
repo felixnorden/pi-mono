@@ -2,7 +2,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { AgentDoc } from "@earendil-works/pi-durable";
 import { assert, it } from "@effect/vitest";
-import { Effect, Schema } from "effect";
+import { DateTime, Effect, Schema } from "effect";
 import {
   join,
   makeDir,
@@ -64,14 +64,17 @@ const deferred = (): { readonly promise: Promise<void>; readonly release: () => 
   return { promise, release };
 };
 
+/** The wall clock in epoch millis: these waits need a real deadline. */
+const nowMillis = (): number => DateTime.toEpochMillis(DateTime.nowUnsafe());
+
 const waitForStatus = async (
   runtime: SessionRuntime,
   runId: string,
   status: RunStatus,
   timeoutMs = 10_000,
 ): Promise<void> => {
-  const started = Date.now();
-  while (Date.now() - started < timeoutMs) {
+  const started = nowMillis();
+  while (nowMillis() - started < timeoutMs) {
     const view = await viewRun(runId, runtime);
     if (view.status === status) return;
     await new Promise((resolve) => setTimeout(resolve, 25));

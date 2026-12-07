@@ -12,7 +12,7 @@ import {
 import { detachedPart, laneLine, runStatusLine } from "../presentation/wording.ts";
 import { errorFields, fileLogSink, type LogSink } from "../runtime/log.ts";
 import type { SessionHandle } from "../runtime/handle.ts";
-import { Effect, Ref } from "effect";
+import { DateTime, Effect, Ref } from "effect";
 import { noticeFor, type RefusedVerdict } from "./revocation.ts";
 
 export interface CommandDeps {
@@ -127,6 +127,9 @@ const runLines = (runs: readonly RunView[]): string[] =>
       detachedPart(run.execution),
   );
 
+/** The wall clock in epoch millis for the viewers, which run outside an Effect. */
+const nowMillis = (): number => DateTime.toEpochMillis(DateTime.nowUnsafe());
+
 /** Pending requests as list lines, oldest first; a viewer derives expiry from the deadline. */
 const requestLines = (requests: readonly RequestRecord[], now: number): string[] =>
   requests
@@ -145,7 +148,7 @@ const printRefusedListing = async (
     const session = await deps.reader?.(ctx);
     if (session !== undefined) {
       if (session.runs.length > 0) lines.push("", ...runLines(session.runs));
-      lines.push(...requestLines(session.requests, Date.now()));
+      lines.push(...requestLines(session.requests, nowMillis()));
     }
   } catch (error) {
     fileLogSink(join(ctx.sessionManager.getSessionDir(), "delegates.log")).write(

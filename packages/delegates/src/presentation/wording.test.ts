@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { DateTime } from "effect";
 import type { LaneView, RunView } from "../domain/view.ts";
 import { renderStatusText } from "../extension/tools.ts";
 import { textFor } from "../domain/orchestration/launch.ts";
@@ -362,7 +363,7 @@ it("requestDetailLines wraps the prompt, labels and deadline to the box", () => 
   const text = lines.join(" ");
   assert.ok(text.includes(`prompt ${prompt}`), text);
   assert.ok(text.includes("options staging, production"), text);
-  assert.ok(text.includes(`deadline ${new Date(1_000).toISOString()}`), text);
+  assert.ok(text.includes(`deadline ${DateTime.formatIso(DateTime.makeUnsafe(1_000))}`), text);
   assert.ok(lines.length > 2, lines.join("\n"));
 });
 
