@@ -1,6 +1,6 @@
 {
   "name": "@ftrdotdev/pi-inquiry",
-  "version": "0.9.2",
+  "version": "0.10.0",
   "description": "Interactive questions for the pi coding agent: a single `question` tool renders option lists, tabbed forms, and free-text answers",
   "keywords": [
     "effect",
@@ -44,7 +44,7 @@
     "fmt:check": "oxfmt --check"
   },
   "dependencies": {
-    "@ftrdotdev/pi-tui": "^0.9.2",
+    "@ftrdotdev/pi-tui": "^0.10.0",
     "effect": "catalog:effect"
   },
   "devDependencies": {
