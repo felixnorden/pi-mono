@@ -834,6 +834,7 @@ it("cancelling the launch aborts the run", async () => {
       { kind: "single", agent: "scout", task: "look around" },
       { ...depsFor(runtime, 5_000), signal: controller.signal },
     );
+    // oxlint-disable-next-line effecttsgo/global-timers -- the abort fires after real time in an `async` test
     setTimeout(() => controller.abort(), 25);
     const result = await pending;
     assert.strictEqual(result.view.status, "stopped");

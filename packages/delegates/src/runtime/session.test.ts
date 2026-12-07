@@ -276,6 +276,7 @@ it("the caller signal reaches the harness call", async () => {
     await started;
     controller.abort();
     await rejects(pending);
+    // oxlint-disable-next-line effecttsgo/global-timers -- the wait lets the aborted runtime settle on real timers
     await new Promise((resolve) => setTimeout(resolve, 10));
     assert.strictEqual(abortedDuring, true);
   } finally {

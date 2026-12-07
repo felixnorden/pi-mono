@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/global-timers -- these waits run on real timers because they wait on a Promise-shaped host double, never on the test Clock */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { assert, afterEach, it } from "@effect/vitest";
 import { join, makeDir, makeTempDir, readText, writeText } from "../../test-support/platform.ts";

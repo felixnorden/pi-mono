@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/global-timers -- these waits run on real timers because they wait on a Promise-shaped host double, never on the test Clock */
 import { assert, it } from "@effect/vitest";
 import { stubHostSource } from "../../test-support/stub-model-source.ts";
 import { makeTempDir } from "../../test-support/platform.ts";

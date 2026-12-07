@@ -45,6 +45,7 @@ const recordingTimers = (): Recorder => {
     timers: {
       setTimeout: (callback, ms) => {
         delays.push(ms);
+        // oxlint-disable-next-line effecttsgo/global-timers -- the double records the delay, then arms the real timer
         return setTimeout(callback, ms);
       },
       clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),

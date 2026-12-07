@@ -102,7 +102,7 @@ const until = Effect.fn("until")(function* (
 ): Effect.fn.Return<void> {
   for (let attempt = 0; attempt < 2_000; attempt += 1) {
     if (predicate()) return;
-    yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 1)));
+    yield* Effect.yieldNow;
   }
   return yield* Effect.die(new Error(`condition not reached: ${label}`));
 });

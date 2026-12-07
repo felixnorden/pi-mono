@@ -28,6 +28,7 @@ const recordingSink = () => {
   return { sink, entries };
 };
 
+// oxlint-disable-next-line effecttsgo/global-timers -- a flush needs a real macrotask turn, and there is no fiber to yield
 const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
 const runDoc = (input: Record<string, unknown> = {}): Record<string, unknown> => ({

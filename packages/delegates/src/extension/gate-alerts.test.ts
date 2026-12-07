@@ -185,6 +185,8 @@ it("a restarted watcher does not repeat an announced gate", async () => {
 
   const second = start(stub, runtime);
   try {
+    // The assertion is about a window of real time: no second notice may arrive.
+    // oxlint-disable-next-line effecttsgo/global-timers -- the test asserts a quiet 50 ms window
     await new Promise((resolve) => setTimeout(resolve, 50));
     assert.strictEqual(stub.notices.length, 1);
     assert.strictEqual(stub.messages.length, 1);

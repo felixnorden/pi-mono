@@ -208,6 +208,7 @@ it("a cancelled launch logs aborted and ends stopped", async () => {
       { kind: "single", agent: "scout", task: "slow" },
       { ...deps(runtime), signal: controller.signal },
     );
+    // oxlint-disable-next-line effecttsgo/global-timers -- the abort fires after real time in an `async` test
     setTimeout(() => controller.abort(), 25);
     const result = await pending;
 

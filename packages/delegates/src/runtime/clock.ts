@@ -7,6 +7,7 @@ export interface Timers {
 }
 
 export const systemTimers: Timers = {
+  // oxlint-disable-next-line effecttsgo/global-timers -- this seam hands real timers to code outside Effect
   setTimeout: (callback, ms) => setTimeout(callback, ms),
   clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 };

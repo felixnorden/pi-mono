@@ -171,6 +171,10 @@ const until = Effect.fn("until")(function* (
 ): Effect.fn.Return<void> {
   for (let attempt = 0; attempt < 2_000; attempt += 1) {
     if (predicate()) return;
+    // The predicate depends on a real Promise-shaped host double, whose work only
+    // runs on a real timer turn: `Effect.sleep` sits on the test `TestClock`,
+    // which never advances here, and a scheduler yield is not enough.
+    // oxlint-disable-next-line effecttsgo/global-timers -- the poll must let a real host double run
     yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 1)));
   }
   return yield* Effect.die(new Error(`condition not reached: ${label}`));
@@ -414,6 +418,9 @@ it.effect("a committed request reaches the inspector without a restart", () =>
       // Let every signal the build produced drain, so the commit is the only cause left.
       let stable = reads;
       for (;;) {
+        // The wait is real time on purpose: it lets every produced signal drain,
+        // so the commit is the only cause left. A scheduler yield would not wait.
+        // oxlint-disable-next-line effecttsgo/global-timers -- the loop waits out a real signal drain, not a fiber turn
         yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 50)));
         if (reads === stable) break;
         stable = reads;
@@ -449,6 +456,7 @@ it.effect("a committed request reaches the inspector without a restart", () =>
         const snapshot = yield* built.inspector.snapshot;
         requests = snapshot.requests.map((row) => row.requestId);
         if (requests.length === 0) {
+          // oxlint-disable-next-line effecttsgo/global-timers -- the poll must let a real host double run
           yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 1)));
         }
       }
@@ -672,6 +680,9 @@ it.effect("an activity burst reads nothing and publishes once", () => {
       fake.pushActivity(liveAddress(10), activity);
       fake.pushActivity(liveAddress(10), activity);
       fake.pushActivity(liveAddress(10), activity);
+      // The assertion is that no read arrives during a 30 ms window, so the wait
+      // must be real time; a scheduler yield would prove almost nothing.
+      // oxlint-disable-next-line effecttsgo/global-timers -- the test proves a quiet 30 ms window
       yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 30)));
       assert.strictEqual(views.reads(), before);
       const snapshot = yield* built.inspector.snapshot;

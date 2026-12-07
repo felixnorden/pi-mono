@@ -170,6 +170,7 @@ const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI, host: TuiSession
     // The footer timer renders whole seconds (`formatDuration`), so a 1s
     // cadence keeps the display exact and avoids 3 wasted full-layout
     // re-renders per second.
+    // oxlint-disable-next-line effecttsgo/global-timers -- the footer spinner is a host interval that is `unref`'d, and a fiber would need a scope this entry does not hold
     workingTimer = setInterval(tick, 1000);
     workingTimer.unref?.();
   };

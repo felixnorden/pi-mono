@@ -853,6 +853,7 @@ const waitFor = async <A>(probe: () => Promise<A | undefined>): Promise<A> => {
   for (let attempt = 0; attempt < 200; attempt += 1) {
     const value = await probe();
     if (value !== undefined) return value;
+    // oxlint-disable-next-line effecttsgo/global-timers -- the probe runs on a real Promise-shaped host double
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
   throw new Error("timed out");

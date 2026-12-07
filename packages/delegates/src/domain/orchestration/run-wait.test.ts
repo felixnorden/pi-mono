@@ -52,6 +52,7 @@ const neverRuntime = (state: { aborted: boolean }): SessionRuntime =>
     harness: { waitForTask: () => new Promise(() => {}) },
   }) as unknown as SessionRuntime;
 
+// oxlint-disable-next-line effecttsgo/global-timers -- a flush needs a real macrotask turn, and there is no fiber to yield
 const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
 const requestRow = (input: Partial<RequestIndexRow> = {}): RequestIndexRow => ({
