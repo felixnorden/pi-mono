@@ -20,6 +20,7 @@ import {
   type StoredAnswerValue,
   type StoredCase,
 } from "./case-file.ts";
+import { CORPUS_VERSION, corpusDirOf } from "./corpus.ts";
 import type { CaseFacts } from "./facts.ts";
 import { classifierInput } from "./input.ts";
 import type { LabelSample } from "./sample.ts";
@@ -57,7 +58,7 @@ export const askable = (
   cases.filter((entry) => {
     if (!sample.has(entry.caseId)) return false;
     if (entry.candidates.length === 0 || entry.questions.length === 0) return false;
-    if (!labeled.has(`${entry.caseId}\u0000${entry.questions[0]!.key}`)) return false;
+    if (!labeled.has(`${entry.caseId}\u0000${entry.questions[0]?.key ?? ""}`)) return false;
     const fact = facts?.get(entry.caseId);
     if (fact !== undefined && !fact.promotable) return false;
     return true;
@@ -73,14 +74,15 @@ interface Options {
 const usage = `answers.ts --model <provider/id> [--out <dir>] [--limit <n>] [--timeout <ms>]
 
   --model    the classifier to call, provider/id
-  --out      corpus directory (default: evals/data/v2)
+  --out      corpus directory (default: evals/data/${CORPUS_VERSION})
   --limit    stop after this many new cases
   --timeout  per-call timeout in milliseconds (default: 15000)`;
 
 const parseOptions = (argv: readonly string[]): Options => {
   const values = new Map<string, string>();
   for (let index = 0; index < argv.length; index += 1) {
-    const flag = argv[index]!;
+    const flag = argv[index];
+    if (flag === undefined) continue;
     if (!flag.startsWith("--")) continue;
     const next = argv[index + 1];
     if (next === undefined || next.startsWith("--")) {
@@ -101,7 +103,7 @@ const parseOptions = (argv: readonly string[]): Options => {
     return value;
   };
   return {
-    out: values.get("out") ?? join(HERE, "data", "v2"),
+    out: values.get("out") ?? corpusDirOf(HERE),
     model,
     limit: positive("limit", Number.MAX_SAFE_INTEGER),
     timeout: positive("timeout", 15_000),
@@ -120,7 +122,7 @@ const main = async (): Promise<void> => {
   const options = parseOptions(process.argv.slice(2));
   const cases = readJsonl<StoredCase>(join(options.out, "cases.jsonl"));
   if (cases.length === 0) {
-    throw new Error(`no cases in ${options.out}; run bun run eval:harvest:v2 first`);
+    throw new Error(`no cases in ${options.out}; run bun run eval:harvest first`);
   }
   // The sample is a single JSON object, read with the platform loader.
   const sample = readSample(options.out);

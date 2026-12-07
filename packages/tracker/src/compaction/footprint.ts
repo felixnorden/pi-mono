@@ -248,7 +248,7 @@ export const makeFootprintRecorder = (probe: FileProbe): Effect.Effect<Footprint
       } while (drained);
     });
 
-    const capture = Effect.fnUntraced(function* (event: ToolEvent) {
+    const capture = Effect.fn("FootprintRecorder.capture")(function* (event: ToolEvent) {
       const entry = pendingOf(event);
       if (entry === undefined) return;
       yield* Ref.update(pending, (current) => {

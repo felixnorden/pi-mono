@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { describe, it } from "vitest";
+import { CORPUS_VERSION } from "./corpus.ts";
 
 const EVALS = "packages/tracker/evals";
 
@@ -22,7 +23,8 @@ const leakOf = (path: string): string | null => {
   const rel = path.slice(EVALS.length + 1);
   if (rel.startsWith("data/") && !rel.startsWith("data/synthetic/")) return rel;
   // The old layout. Kept so a reintroduced directory cannot become tracked.
-  if (rel.startsWith("data-v2/") || rel.startsWith("v2-evidence/")) return rel;
+  if (rel.startsWith(`data-${CORPUS_VERSION}/`) || rel.startsWith(`${CORPUS_VERSION}-evidence/`))
+    return rel;
   return null;
 };
 
@@ -50,8 +52,8 @@ describe.skipIf(REPO === null)("session data stays out of git", () => {
   it("ignores the local corpus and evidence paths", () => {
     for (const rel of [
       "data/cases.jsonl",
-      "data/v2/cases.jsonl",
-      "data/v2-evidence/manifest.json",
+      `data/${CORPUS_VERSION}/cases.jsonl`,
+      `data/${CORPUS_VERSION}-evidence/manifest.json`,
     ]) {
       const status = spawnSync("git", ["check-ignore", "-q", "--no-index", `${EVALS}/${rel}`], {
         cwd: repoRoot,

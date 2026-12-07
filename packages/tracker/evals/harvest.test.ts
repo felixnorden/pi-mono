@@ -45,14 +45,35 @@ const stateOf = (declared: boolean, done1: boolean, done2: boolean) => ({
 const snapshot = (at: string, state: unknown) =>
   JSON.stringify({ type: "custom", customType: MARKER, timestamp: at, data: state });
 
+/**
+ * One live decision record. The harvest stores only the classifier path, so the
+ * declared completion's record carries `boundary: "unproven"`.
+ */
+const decision = (at: string, candidateRef: string): string =>
+  JSON.stringify({
+    type: "custom",
+    customType: "tracker/reliance-decision",
+    timestamp: at,
+    data: {
+      rule: "reference-is-readable",
+      verdict: "abstain",
+      candidateRef,
+      references: [],
+      products: [],
+      boundary: "unproven",
+      step: "component-boundary",
+    },
+  });
+
 /** One session: a legacy pair, then a declared pair, in file order. */
 const mixedSession = (cwd = "/tmp/work"): string =>
   [
     JSON.stringify({ type: "session", cwd, timestamp: "2026-10-01T00:00:00.000Z" }),
     snapshot("2026-10-01T00:00:01.000Z", stateOf(false, false, false)),
     snapshot("2026-10-01T00:00:02.000Z", stateOf(false, true, false)),
-    snapshot("2026-10-01T00:00:03.000Z", stateOf(true, true, false)),
-    snapshot("2026-10-01T00:00:04.000Z", stateOf(true, true, true)),
+    snapshot("2026-10-01T00:00:03.000Z", stateOf(true, false, false)),
+    snapshot("2026-10-01T00:00:04.000Z", stateOf(true, true, false)),
+    decision("2026-10-01T00:00:05.000Z", "Work:2"),
   ].join("\n");
 
 const harvest = (_dir: string, format?: "declared" | "legacy") =>
@@ -223,6 +244,7 @@ describe("stored item declarations", () => {
           },
         ],
       }),
+      decision("2026-10-01T00:00:03.000Z", "Work:2"),
     ].join("\n");
     const harvested = harvestSession(
       log,
@@ -237,5 +259,113 @@ describe("stored item declarations", () => {
     const roundTripped = JSON.parse(JSON.stringify(harvested!.cases[0])) as StoredCase;
     assert.deepStrictEqual(roundTripped.list.items[1]!.refs, item.refs);
     assert.deepStrictEqual(roundTripped.list.items[1]!.produces, item.produces);
+  });
+});
+
+describe("the boundary gate outcome", () => {
+  const withBoundary = (boundary: string): string =>
+    [
+      snapshot("2026-10-01T00:00:01.000Z", stateOf(true, false, false)),
+      snapshot("2026-10-01T00:00:02.000Z", stateOf(true, true, false)),
+      JSON.stringify({
+        type: "custom",
+        customType: "tracker/reliance-decision",
+        timestamp: "2026-10-01T00:00:03.000Z",
+        data: {
+          rule: "reference-is-readable",
+          verdict: "abstain",
+          candidateRef: "Work:2",
+          references: [],
+          products: [],
+          boundary,
+          step: "component-boundary",
+        },
+      }),
+    ].join("\n");
+
+  const harvestBoundary = (boundary: string): number =>
+    harvestSession(
+      withBoundary(boundary),
+      "session",
+      "log.jsonl",
+      { limit: 64, redact: (value) => value },
+      () => undefined,
+    )?.cases.length ?? 0;
+
+  it("stores only the classifier path, the unproven boundary", () => {
+    assert.strictEqual(harvestBoundary("unproven"), 1);
+    for (const other of ["floor-veto", "mid-component", "proven", "truncated"]) {
+      assert.strictEqual(harvestBoundary(other), 0, `${other} must not enter the corpus`);
+    }
+  });
+
+  it("records the unproven outcome and the next-chunk facts on the case", () => {
+    const harvested = harvestSession(
+      withBoundary("unproven"),
+      "session",
+      "log.jsonl",
+      { limit: 64, redact: (value) => value },
+      () => undefined,
+    )!;
+    const stored = harvested.cases[0]!;
+    assert.strictEqual(stored.boundary, "unproven");
+    assert.strictEqual(stored.marker, "Work:2");
+    assert.deepStrictEqual(stored.justCompleted, ["Work:1"]);
+    assert.deepStrictEqual(stored.candidates[0]?.chunk, {
+      name: "Work",
+      members: ["Work:2"],
+      remaining: 1,
+      ordinal: 2,
+    });
+    assert.strictEqual(stored.decision?.boundary, "unproven");
+  });
+});
+
+describe("a boundary-only decision record", () => {
+  it("puts the case in the corpus on the outcome alone", () => {
+    // No rule row and no candidate reference: the record carries the gate
+    // outcome and nothing else, the way a proven or truncated settle writes it.
+    const text = [
+      snapshot("2026-10-01T00:00:01.000Z", stateOf(true, false, false)),
+      snapshot("2026-10-01T00:00:02.000Z", stateOf(true, true, false)),
+      JSON.stringify({
+        type: "custom",
+        customType: "tracker/reliance-decision",
+        timestamp: "2026-10-01T00:00:03.000Z",
+        data: {
+          references: [],
+          products: [],
+          boundary: "unproven",
+          step: "component-boundary",
+        },
+      }),
+    ].join("\n");
+    const harvested = harvestSession(
+      text,
+      "session",
+      "log.jsonl",
+      { limit: 64, redact: (value) => value },
+      () => undefined,
+    );
+    assert.strictEqual(harvested?.cases.length, 1);
+    const stored = harvested.cases[0]!;
+    assert.strictEqual(stored.boundary, "unproven");
+    // The row is absent, so the case proves the event join found the outcome
+    // without a rule record to lean on.
+    assert.strictEqual(stored.decision, undefined);
+  });
+});
+
+describe("the checked-in synthetic session", () => {
+  it("yields an unproven-boundary case that replays", async () => {
+    const { syntheticCorpus } = await import("./fixture.ts");
+    const { replayMatches } = await import("./input.ts");
+    const { cases } = syntheticCorpus();
+    assert.strictEqual(cases.length, 1);
+    const stored = cases[0]!;
+    assert.strictEqual(stored.boundary, "unproven");
+    assert.strictEqual(stored.marker, "Work:2");
+    assert.deepStrictEqual(stored.candidates[0]?.chunk?.members, ["Work:2"]);
+    assert.strictEqual(replayMatches(stored), true);
   });
 });

@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import { fileURLToPath } from "node:url";
 import { productionFacts, type RecordText } from "../src/compaction/observations.ts";
 import { ACCEPTED_RULES, type RuleVerdict } from "../src/compaction/rules.ts";
+import { CORPUS_PASSES } from "./corpus.ts";
 import type { StoredCase } from "./case-file.ts";
 import { syntheticCorpus } from "./fixture.ts";
 import {
@@ -236,7 +237,7 @@ const gateEntry = (input: {
 }): RuleEntry => ({
   caseId: input.caseId ?? "case",
   questionKey: "q",
-  pass: input.pass ?? "v2-a",
+  pass: input.pass ?? CORPUS_PASSES[0],
   rule: input.rule ?? "reference-is-readable",
   verdict: input.verdict ?? "compact",
   truth: input.truth,
@@ -246,16 +247,16 @@ const gateEntry = (input: {
 
 it("groups by the record's pass, not the timestamp", () => {
   const entries = [
-    gateEntry({ caseId: "a", pass: "v2-a", truth: "stands" }),
-    gateEntry({ caseId: "b", pass: "v2-b", truth: "stands" }),
+    gateEntry({ caseId: "a", pass: CORPUS_PASSES[0], truth: "stands" }),
+    gateEntry({ caseId: "b", pass: CORPUS_PASSES[1], truth: "stands" }),
   ];
-  const gate = gateOf(entries, ["v2-a", "v2-b"]);
+  const gate = gateOf(entries, [...CORPUS_PASSES]);
   assert.strictEqual(gate[0]!.passes.length, 2);
 });
 
 it("names a pass outside the corpus' list", () => {
   const entries = [gateEntry({ pass: "pass1", truth: "stands" })];
-  assert.deepStrictEqual(unlistedPasses(entries, ["v2-a", "v2-b"]), ["pass1"]);
+  assert.deepStrictEqual(unlistedPasses(entries, [...CORPUS_PASSES]), ["pass1"]);
 });
 
 it("takes the base rate from the controls", () => {
@@ -272,7 +273,7 @@ it("takes the base rate from the controls", () => {
       }),
     ),
   ];
-  const gate = gateOf(entries, ["v2-a", "v2-b"]);
+  const gate = gateOf(entries, [...CORPUS_PASSES]);
   const row = gate.find((rule) => rule.rule === "reference-is-readable")!;
   assert.strictEqual(row.passes[0]!.base, 0.5);
   assert.strictEqual(gateBase(entries), "controls");
@@ -285,26 +286,26 @@ it("marks a thin control set advisory", () => {
       gateEntry({ caseId: `c-${index}`, rule: "no-visible-link", truth: "stands", control: true }),
     ),
   ];
-  const text = formatGate(gateOf(entries, ["v2-a", "v2-b"]));
+  const text = formatGate(gateOf(entries, [...CORPUS_PASSES]));
   assert.match(text, /thin \(12\)/);
   assert.match(text, /advisory/);
 });
 
 it("never accepts a rule on one pass", () => {
   const entries = Array.from({ length: 20 }, (_, index) =>
-    gateEntry({ caseId: `c-${index}`, pass: "v2-a", truth: "stands" }),
+    gateEntry({ caseId: `c-${index}`, pass: CORPUS_PASSES[0], truth: "stands" }),
   );
-  const gate = gateOf(entries, ["v2-a", "v2-b"]);
+  const gate = gateOf(entries, [...CORPUS_PASSES]);
   assert.strictEqual(gate[0]!.accepted, false);
 });
 
 it("accepts a rule that clears both passes", () => {
   const entries = [
     ...Array.from({ length: 10 }, (_, index) =>
-      gateEntry({ caseId: `a-${index}`, pass: "v2-a", truth: "stands" }),
+      gateEntry({ caseId: `a-${index}`, pass: CORPUS_PASSES[0], truth: "stands" }),
     ),
     ...Array.from({ length: 10 }, (_, index) =>
-      gateEntry({ caseId: `b-${index}`, pass: "v2-b", truth: "stands" }),
+      gateEntry({ caseId: `b-${index}`, pass: CORPUS_PASSES[1], truth: "stands" }),
     ),
     ...Array.from({ length: 20 }, (_, index) =>
       gateEntry({
@@ -315,7 +316,7 @@ it("accepts a rule that clears both passes", () => {
       }),
     ),
   ];
-  const gate = gateOf(entries, ["v2-a", "v2-b"]);
+  const gate = gateOf(entries, [...CORPUS_PASSES]);
   assert.strictEqual(gate.find((rule) => rule.rule === "reference-is-readable")!.accepted, true);
 });
 
@@ -324,7 +325,7 @@ it("reports an abstain row and never promotes it", () => {
     ...Array.from({ length: 30 }, (_, index) =>
       gateEntry({
         caseId: `a-${index}`,
-        pass: "v2-a",
+        pass: CORPUS_PASSES[0],
         rule: "declarations-unresolved",
         verdict: "abstain",
         truth: "stands",
@@ -333,14 +334,14 @@ it("reports an abstain row and never promotes it", () => {
     ...Array.from({ length: 30 }, (_, index) =>
       gateEntry({
         caseId: `b-${index}`,
-        pass: "v2-b",
+        pass: CORPUS_PASSES[1],
         rule: "declarations-unresolved",
         verdict: "abstain",
         truth: "stands",
       }),
     ),
   ];
-  const gate = gateOf(entries, ["v2-a", "v2-b"]);
+  const gate = gateOf(entries, [...CORPUS_PASSES]);
   assert.match(formatGate(gate), /reported, not promotable/);
   assert.strictEqual(promotableAccepted(gate).has("declarations-unresolved"), false);
 });
@@ -360,7 +361,7 @@ it("skips a diagnostic entry in the gate but keeps its case", () => {
     gateEntry({ caseId: "a", truth: "stands" }),
     gateEntry({ caseId: "b", rule: "reference-is-readable", truth: "needs", diagnostic: true }),
   ];
-  const gate = gateOf(entries, ["v2-a", "v2-b"]);
+  const gate = gateOf(entries, [...CORPUS_PASSES]);
   assert.strictEqual(gate[0]!.passes[0]!.labeled, 1);
   assert.strictEqual(summarizeCases(entries, new Set()).cases, 2);
 });

@@ -975,7 +975,8 @@ export const runLabeling = async (
   let answered = 0;
 
   while (casePos < queue.length) {
-    const queueCase = queue[casePos]!;
+    const queueCase = queue[casePos];
+    if (queueCase === undefined) break;
     if (printedFor !== casePos) {
       // `p` shows the whole work record for the case it was pressed in; moving
       // to another case returns to the compact card.
@@ -1000,7 +1001,8 @@ export const runLabeling = async (
       continue;
     }
 
-    const candidate = queueCase.pending[pendingPos]!;
+    const candidate = queueCase.pending[pendingPos];
+    if (candidate === undefined) break;
     // The list is printed for every question, so the plan state sits directly
     // above the item being judged instead of scrolling away behind it.
     session.write(renderList(queueCase, options.width, paint));
@@ -1046,7 +1048,8 @@ export const runLabeling = async (
         session.write("  nothing to undo\n");
         continue;
       }
-      const removed = store.records.pop()!;
+      const removed = store.records.pop();
+      if (removed === undefined) continue;
       store.rewrite();
       session.write(`  undid answer for ${removed.key}\n`);
       answered = Math.max(0, answered - 1);
@@ -1069,7 +1072,9 @@ export const runLabeling = async (
     // answer-all: the rest of this case takes the same label.
     let bulk = 0;
     for (let index = pendingPos; index < queueCase.pending.length; index += 1) {
-      record(queueCase, queueCase.pending[index]!, action.label);
+      const pending = queueCase.pending[index];
+      if (pending === undefined) continue;
+      record(queueCase, pending, action.label);
       bulk += 1;
     }
     answered += bulk;

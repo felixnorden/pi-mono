@@ -11,10 +11,14 @@ import {
 import { TodoItem, TodoList } from "./domain.ts";
 import {
   blockersOf,
+  componentsOf,
   cyclePath,
   dependentsOf,
+  displayRef,
   firstReadyIndex,
+  formatItemId,
   formatItemRef,
+  orderedIndexes,
   orderedItems,
   parseItemRef,
   readiness,
@@ -66,6 +70,24 @@ it.prop(
   },
   { arbitrary: { runs: PROPERTY_RUNS } },
 );
+
+it.prop(
+  "displayRef names the id in output form, whatever shape the caller wrote",
+  { reference: referenceArbitrary },
+  ({ reference }) => {
+    const stored = formatItemRef(reference.name, reference.id);
+    const hashed = formatItemId(reference.id);
+    for (const ref of [stored, hashed, String(reference.id)]) {
+      assert.strictEqual(displayRef(ref), hashed, ref);
+    }
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);
+
+it("displayRef leaves an unresolvable ref as the caller wrote it", () => {
+  assert.strictEqual(displayRef("?"), "?");
+  assert.strictEqual(displayRef("not a ref"), "not a ref");
+});
 
 it.prop(
   "parseItemRef refuses a reference whose id is not a positive integer",
@@ -270,4 +292,110 @@ it("orderedItems keeps the stored order among items that are ready together", ()
   const list = listWith([[], ["Work:1"], []]);
 
   assert.deepStrictEqual(idsOf(orderedItems(list)), [1, 3, 2]);
+});
+
+// --------------------------------------------------------------------------
+// Components: the union of both edge labels
+// --------------------------------------------------------------------------
+
+/**
+ * A list whose item `i + 1` has ids `1..n`, dependency set `deps[i]`, group set
+ * `groups[i]`, and is done when `i` is in `done`.
+ */
+const listWithGroups = (
+  deps: ReadonlyArray<readonly string[]>,
+  groups: ReadonlyArray<readonly string[]> = [],
+  done: readonly number[] = [],
+): TodoList =>
+  TodoList.make({
+    id: 1,
+    name: "Work",
+    nextItemId: deps.length + 1,
+    items: deps.map((itemDeps, index) =>
+      TodoItem.make({
+        id: index + 1,
+        title: `item ${index + 1}`,
+        done: done.includes(index),
+        deps: itemDeps,
+        groups: groups[index] ?? [],
+      }),
+    ),
+  });
+
+it("weakly connected components join items across dep and group edges in both directions", () => {
+  // Two chains `1→2` and `3→4`, joined by one group edge on item 2's side.
+  const list = listWithGroups([[], ["Work:1"], [], ["Work:3"]], [[], ["Work:3"], [], [""]]);
+
+  const components = componentsOf(list);
+
+  // Members arrive in derived order: 1, 3, 2, 4.
+  assert.deepStrictEqual(components.members, [[0, 2, 1, 3]]);
+  for (const index of [0, 1, 2, 3]) assert.strictEqual(components.ordinalOf(index), 1);
+});
+
+it("a group edge never changes topological order", () => {
+  const deps = [[], ["Work:1"], [], ["Work:3"]];
+  const plain = listWithGroups(deps);
+  const joined = listWithGroups(deps, [[], ["Work:3"], [], ["Work:2"]]);
+
+  assert.deepStrictEqual(orderedIndexes(joined), orderedIndexes(plain));
+});
+
+it("a group edge never creates a cycle", () => {
+  // A group triangle across two chains: no deps edge closes a cycle, so both
+  // the order and the component derivation stay quiet.
+  const deps = [[], ["Work:1"], [], ["Work:3"]];
+  const list = listWithGroups(deps, [["Work:3"], ["Work:4"], ["Work:1"], ["Work:2"]]);
+
+  assert.doesNotThrow(() => orderedIndexes(list));
+  assert.deepStrictEqual(orderedIndexes(list), orderedIndexes(listWithGroups(deps)));
+  assert.deepStrictEqual(componentsOf(list).members, [[0, 2, 1, 3]]);
+});
+
+it("every component is closed under dep in both directions", () => {
+  const list = listWithGroups(
+    [[], ["Work:1"], [], ["Work:3"], ["Work:2", "Work:4"]],
+    [[], [], ["Work:4"], [], []],
+  );
+
+  const components = componentsOf(list);
+
+  for (const [dependent, item] of list.items.entries()) {
+    for (const ref of item.deps ?? []) {
+      const dependency = resolveRef(list, ref);
+      assert.notStrictEqual(dependency, undefined);
+      assert.strictEqual(
+        components.ordinalOf(dependent),
+        components.ordinalOf(dependency!),
+        `${ref} → item ${dependent + 1}`,
+      );
+    }
+  }
+});
+
+it("a component ordinal does not change when one of its members completes", () => {
+  const list = listWithGroups([[], ["Work:1"], [], ["Work:3"]], [[], ["Work:3"], [], ["Work:2"]]);
+
+  const before = componentsOf(list).members;
+  // The earliest member of the single component completes.
+  const after = componentsOf(
+    listWithGroups([[], ["Work:1"], [], ["Work:3"]], [[], ["Work:3"], [], ["Work:2"]], [0]),
+  ).members;
+
+  assert.deepStrictEqual(after, before);
+});
+
+it("components are ordered by their earliest member's derived rank, then stored index", () => {
+  // Item 2 joins item 1; item 4 joins item 3. The first component owns the
+  // earliest derived position, so it gets ordinal 1.
+  const list = listWithGroups([[], [], [], []], [[], ["Work:1"], [], ["Work:3"]]);
+
+  const components = componentsOf(list);
+
+  assert.deepStrictEqual(components.members, [
+    [0, 1],
+    [2, 3],
+  ]);
+  assert.strictEqual(components.ordinalOf(0), 1);
+  assert.strictEqual(components.ordinalOf(3), 2);
 });

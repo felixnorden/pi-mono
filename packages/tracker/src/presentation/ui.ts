@@ -9,14 +9,14 @@ import {
 } from "@earendil-works/pi-tui";
 import { makeBorderedBox, type NavigationIntent, type VimRouter } from "@ftrdotdev/pi-tui";
 import {
+  displayRef,
   firstReadyIndex,
+  formatItemId,
   orderedItems,
-  readiness,
-  type DependencyItem,
   type DependencyList,
-  type DependencyListView,
 } from "../core/deps.ts";
 import type { TodoItem, TodoList, TrackerState } from "../core/domain.ts";
+import { buildView } from "../core/view.ts";
 import type { UpdateItemPatch } from "../core/store.ts";
 
 const MAX_LISTS = 8;
@@ -55,16 +55,9 @@ export type WidgetRow =
   | { readonly kind: "item"; readonly index: number }
   | { readonly kind: "ellipsis" };
 
-/**
- * A list's items in derived display order, plus the readiness of each. All
- * three rendering surfaces (widget, `list` output, overlay) iterate the array
- * returned here, so the order and the annotations always agree.
- */
-export const displayList = <T extends DependencyItem>(
-  list: DependencyListView<T>,
-): { readonly list: DependencyListView<T>; readonly ready: ReturnType<typeof readiness> } => {
-  const ordered = { name: list.name, items: orderedItems(list) };
-  return { list: ordered, ready: readiness(ordered) };
+const WIDGET_ROW = {
+  item: (index: number): WidgetRow => ({ kind: "item", index }),
+  ellipsis: (): WidgetRow => ({ kind: "ellipsis" }),
 };
 
 /**
@@ -84,9 +77,9 @@ const itemMarker = (item: TodoItem, blocked: boolean, isCurrent: boolean, theme:
   return theme.fg(color, glyph + " ".repeat(Math.max(0, MARKER_WIDTH - visibleWidth(glyph))));
 };
 
-/** `#Work:1, #Work:2`, or `?` for a reference that does not resolve. */
+/** `#1, #2`, or `?` for a reference that does not resolve. */
 const blockerRefs = (blockers: readonly string[]): string =>
-  blockers.map((ref) => (ref === "?" ? "?" : `#${ref}`)).join(", ");
+  blockers.map((ref) => (ref === "?" ? "?" : displayRef(ref))).join(", ");
 
 /** The blocked annotation both the overlay and the `list` output share. */
 export const blockedSuffix = (blockers: readonly string[]): string =>
@@ -116,8 +109,8 @@ const emitWidgetRows = (visible: ReadonlySet<number>): WidgetRow[] => {
   for (const index of sorted) {
     // A gap means rendered items are not adjacent in the list, so at least
     // one item is hidden between them and the ellipsis is warranted.
-    if (previous !== undefined && index > previous + 1) rows.push({ kind: "ellipsis" });
-    rows.push({ kind: "item", index });
+    if (previous !== undefined && index > previous + 1) rows.push(WIDGET_ROW.ellipsis());
+    rows.push(WIDGET_ROW.item(index));
     previous = index;
   }
   return rows;
@@ -127,8 +120,10 @@ const emitWidgetRows = (visible: ReadonlySet<number>): WidgetRow[] => {
 const plannedRowCount = (visible: ReadonlySet<number>): number => {
   const sorted = [...visible].sort((a, b) => a - b);
   let rows = sorted.length;
-  for (let i = 1; i < sorted.length; i += 1) {
-    if (sorted[i]! > sorted[i - 1]! + 1) rows += 1;
+  let previous: number | undefined;
+  for (const value of sorted) {
+    if (previous !== undefined && value > previous + 1) rows += 1;
+    previous = value;
   }
   return rows;
 };
@@ -137,7 +132,8 @@ const plannedRowCount = (visible: ReadonlySet<number>): number => {
  * Plan the widget's item rows when the list has more items than fit.
  *
  * The plan keeps three anchors visible: the first item, the last item, and the
- * current one (the first ready item, or the last item when nothing is ready).
+ * current one (the item the tracker points at, else the first ready item, else
+ * the last item when nothing is ready).
  * It then grows a window outward from the current item until the row budget
  * runs out. Items outside the window collapse into a `⋮` row. A gap produces
  * an ellipsis row only when the items on either side are not adjacent, so `⋮`
@@ -145,28 +141,33 @@ const plannedRowCount = (visible: ReadonlySet<number>): number => {
  * all of them in order.
  *
  * Rows index `list.items` as given, so pass the display order (see
- * `orderedItems`).
+ * `orderedItems`). `current` overrides the derived current index, so a caller
+ * that already holds the view's marker centres the window on it.
  *
  * `maxRows` counts item rows and ellipsis rows together. Tight budgets drop
  * the anchors before the current item. Adding an index never lowers the row
  * count, so a candidate that overflows stays out, but a later candidate can
  * still fill a gap at no cost.
  */
-export const planWidgetItems = (list: DependencyList, maxRows: number): WidgetRow[] => {
+export const planWidgetItems = (
+  list: DependencyList,
+  maxRows: number,
+  current?: number,
+): WidgetRow[] => {
   const items = list.items;
   const total = items.length;
   if (total === 0 || maxRows <= 0) return [];
-  if (total <= maxRows) return items.map((_, index) => ({ kind: "item", index }));
+  if (total <= maxRows) return items.map((_, index) => WIDGET_ROW.item(index));
 
   // The window needs a center even when nothing can be picked up, so fall back
   // to the first open item (a fully blocked list should show its blocked work,
   // not its tail) and then to the last item when every item is done.
   const firstOpen = items.findIndex((item) => !item.done);
-  const current = firstReadyIndex(list) ?? (firstOpen === -1 ? total - 1 : firstOpen);
+  const center = current ?? firstReadyIndex(list) ?? (firstOpen === -1 ? total - 1 : firstOpen);
 
   // The current item always shows; the anchors join it when the budget
   // allows. At total > maxRows the current item alone never overflows.
-  const visible = new Set<number>([current]);
+  const visible = new Set<number>([center]);
   for (const anchor of [0, total - 1]) {
     if (visible.has(anchor)) continue;
     visible.add(anchor);
@@ -176,9 +177,9 @@ export const planWidgetItems = (list: DependencyList, maxRows: number): WidgetRo
   // Grow outward from the current item, right before left at each distance,
   // so the window follows remaining work first. Skip candidates that do not
   // fit: a later one may still fill a gap between visible items at no cost.
-  const maxDistance = Math.max(current, total - 1 - current);
+  const maxDistance = Math.max(center, total - 1 - center);
   for (let distance = 1; distance <= maxDistance; distance += 1) {
-    for (const index of [current + distance, current - distance]) {
+    for (const index of [center + distance, center - distance]) {
       if (index < 0 || index >= total || visible.has(index)) continue;
       visible.add(index);
       if (plannedRowCount(visible) > maxRows) visible.delete(index);
@@ -192,20 +193,31 @@ const widgetRows =
   (list: TodoList, theme: Theme) =>
   (_width: number): string[] => {
     const rows: string[] = [];
-    const view = displayList(list);
-    const current = firstReadyIndex(view.list);
-    for (const row of planWidgetItems(view.list, MAX_ITEMS)) {
+    const view = buildView(list);
+    const current = view.marker?.index;
+    const origin =
+      view.marker === null
+        ? ""
+        : ` ${theme.fg("dim", view.marker.origin === "chosen" ? "(set)" : "(auto)")}`;
+    for (const row of planWidgetItems(
+      { name: list.name, items: view.ordered },
+      MAX_ITEMS,
+      current,
+    )) {
       if (row.kind === "ellipsis") {
         rows.push(theme.fg("dim", "  ⋮"));
         continue;
       }
-      const item = view.list.items[row.index]!;
-      const blocked = (view.ready[row.index]?.blockers.length ?? 0) > 0;
-      const marker = itemMarker(item, blocked, row.index === current, theme);
+      const item = view.ordered[row.index];
+      if (item === undefined) continue;
+      const blocked = (view.readiness[row.index]?.blockers.length ?? 0) > 0;
+      const isCurrent = row.index === current;
+      const marker = itemMarker(item, blocked, isCurrent, theme);
+      const tag = view.tagByIndex[row.index] ?? "";
       const title = item.done
         ? theme.style(item.title, { fg: "muted", strikethrough: true })
         : item.title;
-      rows.push(`  ${marker}${title}`);
+      rows.push(`  ${marker}${tag}${title}${isCurrent ? origin : ""}`);
       if (item.description.length > 0) {
         // The widget row is one line, so a multi-line description collapses
         // to single spaces before it is truncated.
@@ -266,13 +278,19 @@ export type TrackerUiAction =
   | { readonly type: "deleteList"; readonly listId: number }
   | { readonly type: "setActive"; readonly listId: number | null }
   | { readonly type: "addItem"; readonly listId: number; readonly title: string }
-  | { readonly type: "updateItem"; readonly itemId: string; readonly patch: UpdateItemPatch }
-  | { readonly type: "removeItem"; readonly itemId: string };
+  | {
+      readonly type: "updateItem";
+      readonly listId: number;
+      readonly itemId: string;
+      readonly patch: UpdateItemPatch;
+    }
+  | { readonly type: "removeItem"; readonly listId: number; readonly itemId: string }
+  | { readonly type: "moveMarker"; readonly listId: number; readonly itemId: string };
 
 type InputMode =
   | { readonly kind: "newList"; buffer: string }
   | { readonly kind: "addItem"; readonly listId: number; buffer: string }
-  | { readonly kind: "editItem"; readonly itemId: string; buffer: string };
+  | { readonly kind: "editItem"; readonly listId: number; readonly itemId: string; buffer: string };
 
 export interface TrackerOverlayOptions {
   /** Latest state snapshot (re-read on every render). */
@@ -449,7 +467,9 @@ export const makeTrackerOverlay = (options: TrackerOverlayOptions): TrackerOverl
 
     // Items pane
     const activeListFor = activeList(state);
-    const itemsTitle = `Items — ${activeListFor?.name ?? "(no list)"}`;
+    const strictLabel =
+      activeListFor === undefined ? "" : ` — Strict: ${activeListFor.strict ? "on" : "off"}`;
+    const itemsTitle = `Items — ${activeListFor?.name ?? "(no list)"}${strictLabel}`;
     const itemsHeader = theme.style(itemsTitle, {
       fg: mode === "items" ? "accent" : "muted",
       bold: mode === "items",
@@ -465,12 +485,13 @@ export const makeTrackerOverlay = (options: TrackerOverlayOptions): TrackerOverl
     } else if (activeListFor.items.length === 0) {
       lines.push(truncateToWidth(`  ${theme.fg("dim", "No items — press a to add")}`, width));
     } else {
-      const view = displayList(activeListFor);
-      for (const [index, item] of view.list.items.slice(0, MAX_ITEMS).entries()) {
+      const view = buildView(activeListFor);
+      const marker = view.marker;
+      for (const [index, item] of view.ordered.slice(0, MAX_ITEMS).entries()) {
         const selected = mode === "items" && index === itemIndex;
         const prefix = selected ? theme.fg("accent", "→ ") : "  ";
-        const blocker = readinessSuffix(item.done, view.ready[index]?.blockers ?? []);
-        const check = itemMarker(item, blocker !== "", false, theme);
+        const blocker = readinessSuffix(item.done, view.readiness[index]?.blockers ?? []);
+        const check = itemMarker(item, blocker !== "", marker?.index === index, theme);
         const title = item.done
           ? theme.style(item.title, { fg: "muted", strikethrough: true })
           : item.title;
@@ -519,7 +540,7 @@ export const makeTrackerOverlay = (options: TrackerOverlayOptions): TrackerOverl
     const help =
       mode === "lists"
         ? `[tab] items · [n] new · [d] delete · [c] copy · [space] toggle · ${move} · [enter] active · [esc] close`
-        : `[tab] lists · [a] add · [x] toggle · [e] edit · [r] remove · [c] copy · ${move} · [esc] close`;
+        : `[tab] lists · [a] add · [x] toggle · [e] edit · [r] remove · [m] next · [c] copy · ${move} · [esc] close`;
     lines.push(truncateToWidth(`  ${theme.fg("dim", help)}`, width));
 
     cachedWidth = width;
@@ -612,8 +633,9 @@ export const makeTrackerOverlay = (options: TrackerOverlayOptions): TrackerOverl
       syncCursors();
       return true;
     }
+    const list = lists[listIndex];
+    if (list === undefined) return false;
     if (matchesKey(data, Key.enter)) {
-      const list = lists[listIndex]!;
       void runAction({ type: "setActive", listId: list.id }, () => {
         mode = "items";
         itemIndex = 0;
@@ -625,19 +647,16 @@ export const makeTrackerOverlay = (options: TrackerOverlayOptions): TrackerOverl
       return true;
     }
     if (data === "d") {
-      const list = lists[listIndex]!;
       void runAction({ type: "deleteList", listId: list.id });
       return true;
     }
     if (data === "c") {
-      const list = lists[listIndex]!;
       copyText(list.name, `list "${list.name}"`);
       return true;
     }
     if (data === " " || matchesKey(data, Key.space)) {
       // Toggle the highlighted list: selecting another list makes it active,
       // toggling the already-active list deselects it (hiding the widget).
-      const list = lists[listIndex]!;
       const target = state.activeListId === list.id ? null : list.id;
       void runAction({ type: "setActive", listId: target });
       return true;
@@ -675,7 +694,8 @@ export const makeTrackerOverlay = (options: TrackerOverlayOptions): TrackerOverl
       if (item === undefined) return true;
       void runAction({
         type: "updateItem",
-        itemId: `${list.name}:${item.id}`,
+        listId: list.id,
+        itemId: formatItemId(item.id),
         patch: { done: !item.done },
       });
       return true;
@@ -689,7 +709,8 @@ export const makeTrackerOverlay = (options: TrackerOverlayOptions): TrackerOverl
       if (item === undefined) return true;
       input = {
         kind: "editItem",
-        itemId: `${list.name}:${item.id}`,
+        listId: list.id,
+        itemId: formatItemId(item.id),
         buffer: item.title,
       };
       return true;
@@ -697,7 +718,13 @@ export const makeTrackerOverlay = (options: TrackerOverlayOptions): TrackerOverl
     if (data === "r") {
       const item = items[itemIndex];
       if (item === undefined) return true;
-      void runAction({ type: "removeItem", itemId: `${list.name}:${item.id}` });
+      void runAction({ type: "removeItem", listId: list.id, itemId: formatItemId(item.id) });
+      return true;
+    }
+    if (data === "m") {
+      const item = items[itemIndex];
+      if (item === undefined) return true;
+      void runAction({ type: "moveMarker", listId: list.id, itemId: formatItemId(item.id) });
       return true;
     }
     if (data === "n") {
@@ -707,7 +734,7 @@ export const makeTrackerOverlay = (options: TrackerOverlayOptions): TrackerOverl
     if (data === "c") {
       const item = items[itemIndex];
       if (item === undefined) return true;
-      copyText(`${list.name}:${item.id} ${item.title}`, `item "${item.title}"`);
+      copyText(`${formatItemId(item.id)} ${item.title}`, `item "${item.title}"`);
       return true;
     }
     return false;
@@ -728,6 +755,7 @@ export const makeTrackerOverlay = (options: TrackerOverlayOptions): TrackerOverl
             ? { type: "addItem", listId: current.listId, title: current.buffer }
             : {
                 type: "updateItem",
+                listId: current.listId,
                 itemId: current.itemId,
                 patch: { title: current.buffer },
               };

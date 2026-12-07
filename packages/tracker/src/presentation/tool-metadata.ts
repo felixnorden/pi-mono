@@ -7,6 +7,7 @@ import {
   arr,
   bool,
   lit,
+  nullable,
   num,
   obj,
   oneOf,
@@ -16,7 +17,16 @@ import {
   type Schema,
   type Static,
 } from "@earendil-works/pi-schema";
-import { dependentsOf, formatItemRef, parseItemRef, unsatisfiedDeps } from "../core/deps.ts";
+import {
+  dependentsOf,
+  displayRef,
+  formatItemId,
+  formatItemRef,
+  isBareItemId,
+  parseItemRef,
+  unsatisfiedDeps,
+} from "../core/deps.ts";
+import { Result } from "effect";
 import type { TodoItem, TodoList, TrackerState } from "../core/domain.ts";
 import type { EncodedState } from "../core/persistence.ts";
 
@@ -49,9 +59,27 @@ export const TRACKER_TOOL_LABEL = "Tracker";
  * How an item is declared when it is created: bare text, or an object that
  * also carries the same-list items it must wait for.
  */
-const depsSchema = arr(str({ description: 'A dependency as listName:id, e.g. "Work:1".' }), {
-  description: "Same-list items that must be done before this one.",
-});
+const depsSchema = arr(
+  str({
+    description:
+      "A dependency as an item id: #1, or listName:id like Work:1 when the call has no list_id.",
+  }),
+  {
+    description: "Same-list items that must be done before this one.",
+  },
+);
+
+/** The second edge label: same-list items that share this item's group. */
+const groupsSchema = arr(
+  str({
+    description:
+      "A group partner as an item id: #1, or listName:id like Work:1 when the call has no list_id.",
+  }),
+  {
+    description:
+      "Same-list items in this item's group. A group edge never changes order and never blocks.",
+  },
+);
 
 /** The item-title cap. Enforced only at the tool input, never persisted. */
 export const TITLE_LIMIT = 200;
@@ -96,12 +124,14 @@ const ItemObjectSchema = obj({
   refs: opt(refsSchema),
   produces: opt(producesSchema),
   deps: opt(depsSchema),
+  groups: opt(groupsSchema),
 });
 
 /** One `update_items` patch: the item id plus the fields to replace. */
 const UpdatePatchSchema = obj({
   item_id: str({
-    description: 'The id of the item within list_id, as shown by the list action (e.g. "Work:2").',
+    description:
+      "The item's number in the list, written #2. Ids are permanent: removing an item does not change the other ids.",
   }),
   title: opt(str({ description: "Replacement title for the item." })),
   description: opt(str({ description: "Replacement description for the item." })),
@@ -109,11 +139,18 @@ const UpdatePatchSchema = obj({
   produces: opt(producesSchema),
   done: opt(bool({ description: "true marks the item done, false reopens it." })),
   deps: opt(
-    arr(str({ description: 'A dependency as listName:id, e.g. "Work:1".' }), {
-      description:
-        "Replacement dependency set for this item. Pass [] to clear. Must not form a cycle.",
-    }),
+    arr(
+      str({
+        description:
+          "A dependency as an item id: #1, or listName:id like Work:1 when the call has no list_id.",
+      }),
+      {
+        description:
+          "Replacement dependency set for this item. Pass [] to clear. Must not form a cycle.",
+      },
+    ),
   ),
+  groups: opt(groupsSchema),
 });
 
 /** One item to add, as the tool accepts it. */
@@ -136,20 +173,20 @@ export const TrackerToolParams = obj(
     list_id: opt(
       num({
         description:
-          "List id, as shown by the list action. Required for delete_list, add_items, and for update_items' items={...} batch; optional for set_active (omit to deselect).",
+          "List id, as shown by the list action. Required for delete_list, add_items, and for update_items with items, next or strict; optional for set_active (omit to deselect). Needed with a bare item id (#2); optional with listName:id like Work:2.",
       }),
     ),
     item_id: opt(
       str({
         description:
-          'Item id, as shown by the list action: listName:id (e.g. "Work:2"). Ids are permanent: removing an item does not change the other ids. Required for update_items (scalar form) and remove_item.',
+          "The item's number in the list, written #2. Ids are permanent: removing an item does not change the other ids. A list-qualified id is accepted when the call has no list_id. Required for update_items with a single item's fields and for remove_item.",
       }),
     ),
     name: opt(str({ description: "Name for the new list. Required for create_list." })),
     initial_items: opt(
       arr(ItemObjectSchema, {
         description:
-          "For create_list: initial items, each {title, description?, refs?, produces?, deps?}, added when the list is created.",
+          "For create_list: initial items, each {title, description?, refs?, produces?, deps?, groups?}, added when the list is created.",
         minItems: 1,
       }),
     ),
@@ -171,15 +208,36 @@ export const TrackerToolParams = obj(
       bool({ description: "For update_items: true marks the item done, false reopens it." }),
     ),
     deps: opt(
-      arr(str({ description: 'A dependency as listName:id, e.g. "Work:1".' }), {
+      arr(
+        str({
+          description:
+            "A dependency as an item id: #1, or listName:id like Work:1 when the call has no list_id.",
+        }),
+        {
+          description:
+            "For update_items: the replacement dependency set (same-list items that must be done first). Pass [] to clear. Must not form a cycle.",
+        },
+      ),
+    ),
+    groups: opt(groupsSchema),
+    next: opt(
+      nullable(
+        str({
+          description:
+            "For update_items: the item to work on next, as an item id (#2) or listName:id like Work:2. Pass null to clear it. Requires list_id.",
+        }),
+      ),
+    ),
+    strict: opt(
+      bool({
         description:
-          "For update_items: the replacement dependency set (same-list items that must be done first). Pass [] to clear. Must not form a cycle.",
+          "For update_items: true refuses work outside the active group, false allows it. Requires list_id.",
       }),
     ),
     items: opt(
       arr(union([ItemObjectSchema, UpdatePatchSchema]), {
         description:
-          "For add_items: the item objects to add, each {title, description?, refs?, produces?, deps?}. For update_items: the item patches, each with an item_id.",
+          "For add_items: the item objects to add, each {title, description?, refs?, produces?, deps?, groups?}. For update_items: one entry per item to change, each with an item_id.",
         minItems: 1,
       }),
     ),
@@ -206,15 +264,19 @@ const ACTION_PARAMS: Readonly<Record<TrackerToolAction, readonly string[]>> = {
     "produces",
     "done",
     "deps",
+    "groups",
+    "next",
+    "strict",
     "items",
   ],
-  remove_item: ["item_id"],
+  remove_item: ["list_id", "item_id"],
 };
 
 /** Outcome of `validateTrackerCall`; on success the params are safe to use. */
-export type TrackerCallValidation =
-  | { ok: true; params: TrackerToolParams }
-  | { ok: false; message: string };
+export type TrackerCallValidation = Result.Result<TrackerToolParams, string>;
+
+/** A refusal the agent can act on: the message names exactly what to fix. */
+const refuse = (message: string): TrackerCallValidation => Result.fail(message);
 
 /** Every title a call declares, in any accepted shape. */
 const declaredTitles = (record: Record<string, unknown>): readonly string[] => {
@@ -340,13 +402,24 @@ const firstAddEntryError = (items: readonly unknown[]): string | null => {
 const firstUpdateEntryError = (items: readonly unknown[]): string | null => {
   for (const [index, entry] of items.entries()) {
     if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
-      return `items[${index}] must be an item patch {item_id, ...}`;
+      return `items[${index}] must be an object with an item_id and the fields to change`;
     }
     if (typeof (entry as Record<string, unknown>).item_id !== "string") {
       return `items[${index}] requires an 'item_id' string`;
     }
   }
   return null;
+};
+
+/**
+ * A bare item id cannot resolve without its list. Refuse it instead of
+ * inferring the list from another parameter.
+ */
+const bareIdWithoutList = (record: Record<string, unknown>): string | null => {
+  const itemId = record.item_id;
+  if (typeof itemId !== "string" || !isBareItemId(itemId)) return null;
+  if (record.list_id !== undefined) return null;
+  return `Item ${displayRef(itemId)} needs its list. Pass the 'list_id' parameter.`;
 };
 
 /**
@@ -360,15 +433,14 @@ const firstUpdateEntryError = (items: readonly unknown[]): string | null => {
  */
 export function validateTrackerCall(args: unknown): TrackerCallValidation {
   if (typeof args !== "object" || args === null || Array.isArray(args)) {
-    return { ok: false, message: "tracker arguments must be an object with an 'action' field" };
+    return refuse("tracker arguments must be an object with an 'action' field");
   }
   const record = args as Record<string, unknown>;
   const action = record.action;
   if (typeof action !== "string" || !(TOOL_ACTIONS as readonly string[]).includes(action)) {
-    return {
-      ok: false,
-      message: `Unknown tracker action ${JSON.stringify(action)}; expected one of: ${TOOL_ACTIONS.join(", ")}`,
-    };
+    return refuse(
+      `Unknown tracker action ${JSON.stringify(action)}; expected one of: ${TOOL_ACTIONS.join(", ")}`,
+    );
   }
   const typed = action as TrackerToolAction;
   const allowed = ACTION_PARAMS[typed];
@@ -376,49 +448,60 @@ export function validateTrackerCall(args: unknown): TrackerCallValidation {
     (key) => key !== "action" && !allowed.includes(key),
   );
   if (unexpected.length > 0) {
-    return {
-      ok: false,
-      message:
-        allowed.length === 0
-          ? `tracker ${typed} accepts no parameters; unexpected: ${unexpected.join(", ")}`
-          : `tracker ${typed} does not accept ${unexpected.join(", ")}; it accepts: ${allowed.join(", ")}`,
-    };
+    return refuse(
+      allowed.length === 0
+        ? `tracker ${typed} accepts no parameters; unexpected: ${unexpected.join(", ")}`
+        : `tracker ${typed} does not accept ${unexpected.join(", ")}; it accepts: ${allowed.join(", ")}`,
+    );
   }
   switch (typed) {
     case "create_list":
       if (record.name === undefined) {
-        return {
-          ok: false,
-          message: "create_list requires the 'name' parameter (the new list's name).",
-        };
+        return refuse("create_list requires the 'name' parameter (the new list's name).");
       }
       if (Array.isArray(record.initial_items)) {
         const problem = firstItemObjectError(record.initial_items, "initial_items");
-        if (problem !== null) return { ok: false, message: problem };
+        if (problem !== null) return refuse(problem);
       }
       break;
     case "delete_list":
       if (record.list_id === undefined) {
-        return { ok: false, message: "delete_list requires the 'list_id' parameter." };
+        return refuse("delete_list requires the 'list_id' parameter.");
       }
       break;
     case "add_items": {
       if (record.list_id === undefined) {
-        return { ok: false, message: "add_items requires the 'list_id' parameter." };
+        return refuse("add_items requires the 'list_id' parameter.");
       }
       if (!Array.isArray(record.items) || record.items.length === 0) {
-        return {
-          ok: false,
-          message:
-            "add_items requires the 'items' parameter: one or more item objects " +
+        return refuse(
+          "add_items requires the 'items' parameter: one or more item objects " +
             "{title, description?, refs?, produces?, deps?}.",
-        };
+        );
       }
       const problem = firstAddEntryError(record.items);
-      if (problem !== null) return { ok: false, message: problem };
+      if (problem !== null) return refuse(problem);
       break;
     }
-    case "update_items":
+    case "update_items": {
+      // List-scoped fields apply to the whole list, so they require list_id and
+      // are never inferred from an item id.
+      const listScoped = ["next", "strict"].filter((field) => record[field] !== undefined);
+      for (const field of listScoped) {
+        if (record.list_id === undefined) {
+          return refuse(
+            `update_items: '${field}' applies to a whole list; pass the 'list_id' parameter (the list to change).`,
+          );
+        }
+      }
+      if (record.next !== undefined && record.next !== null && typeof record.next !== "string") {
+        return refuse(
+          "update_items: 'next' must be an item id (#2 or listName:id) or null to clear it.",
+        );
+      }
+      if (record.strict !== undefined && typeof record.strict !== "boolean") {
+        return refuse("update_items: 'strict' must be true or false.");
+      }
       if (record.items !== undefined) {
         // Batch form: list_id + items (id-based, one list).
         if (
@@ -430,52 +513,57 @@ export function validateTrackerCall(args: unknown): TrackerCallValidation {
           record.done !== undefined ||
           record.deps !== undefined
         ) {
-          return {
-            ok: false,
-            message:
-              "update_items: pass either item_id with title/description/refs/produces/done/deps (one item) or list_id + items (several items in one list), not both.",
-          };
+          return refuse(
+            "update_items: pass either item_id with title/description/refs/produces/done/deps (one item) or list_id + items (several items in one list), not both.",
+          );
         }
         if (record.list_id === undefined) {
-          return {
-            ok: false,
-            message:
-              "update_items with 'items' requires the 'list_id' parameter (the list whose items are being updated).",
-          };
+          return refuse(
+            "update_items with 'items' requires the 'list_id' parameter (the list whose items are being updated).",
+          );
+        }
+        if (Array.isArray(record.items) && record.items.length === 0) {
+          return refuse(
+            "update_items: 'items' must not be empty; omit it to change only the list ('next').",
+          );
         }
         if (Array.isArray(record.items)) {
           const problem = firstUpdateEntryError(record.items);
-          if (problem !== null) return { ok: false, message: problem };
+          if (problem !== null) return refuse(problem);
         }
-      } else if (record.item_id === undefined) {
-        return {
-          ok: false,
-          message:
-            "update_items requires 'item_id' (one item) or 'list_id' + 'items' (several items in one list).",
-        };
-      } else if (record.title !== undefined && typeof record.title !== "string") {
-        return {
-          ok: false,
-          message:
+      } else if (record.item_id !== undefined) {
+        if (record.title !== undefined && typeof record.title !== "string") {
+          return refuse(
             "update_items: 'title' must be a single string; use 'items' to update several items in one call.",
-        };
+          );
+        }
+        const bare = bareIdWithoutList(record);
+        if (bare !== null) return refuse(bare);
+      } else if (listScoped.length === 0) {
+        return refuse(
+          "update_items requires 'item_id' with the item's fields (one item) or 'list_id' with 'items', 'next' or 'strict' (the list itself).",
+        );
       }
       break;
-    case "remove_item":
+    }
+    case "remove_item": {
       if (record.item_id === undefined) {
-        return { ok: false, message: "remove_item requires the 'item_id' parameter." };
+        return refuse("remove_item requires the 'item_id' parameter.");
       }
+      const bare = bareIdWithoutList(record);
+      if (bare !== null) return refuse(bare);
       break;
+    }
 
     default:
       // list and set_active need nothing beyond `action` (set_active may omit list_id to deselect).
       break;
   }
   const long = firstLongTitle(record);
-  if (long !== undefined) return { ok: false, message: titleLimitError(long) };
+  if (long !== undefined) return refuse(titleLimitError(long));
   const declaration = firstDeclarationError(record);
-  if (declaration !== null) return { ok: false, message: declaration };
-  return { ok: true, params: args as TrackerToolParams };
+  if (declaration !== null) return refuse(declaration);
+  return Result.succeed(args as TrackerToolParams);
 }
 
 /** Structured result payload attached to tool calls, consumed by the renderers. */
@@ -535,27 +623,37 @@ export const blockedDoneNote = (
     if (list === undefined) continue;
     const index = list.items.findIndex((item) => item.id === parsed.id);
     if (index === -1) continue;
+    // One key per item, in stored form, so a bare display id never collides.
+    const keyOf = (id: number): string => formatItemRef(list.name, id);
     if (patch.done === false) {
       const blocked = dependentsOf(list, index)
-        .filter((dependent) => list.items[dependent]!.done)
-        .map((dependent) => formatItemRef(list.name, list.items[dependent]!.id))
-        .filter((ref) => !reported.has(ref));
+        .flatMap((dependent) => {
+          const item = list.items[dependent];
+          return item === undefined ? [] : [item];
+        })
+        .filter((item) => item.done)
+        .map((item) => item.id)
+        .filter((id) => !reported.has(keyOf(id)));
       if (blocked.length > 0) {
-        for (const ref of blocked) reported.add(ref);
+        for (const id of blocked) reported.add(keyOf(id));
         const one = blocked.length === 1;
         notes.push(
-          `Note: ${patch.id} is open again, so ${blocked.join(", ")} ` +
+          `Note: ${displayRef(patch.id)} is open again, so ${blocked.map(formatItemId).join(", ")} ` +
             `${one ? "is" : "are"} done but blocked. Reopen or re-plan ${one ? "it" : "them"}.`,
         );
       }
     }
-    if (patch.deps !== undefined && list.items[index]!.done && !reported.has(patch.id)) {
-      const open = unsatisfiedDeps(list, index);
+    if (
+      patch.deps !== undefined &&
+      list.items[index]?.done === true &&
+      !reported.has(keyOf(parsed.id))
+    ) {
+      const open = unsatisfiedDeps(list, index).map(displayRef);
       if (open.length > 0) {
-        reported.add(patch.id);
+        reported.add(keyOf(parsed.id));
         const one = open.length === 1;
         notes.push(
-          `Note: ${patch.id} is done but now waits on ${open.join(", ")}, ` +
+          `Note: ${displayRef(patch.id)} is done but now waits on ${open.join(", ")}, ` +
             `${one ? "which is" : "which are"} still open. Reopen it or clear ` +
             `${one ? "that dependency" : "those dependencies"}.`,
         );
@@ -592,71 +690,63 @@ export const doneMarkReminder = (
   if (openRemaining !== 0) return null;
   return (
     `Note: this call completed ${doneCount} items and left no open items. ` +
-    "Mark each item done in the same turn it completes, not in a batch at the end."
+    "Mark each item done in the same turn it completes, not all at the end."
   );
 };
 
 const TRACKER_TOOL_DESCRIPTION =
   "Manage todolists and track progress. Use for task lists, checklists, milestones, and step-by-step " +
-  "work; keep track of tasks with tracker instead of in chat or files. Work through items one at a " +
-  "time, marking each done as it completes, so the list always shows current progress.\n" +
-  "Every item has a required title: one short action line. An item may also carry a description " +
-  "with the longer detail, kept out of the title so the list stays scannable. Put the essential " +
-  "detail in the description's first paragraph.\n" +
-  "Declare a reference when the item must read a specific file, symbol, region, or decision after " +
-  "the completed work; declare a product for each document the item will write. Both are optional " +
-  "and may be empty. A declaration tells the tracker what the next step needs, so completed work " +
-  "can be compacted without losing it.\n" +
-  'Item ids are listName:id, e.g. "Work:2" (copy them from the list action output). Ids are ' +
-  "permanent: removing an item does not change the other ids, so a reference you already hold " +
-  "stays valid.\n" +
-  "An item takes an optional deps list of same-list ids that must be done before it. Dependencies " +
-  "must form a DAG: a dependency that would close a cycle is rejected and the error names the " +
-  "cycle. The list action marks an open item that waits with (blocked by ...), marks a done item " +
-  "whose dependency is open with (waiting on ...), and ends each list that has dependencies with " +
-  "a Ready now line. A list without a blocked-by marker has nothing blocked; the Ready now line " +
-  "appears once a list carries dependencies.\n" +
-  "Completing a blocked item is refused, so an item can only be picked up once its dependencies " +
-  "are done. An item that other items depend on cannot be removed until those dependencies change. " +
-  "Reopening an item does not cascade, and a deps edit can leave a done item waiting: the result " +
-  "notes any done item left unsatisfied.\n" +
-  "Each action accepts only its own parameters; any other argument is rejected with the accepted " +
-  "list. Parameter rules the schema cannot express:\n" +
+  "work. Keep tasks in tracker, not in chat or files.\n" +
+  "A reference names a file, symbol, region, or decision the item must read next. A product names " +
+  "a document the item will write.\n" +
+  "Two items share a group when a dependency or a groups field connects them. The group is tagged " +
+  "‹n› when a list has more than one. The active group is the group that holds the next item.\n" +
+  "A list can be strict. Strict refuses completing an item outside the active group, and moving " +
+  "next outside it. It also refuses clearing next when the tracker would move it out. The error " +
+  "names the group. Reopening is never refused.\n" +
+  "An item that other items depend on cannot be removed until those dependencies change. A deps " +
+  "edit can leave a done item waiting: the result notes any done item left unsatisfied.\n" +
+  "The list action prints one line per list, as [1] Work — 2/5 (active) — Strict: on, then one " +
+  "row per item, as [x] #2: title. An open row carries a group tag, as ‹1›, once a list has a " +
+  "group edge.\n" +
+  "Below the rows come Ready now: #1, #2, or Ready now: (none), then Next: #2 (set) when you " +
+  "chose it or (auto) when the tracker moved it. A list with no dependency prints no Ready now " +
+  "line.\n" +
+  "A row ends (blocked by #1) when an open item waits. A row ends (waiting on #1) when a done " +
+  "item's dependency is open.\n" +
+  "Each action accepts only its own parameters; any other argument is rejected with the list it " +
+  "accepts.\n" +
   "- list: no parameters\n" +
-  "- create_list: name (required), initial_items (optional array of item objects), activate " +
-  "(optional, defaults to true: the new list becomes active; pass false to keep the current " +
-  "active list)\n" +
-  "- delete_list: list_id (required); remove_item: item_id (required, listName:id)\n" +
-  "- set_active: list_id (omit the field to deselect, which hides the widget)\n" +
-  "- add_items: list_id and items (required). items is a non-empty array of item objects, each " +
-  "{title, description?, refs?, produces?, deps?}.\n" +
-  "- update_items: one item with item_id plus optional title/description/refs/produces/done/deps, " +
-  "or several items in one list with list_id (required) + items=[{item_id, title?, description?, " +
-  "refs?, produces?, done?, deps?}, ...]. Never mix the two forms. deps replaces the dependency " +
-  "set (pass [] to clear it) and the result names what was removed. Patches apply in order, so " +
-  "later patches win and a blocker can be completed in the same call, before the dependent. " +
+  "- create_list: name, initial_items, activate\n" +
+  "- delete_list: list_id; remove_item: item_id\n" +
+  "- set_active: list_id, or omit it to hide the widget\n" +
+  "- add_items: list_id and items; each entry is {title, description?, refs?, produces?, deps?, " +
+  "groups?}\n" +
+  "- update_items: one item with item_id, or list_id and items; add next and strict to the " +
+  "list_id call. Never mix the two forms. deps and groups replace the whole set; pass [] to " +
+  "clear. Items are applied in order, so later items win and a blocker can be completed in the " +
+  "same call.\n" +
   'Example: update_items list_id=2 items=[{item_id: "Work:2", done: true}, {item_id: "Work:3", ' +
   'deps: ["Work:1"]}]';
 
 const TRACKER_TOOL_PROMPT_SNIPPET =
-  "Manage todolists and track progress: create lists with initial items, add/update/remove items. " +
-  "Each item has a required title (one short line), an optional description, and optional refs and " +
-  "produces declarations. Batch adds with add_items items=[{title, ...}]; batch updates with " +
-  "update_items list_id + items=[...] in one call.";
+  "Manage todolists and track progress: create lists with initial items, then add, update, remove " +
+  "and complete items.";
 
 const TRACKER_TOOL_PROMPT_GUIDELINES = [
   "Use tracker for todo lists, checklists, and multi-step work. Put progress in tracker, not in prose.",
   "Break work into tracker items up front. One item per deliverable.",
-  "Mark each tracker item done in the same turn it completes. Never batch the marking at the end.",
-  "Batch related tracker adds and updates in one call: use add_items items=[{title, ...}] and update_items' list_id + items=[...] forms.",
+  "Mark each tracker item done in the same turn it completes. Never mark them all done at the end.",
+  "Add and update related tracker items in one call. Use add_items with items, or update_items with list_id and items.",
   "Before starting work, call tracker with action list. Work from the list, not from memory. Re-check it when the task drifts.",
-  "Copy tracker item ids (listName:id, e.g. Work:2) from the list action output. Ids are permanent, so a reference stays valid after a removal.",
-  "Declare refs and produces when you create or update a tracker item: the files, symbols, or decisions the item must read next, and each document it will write. A declaration lets tracker keep the next step moving after completed work leaves the context.",
-  "Declare tracker dependencies when one item must wait for another: pass deps (listName:id) on the item, or use the {title, deps} form when creating items.",
+  "Copy tracker item ids from the list action output, as listName:id (e.g. Work:2). Ids are permanent, so a reference stays valid after a removal.",
+  "Give a tracker item references for what it must read next. Give it products for the documents it will write. Both let tracker keep the next step moving after completed work leaves the context.",
+  "Give a tracker item dependencies when it must wait for another item. Pass deps on the item, or use the {title, deps} form.",
   "Dependencies in tracker live in the same list and must not form a cycle.",
-  "Pick up an unblocked tracker item: the list output marks blocked items and ends each list that has dependencies with a Ready now line. Completing a blocked item fails, so finish its dependencies first.",
-  "When a tracker call fails, read the error. It tells you what to fix. Not-found errors name the available ids. Retry with corrected parameters in the same turn. Never repeat the same failing call.",
-  "The tracker widget shows the active list. create_list makes the new list active by default; pass activate: false to keep the current one.",
+  "Pick up an unblocked tracker item. Completing a blocked item fails, so finish its dependencies first.",
+  "Set the next item with update_items list_id + next, or leave it and follow the item the tracker names.",
+  "When a tracker call fails, read the error and fix what it names. Retry with corrected parameters in the same turn; never repeat the same failing call.",
+  "Pass activate: false to keep the tracker's current list when you create another.",
   "Use set_active to show a tracker list in the widget, or omit list_id to hide it.",
 ];
 

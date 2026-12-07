@@ -17,16 +17,17 @@
  */
 
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { Option } from "effect";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { DecisionRecord } from "../src/compaction/decision-record.ts";
 import type { DeclaredReference } from "../src/core/domain.ts";
-import { textOf, type StoredCase, type StoredEvidence } from "./case-file.ts";
-import { deriveEvents } from "./derive.ts";
+import { textOf, type StoredCase, type StoredDecision, type StoredEvidence } from "./case-file.ts";
+import { boundaryAfter, deriveEvents } from "./derive.ts";
 import { buildEvidence } from "./evidence.ts";
 import { privateManifest } from "./evidence-redact.ts";
 import { makeRedactionTally, redactPath, redactWith } from "./redact.ts";
+import { at } from "../src/core/at.ts";
 import {
   contextAt,
   decisionsIn,
@@ -61,7 +62,8 @@ const parseOptions = (argv: readonly string[]): Options => {
   const values = new Map<string, string>();
   const flags = new Set<string>();
   for (let index = 0; index < argv.length; index += 1) {
-    const flag = argv[index]!;
+    const flag = argv[index];
+    if (flag === undefined) continue;
     if (!flag.startsWith("--")) continue;
     const name = flag.slice(2);
     if (name === "force") {
@@ -171,7 +173,48 @@ export const harvestSession = (
           ...(reference.span === undefined ? {} : { span: reference.span }),
         };
   const decisions = decisionsIn(parsed.entries, onSkipped);
-  const events = deriveEvents(parsed.snapshots, options.limit);
+  // Redact the source once, then build every string from the redacted parts, so
+  // the case id cannot carry the raw path that `session.dir` hides.
+  const redactedDir = redactText(dir);
+  const redactedFile = redactText(file);
+
+  /**
+   * The first decision entry after the case's snapshot that names the same
+   * candidate. A decision from a different completion never attaches. A
+   * boundary-only record carries no candidate row, so it never attaches. The
+   * gate's own outcome rides along when the record carried one.
+   */
+  const decisionFor = (
+    snapshotLine: number,
+    ref: string | undefined,
+  ): StoredDecision | undefined => {
+    if (ref === undefined) return undefined;
+    for (const entry of decisions) {
+      if (entry.line <= snapshotLine) continue;
+      const record = entry.record;
+      if (record.candidateRef !== ref) continue;
+      if (record.rule === undefined || record.verdict === undefined) continue;
+      return {
+        rule: record.rule,
+        verdict: record.verdict,
+        candidateRef: ref,
+        references: record.references,
+        products: record.products,
+        ...(record.boundary === undefined ? {} : { boundary: record.boundary }),
+      };
+    }
+    return undefined;
+  };
+
+  // The event carries the boundary outcome the record named, so the derived
+  // shape and the stored case cannot disagree about why the classifier ran.
+  // `decisionFor` serves the rule fields and needs a row; the gate outcome also
+  // comes from a record that carries no row at all, so it uses its own join.
+  const events = deriveEvents(parsed.snapshots, options.limit, (snapshotIndex, headRef) =>
+    Option.getOrUndefined(
+      boundaryAfter(decisions, at(parsed.snapshotLines, snapshotIndex), headRef),
+    ),
+  );
   // The format filter runs on the snapshot that produced each case, before any
   // case is redacted or stored. A mixed session contributes only its matches.
   const storedEvents = events.filter((event) => {
@@ -186,91 +229,97 @@ export const harvestSession = (
     options.format === "legacy"
       ? events.filter((event) => parsed.snapshotFormats[event.snapshotIndex] === "declared").length
       : 0;
-  // Redact the source once, then build every string from the redacted parts, so
-  // the case id cannot carry the raw path that `session.dir` hides.
-  const redactedDir = redactText(dir);
-  const redactedFile = redactText(file);
 
-  /**
-   * The first decision entry after the case's snapshot that names the same
-   * candidate. A decision from a different completion never attaches.
-   */
-  const decisionFor = (
-    snapshotLine: number,
-    ref: string | undefined,
-  ): DecisionRecord | undefined => {
-    if (ref === undefined) return undefined;
-    return decisions
-      .filter((entry) => entry.line > snapshotLine && entry.record.candidateRef === ref)
-      .map((entry) => entry.record)[0];
-  };
-
-  const cases = storedEvents.map((event): StoredCase => {
+  const cases = storedEvents.flatMap((event): readonly StoredCase[] => {
     const decision = decisionFor(
-      parsed.snapshotLines[event.snapshotIndex]!,
+      at(parsed.snapshotLines, event.snapshotIndex),
       event.candidates[0]?.ref,
     );
-    return {
-      caseId: `${redactedDir}/${redactedFile}#${event.index}`,
-      session: { dir: redactedDir, file: redactedFile },
-      // The cwd stays raw: the replay resolves declared paths against it, and
-      // the corpus directory is local. The manifest redacts the session root.
-      ...(parsed.cwd === undefined ? {} : { sessionCwd: parsed.cwd }),
-      at: event.at,
-      index: event.index,
-      list: {
-        id: event.listId,
-        name: redactText(event.listName),
-        items: event.items.map((item) => ({
-          id: item.id,
+    // Only the classifier path enters the corpus: a case with no questions
+    // cannot be replayed or labeled, and the other outcomes never asked.
+    const boundary = event.boundary;
+    if (boundary !== "unproven") return [];
+    return [
+      {
+        caseId: `${redactedDir}/${redactedFile}#${event.index}`,
+        session: { dir: redactedDir, file: redactedFile },
+        // The cwd stays raw: the replay resolves declared paths against it, and
+        // the corpus directory is local. The manifest redacts the session root.
+        ...(parsed.cwd === undefined ? {} : { sessionCwd: parsed.cwd }),
+        at: event.at,
+        index: event.index,
+        list: {
+          id: event.listId,
+          name: redactText(event.listName),
+          markerId: event.markerId,
+          strict: event.strict,
+          items: event.items.map((item) => ({
+            id: item.id,
+            text: redactText(item.text),
+            ...(item.description === undefined
+              ? {}
+              : { description: redactText(item.description) }),
+            ...(item.refs === undefined ? {} : { refs: item.refs.map(redactReference) }),
+            ...(item.produces === undefined
+              ? {}
+              : { produces: item.produces.map((product) => ({ path: redactText(product.path) })) }),
+            done: item.done,
+            deps: item.deps.map(redactText),
+            ...(item.groups === undefined ? {} : { groups: item.groups.map(redactText) }),
+          })),
+        },
+        completed: event.completed.map((item) => ({
+          ref: redactText(item.ref),
           text: redactText(item.text),
           ...(item.description === undefined ? {} : { description: redactText(item.description) }),
-          ...(item.refs === undefined ? {} : { refs: item.refs.map(redactReference) }),
-          ...(item.produces === undefined
-            ? {}
-            : { produces: item.produces.map((product) => ({ path: redactText(product.path) })) }),
-          done: item.done,
-          deps: item.deps.map(redactText),
         })),
+        candidates: event.candidates.map((candidate) => ({
+          ref: redactText(candidate.ref),
+          text: redactText(candidate.text),
+          ...(candidate.description === undefined
+            ? {}
+            : { description: redactText(candidate.description) }),
+          class: candidate.class,
+          relationship: redactText(candidate.relationship),
+          ...(candidate.refs === undefined ? {} : { refs: candidate.refs.map(redactReference) }),
+          ...(candidate.produces === undefined
+            ? {}
+            : {
+                produces: candidate.produces.map((product) => ({ path: redactText(product.path) })),
+              }),
+          ...(candidate.chunk === undefined
+            ? {}
+            : {
+                chunk: {
+                  name: redactText(candidate.chunk.name),
+                  members: candidate.chunk.members.map(redactText),
+                  remaining: candidate.chunk.remaining,
+                  ordinal: candidate.chunk.ordinal,
+                },
+              }),
+        })),
+        questions: event.questions.map((question) => ({
+          key: redactText(question.key),
+          instructions: redactText(question.instructions),
+          criteria: Object.fromEntries(
+            Object.entries(question.criteria).map(([label, description]) => [
+              label,
+              redactText(description),
+            ]),
+          ),
+        })),
+        frontier: event.frontier,
+        itemCount: event.itemCount,
+        openCount: event.openCount,
+        doneCount: event.doneCount,
+        declaredDeps: event.declaredDeps,
+        ...(event.marker === undefined ? {} : { marker: redactText(event.marker) }),
+        justCompleted: event.justCompleted.map(redactText),
+        boundary,
+        ...(decision === undefined ? {} : { decision }),
+        context: contextAt(parsed.entries, at(parsed.snapshotLines, event.snapshotIndex)),
       },
-      completed: event.completed.map((item) => ({
-        ref: redactText(item.ref),
-        text: redactText(item.text),
-        ...(item.description === undefined ? {} : { description: redactText(item.description) }),
-      })),
-      candidates: event.candidates.map((candidate) => ({
-        ref: redactText(candidate.ref),
-        text: redactText(candidate.text),
-        ...(candidate.description === undefined
-          ? {}
-          : { description: redactText(candidate.description) }),
-        class: candidate.class,
-        relationship: redactText(candidate.relationship),
-        ...(candidate.refs === undefined ? {} : { refs: candidate.refs.map(redactReference) }),
-        ...(candidate.produces === undefined
-          ? {}
-          : {
-              produces: candidate.produces.map((product) => ({ path: redactText(product.path) })),
-            }),
-      })),
-      questions: event.questions.map((question) => ({
-        key: redactText(question.key),
-        instructions: redactText(question.instructions),
-        criteria: Object.fromEntries(
-          Object.entries(question.criteria).map(([label, description]) => [
-            label,
-            redactText(description),
-          ]),
-        ),
-      })),
-      frontier: event.frontier,
-      itemCount: event.itemCount,
-      openCount: event.openCount,
-      doneCount: event.doneCount,
-      declaredDeps: event.declaredDeps,
-      ...(decision === undefined ? {} : { decision }),
-      context: contextAt(parsed.entries, parsed.snapshotLines[event.snapshotIndex]!),
-    };
+    ];
   });
 
   // The work for a batch runs from the snapshot that produced the previous
@@ -278,7 +327,7 @@ export const harvestSession = (
   const evidence: StoredEvidence[] = [];
   let previousEventLine = -1;
   for (const event of storedEvents) {
-    const endLine = parsed.snapshotLines[event.snapshotIndex]!;
+    const endLine = at(parsed.snapshotLines, event.snapshotIndex);
     const window: unknown[] = [];
     for (let line = previousEventLine + 1; line <= endLine; line += 1) {
       const entry = parsed.entries[line];

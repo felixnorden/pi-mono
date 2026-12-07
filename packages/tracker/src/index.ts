@@ -1,24 +1,39 @@
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type {
+  BoundaryResult,
+  ExtensionAPI,
+  ExtensionContext,
+} from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { makeBorderedBox, VimRouter } from "@ftrdotdev/pi-tui";
-import { Effect, Option, Result } from "effect";
+import { Effect, Layer, Match, Option, Result } from "effect";
 import { join } from "node:path";
 import { CompletionObserver } from "./compaction/completion.ts";
 import { DECISION_CUSTOM_TYPE, encodeDecisionRecord } from "./compaction/decision-record.ts";
 import { FootprintRecorder, productionProbe, type ToolEvent } from "./compaction/footprint.ts";
 import {
+  displayRef,
+  formatItemId,
   formatItemRef,
   parseItemRef,
   type DependencyItem,
   type DependencyListView,
 } from "./core/deps.ts";
 import { TodoItem, TodoList, TrackerState, emptyState, encodeState } from "./core/domain.ts";
+import { buildView } from "./core/view.ts";
+import type { EffectiveMarker } from "./core/marker.ts";
 import { TrackerPersistence } from "./core/persistence.ts";
 import { SMART_COMPACTION_CUSTOM_TYPE } from "./compaction/pointer.ts";
+import { NUDGE_CUSTOM_TYPE } from "./compaction/nudge.ts";
 import { SMART_COMPACTION_CONFIG_FILE } from "./compaction/settings.ts";
 import { SettleDecider } from "./compaction/settle.ts";
-import { TrackerError, TrackerStore, type ItemSpec, type UpdateItemPatch } from "./core/store.ts";
+import {
+  TrackerError,
+  TrackerStore,
+  type ItemSpec,
+  type UpdateItemInListPatch,
+  type UpdateItemPatch,
+} from "./core/store.ts";
 import {
   TRACKER_TOOL_METADATA,
   blockedDoneNote,
@@ -31,7 +46,6 @@ import {
   type TrackerUpdatePatch,
 } from "./presentation/tool-metadata.ts";
 import {
-  displayList,
   makeTrackerOverlay,
   makeTrackerWidget,
   readinessSuffix,
@@ -118,13 +132,23 @@ const toItemSpecs = (items: readonly TrackerItemSpec[]): ItemSpec[] =>
     ...(item.refs === undefined ? {} : { refs: item.refs }),
     ...(item.produces === undefined ? {} : { produces: item.produces }),
     ...(item.deps === undefined ? {} : { deps: item.deps }),
+    ...(item.groups === undefined ? {} : { groups: item.groups }),
   }));
 
 // --------------------------------------------------------------------------
 // Extension
 // --------------------------------------------------------------------------
 
-export default function (pi: ExtensionAPI): void {
+/** What a test may replace in the bridge's composition. */
+export interface TrackerExtensionOptions {
+  /**
+   * Replaces the settle decision layer, so a bridge test can drive one
+   * decision kind without a model or a completed item.
+   */
+  readonly decider?: Layer.Layer<SettleDecider, never, never> | undefined;
+}
+
+export default function (pi: ExtensionAPI, options: TrackerExtensionOptions = {}): void {
   // The settings path is resolved inside the factory, so a test can point
   // ENV_AGENT_DIR at a temp directory before `tracker(api)` runs.
   const probe = productionProbe();
@@ -135,94 +159,143 @@ export default function (pi: ExtensionAPI): void {
     appendEntry: (type, data) => pi.appendEntry(type, data),
     configPath,
     probe,
+    ...(options.decider === undefined ? {} : { decider: options.decider }),
   });
 
   /** Mirror of the store state, read by the widget and tool renderers. */
   let state: TrackerState = emptyState();
 
-  const buildToolProgram = (
+  /** Project one `update_items` patch onto the store's patch shape. */
+  const toUpdatePatch = (patch: TrackerUpdatePatch): UpdateItemPatch => ({
+    ...(patch.title === undefined ? {} : { title: patch.title }),
+    ...(patch.description === undefined ? {} : { description: patch.description }),
+    ...(patch.refs === undefined ? {} : { refs: patch.refs }),
+    ...(patch.produces === undefined ? {} : { produces: patch.produces }),
+    ...(patch.done === undefined ? {} : { done: patch.done }),
+    ...(patch.deps === undefined ? {} : { deps: patch.deps }),
+    ...(patch.groups === undefined ? {} : { groups: patch.groups }),
+  });
+
+  const addItemsProgram = (
     params: TrackerToolParams,
   ): Effect.Effect<unknown, TrackerError, TrackerStore> => {
-    switch (params.action) {
-      case "list":
-        return withStore((store) => store.state);
-      case "create_list":
-        return withStore((store) =>
+    // Validation guarantees every entry is an item object; the shared `items`
+    // field also carries update_items patches, which are rejected for this
+    // action.
+    const specs = toItemSpecs(requireParam(params.items, "items") as readonly TrackerItemSpec[]);
+    return withStore((store) => store.addItems(requireParam(params.list_id, "list_id"), specs));
+  };
+
+  const updateItemsProgram = (
+    params: TrackerToolParams,
+  ): Effect.Effect<unknown, TrackerError, TrackerStore> => {
+    const listId = params.list_id;
+    const listPatch =
+      params.next === undefined && params.strict === undefined
+        ? undefined
+        : {
+            ...(params.next === undefined ? {} : { next: params.next }),
+            ...(params.strict === undefined ? {} : { strict: params.strict }),
+          };
+    if (params.items !== undefined) {
+      // Batch form: list_id + item-id patches within one list (mirrors
+      // add_items' list_id + items). The store resolves each id against that
+      // single list, so the reference's list name must match it.
+      const batch = (params.items as readonly TrackerUpdatePatch[]).map(
+        (patch): UpdateItemInListPatch => ({ itemId: patch.item_id, ...toUpdatePatch(patch) }),
+      );
+      return withStore((store) =>
+        store.updateItems(requireParam(listId, "list_id"), batch, listPatch),
+      );
+    }
+    // The scalar form reads the same field names, so it projects through the
+    // same helper. A non-string title was already refused by validation.
+    const patch = toUpdatePatch({
+      item_id: params.item_id ?? "",
+      ...(typeof params.title === "string" ? { title: params.title } : {}),
+      ...(params.description === undefined ? {} : { description: params.description }),
+      ...(params.refs === undefined ? {} : { refs: params.refs }),
+      ...(params.produces === undefined ? {} : { produces: params.produces }),
+      ...(params.done === undefined ? {} : { done: params.done }),
+      ...(params.deps === undefined ? {} : { deps: params.deps }),
+      ...(params.groups === undefined ? {} : { groups: params.groups }),
+    });
+    // A list-scoped change lands in the same call as the item patches, so one
+    // call cannot leave half of its change behind. Without a list patch the
+    // scalar form keeps its own single-item path.
+    if (listPatch !== undefined) {
+      const scope = requireParam(listId, "list_id");
+      const one = params.item_id;
+      return withStore((store) =>
+        store.updateItems(scope, one === undefined ? [] : [{ itemId: one, ...patch }], listPatch),
+      );
+    }
+    // Both update_items forms return an affected-items array, so the result
+    // contract matches add_items and the renderer/reminder can treat every
+    // result the same way.
+    return withStore((store) =>
+      store.updateItem(listId, requireParam(params.item_id, "item_id"), patch),
+    ).pipe(Effect.map((item) => [item]));
+  };
+
+  const buildToolProgram = (
+    params: TrackerToolParams,
+  ): Effect.Effect<unknown, TrackerError, TrackerStore> =>
+    Match.value(params.action).pipe(
+      Match.when("list", () => withStore((store) => store.state)),
+      Match.when("create_list", () =>
+        withStore((store) =>
           store.createList(requireParam(params.name, "name"), {
             activate: params.activate ?? true,
             ...(params.initial_items !== undefined
               ? { initialItems: toItemSpecs(params.initial_items) }
               : {}),
           }),
-        );
-      case "delete_list":
-        return withStore((store) => store.deleteList(requireParam(params.list_id, "list_id")));
-      case "set_active":
-        return withStore((store) => store.setActiveList(params.list_id ?? null));
-      case "add_items": {
-        // Validation guarantees every entry is an item object; the shared
-        // `items` field also carries update_items patches, which are rejected
-        // for this action.
-        const specs = toItemSpecs(
-          requireParam(params.items, "items") as readonly TrackerItemSpec[],
-        );
-        return withStore((store) => store.addItems(requireParam(params.list_id, "list_id"), specs));
-      }
-      case "update_items": {
-        if (params.items !== undefined) {
-          // Batch form: list_id + item-id patches within one list (mirrors
-          // add_items' list_id + items). The store resolves each id against
-          // that single list, so the reference's list name must match it.
-          const listId = requireParam(params.list_id, "list_id");
-          const batch = (params.items as readonly TrackerUpdatePatch[]).map((patch) => ({
-            itemId: patch.item_id,
-            ...(patch.title !== undefined ? { title: patch.title } : {}),
-            ...(patch.description !== undefined ? { description: patch.description } : {}),
-            ...(patch.refs !== undefined ? { refs: patch.refs } : {}),
-            ...(patch.produces !== undefined ? { produces: patch.produces } : {}),
-            ...(patch.done !== undefined ? { done: patch.done } : {}),
-            ...(patch.deps !== undefined ? { deps: patch.deps } : {}),
-          }));
-          return withStore((store) => store.updateItems(listId, batch));
-        }
-        const patch: UpdateItemPatch = {
-          ...(typeof params.title === "string" ? { title: params.title } : {}),
-          ...(params.description !== undefined ? { description: params.description } : {}),
-          ...(params.refs !== undefined ? { refs: params.refs } : {}),
-          ...(params.produces !== undefined ? { produces: params.produces } : {}),
-          ...(params.done !== undefined ? { done: params.done } : {}),
-          ...(params.deps !== undefined ? { deps: params.deps } : {}),
-        };
-        // Both update_items forms return an affected-items array, so the
-        // result contract matches add_items and the renderer/reminder can
-        // treat every result the same way.
-        return withStore((store) =>
-          store.updateItem(requireParam(params.item_id, "item_id"), patch),
-        ).pipe(Effect.map((item) => [item]));
-      }
-      case "remove_item":
-        return withStore((store) => store.removeItem(requireParam(params.item_id, "item_id")));
-    }
-  };
+        ),
+      ),
+      Match.when("delete_list", () =>
+        withStore((store) => store.deleteList(requireParam(params.list_id, "list_id"))),
+      ),
+      Match.when("set_active", () =>
+        withStore((store) => store.setActiveList(params.list_id ?? null)),
+      ),
+      Match.when("add_items", () => addItemsProgram(params)),
+      Match.when("update_items", () => updateItemsProgram(params)),
+      Match.when("remove_item", () =>
+        withStore((store) =>
+          store.removeItem(params.list_id, requireParam(params.item_id, "item_id")),
+        ),
+      ),
+      Match.exhaustive,
+    );
 
   const uiActionProgram = (
     action: TrackerUiAction,
-  ): Effect.Effect<unknown, TrackerError, TrackerStore> => {
-    switch (action.type) {
-      case "createList":
-        return withStore((store) => store.createList(action.name));
-      case "deleteList":
-        return withStore((store) => store.deleteList(action.listId));
-      case "setActive":
-        return withStore((store) => store.setActiveList(action.listId));
-      case "addItem":
-        return withStore((store) => store.addItem(action.listId, action.title));
-      case "updateItem":
-        return withStore((store) => store.updateItem(action.itemId, action.patch));
-      case "removeItem":
-        return withStore((store) => store.removeItem(action.itemId));
-    }
-  };
+  ): Effect.Effect<unknown, TrackerError, TrackerStore> =>
+    Match.value(action).pipe(
+      Match.when({ type: "createList" }, (acted) =>
+        withStore((store) => store.createList(acted.name)),
+      ),
+      Match.when({ type: "deleteList" }, (acted) =>
+        withStore((store) => store.deleteList(acted.listId)),
+      ),
+      Match.when({ type: "setActive" }, (acted) =>
+        withStore((store) => store.setActiveList(acted.listId)),
+      ),
+      Match.when({ type: "addItem" }, (acted) =>
+        withStore((store) => store.addItem(acted.listId, acted.title)),
+      ),
+      Match.when({ type: "updateItem" }, (acted) =>
+        withStore((store) => store.updateItem(acted.listId, acted.itemId, acted.patch)),
+      ),
+      Match.when({ type: "removeItem" }, (acted) =>
+        withStore((store) => store.removeItem(acted.listId, acted.itemId)),
+      ),
+      Match.when({ type: "moveMarker" }, (acted) =>
+        withStore((store) => store.updateItems(acted.listId, [], { next: acted.itemId })),
+      ),
+      Match.exhaustive,
+    );
 
   /**
    * Every state change runs through this chain, so the read and the session
@@ -383,12 +456,18 @@ export default function (pi: ExtensionAPI): void {
     );
   });
 
-  pi.on("agent_before_settle", async (event, ctx) => {
+  pi.on("agent_before_settle", async (event, ctx): Promise<BoundaryResult | undefined> => {
+    // Read the host's usage once, as a plain snapshot: the decision never
+    // touches the host again, and a missing reading stays unknown.
+    const usage = ctx.getContextUsage();
     const decision = await runtime.runPromise(
       withSettleDecider((decider) =>
         decider.decide({
           registry: ctx.modelRegistry,
           outcome: event.outcome,
+          ...(usage === undefined
+            ? {}
+            : { usage: { tokens: usage.tokens, contextWindow: usage.contextWindow } }),
           signal: ctx.signal,
         }),
       ),
@@ -398,34 +477,74 @@ export default function (pi: ExtensionAPI): void {
     if (decision.record !== undefined) {
       pi.appendEntry(DECISION_CUSTOM_TYPE, encodeDecisionRecord(decision.record));
     }
-    if (decision.kind !== "compact") return;
-    // The run signal can fire after the verdict, while the classifier is the
-    // last thing between here and compaction. An abort keeps the context.
-    if (ctx.signal?.aborted ?? false) return;
-    const pointer = decision.pointer;
-    // Delivery comes from pi's completion contract, which fires only after
-    // compaction has finished. `deliver` is idempotent, so a double callback
-    // cannot start two turns.
-    let resumed = false;
-    const deliver = () => {
-      if (resumed) return;
-      resumed = true;
-      pi.sendMessage(
-        { customType: SMART_COMPACTION_CUSTOM_TYPE, content: pointer, display: true },
-        { triggerTurn: true },
-      );
+
+    /** Deliver the pointer once compaction has finished. */
+    const deliver = (pointer: string): void => {
+      // Delivery comes from pi's completion contract, which fires only after
+      // compaction has finished. `deliver` is idempotent, so a double callback
+      // cannot start two turns.
+      let resumed = false;
+      const once = (): void => {
+        if (resumed) return;
+        resumed = true;
+        pi.sendMessage(
+          { customType: SMART_COMPACTION_CUSTOM_TYPE, content: pointer, display: true },
+          { triggerTurn: true },
+        );
+      };
+      compactionAborted = false;
+      ctx.compact({
+        onComplete: () => once(),
+        onError: (error) => {
+          // Compaction failed, but the run already stopped and the context is
+          // intact, so the pointer still resumes the work. A user cancellation
+          // is different: nothing is resumed.
+          ctx.ui.notify(`tracker: smart compaction failed: ${error.message}`, "warning");
+          if (!compactionAborted) once();
+        },
+      });
     };
-    compactionAborted = false;
-    ctx.compact({
-      onComplete: () => deliver(),
-      onError: (error) => {
-        // Compaction failed, but the run already stopped and the context is
-        // intact, so the pointer still resumes the work. A user cancellation
-        // is different: nothing is resumed.
-        ctx.ui.notify(`tracker: smart compaction failed: ${error.message}`, "warning");
-        if (!compactionAborted) deliver();
-      },
-    });
+
+    /** The context warning: one message for the agent, one notice for the user. */
+    const nudge = (message: string, notice: string): BoundaryResult => {
+      ctx.ui.notify(notice, "info");
+      return {
+        entries: [
+          ...event.entries,
+          {
+            type: "custom_message" as const,
+            customType: NUDGE_CUSTOM_TYPE,
+            content: message,
+            display: true,
+          },
+        ],
+        continue: true,
+      };
+    };
+
+    /** A truncated chunk keeps the context and tells the user why. */
+    const keptWithNotice = (notice: string): undefined => {
+      ctx.ui.notify(notice, "info");
+      return undefined;
+    };
+
+    // Every decision kind has one branch; `Match.exhaustive` refuses a missing
+    // one, so a new kind cannot fall through to the delivery path.
+    return Match.value(decision).pipe(
+      Match.discriminators("kind")({
+        keep: (kept) => (kept.notice === undefined ? undefined : keptWithNotice(kept.notice)),
+        nudge: (warning) => nudge(warning.message, warning.notice),
+        compact: (compacted) => {
+          // The run signal can fire after the verdict, while the classifier is
+          // the last thing between here and compaction. An abort keeps the
+          // context.
+          if (ctx.signal?.aborted ?? false) return undefined;
+          deliver(compacted.pointer);
+          return undefined;
+        },
+      }),
+      Match.exhaustive,
+    );
   });
 
   // --- Tool ---------------------------------------------------------------
@@ -438,28 +557,39 @@ export default function (pi: ExtensionAPI): void {
    * annotations and the rendered rows in step.
    */
   const listAnnotations = <T extends DependencyItem>(
-    list: DependencyListView<T>,
+    list: DependencyListView<T> & { readonly markerId?: number | null | undefined },
   ): {
     readonly items: readonly T[];
     readonly suffixByIndex: readonly string[];
+    /** The `‹n›` tag for an open row, empty for a single-component list. */
+    readonly tagByIndex: readonly string[];
     readonly readyRefs: readonly string[];
     readonly hasDependencies: boolean;
+    readonly marker: EffectiveMarker | null;
   } => {
-    const view = displayList(list);
+    const view = buildView(list);
     return {
-      items: view.list.items,
-      suffixByIndex: view.ready.map((entry, index) =>
-        readinessSuffix(view.list.items[index]!.done, entry.blockers),
+      items: view.ordered,
+      suffixByIndex: view.ordered.map((item, index) =>
+        readinessSuffix(item.done, view.readiness[index]?.blockers ?? []),
       ),
-      readyRefs: view.ready
-        .filter((entry) => entry.ready)
-        .map((entry) => formatItemRef(list.name, entry.id)),
-      hasDependencies: view.list.items.some((item) => (item.deps ?? []).length > 0),
+      tagByIndex: view.tagByIndex,
+      readyRefs: view.readiness.flatMap((entry) =>
+        entry.ready && entry.id !== undefined ? [formatItemId(entry.id)] : [],
+      ),
+      hasDependencies: view.ordered.some((item) => (item.deps ?? []).length > 0),
+      marker: view.marker,
     };
   };
 
   const readyLine = (refs: readonly string[]): string =>
-    `  Ready now: ${refs.length === 0 ? "(none)" : refs.map((ref) => `#${ref}`).join(", ")}`;
+    `  Ready now: ${refs.length === 0 ? "(none)" : refs.join(", ")}`;
+
+  /** The `list` marker line: `Next: #2 (set)` or `(auto)`. */
+  const markerLine = (marker: EffectiveMarker | null): string =>
+    marker === null
+      ? ""
+      : `  Next: ${formatItemId(marker.id)} (${marker.origin === "chosen" ? "set" : "auto"})`;
 
   const listSummary = (current: TrackerState): string => {
     if (current.lists.length === 0) return "No lists";
@@ -474,12 +604,15 @@ export default function (pi: ExtensionAPI): void {
             : annotations.items
                 .map(
                   (item, index) =>
-                    `  [${item.done ? "x" : " "}] #${list.name}:${item.id}: ${item.title}` +
+                    `  [${item.done ? "x" : " "}] ${annotations.tagByIndex[index] ?? ""}` +
+                    `${formatItemId(item.id)}: ${item.title}` +
                     `${annotations.suffixByIndex[index]}`,
                 )
                 .join("\n");
         const ready = annotations.hasDependencies ? `\n${readyLine(annotations.readyRefs)}` : "";
-        return `[${list.id}] ${list.name} — ${done}/${list.items.length}${active}\n${body}${ready}`;
+        const next = markerLine(annotations.marker);
+        const strict = ` — Strict: ${list.strict ? "on" : "off"}`;
+        return `[${list.id}] ${list.name} — ${done}/${list.items.length}${active}${strict}\n${body}${ready}${next === "" ? "" : `\n${next}`}`;
       })
       .join("\n");
   };
@@ -496,18 +629,17 @@ export default function (pi: ExtensionAPI): void {
     return item?.deps ?? null;
   };
 
-  /**
-   * The `deps` change for one patch. `deps` replaces the whole set, so the
+  /** The `deps` change for one patch. `deps` replaces the whole set, so the
    * result names the set before and after whenever they differ: a dependency
    * that the call dropped must not disappear from the report.
    */
   const depsChange = (ref: string, next: readonly string[], before: TrackerState): string => {
     const previous = depsOf(before, ref);
-    const after = next.length === 0 ? "deps cleared" : `deps: ${next.join(", ")}`;
+    const after = next.length === 0 ? "deps cleared" : `deps: ${next.map(displayRef).join(", ")}`;
     if (previous === null || previous.join(",") === next.join(",")) return after;
     return next.length === 0
-      ? `deps cleared (was ${previous.join(", ")})`
-      : `deps: ${previous.join(", ")} → ${next.join(", ")}`;
+      ? `deps cleared (was ${previous.map(displayRef).join(", ")})`
+      : `deps: ${previous.map(displayRef).join(", ")} → ${next.map(displayRef).join(", ")}`;
   };
 
   const toolSuccess = (
@@ -554,18 +686,35 @@ export default function (pi: ExtensionAPI): void {
         details.items = items;
         const listName = list !== undefined ? list.name : `#${params.list_id}`;
         // The store assigned each new item its id; report those.
-        const ids = items.map((item) => `${listName}:${item.id}`);
+        const ids = items.map((item) => formatItemId(item.id));
         text =
           items.length === 1
-            ? `Added item #${ids[0]} to ${listName}: ${items[0]!.title}`
-            : `Added ${items.length} items to ${listName}: ${ids.map((id, i) => `#${id}: ${items[i]!.title}`).join(", ")}`;
+            ? `Added item ${ids[0]} to ${listName}: ${items[0]?.title ?? ""}`
+            : `Added ${items.length} items to ${listName}: ${ids.map((id, i) => `${id}: ${items[i]?.title ?? ""}`).join(", ")}`;
         break;
       }
       case "update_items": {
         const items = value as TodoItem[];
         details.items = items;
+        if (items.length === 0) {
+          // List-scoped-only call: report the list's derived next marker.
+          const list = current.lists.find((l) => l.id === params.list_id);
+          details.list = list;
+          const name = list !== undefined ? list.name : `#${params.list_id}`;
+          const marker = list === undefined ? null : buildView(list).marker;
+          const strict = `Strict: ${list?.strict === true ? "on" : "off"}`;
+          text = `Updated list ${name} — ${[markerLine(marker).trim(), strict].filter((part) => part !== "").join(" · ")}`;
+          break;
+        }
         // Normalize both forms into patch records the renderer and reminder
         // share: each has a display id plus optional title/description/done.
+        // The advisory helpers resolve an id against the state, so a bare `#2`
+        // is stored-form first.
+        const batchList = current.lists.find((l) => l.id === params.list_id);
+        const asStoredRef = (ref: string): string => {
+          const parsed = parseItemRef(ref, batchList?.name);
+          return parsed === null ? ref : formatItemRef(parsed.name, parsed.id);
+        };
         const batch = params.items as readonly TrackerUpdatePatch[] | undefined;
         const patches: Array<{
           id: string;
@@ -576,7 +725,7 @@ export default function (pi: ExtensionAPI): void {
         }> =
           batch !== undefined
             ? batch.map((p) => ({
-                id: p.item_id,
+                id: asStoredRef(p.item_id),
                 ...(p.title === undefined ? {} : { title: p.title }),
                 ...(p.description === undefined ? {} : { description: p.description }),
                 ...(p.done === undefined ? {} : { done: p.done }),
@@ -584,15 +733,17 @@ export default function (pi: ExtensionAPI): void {
               }))
             : [
                 {
-                  id: params.item_id ?? "?",
+                  id: asStoredRef(params.item_id ?? "?"),
                   ...(typeof params.title === "string" ? { title: params.title } : {}),
                   ...(params.description === undefined ? {} : { description: params.description }),
                   ...(params.done === undefined ? {} : { done: params.done }),
                   ...(params.deps === undefined ? {} : { deps: params.deps }),
                 },
               ];
-        const parts = items.map((item, i) => {
-          const patch = patches[i]!;
+        const parts = items.flatMap((item, i) => {
+          // The patches and the items come from one walk, so they stay aligned.
+          const patch = patches[i];
+          if (patch === undefined) return [];
           const changes: string[] = [];
           if (patch.done !== undefined) changes.push(item.done ? "completed" : "uncompleted");
           if (patch.title !== undefined) changes.push(`title: ${item.title}`);
@@ -600,7 +751,9 @@ export default function (pi: ExtensionAPI): void {
           if (patch.deps !== undefined) {
             changes.push(depsChange(patch.id, patch.deps, before));
           }
-          return `${patch.id}${changes.length === 0 ? " (no change)" : ` (${changes.join(", ")})`}`;
+          return [
+            `${displayRef(patch.id)}${changes.length === 0 ? " (no change)" : ` (${changes.join(", ")})`}`,
+          ];
         });
         text = `Updated ${items.length} item${items.length === 1 ? "" : "s"}: ${parts.join(", ")}`;
         // Anti-pattern guard: batch-marking the *last* open items at once is
@@ -621,10 +774,16 @@ export default function (pi: ExtensionAPI): void {
         if (blockedDone !== null) text += `\n${blockedDone}`;
         break;
       }
-      case "remove_item":
+      case "remove_item": {
         details.itemId = params.item_id;
-        text = `Removed item ${params.item_id}`;
+        const removed =
+          params.list_id === undefined
+            ? undefined
+            : before.lists.find((l) => l.id === params.list_id);
+        const ref = parseItemRef(params.item_id ?? "", removed?.name);
+        text = `Removed item ${ref === null ? (params.item_id ?? "?") : formatItemId(ref.id)}`;
         break;
+      }
     }
     return { content: [{ type: "text", text }], details };
   };
@@ -646,8 +805,8 @@ export default function (pi: ExtensionAPI): void {
       // unknown fields, mixed update_items forms) with a precise message that
       // tells the agent exactly what to fix, before any state is touched.
       const validation = validateTrackerCall(params);
-      if (!validation.ok) {
-        return toolError(action, validation.message);
+      if (Result.isFailure(validation)) {
+        return toolError(action, validation.failure);
       }
       let program: Effect.Effect<unknown, TrackerError, TrackerStore>;
       try {
@@ -678,7 +837,7 @@ export default function (pi: ExtensionAPI): void {
 
     renderCall(args, theme, _context) {
       // Args can come from failed validation too, so read them loosely.
-      const raw = args as unknown as Record<string, unknown>;
+      const raw = args as Record<string, unknown>;
       const action = typeof raw.action === "string" ? raw.action : "list";
       let text =
         theme.style("tracker ", { fg: "toolTitle", bold: true }) + theme.fg("muted", action);
@@ -697,7 +856,9 @@ export default function (pi: ExtensionAPI): void {
       if (Array.isArray(raw.items)) text += ` ${theme.fg("accent", `${raw.items.length} items`)}`;
       if (raw.activate === false) text += ` ${theme.fg("muted", "(no auto-switch)")}`;
       if (typeof raw.list_id === "number") text += ` ${theme.fg("accent", `#${raw.list_id}`)}`;
-      if (typeof raw.item_id === "string") text += ` ${theme.fg("accent", `item #${raw.item_id}`)}`;
+      if (typeof raw.item_id === "string") {
+        text += ` ${theme.fg("accent", `item ${displayRef(raw.item_id)}`)}`;
+      }
       return new Text(text, 0, 0);
     },
 
@@ -721,7 +882,8 @@ export default function (pi: ExtensionAPI): void {
           const active = list.id === snapshot.activeListId ? " ●" : "";
           parts.push(
             theme.fg("accent", `[${list.id}] ${list.name}`) +
-              theme.fg("muted", ` (${done}/${list.items.length})${active}`),
+              theme.fg("muted", ` (${done}/${list.items.length})${active}`) +
+              theme.fg("dim", ` · Strict: ${list.strict === true ? "on" : "off"}`),
           );
           const annotations = listAnnotations(list);
           const display = expanded ? annotations.items : annotations.items.slice(0, 5);
@@ -730,7 +892,7 @@ export default function (pi: ExtensionAPI): void {
             const itemText = item.done ? theme.fg("dim", item.title) : item.title;
             const blocked = theme.fg("dim", annotations.suffixByIndex[index] ?? "");
             parts.push(
-              `  ${check} ${theme.fg("accent", `#${list.name}:${item.id}`)} ${itemText}${blocked}`,
+              `  ${check} ${theme.fg("dim", annotations.tagByIndex[index] ?? "")}${theme.fg("accent", formatItemId(item.id ?? 0))} ${itemText}${blocked}`,
             );
             if (expanded && (item.description ?? "").length > 0) {
               parts.push(`    ${theme.fg("dim", item.description ?? "")}`);

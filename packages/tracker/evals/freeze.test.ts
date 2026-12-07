@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "vitest";
+import { CORPUS_PASSES, CORPUS_VERSION } from "./corpus.ts";
 import { buildReport, freezeCorpus } from "./freeze.ts";
 
 const fixture = (): string => {
@@ -23,7 +24,7 @@ const fixture = (): string => {
   writeFileSync(
     join(dir, "sample.json"),
     `${JSON.stringify({
-      corpus: "v2",
+      corpus: CORPUS_VERSION,
       createdAt: "2026-10-24T12:00:00.000Z",
       seed: 7,
       target: 660,
@@ -33,8 +34,8 @@ const fixture = (): string => {
       belowQuota: ["reference-is-readable"],
       pilot: ["p1"],
       passes: {
-        "v2-a": { sittings: [{ cards: ["a", "b"], seededWith: ["p1"] }] },
-        "v2-b": { sittings: [{ cards: ["c"], seededWith: ["p1"] }] },
+        [CORPUS_PASSES[0]]: { sittings: [{ cards: ["a", "b"], seededWith: ["p1"] }] },
+        [CORPUS_PASSES[1]]: { sittings: [{ cards: ["c"], seededWith: ["p1"] }] },
       },
     })}\n`,
   );
@@ -50,21 +51,21 @@ const fixture = (): string => {
         key: "k0",
         label: "stands-alone",
         at: "2026-10-24T13:00:00.000Z",
-        pass: "v2-a",
+        pass: CORPUS_PASSES[0],
       },
       {
         caseId: "b",
         key: "k0",
         label: "needs-context",
         at: "2026-10-24T13:01:00.000Z",
-        pass: "v2-a",
+        pass: CORPUS_PASSES[0],
       },
       {
         caseId: "p1",
         key: "k0",
         label: "stands-alone",
         at: "2026-10-24T13:02:00.000Z",
-        pass: "v2-a",
+        pass: CORPUS_PASSES[0],
         pilot: true,
       },
     ]
@@ -83,7 +84,10 @@ const fixture = (): string => {
   writeFileSync(
     join(dir, "gate.json"),
     `${JSON.stringify({
-      passes: { list: ["v2-a", "v2-b"], source: "v2-a, v2-b" },
+      passes: {
+        list: [CORPUS_PASSES[0], CORPUS_PASSES[1]],
+        source: `${CORPUS_PASSES[0]}, ${CORPUS_PASSES[1]}`,
+      },
       base: "controls",
       sources: { live: 8, replayed: 226, mismatch: 11, unresolved: 691 },
       rows: [
@@ -92,7 +96,14 @@ const fixture = (): string => {
           verdict: "compact",
           accepted: false,
           passes: [
-            { pass: "v2-a", labeled: 10, agreement: 0.9, base: 0.5, lift: 0.4, qualifies: false },
+            {
+              pass: CORPUS_PASSES[0],
+              labeled: 10,
+              agreement: 0.9,
+              base: 0.5,
+              lift: 0.4,
+              qualifies: false,
+            },
           ],
         },
       ],
@@ -109,7 +120,7 @@ describe("buildReport", () => {
     try {
       const report = buildReport(dir);
       assert.match(report, /no behavior-changing row cleared/);
-      assert.match(report, /v2-a/);
+      assert.match(report, new RegExp(CORPUS_PASSES[0]));
       assert.match(report, /1672/);
       assert.match(report, /935/);
       assert.match(report, /1 mismatch/);
@@ -126,7 +137,7 @@ describe("buildReport", () => {
       writeFileSync(
         join(dir, "gate.json"),
         `${JSON.stringify({
-          passes: { list: ["v2-a", "v2-b"], source: "sample" },
+          passes: { list: [CORPUS_PASSES[0], CORPUS_PASSES[1]], source: "sample" },
           base: "controls",
           sources: { live: 8, replayed: 226, mismatch: 11, unresolved: 691 },
           rows: [
@@ -135,7 +146,14 @@ describe("buildReport", () => {
               verdict: "compact",
               accepted: true,
               passes: [
-                { pass: "v2-a", labeled: 25, agreement: 1, base: 0.5, lift: 0.5, qualifies: true },
+                {
+                  pass: CORPUS_PASSES[0],
+                  labeled: 25,
+                  agreement: 1,
+                  base: 0.5,
+                  lift: 0.5,
+                  qualifies: true,
+                },
               ],
             },
           ],
@@ -171,9 +189,23 @@ describe("selfAgreement", () => {
     const { selfAgreement } = await import("./freeze.ts");
     const labels = [
       { caseId: "p", key: "k0", label: "stands-alone", at: "t", pass: "pilot" },
-      { caseId: "p", key: "k0", label: "stands-alone", at: "t", pass: "v2-a", pilot: true },
+      {
+        caseId: "p",
+        key: "k0",
+        label: "stands-alone",
+        at: "t",
+        pass: CORPUS_PASSES[0],
+        pilot: true,
+      },
       { caseId: "q", key: "k0", label: "needs-context", at: "t", pass: "pilot" },
-      { caseId: "q", key: "k0", label: "stands-alone", at: "t", pass: "v2-b", pilot: true },
+      {
+        caseId: "q",
+        key: "k0",
+        label: "stands-alone",
+        at: "t",
+        pass: CORPUS_PASSES[1],
+        pilot: true,
+      },
     ] as unknown as import("./labeling.ts").LabelRecord[];
     assert.deepStrictEqual(selfAgreement(labels), { pairs: 2, agreed: 1 });
   });

@@ -1,0 +1,99 @@
+import {
+  componentsOf,
+  orderedIndexes,
+  readiness,
+  type DependencyItem,
+  type ItemReadiness,
+} from "./deps.ts";
+import { effectiveMarkerOf, type EffectiveMarker, type MarkerListView } from "./marker.ts";
+
+/**
+ * The derived view of a list: one projection that every consumer reads.
+ *
+ * The order, the readiness, the next marker and the components are computed
+ * together, so no surface can disagree with another about which item is
+ * current, blocked, or in which group it sits. Pure, like the helpers it
+ * composes.
+ */
+
+/** One component as the view presents it. */
+export interface ComponentView<T extends DependencyItem> {
+  /** Stable ordinal (1-based); it does not renumber as members complete. */
+  readonly ordinal: number;
+  /** The members, in derived order. */
+  readonly members: readonly T[];
+  /** The members that are not done, in derived order. */
+  readonly remaining: readonly T[];
+  /** True when a group edge fuses the component. */
+  readonly mergedByGroup: boolean;
+}
+
+/** One list as the view presents it. */
+export interface TrackerView<T extends DependencyItem = DependencyItem> {
+  /** The items in derived order. */
+  readonly ordered: readonly T[];
+  /**
+   * Readiness parallel to `ordered`: `readiness[i]` describes `ordered[i]`.
+   * Each entry's `index` is the item's position in the stored list.
+   */
+  readonly readiness: readonly ItemReadiness[];
+  readonly marker: EffectiveMarker | null;
+  readonly components: readonly ComponentView<T>[];
+  /** Component ordinal (1-based) of each stored index. */
+  readonly componentByIndex: readonly number[];
+  /**
+   * The `‹n› ` tag for each derived position, empty when the list declares no
+   * group edge or the row is done. One rule for every surface, so the widget
+   * and the `list` output cannot disagree.
+   */
+  readonly tagByIndex: readonly string[];
+  /** The component the marker points into; null when nothing is ready. */
+  readonly activeComponent: ComponentView<T> | null;
+}
+
+/** Build the one view of a list: derived order, readiness, marker, components. */
+export const buildView = <T extends DependencyItem>(list: MarkerListView<T>): TrackerView<T> => {
+  const ordered = orderedIndexes(list);
+  const stored = readiness(list);
+  const componentInfo = componentsOf(list);
+  const components: ComponentView<T>[] = componentInfo.members.map((members, position) => {
+    const items = members.flatMap((index) => {
+      const item = list.items[index];
+      return item === undefined ? [] : [item];
+    });
+    return {
+      ordinal: position + 1,
+      members: items,
+      remaining: items.filter((item) => !item.done),
+      mergedByGroup: items.some((item) => (item.groups ?? []).length > 0),
+    };
+  });
+  const marker = effectiveMarkerOf(list, ordered, componentInfo);
+  // Tags exist to tell groups apart, so they appear once a list declares a
+  // group edge; a dependency-only or edge-free list renders as before.
+  const tagged = list.items.some((item) => (item.groups ?? []).length > 0);
+  const tagByIndex = ordered.map((index) =>
+    !tagged || list.items[index]?.done !== false ? "" : `‹${componentInfo.byIndex[index] ?? 0}› `,
+  );
+  const markerStored = marker === null ? undefined : ordered[marker.index];
+  const activeComponent =
+    markerStored === undefined
+      ? null
+      : (components[componentInfo.ordinalOf(markerStored) - 1] ?? null);
+  // Derived order, items and readiness stay index-aligned: a stored index
+  // outside the list (only a hand-edited snapshot) drops from all three.
+  const rows = ordered.flatMap((index) => {
+    const item = list.items[index];
+    const state = stored[index];
+    return item === undefined || state === undefined ? [] : [{ item, state }];
+  });
+  return {
+    ordered: rows.map((row) => row.item),
+    readiness: rows.map((row) => row.state),
+    marker,
+    components,
+    componentByIndex: componentInfo.byIndex,
+    tagByIndex,
+    activeComponent,
+  };
+};

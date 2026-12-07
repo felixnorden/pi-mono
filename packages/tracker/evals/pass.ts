@@ -10,7 +10,7 @@
 export const LABEL_PASSES = ["pass1", "pass2", "pass3"] as const;
 /**
  * A pass name. The old corpus uses the three timestamp passes; the declared
- * corpus names its own (`v2-a`, `v2-b`), so the type is open.
+ * corpus names its own passes, so the type is open.
  */
 export type LabelPass = string;
 
@@ -34,6 +34,9 @@ export const partitionByPass = <T extends { readonly at: string }>(
   rows: readonly T[],
 ): ReadonlyMap<LabelPass, readonly T[]> => {
   const parts = new Map<LabelPass, T[]>(LABEL_PASSES.map((pass) => [pass, []]));
-  for (const row of rows) parts.get(passOf(row.at))!.push(row);
+  for (const row of rows) {
+    const part = parts.get(passOf(row.at));
+    if (part !== undefined) part.push(row);
+  }
   return parts;
 };

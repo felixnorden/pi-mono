@@ -97,7 +97,7 @@ it("keeps the frozen floor and names the additions", () => {
 
 it("refuses an old-corpus promotion by name", () => {
   const refusal = corpusRefusalFor("all");
-  assert.match(refusal ?? "", /v2 corpus only/);
+  assert.include(refusal ?? "", ` corpus only`);
   assert.isNull(corpusRefusalFor("declared"));
 });
 

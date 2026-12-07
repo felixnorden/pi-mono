@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import type { CaseFacts } from "./facts.ts";
+import { CORPUS_PASSES } from "./corpus.ts";
 import { drawSample, formatSampleTable, type LabelSample, type SampleRow } from "./sample.ts";
 
 const factsOf = (
@@ -93,8 +94,8 @@ describe("drawSample", () => {
       now: "2026-10-24T12:00:00.000Z",
     });
     const readable = rows.find((row) => row.row === "reference-is-readable")!;
-    assert.strictEqual(readable.firings["v2-a"], 25);
-    assert.strictEqual(readable.firings["v2-b"], 25);
+    assert.strictEqual(readable.firings[CORPUS_PASSES[0]], 25);
+    assert.strictEqual(readable.firings[CORPUS_PASSES[1]], 25);
     assert.ok(sample.unmeasurable.includes("names-unknown-path"));
   });
 
@@ -132,8 +133,8 @@ describe("drawSample", () => {
       now: "2026-10-24T12:00:00.000Z",
     });
     const abstain = rows.find((row) => row.row === "declarations-unresolved")!;
-    assert.strictEqual(abstain.firings["v2-a"], 0);
-    assert.strictEqual(abstain.firings["v2-b"], 0);
+    assert.strictEqual(abstain.firings[CORPUS_PASSES[0]], 0);
+    assert.strictEqual(abstain.firings[CORPUS_PASSES[1]], 0);
     assert.strictEqual(abstain.heads, 40);
     assert.ok(!sample.unmeasurable.includes("declarations-unresolved"));
     const sampled = new Set(cardsOf(sample));
@@ -246,18 +247,18 @@ describe("formatSampleTable", () => {
         row: "reference-is-readable",
         verdict: "compact",
         heads: 120,
-        firings: { "v2-a": 25, "v2-b": 25 },
+        firings: { [CORPUS_PASSES[0]]: 25, [CORPUS_PASSES[1]]: 25 },
         status: "measure",
       },
       {
         row: "reference-has-drifted",
         verdict: "abstain",
         heads: 6,
-        firings: { "v2-a": 0, "v2-b": 0 },
+        firings: { [CORPUS_PASSES[0]]: 0, [CORPUS_PASSES[1]]: 0 },
         status: "reported",
       },
     ];
-    const text = formatSampleTable(rows, ["v2-a", "v2-b"]);
+    const text = formatSampleTable(rows, [CORPUS_PASSES[0], CORPUS_PASSES[1]]);
     assert.match(text, /reference-is-readable/);
     assert.match(text, /compact/);
     assert.match(text, /unmeasurable|measure/);

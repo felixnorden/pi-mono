@@ -26,6 +26,7 @@ import {
 } from "../src/compaction/classifier.ts";
 import { answerPath } from "./answers.ts";
 import { readJsonl, type StoredAnswer, type StoredCase } from "./case-file.ts";
+import { CORPUS_VERSION, corpusDirOf } from "./corpus.ts";
 import type { CaseFacts } from "./facts.ts";
 import type { LabelRecord } from "./labeling.ts";
 import { passOfRecord } from "./pass.ts";
@@ -213,11 +214,11 @@ export const formatScore = (report: ScoreReport): string => {
     `${(row.caseAccuracy * 100).toFixed(1)}%`,
   ]);
   const widths = header.map((name, column) =>
-    Math.max(name.length, ...cells.map((line) => line[column]!.length)),
+    Math.max(name.length, ...cells.map((line) => line[column]?.length ?? 0)),
   );
   const line = (values: readonly string[]): string =>
     values
-      .map((value, column) => value.padEnd(widths[column]!))
+      .map((value, column) => value.padEnd(widths[column] ?? 0))
       .join("  ")
       .trimEnd();
   const point = `${(DEFAULT_NEEDS_CONTEXT_PROBABILITY_THRESHOLD * 100).toFixed(0)}% needs-context, ${(DEFAULT_MIN_ANSWER_CONFIDENCE * 100).toFixed(0)}% confidence`;
@@ -239,13 +240,14 @@ interface Options {
 const usage = `score.ts --model <provider/id> [--out <dir>] [--evidence <dir>]
 
   --model     the classifier the answer file names
-  --out       corpus directory (default: evals/data/v2)
+  --out       corpus directory (default: evals/data/${CORPUS_VERSION})
   --evidence  also write score.json to <dir>`;
 
 const parseOptions = (argv: readonly string[]): Options => {
   const values = new Map<string, string>();
   for (let index = 0; index < argv.length; index += 1) {
-    const flag = argv[index]!;
+    const flag = argv[index];
+    if (flag === undefined) continue;
     if (!flag.startsWith("--")) continue;
     const next = argv[index + 1];
     if (next === undefined || next.startsWith("--")) {
@@ -257,7 +259,7 @@ const parseOptions = (argv: readonly string[]): Options => {
   const model = values.get("model");
   if (model === undefined) throw new Error(`--model is required\n\n${usage}`);
   return {
-    out: values.get("out") ?? join(HERE, "data", "v2"),
+    out: values.get("out") ?? corpusDirOf(HERE),
     model,
     ...(values.get("evidence") === undefined ? {} : { evidence: values.get("evidence") }),
   };

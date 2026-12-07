@@ -1,26 +1,36 @@
 import { assert, it } from "@effect/vitest";
-import type { CompactionCandidate } from "./candidate.ts";
+import type { CompactionCandidate, Subject } from "./candidate.ts";
 import { resumePointer } from "./pointer.ts";
 
 const candidate: CompactionCandidate = {
   class: "dependent-successor",
   listName: "Work",
-  id: 4,
-  text: "third slice",
+  id: 2,
+  text: "second slice",
   completed: [{ ref: "Work:1", text: "first slice" }],
 };
 
-it("resumePointer names the next ready item", () => {
-  const pointer = resumePointer(candidate);
-  assert.isTrue(pointer.includes("Work:4"));
-  assert.isTrue(pointer.includes("third slice"));
+const subject: Subject = {
+  chunk: { name: "Work", members: ["Work:2", "Work:3"], remaining: 2, ordinal: 1 },
+  marker: "Work:2",
+  candidates: [candidate],
+};
+
+it("the resume note names the item, the group tag and the count", () => {
+  assert.strictEqual(
+    resumePointer(subject),
+    "Continue list Work. Next: #2 (group ‹1›, 2 items left): second slice.",
+  );
 });
 
 it("resumePointer reads as a continuation of the current work", () => {
-  const pointer = resumePointer(candidate);
-  assert.isTrue(pointer.includes("Work"));
-  assert.isTrue(pointer.includes("compacted"));
+  const pointer = resumePointer(subject);
   // A continuation, not a new request: it must not open by soliciting new work.
   assert.isFalse(pointer.toLowerCase().includes("please"));
   assert.isFalse(pointer.toLowerCase().includes("new task"));
+});
+
+it("the resume note says one item, not one items", () => {
+  const single: Subject = { ...subject, chunk: { ...subject.chunk, remaining: 1 } };
+  assert.include(resumePointer(single), "1 item left");
 });

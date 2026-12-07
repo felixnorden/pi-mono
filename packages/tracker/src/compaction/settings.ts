@@ -8,7 +8,7 @@ import {
 
 /**
  * The tracker's reader of the shared TUI settings file. It owns the
- * interpretation of the five keys that smart compaction uses, and it fails open
+ * interpretation of the nine keys that smart compaction uses, and it fails open
  * on every read, parse, or shape problem: the feature is active by default, the
  * classifier preference order applies when no identity is chosen, and the
  * default threshold applies when the value is missing or invalid.
@@ -26,6 +26,10 @@ export const CLASSIFIER_KEY = "classifier";
 export const NEEDS_CONTEXT_PROBABILITY_THRESHOLD_KEY = "needsContextProbabilityThreshold";
 export const MIN_ANSWER_CONFIDENCE_KEY = "minAnswerConfidence";
 export const MAX_CANDIDATES_KEY = "maxCandidates";
+export const MIN_CONTEXT_TOKENS_KEY = "minContextTokens";
+export const MIN_CONTEXT_FRACTION_KEY = "minContextFraction";
+export const NUDGE_CONTEXT_TOKENS_KEY = "nudgeContextTokens";
+export const NUDGE_CONTEXT_FRACTION_KEY = "nudgeContextFraction";
 /** Pre-rename name of `NEEDS_CONTEXT_PROBABILITY_THRESHOLD_KEY`. */
 export const LEGACY_KEEP_CONTEXT_THRESHOLD_KEY = "keepContextThreshold";
 /** Pre-rename name of `MIN_ANSWER_CONFIDENCE_KEY`. */
@@ -36,11 +40,21 @@ export const DEFAULT_MAX_CANDIDATES = 8;
 /** Upper bound for the configured cap; a larger value falls back to the default. */
 export const MAX_CANDIDATES_LIMIT = 20;
 
+/** Default token cap for the floor: below it nothing compacts. */
+export const DEFAULT_MIN_CONTEXT_TOKENS = 100_000;
+/** Default window fraction for the floor. */
+export const DEFAULT_MIN_CONTEXT_FRACTION = 0.2;
+/** Default token cap for the warning band. */
+export const DEFAULT_NUDGE_CONTEXT_TOKENS = 450_000;
+/** Default window fraction for the warning band. */
+export const DEFAULT_NUDGE_CONTEXT_FRACTION = 0.7;
+
 const FileSchema = Schema.fromJsonString(Schema.Unknown);
 const EnabledSchema = Schema.Boolean;
 const ClassifierSchema = Schema.NullOr(Schema.String);
 const UnitIntervalSchema = Schema.Finite;
 const MaxCandidatesSchema = Schema.Int;
+const ContextTokensSchema = Schema.Int;
 
 export interface SmartCompactionSettings {
   readonly enabled: boolean;
@@ -48,6 +62,10 @@ export interface SmartCompactionSettings {
   readonly needsContextProbabilityThreshold: number;
   readonly minAnswerConfidence: number;
   readonly maxCandidates: number;
+  readonly minContextTokens: number;
+  readonly minContextFraction: number;
+  readonly nudgeContextTokens: number;
+  readonly nudgeContextFraction: number;
 }
 
 export const defaultSmartCompactionSettings = (): SmartCompactionSettings => ({
@@ -56,6 +74,10 @@ export const defaultSmartCompactionSettings = (): SmartCompactionSettings => ({
   needsContextProbabilityThreshold: DEFAULT_NEEDS_CONTEXT_PROBABILITY_THRESHOLD,
   minAnswerConfidence: DEFAULT_MIN_ANSWER_CONFIDENCE,
   maxCandidates: DEFAULT_MAX_CANDIDATES,
+  minContextTokens: DEFAULT_MIN_CONTEXT_TOKENS,
+  minContextFraction: DEFAULT_MIN_CONTEXT_FRACTION,
+  nudgeContextTokens: DEFAULT_NUDGE_CONTEXT_TOKENS,
+  nudgeContextFraction: DEFAULT_NUDGE_CONTEXT_FRACTION,
 });
 
 /**
@@ -86,10 +108,11 @@ const smartSection = (parsed: unknown): Record<string, unknown> | undefined => {
 const readUnitInterval = (
   section: Record<string, unknown> | undefined,
   key: string,
-  legacyKey: string,
   fallback: number,
+  legacyKey?: string,
 ): number => {
-  const raw = section === undefined ? undefined : (section[key] ?? section[legacyKey]);
+  const legacy = legacyKey === undefined || section === undefined ? undefined : section[legacyKey];
+  const raw = section === undefined ? undefined : (section[key] ?? legacy);
   return Option.getOrElse(
     Option.filter(
       Schema.decodeUnknownOption(UnitIntervalSchema)(raw),
@@ -98,6 +121,25 @@ const readUnitInterval = (
     () => fallback,
   );
 };
+
+/**
+ * Read one token threshold. The value must be a positive integer; anything else
+ * falls back to the default alone.
+ */
+const readContextTokens = (
+  section: Record<string, unknown> | undefined,
+  key: string,
+  fallback: number,
+): number =>
+  Option.getOrElse(
+    Option.filter(
+      Schema.decodeUnknownOption(ContextTokensSchema)(
+        section === undefined ? undefined : section[key],
+      ),
+      (value) => value >= 1,
+    ),
+    () => fallback,
+  );
 
 export class SmartCompactionSettingsService extends Context.Service<
   SmartCompactionSettingsService,
@@ -138,14 +180,14 @@ export class SmartCompactionSettingsService extends Context.Service<
           const needsContextProbabilityThreshold = readUnitInterval(
             section,
             NEEDS_CONTEXT_PROBABILITY_THRESHOLD_KEY,
-            LEGACY_KEEP_CONTEXT_THRESHOLD_KEY,
             DEFAULT_NEEDS_CONTEXT_PROBABILITY_THRESHOLD,
+            LEGACY_KEEP_CONTEXT_THRESHOLD_KEY,
           );
           const minAnswerConfidence = readUnitInterval(
             section,
             MIN_ANSWER_CONFIDENCE_KEY,
-            LEGACY_KEEP_CONTEXT_MIN_CONFIDENCE_KEY,
             DEFAULT_MIN_ANSWER_CONFIDENCE,
+            LEGACY_KEEP_CONTEXT_MIN_CONFIDENCE_KEY,
           );
           // The cap must be an integer in [1, MAX_CANDIDATES_LIMIT]; anything
           // else falls back alone.
@@ -158,12 +200,38 @@ export class SmartCompactionSettingsService extends Context.Service<
             ),
             () => DEFAULT_MAX_CANDIDATES,
           );
+          // The four threshold keys fall back one at a time: a token cap must
+          // be a positive integer, a fraction must sit strictly inside (0, 1).
+          const minContextTokens = readContextTokens(
+            section,
+            MIN_CONTEXT_TOKENS_KEY,
+            DEFAULT_MIN_CONTEXT_TOKENS,
+          );
+          const minContextFraction = readUnitInterval(
+            section,
+            MIN_CONTEXT_FRACTION_KEY,
+            DEFAULT_MIN_CONTEXT_FRACTION,
+          );
+          const nudgeContextTokens = readContextTokens(
+            section,
+            NUDGE_CONTEXT_TOKENS_KEY,
+            DEFAULT_NUDGE_CONTEXT_TOKENS,
+          );
+          const nudgeContextFraction = readUnitInterval(
+            section,
+            NUDGE_CONTEXT_FRACTION_KEY,
+            DEFAULT_NUDGE_CONTEXT_FRACTION,
+          );
           return {
             enabled,
             chosen,
             needsContextProbabilityThreshold,
             minAnswerConfidence,
             maxCandidates,
+            minContextTokens,
+            minContextFraction,
+            nudgeContextTokens,
+            nudgeContextFraction,
           } satisfies SmartCompactionSettings;
         }).pipe(
           Effect.catchCause(() =>

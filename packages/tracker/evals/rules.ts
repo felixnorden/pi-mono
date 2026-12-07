@@ -220,25 +220,30 @@ const replay = (
       // something, is the raw row. The other candidates have no record, so the
       // corpus facts route them as before.
       const recorded = index === 0 ? stored.decision : undefined;
+      // The harvest attaches a record only for the classifier path, where the
+      // row and verdict are present; a boundary-only record has no row.
+      const recordedRow =
+        recorded?.rule === undefined || recorded.verdict === undefined
+          ? undefined
+          : { rule: recorded.rule, verdict: recorded.verdict as RuleVerdict };
       const candidateFacts = index === 0 ? storedFacts?.head : storedFacts?.diagnostics[index - 1];
       const facts = factsOf(stored, record, candidate.text);
       const decision: { readonly rule: string; readonly verdict: RuleVerdict } =
         candidateFacts !== undefined
           ? { rule: candidateFacts.row, verdict: candidateFacts.verdict }
-          : recorded === undefined
-            ? route({
-                references: [],
-                products: [],
-                candidatePaths: facts.candidatePaths,
-                knownText: facts.knownText,
-                producedText: facts.producedText,
-                dependent: candidate.class === "dependent-successor",
-                planDocument: facts.planDocument,
-              })
-            : { rule: recorded.rule, verdict: recorded.verdict as RuleVerdict };
+          : (recordedRow ??
+            route({
+              references: [],
+              products: [],
+              candidatePaths: facts.candidatePaths,
+              knownText: facts.knownText,
+              producedText: facts.producedText,
+              dependent: candidate.class === "dependent-successor",
+              planDocument: facts.planDocument,
+            }));
       entries.push({
         caseId: stored.caseId,
-        questionKey: stored.questions[index]!.key,
+        questionKey: stored.questions[index]?.key ?? "",
         pass: passOfRecord({
           at: labeled?.at ?? firstLabelAt ?? stored.at,
           ...(labeled?.pass === undefined ? {} : { pass: labeled.pass }),
@@ -366,7 +371,7 @@ export const summarizeRules = (entries: readonly RuleEntry[]): readonly RuleRow[
 export const labeledByPass = (entries: readonly RuleEntry[]): ReadonlyMap<LabelPass, number> => {
   const counts = new Map<LabelPass, number>(LABEL_PASSES.map((pass) => [pass, 0]));
   for (const entry of entries) {
-    if (entry.truth !== undefined) counts.set(entry.pass, counts.get(entry.pass)! + 1);
+    if (entry.truth !== undefined) counts.set(entry.pass, (counts.get(entry.pass) ?? 0) + 1);
   }
   return counts;
 };
@@ -379,11 +384,11 @@ const signedPercent = (value: number): string =>
 /** Render a table from a header and rows, padding each column. */
 const table = (header: readonly string[], rows: readonly (readonly string[])[]): string => {
   const widths = header.map((name, column) =>
-    Math.max(name.length, ...rows.map((cells) => cells[column]!.length)),
+    Math.max(name.length, ...rows.map((cells) => cells[column]?.length ?? 0)),
   );
   const line = (cells: readonly string[]) =>
     cells
-      .map((cell, column) => cell.padEnd(widths[column]!))
+      .map((cell, column) => cell.padEnd(widths[column] ?? 0))
       .join("  ")
       .trimEnd();
   return [
@@ -665,7 +670,8 @@ const parseOptions = (argv: readonly string[]): Options => {
   const values = new Map<string, string>();
   let fixture = false;
   for (let index = 0; index < argv.length; index += 1) {
-    const flag = argv[index]!;
+    const flag = argv[index];
+    if (flag === undefined) continue;
     if (flag === "--fixture") {
       fixture = true;
       continue;

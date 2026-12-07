@@ -20,6 +20,8 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { CORPUS_VERSION, corpusDirOf } from "./corpus.ts";
+import { at } from "../src/core/at.ts";
 import { candidatesOf } from "./input.ts";
 import {
   readJsonl,
@@ -141,6 +143,9 @@ const recordProductState = (record: StoredDecision, path: string): string | unde
  * state difference and the state names what actually drifted.
  */
 const mismatchOf = (head: CandidateFacts, record: StoredDecision): CaseMismatch | null => {
+  // A record with no candidate row cannot be compared: the harvest attaches one
+  // only for the classifier path, where the rule table always ran.
+  if (record.candidateRef === undefined) return null;
   for (const reference of head.references) {
     const expected = recordReferenceState(record, reference.reference);
     if (expected !== undefined && expected !== reference.state) {
@@ -170,7 +175,7 @@ const mismatchOf = (head: CandidateFacts, record: StoredDecision): CaseMismatch 
       caseId: "",
       candidateRef: record.candidateRef,
       kind: "row",
-      expected: record.rule,
+      expected: record.rule ?? "",
       actual: head.row,
     };
   }
@@ -179,7 +184,7 @@ const mismatchOf = (head: CandidateFacts, record: StoredDecision): CaseMismatch 
       caseId: "",
       candidateRef: record.candidateRef,
       kind: "verdict",
-      expected: record.verdict,
+      expected: record.verdict ?? "",
       actual: head.verdict,
     };
   }
@@ -214,7 +219,7 @@ const unresolvedFacts = (stored: StoredCase): CaseFacts => {
     sessionCwd: stored.sessionCwd ?? "",
     source: "unresolved",
     promotable: false,
-    declaredHead: candidates.length > 0 && isDeclaredHead(candidates[0]!),
+    declaredHead: candidates[0] === undefined ? false : isDeclaredHead(candidates[0]),
     head,
     diagnostics: candidates.slice(1).map((candidate, index) => ({
       questionKey: stored.questions[index + 1]?.key ?? "",
@@ -252,17 +257,17 @@ export const caseFacts = (
   const batchTexts = batchTextsOf(stored);
   const facts = candidates.map((candidate, index): CandidateFacts => {
     const production = productionFacts(batchTexts, footprint, candidate.text);
-    const decision = route(buildRuleInput(resolved[index]!, production));
+    const decision = route(buildRuleInput(at(resolved, index), production));
     return {
       questionKey: stored.questions[index]?.key ?? "",
       candidateRef: stored.candidates[index]?.ref ?? `${candidate.listName}:${candidate.id}`,
       row: decision.rule,
       verdict: decision.verdict,
-      references: resolved[index]!.references.map((entry) => ({
+      references: at(resolved, index).references.map((entry) => ({
         reference: entry.reference,
         state: entry.state,
       })),
-      products: resolved[index]!.products.map((entry) => ({
+      products: at(resolved, index).products.map((entry) => ({
         path: entry.product.path,
         state: entry.state,
       })),
@@ -270,8 +275,10 @@ export const caseFacts = (
     };
   });
 
-  const head = facts[0]!;
-  const declaredHead = isDeclaredHead(candidates[0]!);
+  const head = facts[0];
+  if (head === undefined) throw new Error("a stored case carries at least one candidate");
+  const firstCandidate = candidates[0];
+  const declaredHead = firstCandidate !== undefined && isDeclaredHead(firstCandidate);
   const record = stored.decision;
   if (record === undefined) {
     return {
@@ -470,7 +477,7 @@ interface Options {
 
 const usage = `facts.ts [--out <dir>] [--evidence <dir>] [--drift] [--force]
 
-  --out       corpus directory (default: evals/data/v2)
+  --out       corpus directory (default: evals/data/${CORPUS_VERSION})
   --evidence  also write facts.digest.json to <dir>
   --drift     recompute the facts and report change; writes nothing
   --force     write into a directory that holds freeze.json`;
@@ -479,7 +486,8 @@ const parseOptions = (argv: readonly string[]): Options => {
   const values = new Map<string, string>();
   const flags = new Set<string>();
   for (let index = 0; index < argv.length; index += 1) {
-    const flag = argv[index]!;
+    const flag = argv[index];
+    if (flag === undefined) continue;
     if (!flag.startsWith("--")) continue;
     const name = flag.slice(2);
     if (name === "drift" || name === "force") {
@@ -494,7 +502,7 @@ const parseOptions = (argv: readonly string[]): Options => {
     index += 1;
   }
   return {
-    out: values.get("out") ?? join(HERE, "data", "v2"),
+    out: values.get("out") ?? corpusDirOf(HERE),
     ...(values.get("evidence") === undefined ? {} : { evidence: values.get("evidence") }),
     drift: flags.has("drift"),
     force: flags.has("force"),

@@ -104,6 +104,65 @@ it("constructors validate their input", () => {
   assert.throws(() => TrackerState.make({} as never));
 });
 
+it("an old snapshot without a marker decodes to no marker and still round-trips", () => {
+  const snapshot = {
+    lists: [
+      { id: 1, name: "Work", nextItemId: 2, items: [{ id: 1, title: "x", done: false, deps: [] }] },
+    ],
+    activeListId: 1,
+    nextListId: 2,
+  };
+
+  const decoded = decodeOrThrow(snapshot);
+
+  assert.strictEqual(decoded.lists[0]?.markerId, null);
+  assert.strictEqual(encodeState(decoded).lists[0]?.markerId ?? null, null);
+  assert.strictEqual(migrateState(decoded).lists[0]?.markerId, null);
+});
+
+it("an old snapshot without strict decodes to soft", () => {
+  const snapshot = {
+    lists: [
+      {
+        id: 1,
+        name: "Work",
+        nextItemId: 2,
+        markerId: null,
+        items: [{ id: 1, title: "x", done: false, deps: [] }],
+      },
+    ],
+    activeListId: 1,
+    nextListId: 2,
+  };
+
+  const decoded = decodeOrThrow(snapshot);
+
+  assert.strictEqual(decoded.lists[0]?.strict, false);
+  assert.strictEqual(migrateState(decoded).lists[0]?.strict, false);
+});
+
+it("a stored marker survives migration", () => {
+  const state = TrackerState.make({
+    lists: [
+      TodoList.make({
+        id: 1,
+        name: "Work",
+        nextItemId: 2,
+        markerId: 1,
+        strict: true,
+        items: [TodoItem.make({ id: 1, title: "x", done: false })],
+      }),
+    ],
+    activeListId: 1,
+    nextListId: 2,
+  });
+
+  assert.strictEqual(migrateState(state).lists[0]?.markerId, 1);
+  assert.strictEqual(migrateState(state).lists[0]?.strict, true);
+  assert.strictEqual(decodeOrThrow(encodeState(state)).lists[0]?.markerId, 1);
+  assert.strictEqual(decodeOrThrow(encodeState(state)).lists[0]?.strict, true);
+});
+
 it("activeListId: null round-trips as null (not undefined)", () => {
   const decoded = decodeOrThrow(encodeState(emptyState()));
   assert(decoded.activeListId === null);

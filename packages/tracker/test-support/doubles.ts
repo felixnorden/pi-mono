@@ -4,7 +4,11 @@
  * Each factory holds one cast and states the members its subjects read, so a
  * repeated cast lives here instead of at every construction site.
  */
-import type { ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
+import type {
+  ContextUsage,
+  ExtensionAPI,
+  ExtensionToolContext,
+} from "@earendil-works/pi-coding-agent";
 import { buildDigests } from "../src/compaction/digest.ts";
 
 /** The extension API surface a bridge test drives. */
@@ -30,6 +34,8 @@ export interface TrackerCtxMembers {
   readonly modelRegistry: unknown;
   readonly signal: unknown;
   readonly compact: (options?: any) => void;
+  /** The host's context usage reading; omitted reads as unknown. */
+  readonly getContextUsage?: () => ContextUsage | undefined;
 }
 
 /** A tool context, cast to the context the bridge reads. */

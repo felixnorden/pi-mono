@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, it } from "vitest";
 import { readJsonl } from "./case-file.ts";
+import { CORPUS_PASSES } from "./corpus.ts";
 import { LABEL_PASSES, partitionByPass, passOf, passOfRecord, type LabelPass } from "./pass.ts";
 
 const LABELS_PATH = fileURLToPath(new URL("data/labels.jsonl", import.meta.url));
@@ -63,7 +64,10 @@ describe("partitionByPass", () => {
 
 describe("passOfRecord", () => {
   it("uses the explicit pass when the record carries one", () => {
-    assert.strictEqual(passOfRecord({ at: "2026-10-05T00:00:00.000Z", pass: "v2-a" }), "v2-a");
+    assert.strictEqual(
+      passOfRecord({ at: "2026-10-05T00:00:00.000Z", pass: CORPUS_PASSES[0] }),
+      CORPUS_PASSES[0],
+    );
   });
 
   it("falls back to the timestamp split for an old record", () => {

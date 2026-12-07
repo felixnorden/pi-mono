@@ -5,6 +5,7 @@ import { VimRouter } from "@ftrdotdev/pi-tui";
 import { Effect } from "effect";
 import { orderedItems } from "../core/deps.ts";
 import { TodoItem, TodoList, TrackerState } from "../core/domain.ts";
+import { buildView } from "../core/view.ts";
 import {
   makeTrackerOverlay,
   makeTrackerWidget,
@@ -252,6 +253,67 @@ it("overlay recomputes when the cursor moves", () => {
 });
 
 // --------------------------------------------------------------------------
+// The next marker in the overlay
+// --------------------------------------------------------------------------
+
+it("emits a moveMarker action when m is pressed on the selected row", async () => {
+  const h = makeOverlay(stateWith(listWithDeps([[], []])));
+  h.overlay.handleInput("\t"); // items pane
+  h.overlay.handleInput("\x1b[B"); // cursor to item 2
+
+  h.overlay.handleInput("m");
+
+  await vi.waitFor(() => {
+    assert.deepStrictEqual(h.actions, [{ type: "moveMarker", listId: 1, itemId: "#2" }]);
+  });
+});
+
+it("shows the list's strict mode in the header", () => {
+  const strict = makeOverlay(stateWith(listWithDeps([[], []], [], { strict: true })));
+  const soft = makeOverlay(stateWith(listWithDeps([[], []])));
+
+  assert.match(strict.overlay.render(80).join("\n"), /Strict: on/);
+  assert.match(soft.overlay.render(80).join("\n"), /Strict: off/);
+});
+
+it("shows an error returned by onAction in its error line", async () => {
+  const actions: TrackerUiAction[] = [];
+  const overlay = makeTrackerOverlay({
+    getState: () => stateWith(listWithDeps([[], []])),
+    theme: identityTheme,
+    requestRender: () => {},
+    onAction: async (action) => {
+      actions.push(action);
+      return "#2 is outside the active group (‹1›: #1). Finish #1 first.";
+    },
+    onClose: () => {},
+  });
+  overlay.handleInput("\t");
+  overlay.handleInput("\x1b[B");
+
+  overlay.handleInput("m");
+
+  await vi.waitFor(() => {
+    assert.match(overlay.render(80).join("\n"), /outside the active group/);
+  });
+  assert.deepStrictEqual(actions, [{ type: "moveMarker", listId: 1, itemId: "#2" }]);
+});
+
+it("keeps the cursor positional while the marker is authoritative", () => {
+  // The marker is item 3; the cursor starts on item 1.
+  const list = listWithDeps([[], [], []], [], { markerId: 3 });
+  const overlay = makeOverlay(stateWith(list)).overlay;
+  overlay.handleInput("\t"); // items pane, cursor stays on item 1
+  const text = overlay.render(80).join("\n");
+
+  const cursorRow = text.split("\n").find((line) => line.includes("item 1"));
+  const markerRow = text.split("\n").find((line) => line.includes("item 3"));
+
+  assert.match(cursorRow ?? "", /→/);
+  assert.match(markerRow ?? "", /●/);
+});
+
+// --------------------------------------------------------------------------
 // Widget pane
 // --------------------------------------------------------------------------
 
@@ -345,19 +407,37 @@ const listOfCount = (count: number, done: number): TodoList =>
 const listWithDeps = (
   deps: ReadonlyArray<readonly string[]>,
   done: readonly number[] = [],
+  options: {
+    readonly markerId?: number | null;
+    readonly groups?: ReadonlyArray<readonly string[]>;
+    readonly strict?: boolean;
+  } = {},
 ): TodoList =>
   TodoList.make({
     id: 1,
     name: "Work",
     nextItemId: deps.length + 1,
+    markerId: options.markerId ?? null,
+    strict: options.strict ?? false,
     items: deps.map((itemDeps, index) =>
       TodoItem.make({
         id: index + 1,
         title: `item ${index + 1}`,
         done: done.includes(index),
         deps: itemDeps,
+        groups: options.groups?.[index] ?? [],
       }),
     ),
+  });
+
+/** A copy of `list` with the given stored marker. */
+const listWithMarker = (list: TodoList, markerId: number): TodoList =>
+  TodoList.make({
+    id: list.id,
+    name: list.name,
+    nextItemId: list.nextItemId,
+    markerId,
+    items: list.items,
   });
 
 const stateWith = (list: TodoList): TrackerState =>
@@ -462,6 +542,93 @@ it("marks no item as current when every item is done", () => {
   assert.equal(text.includes("●"), false);
 });
 
+it("marks the effective marker when it differs from the first ready item", () => {
+  // Item 1 is ready but item 2 is the stored choice, so the filled circle sits
+  // on item 2 and item 1 stays a plain ready row.
+  const list = TodoList.make({
+    id: 1,
+    name: "Work",
+    nextItemId: 3,
+    markerId: 2,
+    items: [
+      TodoItem.make({ id: 1, title: "item 1", done: false }),
+      TodoItem.make({ id: 2, title: "item 2", done: false }),
+    ],
+  });
+
+  const text = renderTrackerWidget(stateWith(list), identityTheme, 40).join("\n");
+
+  assert.match(text, /● item 2/);
+  assert.match(text, /○ item 1/);
+  assert.equal(text.includes("● item 1"), false);
+});
+
+it("distinguishes a set marker from an auto one", () => {
+  const chosen = renderTrackerWidget(
+    stateWith(listWithDeps([[], []], [], { markerId: 2 })),
+    identityTheme,
+    40,
+  ).join("\n");
+  const auto = renderTrackerWidget(stateWith(listWithDeps([[], []])), identityTheme, 40).join("\n");
+
+  assert.match(chosen, /\(set\)/);
+  assert.match(auto, /\(auto\)/);
+  assert.notStrictEqual(chosen, auto);
+});
+
+// --------------------------------------------------------------------------
+// Group tags
+// --------------------------------------------------------------------------
+
+/** Two chains joined by one group edge: one component of four items. */
+const joinedList = (): TodoList =>
+  listWithDeps([[], ["Work:1"], [], ["Work:3"]], [], {
+    groups: [[], ["Work:3"], [], ["Work:2"]],
+  });
+
+it("tags every open row with its group", () => {
+  const text = renderTrackerWidget(stateWith(joinedList()), identityTheme, 40).join("\n");
+
+  // One component, so every open row carries the same ordinal; the tag sits
+  // between the state glyph and the title.
+  for (const title of ["item 1", "item 2", "item 3", "item 4"]) {
+    assert.match(text, new RegExp(`‹1› ${title}`), title);
+  }
+  assert.match(text, /● ‹1› item 1/);
+});
+
+it("omits the tag for a list without a group edge", () => {
+  // A plain dependency-only list renders exactly as it did before groups.
+  const text = renderTrackerWidget(
+    stateWith(listWithDeps([[], ["Work:1"]])),
+    identityTheme,
+    40,
+  ).join("\n");
+
+  assert.equal(text.includes("‹"), false);
+});
+
+it("the widget's tag agrees with the view's component ordinal", () => {
+  const list = joinedList();
+  const view = buildView(list);
+  const text = renderTrackerWidget(stateWith(list), identityTheme, 40).join("\n");
+
+  const ordinal = view.componentByIndex[0]!;
+  assert.match(text, new RegExp(`‹${ordinal}› item 1`));
+});
+
+it("keeps the widget window centred on the marker", () => {
+  // The stored marker sits in the middle of a list too long to show at once.
+  const list = listWithMarker(listOfCount(30, 0), 15);
+  const view = buildView(list);
+
+  const plan = planWidgetItems({ name: list.name, items: view.ordered }, 12, view.marker?.index);
+
+  assert.include(shownIndexes(plan), view.marker!.index);
+  assert.isAtMost(plan.length, 12);
+  assert.strictEqual(ellipsisCount(plan), 2);
+});
+
 // --------------------------------------------------------------------------
 // Readiness markers and derived order
 // --------------------------------------------------------------------------
@@ -562,7 +729,7 @@ it("annotates a blocked item in the overlay items pane", () => {
   const text = h.overlay.render(80).join("\n");
 
   assert.match(text, /item 2/);
-  assert.match(text, /\(blocked by #Work:1\)/);
+  assert.match(text, /\(blocked by #1\)/);
 });
 
 it("annotates a done item whose dependency is open again in the overlay", () => {
@@ -574,7 +741,7 @@ it("annotates a done item whose dependency is open again in the overlay", () => 
   const text = h.overlay.render(80).join("\n");
 
   assert.match(text, /item 2/);
-  assert.match(text, /\(waiting on #Work:1\)/);
+  assert.match(text, /\(waiting on #1\)/);
   notContain(text, "blocked by");
 });
 
@@ -632,7 +799,7 @@ it("copies the selected item reference and text (c in the items pane)", async ()
   overlay.handleInput("c");
   await vi.waitFor(() => {
     assert.strictEqual(copied.length, 1);
-    assert.match(copied[0]!, /^Work:\d+ /);
+    assert.match(copied[0]!, /^#\d+ /);
   });
 });
 

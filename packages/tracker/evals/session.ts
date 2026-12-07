@@ -115,7 +115,8 @@ export const parseSession = (text: string, onSkipped: () => void): ParsedSession
   const snapshotDeclaredIds: ReadonlySet<number>[] = [];
   let cwd: string | undefined;
   for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index]!;
+    const line = lines[index];
+    if (line === undefined) continue;
     if (line.length === 0) continue;
     let parsed: unknown;
     try {

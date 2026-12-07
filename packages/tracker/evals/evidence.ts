@@ -192,7 +192,7 @@ export const capEvidence = (
   let used = 0;
   let kept = 0;
   for (let index = entries.length - 1; index >= 0; index -= 1) {
-    const size = entries[index]!.text.length;
+    const size = entries[index]?.text.length ?? 0;
     if (used + size > limit && kept > 0) break;
     used += size;
     kept += 1;

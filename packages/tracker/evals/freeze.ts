@@ -17,6 +17,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readJsonl, textOf } from "./case-file.ts";
+import { CORPUS_VERSION, corpusDirOf } from "./corpus.ts";
 import type { StoredSurprise } from "./labeling.ts";
 import type { LabelRecord } from "./labeling.ts";
 import { passOfRecord } from "./pass.ts";
@@ -26,7 +27,7 @@ const HERE = fileURLToPath(new URL(".", import.meta.url));
 
 /** The freeze record: three artifact hashes, the version, and the date. */
 export interface FreezeRecord {
-  readonly corpus: "v2";
+  readonly corpus: typeof CORPUS_VERSION;
   readonly frozenAt: string;
   readonly trackerVersion: string;
   readonly manifestHash: string;
@@ -68,7 +69,7 @@ export const freezeCorpus = (out: string, force: boolean): FreezeRecord => {
     // A malformed manifest still freezes; the report will show it.
   }
   const record: FreezeRecord = {
-    corpus: "v2",
+    corpus: CORPUS_VERSION,
     frozenAt: new Date().toISOString(),
     trackerVersion,
     manifestHash: sha256(manifestText),
@@ -189,7 +190,7 @@ export const buildReport = (dir: string, evidence: string = dir): string => {
     }[];
   }>(join(evidence, "score.json"));
 
-  const lines: string[] = ["# Smart Compaction Eval v2 — report", ""];
+  const lines: string[] = [`# Smart Compaction Eval ${CORPUS_VERSION} — report`, ""];
   lines.push("## Corpus", "");
   lines.push(`- generated: ${manifest?.generatedAt ?? "(missing)"}`);
   lines.push(`- tracker: ${manifest?.trackerVersion ?? "(missing)"}`);
@@ -319,7 +320,7 @@ interface Options {
 
 const usage = `freeze.ts [--out <dir>] [--evidence <dir>] [--report] [--force]
 
-  --out       corpus directory (default: evals/data/v2)
+  --out       corpus directory (default: evals/data/${CORPUS_VERSION})
   --evidence  where freeze.json and report.md land (default: --out)
   --report    write report.md from the run's artifacts
   --force     rewrite an existing freeze`;
@@ -328,7 +329,8 @@ const parseOptions = (argv: readonly string[]): Options => {
   const values = new Map<string, string>();
   const flags = new Set<string>();
   for (let index = 0; index < argv.length; index += 1) {
-    const flag = argv[index]!;
+    const flag = argv[index];
+    if (flag === undefined) continue;
     if (!flag.startsWith("--")) continue;
     const name = flag.slice(2);
     if (name === "report" || name === "force") {
@@ -343,7 +345,7 @@ const parseOptions = (argv: readonly string[]): Options => {
     index += 1;
   }
   return {
-    out: values.get("out") ?? join(HERE, "data", "v2"),
+    out: values.get("out") ?? corpusDirOf(HERE),
     ...(values.get("evidence") === undefined ? {} : { evidence: values.get("evidence") }),
     report: flags.has("report"),
     force: flags.has("force"),

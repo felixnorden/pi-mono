@@ -15,7 +15,17 @@ or more passes. A pass qualifies when all three conditions hold:
 - agreement is above the pass base rate.
 
 The constants are `GATE_MIN_LABELED`, `GATE_MIN_AGREEMENT`, and
-`GATE_MIN_PASSES` in `evals/rules.ts`.
+`GATE_MIN_PASSES` in `evals/rules.ts`. They are unchanged by the boundary gate
+work, and no round relaxes them.
+
+## This round
+
+The corpus moved to `CORPUS_VERSION` (`evals/corpus.ts`), and the classifier now
+judges the next chunk rather than the flat ready frontier. The new chunk
+questions are **unlabeled**: no rule may promote or drop on them, and
+`ACCEPTED_RULES` stays byte-identical until the labeling sitting measures them.
+The named follow-up is exactly two commands: `bun run eval:label` until no
+question is unlabeled, then `bun run eval:promote` (dry run first).
 
 ## Measure
 

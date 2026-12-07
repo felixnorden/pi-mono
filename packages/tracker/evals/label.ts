@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { emitKeypressEvents, type Key } from "node:readline";
 import { readJsonl, type StoredCase, type StoredEvidence } from "./case-file.ts";
+import { CORPUS_PASSES, CORPUS_VERSION } from "./corpus.ts";
 import type { CaseFacts } from "./facts.ts";
 import { passOfRecord } from "./pass.ts";
 import type { LabelSample } from "./sample.ts";
@@ -76,7 +77,7 @@ const usage = `label.ts [--out <dir>] [--class <name>]... [--limit <n>] [--all] 
   --no-color  plain output, no escape codes
   --report    print the counts and exit, no terminal needed
   --suggest   read a suggestion file and offer its verdicts as defaults
-  --pass      label only this sample pass (v2-a, v2-b)
+  --pass      label only this sample pass (${CORPUS_PASSES[0]}, ${CORPUS_PASSES[1]})
   --pilot     label the sample's 20 pilot cases as an ordinary sitting
   --focus     declared, control, or all (default: all)
   --wave      the refill wave this sitting belongs to (1 or 2)
@@ -89,7 +90,8 @@ export const parseOptions = (argv: readonly string[]): Options => {
   const values = new Map<string, string[]>();
   const flags = new Set<string>();
   for (let index = 0; index < argv.length; index += 1) {
-    const flag = argv[index]!;
+    const flag = argv[index];
+    if (flag === undefined) continue;
     if (!flag.startsWith("--")) continue;
     const name = flag.slice(2);
     const next = argv[index + 1];
@@ -314,7 +316,7 @@ const main = async (): Promise<void> => {
       now: () => new Date().toISOString(),
       paint,
       ...(suggestions === undefined ? {} : { suggestions }),
-      ...(sample === undefined ? {} : { corpus: "v2" }),
+      ...(sample === undefined ? {} : { corpus: CORPUS_VERSION }),
       ...(options.pilot
         ? { pass: "pilot" }
         : options.pass === undefined

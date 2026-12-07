@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import type { BoundaryKind } from "../src/compaction/boundary.ts";
 import type { DeclaredProduct, DeclaredReference } from "../src/core/domain.ts";
 import type { EvidenceEntry } from "./evidence.ts";
 
@@ -20,6 +21,16 @@ export interface StoredItem {
   readonly produces?: readonly DeclaredProduct[];
   readonly done: boolean;
   readonly deps: readonly string[];
+  /** The group partners the item declared, as authored. */
+  readonly groups?: readonly string[];
+}
+
+/** The next chunk's identity, as the digest named it. */
+export interface StoredChunk {
+  readonly name: string;
+  readonly members: readonly string[];
+  readonly remaining: number;
+  readonly ordinal: number;
 }
 
 /** One judged candidate, as written to `cases.jsonl`. */
@@ -33,6 +44,8 @@ export interface StoredCandidate {
   /** The declarations the item carried, as authored. */
   readonly refs?: readonly DeclaredReference[];
   readonly produces?: readonly DeclaredProduct[];
+  /** The next chunk every judged member belongs to. */
+  readonly chunk?: StoredChunk;
 }
 
 /** One resolved reference, as the decision record carries it. */
@@ -53,15 +66,19 @@ export interface StoredDecisionProduct {
 
 /**
  * The live decision record for one case, read from the session's
- * `tracker/reliance-decision` custom entry. Present only when the candidate
- * declared a reference or a product.
+ * `tracker/reliance-decision` custom entry. The rule fields are optional, so a
+ * boundary-only record is representable; the harvest stores only the
+ * classifier path, where the rule table always ran.
  */
 export interface StoredDecision {
-  readonly rule: string;
-  readonly verdict: string;
-  readonly candidateRef: string;
+  /** The rule row, present when the rule table ran on a declared head. */
+  readonly rule?: string | undefined;
+  readonly verdict?: string | undefined;
+  readonly candidateRef?: string | undefined;
   readonly references: readonly StoredDecisionReference[];
   readonly products: readonly StoredDecisionProduct[];
+  /** The boundary gate's outcome, when the record carried one. */
+  readonly boundary?: BoundaryKind | undefined;
 }
 
 /** One decision, as written to `cases.jsonl`. */
@@ -80,6 +97,10 @@ export interface StoredCase {
     readonly id: number;
     readonly name: string;
     readonly items: readonly StoredItem[];
+    /** The list's stored next marker, when it had one. */
+    readonly markerId?: number | null;
+    /** The list's strict mode. */
+    readonly strict?: boolean;
   };
   readonly completed: readonly {
     readonly ref: string;
@@ -97,6 +118,12 @@ export interface StoredCase {
   readonly openCount: number;
   readonly doneCount: number;
   readonly declaredDeps: number;
+  /** The effective marker's ref at the decision. */
+  readonly marker?: string;
+  /** The items the batch completed, by reference. */
+  readonly justCompleted?: readonly string[];
+  /** The boundary gate's recorded outcome. */
+  readonly boundary?: BoundaryKind | undefined;
   /**
    * The rule row the live settle path fired for the pointer candidate, present
    * only for a decision that carried declarations. A corpus harvested before

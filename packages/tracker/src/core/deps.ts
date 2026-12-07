@@ -17,6 +17,8 @@ export interface DependencyItem {
   readonly id?: number | undefined;
   readonly done: boolean;
   readonly deps?: readonly string[] | undefined;
+  /** The other edge label: items that share this item's group. */
+  readonly groups?: readonly string[] | undefined;
 }
 
 /**
@@ -39,12 +41,25 @@ export interface ItemRef {
   readonly id: number;
 }
 
+/** A bare item id: `2` or `#2`, which needs the list to resolve. */
+const BARE_ITEM_ID = /^#?([1-9]\d*)$/;
+
+/** True when `ref` is a bare item id rather than a `listName:id` reference. */
+export const isBareItemId = (ref: string): boolean => BARE_ITEM_ID.test(ref);
+
 /**
- * Parse a `listName:id` reference. Splits on the last colon so list names may
- * contain colons; the id must be a positive integer. Returns null for anything
- * that is not a well-formed reference.
+ * Parse an item reference. `listName:id` always resolves; a bare `#2` or `2`
+ * resolves against `listName` when the caller names the list. Returns null for
+ * anything that is not a well-formed reference.
+ *
+ * Splits on the last colon so list names may contain colons; the id must be a
+ * positive integer.
  */
-export const parseItemRef = (ref: string): ItemRef | null => {
+export const parseItemRef = (ref: string, listName?: string): ItemRef | null => {
+  const bare = BARE_ITEM_ID.exec(ref);
+  if (bare !== null) {
+    return listName === undefined ? null : { name: listName, id: Number(bare[1]) };
+  }
   const colon = ref.lastIndexOf(":");
   if (colon <= 0 || colon === ref.length - 1) return null;
   const idText = ref.slice(colon + 1);
@@ -52,12 +67,36 @@ export const parseItemRef = (ref: string): ItemRef | null => {
   return { name: ref.slice(0, colon), id: Number(idText) };
 };
 
-/** Format a reference the way the list action shows it. */
+/** Format a reference the way storage keeps it: `listName:id`. */
 export const formatItemRef = (listName: string, id: number): string => `${listName}:${id}`;
+
+/** Format an item id the way the output shows it: bare, `#2`. */
+export const formatItemId = (id: number): string => `#${id}`;
+
+/**
+ * The display form of a reference: `#2` for a stored `listName:id` and for the
+ * bare ids `2` and `#2` the user writes, and the text unchanged for an
+ * unresolvable blocker such as `?`.
+ */
+export const displayRef = (ref: string): string => {
+  const parsed = parseItemRef(ref);
+  if (parsed !== null) return formatItemId(parsed.id);
+  return isBareItemId(ref) ? formatItemId(Number(ref.replace("#", ""))) : ref;
+};
+
+/**
+ * Store references in their canonical `listName:id` form. A bare id resolves
+ * against `listName`; anything unparseable is kept, so the validator names it.
+ */
+export const canonicalRefs = (refs: readonly string[], listName: string): readonly string[] =>
+  refs.map((ref) => {
+    const parsed = parseItemRef(ref, listName);
+    return parsed === null ? ref : formatItemRef(parsed.name, parsed.id);
+  });
 
 /** Resolve a same-list reference to its 0-based index, or undefined. */
 export const resolveRef = (list: DependencyList, ref: string): number | undefined => {
-  const parsed = parseItemRef(ref);
+  const parsed = parseItemRef(ref, list.name);
   if (parsed === null || parsed.name !== list.name) return undefined;
   const index = list.items.findIndex((item) => item.id === parsed.id);
   return index === -1 ? undefined : index;
@@ -142,14 +181,19 @@ export const cyclePath = (
   const graph = Graph.directed<number, string>((mutable) => {
     const nodes = list.items.map((_, index) => Graph.addNode(mutable, index));
     for (const [dependency, dependent] of edges) {
-      Graph.addEdge(mutable, nodes[dependency]!, nodes[dependent]!, "dep");
+      const from = nodes[dependency];
+      const to = nodes[dependent];
+      if (from === undefined || to === undefined) continue;
+      Graph.addEdge(mutable, from, to, "dep");
     }
   });
   if (Graph.isAcyclic(graph)) return null;
-  return findCyclePath(edges, targetIndex).map((index) =>
-    formatItemRef(list.name, list.items[index]!.id ?? 0),
-  );
+  return findCyclePath(edges, targetIndex).map((index) => refAt(list, index));
 };
+
+/** The display ref of the item at a stored index; a missing id reads as 0, as before. */
+const refAt = (list: DependencyList, index: number): string =>
+  formatItemRef(list.name, list.items[index]?.id ?? 0);
 
 /**
  * Display refs of the dependencies of the item at `index` that are not done.
@@ -165,8 +209,8 @@ export const unsatisfiedDeps = (list: DependencyList, index: number): readonly s
   const unsatisfied: string[] = [];
   for (const ref of item.deps ?? []) {
     const dependency = resolveRef(list, ref);
-    if (dependency === undefined) unsatisfied.push("?");
-    else if (!list.items[dependency]!.done) unsatisfied.push(ref);
+    const target = dependency === undefined ? undefined : list.items[dependency];
+    if (target?.done !== true) unsatisfied.push(dependency === undefined ? "?" : ref);
   }
   return unsatisfied;
 };
@@ -183,7 +227,8 @@ export const blockersOf = (list: DependencyList, index: number): readonly string
 /** Derived readiness of one item. `ready` means "open and unblocked". */
 export interface ItemReadiness {
   readonly index: number;
-  readonly id: number;
+  /** The item's stored id, absent when an old snapshot never assigned one. */
+  readonly id: number | undefined;
   readonly ready: boolean;
   /**
    * The not-done dependencies, as display refs, or `?` when unresolvable.
@@ -200,7 +245,7 @@ export interface ItemReadiness {
 export const readiness = (list: DependencyList): readonly ItemReadiness[] =>
   list.items.map((item, index) => {
     const blockers = unsatisfiedDeps(list, index);
-    return { index, id: item.id ?? 0, ready: !item.done && blockers.length === 0, blockers };
+    return { index, id: item.id, ready: !item.done && blockers.length === 0, blockers };
   });
 
 /**
@@ -229,23 +274,109 @@ export const dependentsOf = (list: DependencyList, index: number): readonly numb
  * hand-edited snapshot can produce one) also falls back to the stored order,
  * so rendering never throws and never drops an item.
  */
-export const orderedItems = <T extends DependencyItem>(
+export const orderedIndexes = <T extends DependencyItem>(
   list: DependencyListView<T>,
-): readonly T[] => {
-  if (!list.items.some((item) => (item.deps ?? []).length > 0)) return list.items;
+): readonly number[] => {
+  const stored = list.items.map((_, index) => index);
+  if (!list.items.some((item) => (item.deps ?? []).length > 0)) return stored;
   const graph = Graph.directed<number, string>((mutable) => {
     const nodes = list.items.map((_, index) => Graph.addNode(mutable, index));
     list.items.forEach((item, dependent) => {
       for (const ref of item.deps ?? []) {
         const dependency = resolveRef(list, ref);
         // A self-reference orders nothing; the store rejects it separately.
-        if (dependency !== undefined && dependency !== dependent) {
-          Graph.addEdge(mutable, nodes[dependency]!, nodes[dependent]!, "dep");
-        }
+        const from = dependency === undefined ? undefined : nodes[dependency];
+        const to = nodes[dependent];
+        if (from === undefined || to === undefined || dependency === dependent) continue;
+        Graph.addEdge(mutable, from, to, "dep");
       }
     });
   });
-  if (!Graph.isAcyclic(graph)) return list.items;
-  const order = Graph.topo(graph);
-  return [...Graph.indices(order)].map((index) => list.items[index]!);
+  if (!Graph.isAcyclic(graph)) return stored;
+  // Topological rank: 0 for an item with no dependency, one more than its
+  // deepest dependency otherwise. Sorting by rank keeps the stored order
+  // among items that become ready together.
+  const rank = Array.from({ length: list.items.length }, () => 0);
+  for (const index of graph.pipe(Graph.topo(), Graph.indices)) {
+    for (const ref of list.items[index]?.deps ?? []) {
+      const dependency = resolveRef(list, ref);
+      if (dependency !== undefined && dependency !== index) {
+        rank[index] = Math.max(rank[index] ?? 0, (rank[dependency] ?? 0) + 1);
+      }
+    }
+  }
+  return stored.toSorted((a, b) => (rank[a] ?? 0) - (rank[b] ?? 0) || a - b);
+};
+
+/** The items in derived display order, as the ordering helper's indexes. */
+export const orderedItems = <T extends DependencyItem>(list: DependencyListView<T>): readonly T[] =>
+  orderedIndexes(list).flatMap((index) => {
+    const item = list.items[index];
+    return item === undefined ? [] : [item];
+  });
+
+/**
+ * The components of a list: the weakly connected pieces of the union of the
+ * `dep` and `group` edges. Orientation is ignored, so a dependency joins its
+ * two items exactly as a group edge does.
+ */
+export interface ComponentInfo {
+  /** One entry per component, ordered by ordinal; members are stored indexes in derived order. */
+  readonly members: readonly (readonly number[])[];
+  /** Component ordinal (1-based) of each stored index. */
+  readonly byIndex: readonly number[];
+  readonly ordinalOf: (index: number) => number;
+}
+
+/**
+ * Partition the list into components over both edge labels.
+ *
+ * `Graph.weaklyConnectedComponents` ignores edge orientation (the directed
+ * counterpart of `connectedComponents`, which throws on a directed graph).
+ * Ordinals are stable: a component is ordered by its earliest member's
+ * derived rank, then by that member's stored index, and every member counts,
+ * done ones included, so completing work never renumbers a group.
+ */
+export const componentsOf = (list: DependencyList): ComponentInfo => {
+  const ordered = orderedIndexes(list);
+  const rank = new Map<number, number>();
+  ordered.forEach((index, position) => rank.set(index, position));
+
+  const graph = Graph.directed<number, string>((mutable) => {
+    const nodes = list.items.map((_, index) => Graph.addNode(mutable, index));
+    const link = (a: number, b: number, label: string): void => {
+      const first = nodes[a];
+      const second = nodes[b];
+      if (a === b || first === undefined || second === undefined) return;
+      Graph.addEdge(mutable, first, second, label);
+      Graph.addEdge(mutable, second, first, label);
+    };
+    list.items.forEach((item, dependent) => {
+      for (const ref of item.deps ?? []) {
+        const dependency = resolveRef(list, ref);
+        if (dependency !== undefined) link(dependency, dependent, "dep");
+      }
+      for (const ref of item.groups ?? []) {
+        const partner = resolveRef(list, ref);
+        if (partner !== undefined) link(dependent, partner, "group");
+      }
+    });
+  });
+
+  const rankOf = (index: number): number => rank.get(index) ?? 0;
+  const firstOf = (component: readonly number[]): number => component[0] ?? 0;
+  const components = Graph.weaklyConnectedComponents(graph)
+    .map((component) => component.map(Number).toSorted((a, b) => rankOf(a) - rankOf(b) || a - b))
+    .toSorted((a, b) => rankOf(firstOf(a)) - rankOf(firstOf(b)) || firstOf(a) - firstOf(b));
+
+  const byIndex = Array.from({ length: list.items.length }, () => 0);
+  components.forEach((component, position) => {
+    for (const index of component) byIndex[index] = position + 1;
+  });
+
+  return {
+    members: components,
+    byIndex,
+    ordinalOf: (index) => byIndex[index] ?? 0,
+  };
 };

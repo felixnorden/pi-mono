@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it } from "vitest";
+import { CORPUS_VERSION } from "./corpus.ts";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 
@@ -18,13 +19,62 @@ describe("the README eval table", () => {
     }
   });
 
+  it("documents the vocabulary words the product uses", () => {
+    const readme = read("README.md").toLowerCase();
+    for (const word of [
+      "item",
+      "list",
+      "dependency",
+      "reference",
+      "product",
+      "group",
+      "next",
+      "strict",
+    ]) {
+      assert.ok(readme.includes(`| ${word}`), `README vocabulary is missing ${word}`);
+    }
+  });
+
   it("describes both corpora and the union promotion", () => {
     const readme = read("README.md");
     assert.match(readme, /evals\/data`? is frozen/);
-    assert.match(readme, /evals\/data\/v2/);
-    assert.match(readme, /v2-evidence/);
+    assert.match(readme, new RegExp(`evals/data/${CORPUS_VERSION}`));
+    assert.match(readme, new RegExp(`${CORPUS_VERSION}-evidence`));
     assert.match(readme, /local audit trail/);
     assert.match(readme, /privacy\.test\.ts/);
     assert.match(readme, /union/i);
+  });
+
+  it("documents the stored case shape and the boundary outcome", () => {
+    const readme = read("README.md");
+    for (const field of ["groups", "markerId", "strict", "marker", "justCompleted", "chunk"]) {
+      assert.ok(readme.includes(`\`${field}\``), `README is missing the stored field ${field}`);
+    }
+    for (const outcome of ["floor-veto", "mid-component", "proven", "unproven", "truncated"]) {
+      assert.ok(readme.includes(outcome), `README is missing the outcome ${outcome}`);
+    }
+    assert.match(readme, /stores only the classifier path/);
+  });
+
+  it("documents the nine-key settings table and the deferred labeling", () => {
+    const readme = read("README.md");
+    for (const key of [
+      "minContextTokens",
+      "minContextFraction",
+      "nudgeContextTokens",
+      "nudgeContextFraction",
+    ]) {
+      assert.ok(readme.includes(key), `README is missing the setting ${key}`);
+    }
+    for (const label of [
+      "Compaction minimum (tokens)",
+      "Context warning (window fraction)",
+      "Max items judged",
+      "Minimum answer confidence",
+    ]) {
+      assert.ok(readme.includes(label), `README is missing the row ${label}`);
+    }
+    assert.match(readme, /named follow-up/);
+    assert.match(readme, /10 or more labeled firings/);
   });
 });

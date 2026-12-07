@@ -78,7 +78,10 @@ export class CompletionObserver extends Context.Service<
     CompletionObserver,
     Effect.gen(function* () {
       const pending = yield* Ref.make(Option.none<PendingCompletion>());
-      const record = Effect.fnUntraced(function* (before: TrackerState, after: TrackerState) {
+      const record = Effect.fn("CompletionObserver.record")(function* (
+        before: TrackerState,
+        after: TrackerState,
+      ) {
         const newlyCompleted = completedInActiveList(before, after);
         // A mutation in a different active list (or a deselect/delete) clears
         // the record. Otherwise the snapshot follows the current list, and ids

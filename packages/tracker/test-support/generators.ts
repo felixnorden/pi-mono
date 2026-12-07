@@ -47,6 +47,7 @@ const canonicalItem = (item: TodoItem): TodoItem =>
     produces: item.produces,
     done: item.done,
     deps: item.deps,
+    groups: item.groups,
   });
 
 const canonicalList = (list: TodoList): TodoList =>
@@ -132,7 +133,7 @@ const textOver = (alphabet: readonly string[], minLength: number, maxLength: num
       ),
       { minLength, maxLength },
     ),
-    (indexes) => indexes.map((index) => alphabet[index]!).join(""),
+    (indexes) => indexes.map((index) => alphabet[index] ?? "").join(""),
   );
 
 /** A list name: non-empty, and it may contain the reference separator. */
@@ -212,21 +213,26 @@ const acyclicSpecs = (
 ): ItemSpec[] => {
   const position = new Map(order.map((item, at) => [item, at]));
   const specs = Array.from({ length: count }, (_, index) => {
+    const mask = masks[index];
+    const at = position.get(index);
     const deps =
-      withDeps && masks[index] !== undefined
-        ? masks[index]!.flatMap((wanted, other) =>
-            wanted && other !== index && position.get(other)! < position.get(index)!
+      withDeps && mask !== undefined && at !== undefined
+        ? mask.flatMap((wanted, other) => {
+            const otherAt = position.get(other);
+            return wanted && other !== index && otherAt !== undefined && otherAt < at
               ? [formatItemRef("Work", other + 1)]
-              : [],
-          )
+              : [];
+          })
         : [];
     return { deps, done: false };
   });
   if (withDeps && specs.every((spec) => spec.deps.length === 0)) {
     // Keep the law non-vacuous: the last item in the required order depends on
     // the first, which cannot close a cycle.
-    const dependent = order[order.length - 1]!;
-    specs[dependent] = { deps: [formatItemRef("Work", order[0]! + 1)], done: false };
+    const dependent = order.at(-1);
+    if (dependent !== undefined) {
+      specs[dependent] = { deps: [formatItemRef("Work", (order[0] ?? 0) + 1)], done: false };
+    }
   }
   return specs;
 };
@@ -283,10 +289,10 @@ interface GraphShape {
 
 const graphSpecs = ({ count, masks, done }: GraphShape): ItemSpec[] =>
   Array.from({ length: count }, (_, index) => ({
-    deps: masks[index]!.flatMap((wanted, other) =>
+    deps: (masks[index] ?? []).flatMap((wanted, other) =>
       wanted && other !== index && other < count ? [formatItemRef("Work", other + 1)] : [],
     ),
-    done: done[index]!,
+    done: done[index] ?? false,
   }));
 
 export const graphListArbitrary: Arbitrary.Arbitrary<TodoList> = Arbitrary.map(
@@ -312,11 +318,15 @@ export const pendingCompletionArbitrary: Arbitrary.Arbitrary<PendingCompletion> 
   ({ shape, picks }) => {
     const specs = graphSpecs(shape);
     if (!specs.some((spec) => spec.done)) {
-      specs[0] = { deps: specs[0]!.deps, done: true };
+      specs[0] = { deps: specs[0]?.deps ?? [], done: true };
     }
     const list = makeList("Work", specs);
     const doneIds = list.items.filter((item) => item.done).map((item) => item.id);
     const picked = doneIds.filter((_, at) => picks.at(at) ?? false);
-    return { list, completedItemIds: picked.length > 0 ? picked : [doneIds[0]!] };
+    const [firstDone] = doneIds;
+    return {
+      list,
+      completedItemIds: picked.length > 0 ? picked : firstDone === undefined ? [] : [firstDone],
+    };
   },
 );

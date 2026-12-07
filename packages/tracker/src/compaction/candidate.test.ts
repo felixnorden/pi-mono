@@ -1,8 +1,6 @@
 import { assert, it } from "@effect/vitest";
-import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
-import { limitArbitrary, pendingCompletionArbitrary } from "../../test-support/generators.ts";
-import { readiness } from "../core/deps.ts";
-import { selectCandidates, type CompactionCandidate } from "./candidate.ts";
+import { Option } from "effect";
+import { selectSubject } from "./candidate.ts";
 import type { PendingCompletion } from "./completion.ts";
 import { TodoItem, TodoList } from "../core/domain.ts";
 
@@ -33,100 +31,106 @@ const completion = (
   return { list, completedItemIds };
 };
 
-/** The primary candidate: the first entry, which the pointer names. */
-const first = (pending: PendingCompletion, limit = 8): CompactionCandidate => {
-  const candidates = selectCandidates(pending, limit);
-  assert.isAtLeast(candidates.length, 1);
-  return candidates[0]!;
-};
+// ---------------------------------------------------------------------------
+// The next-chunk subject
+// ---------------------------------------------------------------------------
 
-it("selectCandidates considers every item in the completed batch", () => {
-  const candidate = first(
-    completion(
-      [
-        { id: 1, done: true },
-        { id: 2, done: false },
-        { id: 3, done: true },
-        { id: 4, done: false, deps: ["Work:3"] },
-      ],
-      [1, 3],
-    ),
+it("the judged unit is the next chunk's remaining members, in derived order, marker first", () => {
+  const pending = completion(
+    [
+      { id: 1, done: true },
+      { id: 2, done: false },
+      { id: 3, done: false },
+      { id: 4, done: false },
+    ],
+    [1],
   );
-  assert.strictEqual(candidate.id, 4);
-  assert.strictEqual(candidate.class, "dependent-successor");
+  const subject = Option.getOrThrow(
+    selectSubject({
+      completion: pending,
+      refs: ["Work:2", "Work:3", "Work:4"],
+      markerRef: "Work:3",
+      ordinal: 1,
+      cap: 8,
+    }),
+  );
+
+  assert.deepStrictEqual(
+    subject.candidates.map((candidate) => candidate.id),
+    [3, 2, 4],
+  );
+  assert.deepStrictEqual(subject.chunk.members, ["Work:3", "Work:2", "Work:4"]);
+  assert.strictEqual(subject.chunk.remaining, 3);
+  assert.strictEqual(subject.chunk.ordinal, 1);
+  assert.strictEqual(subject.marker, "Work:3");
 });
 
-it("selectCandidates carries the completed batch as prior work", () => {
-  const candidate = first(
-    completion(
-      [
-        { id: 1, done: true, title: "first" },
-        { id: 3, done: true, title: "third" },
-        { id: 4, done: false, title: "fourth", deps: ["Work:3"] },
-      ],
-      [1, 3],
+it("a list with nothing ready has no subject", () => {
+  const pending = completion([{ id: 1, done: true }], [1]);
+  assert.isTrue(
+    Option.isNone(
+      selectSubject({
+        completion: pending,
+        refs: [],
+        markerRef: "Work:1",
+        ordinal: 1,
+        cap: 8,
+      }),
     ),
   );
-  assert.deepStrictEqual(candidate.completed, [
-    { ref: "Work:1", text: "first" },
-    { ref: "Work:3", text: "third" },
-  ]);
-  assert.strictEqual(candidate.id, 4);
 });
 
-it.prop(
-  "every judged candidate is ready and not completed",
-  { pending: pendingCompletionArbitrary, limit: limitArbitrary },
-  ({ pending, limit }) => {
-    const view = readiness(pending.list);
-    const completed = new Set(pending.completedItemIds);
-    for (const candidate of selectCandidates(pending, limit)) {
-      const entry = view[pending.list.items.findIndex((item) => item.id === candidate.id)];
-      assert.notStrictEqual(entry, undefined);
-      assert.strictEqual(entry!.ready, true);
-      assert(!completed.has(candidate.id));
-    }
-  },
-  { arbitrary: { runs: PROPERTY_RUNS } },
-);
+it("the subject is bounded by the cap as a remaining-member cap", () => {
+  const pending = completion(
+    [
+      { id: 1, done: true },
+      { id: 2, done: false },
+      { id: 3, done: false },
+      { id: 4, done: false },
+      { id: 5, done: false },
+    ],
+    [1],
+  );
+  const subject = Option.getOrThrow(
+    selectSubject({
+      completion: pending,
+      refs: ["Work:2", "Work:3", "Work:4", "Work:5"],
+      markerRef: "Work:4",
+      ordinal: 1,
+      cap: 2,
+    }),
+  );
 
-it.prop(
-  "judged candidates keep stored order with dependent successors before the ready queue",
-  { pending: pendingCompletionArbitrary, limit: limitArbitrary },
-  ({ pending, limit }) => {
-    const candidates = selectCandidates(pending, limit);
-    const classes = candidates.map((candidate) => candidate.class);
-    const firstQueue = classes.indexOf("ready-queue");
-    if (firstQueue !== -1) assert(classes.slice(firstQueue).every((cls) => cls === "ready-queue"));
-    const position = new Map(pending.list.items.map((item, index) => [item.id, index]));
-    for (const cls of ["dependent-successor", "ready-queue"] as const) {
-      const positions = classes.flatMap((candidateClass, at) =>
-        candidateClass === cls ? [position.get(candidates[at]!.id)!] : [],
-      );
-      assert.deepStrictEqual(
-        positions,
-        positions.toSorted((left, right) => left - right),
-      );
-    }
-  },
-  { arbitrary: { runs: PROPERTY_RUNS } },
-);
+  assert.deepStrictEqual(subject.chunk.members, ["Work:4", "Work:2"]);
+  assert.strictEqual(subject.candidates.length, 2);
+  // The count is the chunk's true remaining size, not the capped member list.
+  assert.strictEqual(subject.chunk.remaining, 4);
+});
 
-it.prop(
-  "the judged set never exceeds the limit",
-  { pending: pendingCompletionArbitrary, limit: limitArbitrary },
-  ({ pending, limit }) => {
-    assert(selectCandidates(pending, limit).length <= limit);
-  },
-  { arbitrary: { runs: PROPERTY_RUNS } },
-);
+it("a judged member is dependent only when reachable from the batch inside the chunk", () => {
+  const pending = completion(
+    [
+      { id: 1, done: true },
+      { id: 2, done: false, deps: ["Work:1"] },
+      { id: 3, done: false, deps: ["Work:2"] },
+      { id: 4, done: false },
+    ],
+    [1],
+  );
+  const subject = Option.getOrThrow(
+    selectSubject({
+      completion: pending,
+      refs: ["Work:2", "Work:3", "Work:4"],
+      markerRef: "Work:2",
+      ordinal: 1,
+      cap: 8,
+    }),
+  );
 
-it.prop(
-  "nothing is judged exactly when no open unblocked item is left",
-  { pending: pendingCompletionArbitrary, limit: limitArbitrary },
-  ({ pending, limit }) => {
-    const readyLeft = readiness(pending.list).some((entry) => entry.ready);
-    assert.strictEqual(selectCandidates(pending, limit).length === 0, !readyLeft);
-  },
-  { arbitrary: { runs: PROPERTY_RUNS } },
-);
+  const classes = new Map(subject.candidates.map((candidate) => [candidate.id, candidate.class]));
+  // Two hops from the completed item, both inside the chunk.
+  assert.strictEqual(classes.get(2), "dependent-successor");
+  assert.strictEqual(classes.get(3), "dependent-successor");
+  // Not reachable: independent work.
+  assert.strictEqual(classes.get(4), "ready-queue");
+});

@@ -8,7 +8,9 @@
 import {
   type AgentBeforeSettleEvent,
   type AgentToolResult,
+  type BoundaryResult,
   type CompactOptions,
+  type ContextUsage,
   type ExtensionToolContext,
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
@@ -20,7 +22,7 @@ import type {
   JsonObject,
 } from "@earendil-works/pi-ai";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import { trackerApiDouble, trackerCtxDouble } from "../test-support/doubles.ts";
@@ -32,6 +34,7 @@ import {
   type ClassifierRegistry,
 } from "./compaction/classifier.ts";
 import tracker from "./index.ts";
+import { SettleDecider, type SettleDecision } from "./compaction/settle.ts";
 import type { TrackerToolDetails, TrackerToolParams } from "./presentation/tool-metadata.ts";
 
 /**
@@ -51,6 +54,8 @@ interface Harness {
   readonly ctx: ExtensionToolContext;
   /** Every persisted snapshot, in the order the session received it. */
   readonly appends: unknown[];
+  /** The custom-entry type of each append, parallel to `appends`. */
+  readonly appendTypes: string[];
   /** Every `ctx.compact` call's options, in order. */
   readonly compacts: CompactOptions[];
   /** Every `ctx.ui.notify` call. */
@@ -59,10 +64,22 @@ interface Harness {
   readonly sends: Array<{ readonly message: any; readonly options?: any }>;
   /** Every `pi.sendUserMessage` call. */
   readonly userSends: unknown[];
-  /** Invoke the captured `agent_before_settle` handler. */
-  readonly settle: (event?: Partial<AgentBeforeSettleEvent>) => Promise<void>;
+  /** Invoke the captured `agent_before_settle` handler and return its result. */
+  readonly settle: (event?: Partial<AgentBeforeSettleEvent>) => Promise<BoundaryResult | undefined>;
   /** Invoke the captured `session_compact_failed` handler. */
   readonly compactFailed: (aborted: boolean) => Promise<void>;
+  /** Build the `/tracker` overlay through the registered command handler. */
+  readonly openOverlay: () => Promise<OverlayHandle>;
+  /** Let queued mutation work settle before asserting. */
+  readonly settled: () => Promise<void>;
+  /** Replace the usage reading the settle handler sees; `null` means none. */
+  readonly setUsage: (usage: ContextUsage | null) => void;
+}
+
+/** The overlay surface a command-path test drives. */
+interface OverlayHandle {
+  readonly handleInput: (data: string) => void;
+  readonly render: (width: number) => string[];
 }
 
 interface HarnessOptions {
@@ -70,6 +87,10 @@ interface HarnessOptions {
   readonly registry?: ClassifierRegistry;
   /** Parsed contents for the temp `tui.json`; omitted means no config file. */
   readonly config?: unknown;
+  /** The usage reading the settle handler sees; `null` means none. */
+  readonly usage?: ContextUsage | null;
+  /** Replaces the settle decision layer, to drive one decision kind. */
+  readonly decider?: Layer.Layer<SettleDecider, never, never>;
 }
 
 const classifierModel = (provider: string, id: string): ClassifierModel<ClassifierApi> => ({
@@ -136,12 +157,20 @@ const makeHarness = async (options: HarnessOptions = {}): Promise<Harness> => {
   vi.stubEnv(AGENT_DIR_ENV, agentDir);
 
   let registered: ToolDefinition<any, unknown, any> | undefined;
+  const commands = new Map<string, { handler: (args: string, ctx: any) => Promise<void> }>();
   const handlers = new Map<string, (event: any, ctx: any) => unknown>();
   const appends: unknown[] = [];
+  const appendTypes: string[] = [];
   const compacts: CompactOptions[] = [];
   const notifications: Array<{ message: string; severity?: string }> = [];
   const sends: Array<{ message: any; options?: any }> = [];
   const userSends: unknown[] = [];
+  // Between the floor and the warning threshold for the default settings:
+  // the existing decision path runs unless a test overrides the reading.
+  let usage: ContextUsage | undefined =
+    options.usage === undefined
+      ? { tokens: 200_000, contextWindow: 1_000_000, percent: 20 }
+      : (options.usage ?? undefined);
 
   const registry: ClassifierRegistry = options.registry ?? {
     getAvailableOfType: async () => [],
@@ -152,12 +181,15 @@ const makeHarness = async (options: HarnessOptions = {}): Promise<Harness> => {
     registerTool: (tool: ToolDefinition<any, unknown, any>) => {
       registered = tool;
     },
-    registerCommand: () => {},
+    registerCommand: (name: string, command: unknown) => {
+      commands.set(name, command as { handler: (args: string, ctx: any) => Promise<void> });
+    },
     on: (event: string, handler: (event: any, ctx: any) => unknown) => {
       handlers.set(event, handler);
     },
-    appendEntry: (_type: string, data: unknown) => {
+    appendEntry: (type: string, data: unknown) => {
       appends.push(data);
+      appendTypes.push(type);
     },
     sendMessage: (message: any, options?: any) => {
       sends.push({ message, options });
@@ -167,7 +199,7 @@ const makeHarness = async (options: HarnessOptions = {}): Promise<Harness> => {
     },
   });
 
-  tracker(api);
+  tracker(api, options.decider === undefined ? {} : { decider: options.decider });
   if (registered === undefined) throw new Error("tracker did not register a tool");
 
   const ctx = trackerCtxDouble({
@@ -182,13 +214,25 @@ const makeHarness = async (options: HarnessOptions = {}): Promise<Harness> => {
     compact: (opts?: CompactOptions) => {
       compacts.push(opts ?? {});
     },
+    getContextUsage: () => usage,
   });
 
-  const settle = async (event: Partial<AgentBeforeSettleEvent> = {}): Promise<void> => {
+  const settle = async (
+    event: Partial<AgentBeforeSettleEvent> = {},
+  ): Promise<BoundaryResult | undefined> => {
     const handler = handlers.get("agent_before_settle");
     if (handler === undefined)
       throw new Error("tracker did not register an agent_before_settle handler");
-    await handler({ type: "agent_before_settle", outcome: "completed", ...event }, ctx);
+    return (await handler(
+      {
+        type: "agent_before_settle",
+        outcome: "completed",
+        entries: [],
+        continue: false,
+        ...event,
+      },
+      ctx,
+    )) as BoundaryResult | undefined;
   };
 
   const compactFailed = async (aborted: boolean): Promise<void> => {
@@ -198,16 +242,51 @@ const makeHarness = async (options: HarnessOptions = {}): Promise<Harness> => {
     await handler({ type: "session_compact_failed", aborted }, ctx);
   };
 
+  /** Run the `/tracker` command and hand back the overlay it built. */
+  const openOverlay = async (): Promise<OverlayHandle> => {
+    const command = commands.get("tracker");
+    if (command === undefined) throw new Error("tracker did not register a command");
+    let overlay: OverlayHandle | undefined;
+    const commandCtx = trackerCtxDouble({
+      mode: "tui",
+      ui: {
+        setWidget: () => {},
+        notify: () => {},
+        custom: async (factory: any) => {
+          overlay = factory({ requestRender: () => {} }, identityTheme, undefined, () => {});
+        },
+      },
+      modelRegistry: registry,
+      signal: undefined,
+      compact: () => {},
+    } as never);
+    await command.handler("", commandCtx);
+    if (overlay === undefined) throw new Error("the /tracker command built no overlay");
+    return overlay;
+  };
+
+  /** Two macrotasks let the mutation queue, the persist write and the render land. */
+  const settled = async (): Promise<void> => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+
   return {
     tool: registered,
     ctx,
     appends,
+    appendTypes,
     compacts,
     notifications,
     sends,
     userSends,
     settle,
     compactFailed,
+    openOverlay,
+    settled,
+    setUsage: (next) => {
+      usage = next ?? undefined;
+    },
   };
 };
 
@@ -226,6 +305,13 @@ const textOf = (result: AgentToolResult<TrackerToolDetails>): string => {
 
 /** Identity theme: styles pass text through, so assertions search plain text. */
 const identityTheme = themeDouble();
+
+/** Render a tool call through the registered `renderCall`. */
+const renderCallText = (harness: Harness, args: unknown): string =>
+  harness.tool.renderCall!(args as never, identityTheme, harness.ctx as never)
+    .render(400)
+    .join("\n")
+    .replace(/\s+/g, " ");
 
 /** Render a tool result through the registered `renderResult`. */
 const renderList = (
@@ -248,7 +334,7 @@ const renderList = (
  * The spies are reset by the harness's restore policy, so the helper leaves the
  * console as it found it without a `finally`.
  */
-const captureConsole = async (body: () => Promise<void>): Promise<string[]> => {
+const captureConsole = async (body: () => Promise<unknown>): Promise<string[]> => {
   const lines: string[] = [];
   const record = (...args: unknown[]) => {
     lines.push(args.map(String).join(" "));
@@ -273,7 +359,7 @@ describe("tracker tool bridge", () => {
     expect(result.details?.items).toHaveLength(1);
     expect(result.details?.items?.[0]?.done).toBe(true);
     expect(textOf(result)).toContain("Updated 1 item");
-    expect(textOf(result)).toContain("Work:1 (completed)");
+    expect(textOf(result)).toContain("#1 (completed)");
   });
 
   it("the agent-directory override does not leak into the next test", () => {
@@ -288,7 +374,7 @@ describe("tracker tool bridge", () => {
 
     expect(result.details?.items).toHaveLength(1);
     expect(result.details?.items?.[0]?.title).toBe("new");
-    expect(textOf(result)).toContain("Work:1 (title: new)");
+    expect(textOf(result)).toContain("#1 (title: new)");
   });
 
   it("returns one entry per patch for the batch update_items form", async () => {
@@ -310,7 +396,7 @@ describe("tracker tool bridge", () => {
 
     expect(result.details?.items).toHaveLength(2);
     expect(textOf(result)).toContain("Updated 2 items");
-    expect(textOf(result)).toContain("Work:3 (title: cee)");
+    expect(textOf(result)).toContain("#3 (title: cee)");
   });
 
   it("shows id-based references in the list output", async () => {
@@ -324,7 +410,152 @@ describe("tracker tool bridge", () => {
     await run(harness, { action: "update_items", item_id: "Work:2", done: true });
     const result = await run(harness, { action: "list" });
 
-    expect(textOf(result)).toContain("[x] #Work:2: ship it");
+    expect(textOf(result)).toContain("[x] #2: ship it");
+  });
+
+  it("tags every open row with its group and omits the tag for a single component", async () => {
+    const harness = await makeHarness();
+    await run(harness, {
+      action: "create_list",
+      name: "Work",
+      initial_items: [
+        { title: "a" },
+        { title: "b", deps: ["Work:1"] },
+        { title: "c" },
+        { title: "d", deps: ["Work:3"] },
+      ],
+    });
+    await run(harness, {
+      action: "update_items",
+      list_id: 1,
+      items: [{ item_id: "#2", groups: ["#3"] }],
+    });
+
+    const joined = textOf(await run(harness, { action: "list" }));
+    expect(joined).toContain("[ ] ‹1› #2: b");
+    expect(joined).toContain("[ ] ‹1› #4: d");
+
+    // A single-component list renders without a tag.
+    const plain = await makeHarness();
+    await run(plain, {
+      action: "create_list",
+      name: "Work",
+      initial_items: [{ title: "a" }, { title: "b" }],
+    });
+    expect(textOf(await run(plain, { action: "list" }))).not.toContain("‹");
+  });
+
+  it("reports Strict: on and Strict: off", async () => {
+    const harness = await makeHarness();
+    await run(harness, { action: "create_list", name: "Work", initial_items: [{ title: "a" }] });
+
+    expect(textOf(await run(harness, { action: "list" }))).toContain("Strict: off");
+
+    await run(harness, { action: "update_items", list_id: 1, strict: true });
+    expect(textOf(await run(harness, { action: "list" }))).toContain("Strict: on");
+  });
+
+  it("surfaces a strict refusal as an ordinary tool error naming the group", async () => {
+    const harness = await makeHarness();
+    await run(harness, {
+      action: "create_list",
+      name: "Work",
+      initial_items: [{ title: "a" }, { title: "b" }, { title: "c" }],
+    });
+    await run(harness, {
+      action: "update_items",
+      list_id: 1,
+      items: [{ item_id: "#2", groups: ["#1"] }],
+    });
+    await run(harness, { action: "update_items", list_id: 1, next: "#1", strict: true });
+
+    const result = await run(harness, {
+      action: "update_items",
+      list_id: 1,
+      item_id: "#3",
+      done: true,
+    });
+
+    expect(result.details?.error, textOf(result)).toContain("group");
+    expect(result.details?.error).toContain("‹1›");
+  });
+
+  it("routes a moveMarker action to the store's list patch", async () => {
+    const harness = await makeHarness();
+    await run(harness, {
+      action: "create_list",
+      name: "Work",
+      initial_items: [{ title: "a" }, { title: "b" }],
+    });
+    await run(harness, { action: "update_items", list_id: 1, next: "#1" });
+
+    // The overlay's `m` key emits one action; the bridge turns it into the
+    // store's list patch.
+    const overlay = await harness.openOverlay();
+    overlay.handleInput("\t"); // items pane
+    overlay.handleInput("\x1b[B"); // cursor to item 2
+    overlay.handleInput("m");
+    await harness.settled();
+
+    expect(textOf(await run(harness, { action: "list" }))).toContain("Next: #2 (set)");
+  });
+
+  it("shows a strict refusal from a moveMarker action in the overlay error line", async () => {
+    const harness = await makeHarness();
+    await run(harness, {
+      action: "create_list",
+      name: "Work",
+      initial_items: [{ title: "a" }, { title: "b" }],
+    });
+    await run(harness, { action: "update_items", list_id: 1, next: "#1", strict: true });
+
+    const overlay = await harness.openOverlay();
+    overlay.handleInput("\t");
+    overlay.handleInput("\x1b[B");
+    overlay.handleInput("m");
+    await harness.settled();
+
+    expect(overlay.render(120).join("\n")).toContain("outside the active group");
+  });
+
+  it("prints bare item ids in the list rows, the ready line and the next line", async () => {
+    const harness = await makeHarness();
+    await run(harness, {
+      action: "create_list",
+      name: "Work",
+      initial_items: [{ title: "a" }, { title: "b", deps: ["Work:1"] }],
+    });
+
+    const text = textOf(await run(harness, { action: "list" }));
+
+    expect(text).toContain("[ ] #1: a");
+    expect(text).toContain("[ ] #2: b");
+    expect(text).toContain("Ready now: #1");
+    expect(text).toContain("Next: #1 (auto)");
+    expect(text).not.toContain("Work:1");
+  });
+
+  it("prints bare item ids in the add_items and update_items results", async () => {
+    const harness = await makeHarness();
+    const added = textOf(
+      await run(harness, {
+        action: "create_list",
+        name: "Work",
+        initial_items: [{ title: "a" }],
+      }),
+    );
+    expect(added).toContain("Created list #1");
+
+    const addedItems = textOf(
+      await run(harness, { action: "add_items", list_id: 1, items: [{ title: "b" }] }),
+    );
+    expect(addedItems).toContain("#2");
+    expect(addedItems).not.toContain("Work:2");
+
+    const updated = textOf(
+      await run(harness, { action: "update_items", list_id: 1, item_id: "#2", done: true }),
+    );
+    expect(updated).toContain("Updated 1 item: #2 (completed)");
   });
 
   it("shows stable ids after a removal", async () => {
@@ -339,9 +570,9 @@ describe("tracker tool bridge", () => {
     const result = await run(harness, { action: "list" });
 
     // The remaining items keep their ids instead of shifting down.
-    expect(textOf(result)).toContain("#Work:2: b");
-    expect(textOf(result)).toContain("#Work:3: c");
-    expect(textOf(result)).not.toContain("#Work:1");
+    expect(textOf(result)).toContain("#2: b");
+    expect(textOf(result)).toContain("#3: c");
+    expect(textOf(result)).not.toContain("#1:");
   });
 
   it("shows the full description in the expanded list view", async () => {
@@ -359,13 +590,24 @@ describe("tracker tool bridge", () => {
     expect(renderList(harness, result, false)).not.toContain(description);
   });
 
+  it("renders a bare item id in output form in the call header", async () => {
+    const harness = await makeHarness();
+
+    const header = renderCallText(harness, {
+      action: "remove_item",
+      list_id: 1,
+      item_id: "9",
+    });
+    expect(header).toContain("item #9");
+  });
+
   it("reports an error result for a missing item instead of throwing", async () => {
     const harness = await makeHarness();
     await run(harness, { action: "create_list", name: "Work", initial_items: [{ title: "only" }] });
 
     const result = await run(harness, { action: "update_items", item_id: "Work:9", done: true });
 
-    expect(result.details?.error).toContain("Work:9");
+    expect(result.details?.error).toContain("#9");
     expect(result.content[0]).toMatchObject({ type: "text" });
   });
 
@@ -385,7 +627,7 @@ describe("tracker tool bridge", () => {
 
     expect(added.details?.error).toBeUndefined();
     expect(added.details?.items?.[0]?.deps).toEqual(["Work:2"]);
-    expect(textOf(added)).toContain("Work:3");
+    expect(textOf(added)).toContain("#3");
   });
 
   it("carries every nested object field on add_items", async () => {
@@ -447,8 +689,8 @@ describe("tracker tool bridge", () => {
       deps: ["Work:2"],
     });
 
-    expect(result.details?.error).toContain("Work:1");
-    expect(result.details?.error).toContain("Work:2");
+    expect(result.details?.error).toContain("#1");
+    expect(result.details?.error).toContain("#2");
   });
 
   it("annotates blocked items and names what is ready", async () => {
@@ -465,12 +707,12 @@ describe("tracker tool bridge", () => {
 
     const text = textOf(await run(harness, { action: "list" }));
 
-    expect(text).toContain("blocked by #Work:1");
-    expect(text).toContain("blocked by #Work:2");
-    expect(text).toContain("Ready now: #Work:1");
+    expect(text).toContain("blocked by #1");
+    expect(text).toContain("blocked by #2");
+    expect(text).toContain("Ready now: #1");
   });
 
-  it("leaves the list output untouched for a dependency-free list", async () => {
+  it("leaves the list body untouched for a dependency-free list", async () => {
     const harness = await makeHarness();
     await run(harness, {
       action: "create_list",
@@ -482,7 +724,10 @@ describe("tracker tool bridge", () => {
 
     expect(text).not.toContain("blocked by");
     expect(text).not.toContain("Ready now");
-    expect(text).toBe("[1] Work — 0/2 (active)\n  [ ] #Work:1: a\n  [ ] #Work:2: b");
+    // The derived marker is total, so its line is the only addition.
+    expect(text).toBe(
+      "[1] Work — 0/2 (active) — Strict: off\n  [ ] #1: a\n  [ ] #2: b\n  Next: #1 (auto)",
+    );
   });
 
   it("names the blockers when a completion is refused", async () => {
@@ -495,7 +740,7 @@ describe("tracker tool bridge", () => {
 
     const result = await run(harness, { action: "update_items", item_id: "Work:2", done: true });
 
-    expect(result.details?.error).toContain("Work:1");
+    expect(result.details?.error).toContain("#1");
     expect(result.details?.error).toContain("blocked");
   });
 
@@ -514,7 +759,7 @@ describe("tracker tool bridge", () => {
     );
 
     expect(text).toContain("Note:");
-    expect(text).toContain("Work:2");
+    expect(text).toContain("#2");
   });
 
   it("adds no reopen note when no dependent is done", async () => {
@@ -547,9 +792,9 @@ describe("tracker tool bridge", () => {
     const text = textOf(await run(harness, { action: "list" }));
 
     // The row is done, so it is not "blocked": it says what it waits on.
-    expect(text).toContain("[x] #Work:2: b (waiting on #Work:1)");
+    expect(text).toContain("[x] #2: b (waiting on #1)");
     expect(text).not.toContain("blocked by");
-    expect(text).toContain("Ready now: #Work:1");
+    expect(text).toContain("Ready now: #1");
   });
 
   it("notes a done item that a dependency edit left waiting", async () => {
@@ -565,7 +810,7 @@ describe("tracker tool bridge", () => {
       await run(harness, { action: "update_items", item_id: "Work:2", deps: ["Work:1"] }),
     );
 
-    expect(text).toContain("Note: Work:2 is done but now waits on Work:1");
+    expect(text).toContain("Note: #2 is done but now waits on #1");
   });
 
   it("names the dependencies a deps edit removed", async () => {
@@ -577,7 +822,7 @@ describe("tracker tool bridge", () => {
     });
 
     const cleared = await run(harness, { action: "update_items", item_id: "Work:2", deps: [] });
-    expect(textOf(cleared)).toContain("deps cleared (was Work:1)");
+    expect(textOf(cleared)).toContain("deps cleared (was #1)");
 
     await run(harness, { action: "update_items", item_id: "Work:2", deps: ["Work:1"] });
     const replaced = await run(harness, {
@@ -585,7 +830,7 @@ describe("tracker tool bridge", () => {
       item_id: "Work:2",
       deps: ["Work:3"],
     });
-    expect(textOf(replaced)).toContain("deps: Work:1 → Work:3");
+    expect(textOf(replaced)).toContain("deps: #1 → #3");
   });
 
   it("persists overlapping mutations in order", async () => {
@@ -609,8 +854,8 @@ describe("tracker tool bridge", () => {
     expect(last.lists[0]?.items.map((item) => item.done)).toEqual([true, true]);
 
     const text = textOf(await run(harness, { action: "list" }));
-    expect(text).toContain("[x] #Work:1: a");
-    expect(text).toContain("[x] #Work:2: b");
+    expect(text).toContain("[x] #1: a");
+    expect(text).toContain("[x] #2: b");
   });
 
   it("shows items in dependency order, not stored order", async () => {
@@ -626,7 +871,24 @@ describe("tracker tool bridge", () => {
     // "write plan" is the dependency, so it is listed before "ship" even
     // though "ship" was created first.
     expect(text.indexOf("write plan")).toBeLessThan(text.indexOf("ship"));
-    expect(text).toContain("#Work:2: write plan");
+    expect(text).toContain("#2: write plan");
+  });
+  it("reports the effective marker and its origin", async () => {
+    const harness = await makeHarness();
+    await run(harness, {
+      action: "create_list",
+      name: "Work",
+      initial_items: [{ title: "a" }, { title: "b" }],
+    });
+
+    // No stored choice yet: the tracker points at the first ready item.
+    expect(textOf(await run(harness, { action: "list" }))).toContain("Next: #1 (auto)");
+
+    await run(harness, { action: "update_items", list_id: 1, next: "Work:2" });
+    expect(textOf(await run(harness, { action: "list" }))).toContain("Next: #2 (set)");
+
+    await run(harness, { action: "update_items", item_id: "Work:2", done: true });
+    expect(textOf(await run(harness, { action: "list" }))).toContain("Next: #1 (auto)");
   });
 });
 
@@ -667,6 +929,82 @@ describe("tracker smart-compaction bridge", () => {
     expect(harness.compacts[0]?.customInstructions).toBeUndefined();
     expect(typeof harness.compacts[0]?.onComplete).toBe("function");
     expect(typeof harness.compacts[0]?.onError).toBe("function");
+  });
+
+  it("the settle handler passes the host usage reading into the decision", async () => {
+    // The same completion compacts with room to spare and keeps below the
+    // floor, so the reading is what decides.
+    const roomy = await makeHarness({ registry: compactRegistry(0.1) });
+    await completeFirst(roomy);
+    await roomy.settle({ outcome: "completed" });
+    expect(roomy.compacts).toHaveLength(1);
+
+    const tight = await makeHarness({
+      registry: compactRegistry(0.1),
+      usage: { tokens: 50_000, contextWindow: 1_000_000, percent: 5 },
+    });
+    await completeFirst(tight);
+    await tight.settle({ outcome: "completed" });
+    expect(tight.compacts).toHaveLength(0);
+  });
+
+  it("a settle with no usage reading keeps the context", async () => {
+    const harness = await makeHarness({ registry: compactRegistry(0.1), usage: null });
+    await completeFirst(harness);
+
+    await harness.settle({ outcome: "completed" });
+
+    expect(harness.compacts).toHaveLength(0);
+  });
+
+  it("a nudge appends one boundary entry, requests continuation, and notifies the user", async () => {
+    const decision: SettleDecision = {
+      kind: "nudge",
+      message:
+        "The context is at 78% and group ‹1› still has 2 open items: #2, #3; nothing was compacted. Finish or block them before the window fills.",
+      notice: "Context at 78% — group ‹1› has 2 items left.",
+    };
+    const harness = await makeHarness({
+      decider: Layer.succeed(
+        SettleDecider,
+        SettleDecider.of({
+          decide: Effect.fn("SettleDecider.decide")(() => Effect.succeed(decision)),
+        }),
+      ),
+    });
+
+    const result = await harness.settle({ outcome: "completed" });
+
+    expect(harness.compacts).toHaveLength(0);
+    expect(harness.notifications).toHaveLength(1);
+    expect(harness.notifications[0]?.message).toBe(decision.notice);
+    expect(result).toMatchObject({ continue: true });
+    expect(result?.entries).toHaveLength(1);
+    expect(result?.entries?.[0]).toMatchObject({
+      type: "custom_message",
+      customType: "tracker/context-warning",
+      display: true,
+    });
+    expect(String((result?.entries?.[0] as { content?: unknown })?.content)).toContain(
+      "nothing was compacted",
+    );
+  });
+
+  it("a keep result returns no entry, no continuation and no notice", async () => {
+    const harness = await makeHarness({
+      decider: Layer.succeed(
+        SettleDecider,
+        SettleDecider.of({
+          decide: Effect.fn("SettleDecider.decide")(() => Effect.succeed({ kind: "keep" })),
+        }),
+      ),
+    });
+
+    const result = await harness.settle({ outcome: "completed" });
+
+    expect(result).toBeUndefined();
+    expect(harness.notifications).toHaveLength(0);
+    expect(harness.appendTypes).toHaveLength(0);
   });
 
   it("a keep verdict leaves the run untouched", async () => {
@@ -783,7 +1121,7 @@ describe("tracker smart-compaction bridge", () => {
       initial_items: [
         { title: "first" },
         { title: "second", deps: ["Work:1"] },
-        { title: "third" },
+        { title: "third", deps: ["Work:1"], groups: ["Work:2"] },
       ],
     });
     await run(harness, { action: "update_items", item_id: "Work:1", done: true });
@@ -963,12 +1301,14 @@ describe("tracker smart-compaction bridge", () => {
     });
 
     const result = await run(harness, { action: "update_items", item_id: "Work:1", done: true });
-    const appendsBefore = harness.appends.length;
+    const appendsBefore = harness.appendTypes.filter((type) => type === "tracker/state").length;
 
     await harness.settle();
 
-    expect(harness.appends).toHaveLength(appendsBefore);
-    expect(textOf(result)).toBe("Updated 1 item: Work:1 (completed)");
+    expect(harness.appendTypes.filter((type) => type === "tracker/state")).toHaveLength(
+      appendsBefore,
+    );
+    expect(textOf(result)).toBe("Updated 1 item: #1 (completed)");
   });
 
   it("compaction completion sends one resume turn naming the next ready item", async () => {
@@ -984,7 +1324,7 @@ describe("tracker smart-compaction bridge", () => {
 
     expect(harness.sends).toHaveLength(1);
     const message = harness.sends[0]?.message as { content: string };
-    expect(message.content).toContain("Work:2");
+    expect(message.content).toContain("Next: #2 (group");
   });
 
   it("the resume turn is a continuation message that triggers a turn", async () => {

@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ACCEPTED_RULES } from "../src/compaction/rules.ts";
 import { readJsonl } from "./case-file.ts";
+import { CORPUS_VERSION, corpusDirOf } from "./corpus.ts";
 import type { CaseFacts } from "./facts.ts";
 import {
   formatGate,
@@ -58,7 +59,7 @@ export const parseAcceptedRules = (source: string): ReadonlySet<string> => {
   const body = match[0].slice(match[0].indexOf("["), match[0].lastIndexOf("]") + 1);
   const found = new Set<string>();
   for (const quoted of body.matchAll(/"((?:[^"\\]|\\.)*)"/g)) {
-    found.add(JSON.parse(`"${quoted[1]!}"`) as string);
+    found.add(JSON.parse(`"${quoted[1] ?? ""}"`) as string);
   }
   return found;
 };
@@ -95,11 +96,11 @@ export const corpusRefusal = (entries: readonly import("./rules.ts").RuleEntry[]
     : "corpus has no labeled decisions; refusing to rewrite ACCEPTED_RULES " +
       "(run bun run eval:harvest, then label the decisions)";
 
-/** Promotion is a v2-only operation. Name the corpus, not the caller's intent. */
+/** Promotion names the corpus version, not the caller's intent. */
 export const corpusRefusalFor = (format: string | undefined): string | null =>
   format === "declared"
     ? null
-    : `promotion runs on the v2 corpus only; this corpus is ${format ?? "unknown"}`;
+    : `promotion runs on the ${CORPUS_VERSION} corpus only; this corpus is ${format ?? "unknown"}`;
 
 /** One audited case's verdict, as `audit.jsonl` stores it. */
 export interface AuditVerdict {
@@ -150,7 +151,7 @@ interface Options {
 
 const usage = `promote.ts [--out <dir>] [--write] [--remove <rule>]...
 
-  --out     corpus directory (default: evals/data/v2)
+  --out     corpus directory (default: evals/data/${CORPUS_VERSION})
   --write   rewrite ACCEPTED_RULES to the additive promotion (default: dry run)
   --remove  delete a row from the accepted set; repeatable, and never implicit`;
 
@@ -159,7 +160,8 @@ const parseOptions = (argv: readonly string[]): Options => {
   const remove: string[] = [];
   let write = false;
   for (let index = 0; index < argv.length; index += 1) {
-    const flag = argv[index]!;
+    const flag = argv[index];
+    if (flag === undefined) continue;
     if (flag === "--write") {
       write = true;
       continue;
@@ -173,7 +175,7 @@ const parseOptions = (argv: readonly string[]): Options => {
     else values.set(flag.slice(2), next);
     index += 1;
   }
-  return { out: values.get("out") ?? join(HERE, "data", "v2"), write, remove };
+  return { out: values.get("out") ?? corpusDirOf(HERE), write, remove };
 };
 
 const listOf = (rules: ReadonlySet<string>): string => [...rules].sort().join(", ") || "(none)";

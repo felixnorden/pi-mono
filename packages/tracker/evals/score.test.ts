@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import type { StoredAnswer, StoredCase } from "./case-file.ts";
+import { CORPUS_PASSES } from "./corpus.ts";
 import type { CaseFacts } from "./facts.ts";
 import { classifierInput } from "./input.ts";
 import { formatScore, scoreAnswers } from "./score.ts";
@@ -87,7 +88,7 @@ describe("scoreAnswers", () => {
   it("rejects a model mismatch and prints both model ids", () => {
     const cases = [caseOf("a")];
     const facts = new Map([["a", factsOf("a")]]);
-    const labels = labelsOf("a", "v2-a");
+    const labels = labelsOf("a", CORPUS_PASSES[0]);
     assert.throws(
       () =>
         scoreAnswers({
@@ -96,7 +97,7 @@ describe("scoreAnswers", () => {
           labels,
           answers: [answerOf("a")],
           model: "cloudflare-workers-ai/@cf/cloudflare/clef-omni",
-          passes: ["v2-a", "v2-b"],
+          passes: [...CORPUS_PASSES],
         }),
       /clef-omni[\s\S]*clef-flash/,
     );
@@ -108,18 +109,18 @@ describe("scoreAnswers", () => {
       ["a", factsOf("a")],
       ["b", factsOf("b")],
     ]);
-    const labels = [...labelsOf("a", "v2-a"), ...labelsOf("b", "v2-b")];
+    const labels = [...labelsOf("a", CORPUS_PASSES[0]), ...labelsOf("b", CORPUS_PASSES[1])];
     const report = scoreAnswers({
       cases,
       facts,
       labels,
       answers: [answerOf("a"), answerOf("b")],
       model: "cloudflare-workers-ai/@cf/cloudflare/clef-flash",
-      passes: ["v2-a", "v2-b"],
+      passes: [...CORPUS_PASSES],
     });
     const text = formatScore(report);
-    assert.match(text, /v2-a/);
-    assert.match(text, /v2-b/);
+    assert.match(text, new RegExp(CORPUS_PASSES[0]));
+    assert.match(text, new RegExp(CORPUS_PASSES[1]));
     assert.match(text, /pooled/);
     assert.strictEqual(text.includes("feature"), false);
   });

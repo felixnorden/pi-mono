@@ -1,3 +1,4 @@
+import { Result } from "effect";
 import { describe, expect, it } from "vitest";
 import { compile } from "@earendil-works/pi-schema";
 import { TodoItem, TodoList, TrackerState } from "../core/domain.ts";
@@ -7,12 +8,22 @@ import {
   TRACKER_TOOL_NAME,
   TITLE_LIMIT,
   TrackerToolParams,
+  type TrackerCallValidation,
   doneMarkReminder,
   blockedDoneNote,
   validateTrackerCall,
 } from "./tool-metadata.ts";
 
 const paramsCheck = compile(TrackerToolParams);
+
+/** True when the call passed validation. */
+const accepted = (validation: TrackerCallValidation): boolean => Result.isSuccess(validation);
+
+/** The refusal message; fails when the call was accepted instead. */
+const refusal = (validation: TrackerCallValidation): string => {
+  if (Result.isSuccess(validation)) throw new Error("expected a refusal");
+  return validation.failure;
+};
 
 describe("tracker tool parameter schema", () => {
   it("accepts valid parameters for every action", () => {
@@ -125,23 +136,21 @@ describe("validateTrackerCall (error-nudging layer)", () => {
     ];
     for (const call of valid) {
       const result = validateTrackerCall(call);
-      expect(result.ok, JSON.stringify(call)).toBe(true);
+      expect(accepted(result), JSON.stringify(call)).toBe(true);
     }
   });
 
   it("nudges on unknown fields with the accepted parameter list", () => {
     const result = validateTrackerCall({ action: "create_list", name: "Work", list_id: 1 });
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.message).toContain("list_id");
-      expect(result.message).toContain("name");
-      expect(result.message).toContain("initial_items");
-      expect(result.message).toContain("activate");
-    }
+    expect(accepted(result)).toBe(false);
+    expect(refusal(result)).toContain("list_id");
+    expect(refusal(result)).toContain("name");
+    expect(refusal(result)).toContain("initial_items");
+    expect(refusal(result)).toContain("activate");
 
     const bare = validateTrackerCall({ action: "list", name: "x" });
-    expect(bare.ok).toBe(false);
-    if (!bare.ok) expect(bare.message).toContain("accepts no parameters");
+    expect(accepted(bare)).toBe(false);
+    expect(refusal(bare)).toContain("accepts no parameters");
 
     // The old numeric contract (list_id + numeric item_id) is enforced by the
     // schema (item_id must be a string), not here; the mixed-form and
@@ -151,7 +160,7 @@ describe("validateTrackerCall (error-nudging layer)", () => {
       list_id: 1,
       items: [{ item_id: "Work:2", done: true }],
     });
-    expect(batch.ok).toBe(true);
+    expect(accepted(batch)).toBe(true);
   });
 
   it("nudges on missing required fields", () => {
@@ -165,8 +174,8 @@ describe("validateTrackerCall (error-nudging layer)", () => {
     ];
     for (const [call, expected] of cases) {
       const result = validateTrackerCall(call);
-      expect(result.ok, JSON.stringify(call)).toBe(false);
-      if (!result.ok) expect(result.message, JSON.stringify(call)).toContain(expected);
+      expect(accepted(result), JSON.stringify(call)).toBe(false);
+      expect(refusal(result), JSON.stringify(call)).toContain(expected);
     }
   });
 
@@ -176,23 +185,23 @@ describe("validateTrackerCall (error-nudging layer)", () => {
       item_id: "Work:2",
       items: [{ item_id: "Work:3" }],
     });
-    expect(mixed.ok).toBe(false);
-    if (!mixed.ok) expect(mixed.message).toContain("not both");
+    expect(accepted(mixed)).toBe(false);
+    expect(refusal(mixed)).toContain("not both");
 
     const missingList = validateTrackerCall({
       action: "update_items",
       items: [{ item_id: "Work:1", done: true }],
     });
-    expect(missingList.ok).toBe(false);
-    if (!missingList.ok) expect(missingList.message).toContain("list_id");
+    expect(accepted(missingList)).toBe(false);
+    expect(refusal(missingList)).toContain("list_id");
 
     const arrayText = validateTrackerCall({
       action: "update_items",
       item_id: "Work:2",
       title: ["a"],
     });
-    expect(arrayText.ok).toBe(false);
-    if (!arrayText.ok) expect(arrayText.message).toContain("single string");
+    expect(accepted(arrayText)).toBe(false);
+    expect(refusal(arrayText)).toContain("single string");
   });
 
   it("rejects top-level refs and produces on the update_items batch form", () => {
@@ -210,37 +219,43 @@ describe("validateTrackerCall (error-nudging layer)", () => {
         items: [{ item_id: "Work:2", done: true }],
         ...extra,
       });
-      expect(result.ok, JSON.stringify(extra)).toBe(false);
-      if (!result.ok) expect(result.message).toContain("not both");
+      expect(accepted(result), JSON.stringify(extra)).toBe(false);
+      expect(refusal(result)).toContain("not both");
     }
   });
 
   it("accepts add_items item objects and rejects a bare string or the old title container", () => {
     expect(
-      validateTrackerCall({ action: "add_items", list_id: 1, items: [{ title: "Wire it" }] }).ok,
+      accepted(
+        validateTrackerCall({ action: "add_items", list_id: 1, items: [{ title: "Wire it" }] }),
+      ),
     ).toBe(true);
     expect(
-      validateTrackerCall({
-        action: "add_items",
-        list_id: 1,
-        items: [
-          {
-            title: "Wire it",
-            description: "detail",
-            refs: [{ kind: "path", path: "src/a.ts" }],
-            produces: [{ path: "out.md" }],
-            deps: ["Work:1"],
-          },
-        ],
-      }).ok,
+      accepted(
+        validateTrackerCall({
+          action: "add_items",
+          list_id: 1,
+          items: [
+            {
+              title: "Wire it",
+              description: "detail",
+              refs: [{ kind: "path", path: "src/a.ts" }],
+              produces: [{ path: "out.md" }],
+              deps: ["Work:1"],
+            },
+          ],
+        }),
+      ),
     ).toBe(true);
 
     // Every entry is an item object with a title.
-    expect(validateTrackerCall({ action: "add_items", list_id: 1, items: ["a"] }).ok).toBe(false);
+    expect(accepted(validateTrackerCall({ action: "add_items", list_id: 1, items: ["a"] }))).toBe(
+      false,
+    );
     // The old title container is an unknown parameter now.
     const old = validateTrackerCall({ action: "add_items", list_id: 1, title: "Wire it" });
-    expect(old.ok).toBe(false);
-    if (!old.ok) expect(old.message).toContain("items");
+    expect(accepted(old)).toBe(false);
+    expect(refusal(old)).toContain("items");
   });
 
   it("rejects an add_items entry that carries an item_id", () => {
@@ -249,8 +264,8 @@ describe("validateTrackerCall (error-nudging layer)", () => {
       list_id: 1,
       items: [{ item_id: "Work:1", title: "a" }],
     });
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.message).toContain("item_id");
+    expect(accepted(result)).toBe(false);
+    expect(refusal(result)).toContain("item_id");
   });
 
   it("rejects an update_items entry without an item_id", () => {
@@ -259,8 +274,8 @@ describe("validateTrackerCall (error-nudging layer)", () => {
       list_id: 1,
       items: [{ title: "a" }],
     });
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.message).toContain("item_id");
+    expect(accepted(result)).toBe(false);
+    expect(refusal(result)).toContain("item_id");
   });
 
   it("requires a title string in each add_items entry and points at the description", () => {
@@ -269,11 +284,9 @@ describe("validateTrackerCall (error-nudging layer)", () => {
       list_id: 1,
       items: [{ description: "x" }],
     });
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.message).toContain("title");
-      expect(result.message).toContain("description");
-    }
+    expect(accepted(result)).toBe(false);
+    expect(refusal(result)).toContain("title");
+    expect(refusal(result)).toContain("description");
   });
 
   it("rejects a bare string in create_list's initial_items", () => {
@@ -282,8 +295,8 @@ describe("validateTrackerCall (error-nudging layer)", () => {
       name: "Work",
       initial_items: ["a"],
     });
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.message).toContain("item object");
+    expect(accepted(result)).toBe(false);
+    expect(refusal(result)).toContain("item object");
   });
 
   it("rejects a title over the cap and names the description", () => {
@@ -292,18 +305,18 @@ describe("validateTrackerCall (error-nudging layer)", () => {
       list_id: 1,
       items: [{ title: "a".repeat(TITLE_LIMIT + 1) }],
     });
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.message).toContain(String(TITLE_LIMIT));
-      expect(result.message).toContain("description");
-    }
+    expect(accepted(result)).toBe(false);
+    expect(refusal(result)).toContain(String(TITLE_LIMIT));
+    expect(refusal(result)).toContain("description");
     // The cap is inclusive: a title at the limit passes.
     expect(
-      validateTrackerCall({
-        action: "add_items",
-        list_id: 1,
-        items: [{ title: "a".repeat(TITLE_LIMIT) }],
-      }).ok,
+      accepted(
+        validateTrackerCall({
+          action: "add_items",
+          list_id: 1,
+          items: [{ title: "a".repeat(TITLE_LIMIT) }],
+        }),
+      ),
     ).toBe(true);
   });
 
@@ -313,11 +326,9 @@ describe("validateTrackerCall (error-nudging layer)", () => {
       name: "Work",
       initial_items: [{ title: "a".repeat(TITLE_LIMIT + 1) }],
     });
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.message).toContain(String(TITLE_LIMIT));
-      expect(result.message).toContain("description");
-    }
+    expect(accepted(result)).toBe(false);
+    expect(refusal(result)).toContain(String(TITLE_LIMIT));
+    expect(refusal(result)).toContain("description");
   });
 
   it("rejects a reference without a kind, naming the accepted kinds", () => {
@@ -326,12 +337,10 @@ describe("validateTrackerCall (error-nudging layer)", () => {
       list_id: 1,
       items: [{ title: "x", refs: [{ path: "src/a.ts" }] }],
     });
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.message).toContain("kind");
-      expect(result.message).toContain("path");
-      expect(result.message).toContain("decision");
-    }
+    expect(accepted(result)).toBe(false);
+    expect(refusal(result)).toContain("kind");
+    expect(refusal(result)).toContain("path");
+    expect(refusal(result)).toContain("decision");
   });
 
   it("rejects a path reference without a path", () => {
@@ -340,8 +349,8 @@ describe("validateTrackerCall (error-nudging layer)", () => {
       list_id: 1,
       items: [{ title: "x", refs: [{ kind: "path", symbol: "route" }] }],
     });
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.message).toContain("path");
+    expect(accepted(result)).toBe(false);
+    expect(refusal(result)).toContain("path");
   });
 
   it("accepts declared references and products in every shape", () => {
@@ -375,28 +384,48 @@ describe("validateTrackerCall (error-nudging layer)", () => {
     ];
     for (const call of calls) {
       expect(paramsCheck.check(call), JSON.stringify(call)).toBe(true);
-      expect(validateTrackerCall(call).ok, JSON.stringify(call)).toBe(true);
+      expect(accepted(validateTrackerCall(call)), JSON.stringify(call)).toBe(true);
     }
   });
 
-  it("carries the declaration guidance in the tool description", () => {
+  it("carries the reference guidance in the tool description", () => {
+    // The field shapes live in the schema, which the model receives with the
+    // call. The description states what a reference and a product are.
     const description = TRACKER_TOOL_METADATA.description;
-    expect(description).toContain("one short action line");
-    expect(description).toMatch(/Declare a reference/);
-    expect(description).toMatch(/declare a product/i);
-    expect(description).toMatch(/Both are optional/);
+    expect(description).toMatch(/A reference names/);
+    expect(description).toMatch(/A product names/);
+  });
+
+  /** Every `description` string in the parameter schema, in declaration order. */
+  const schemaDescriptions = (value: unknown, collected: string[] = []): string[] => {
+    if (Array.isArray(value)) {
+      for (const entry of value) schemaDescriptions(entry, collected);
+      return collected;
+    }
+    if (typeof value !== "object" || value === null) return collected;
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      if (key === "description" && typeof entry === "string") collected.push(entry);
+      else schemaDescriptions(entry, collected);
+    }
+    return collected;
+  };
+
+  it("keeps the title rule in the schema field the model receives", () => {
+    // The description stopped repeating the field shapes, so the guard follows
+    // the title rule to its new home instead of dropping it.
+    const fields = schemaDescriptions(TRACKER_TOOL_METADATA.parameters);
+    expect(fields.some((text) => text.includes("one short action line"))).toBe(true);
+    expect(fields.some((text) => text.includes("max 200 characters"))).toBe(true);
   });
 
   it("nudges on unknown actions and non-object args", () => {
     const unknown = validateTrackerCall({ action: "bogus" });
-    expect(unknown.ok).toBe(false);
-    if (!unknown.ok) {
-      expect(unknown.message).toContain("bogus");
-      expect(unknown.message).toContain(TOOL_ACTIONS.join(", "));
-    }
-    expect(validateTrackerCall("nope").ok).toBe(false);
-    expect(validateTrackerCall(undefined).ok).toBe(false);
-    expect(validateTrackerCall([1]).ok).toBe(false);
+    expect(accepted(unknown)).toBe(false);
+    expect(refusal(unknown)).toContain("bogus");
+    expect(refusal(unknown)).toContain(TOOL_ACTIONS.join(", "));
+    expect(accepted(validateTrackerCall("nope"))).toBe(false);
+    expect(accepted(validateTrackerCall(undefined))).toBe(false);
+    expect(accepted(validateTrackerCall([1]))).toBe(false);
   });
 
   it("accepts dependency declarations in every shape that supports them", () => {
@@ -420,17 +449,15 @@ describe("validateTrackerCall (error-nudging layer)", () => {
     for (const call of valid) {
       expect(paramsCheck.check(call), JSON.stringify(call)).toBe(true);
       const result = validateTrackerCall(call);
-      expect(result.ok, JSON.stringify(call)).toBe(true);
+      expect(accepted(result), JSON.stringify(call)).toBe(true);
     }
   });
 
   it("rejects a deps list on an action that does not accept one", () => {
     const result = validateTrackerCall({ action: "remove_item", item_id: "Work:1", deps: [] });
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.message).toContain("deps");
-      expect(result.message).toContain("item_id");
-    }
+    expect(accepted(result)).toBe(false);
+    expect(refusal(result)).toContain("deps");
+    expect(refusal(result)).toContain("item_id");
   });
 
   it("rejects a top-level deps list on add_items", () => {
@@ -440,8 +467,8 @@ describe("validateTrackerCall (error-nudging layer)", () => {
       items: [{ title: "a" }],
       deps: ["Work:1"],
     });
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.message).toContain("deps");
+    expect(accepted(result)).toBe(false);
+    expect(refusal(result)).toContain("deps");
   });
 
   it("rejects a batch entry that carries both an item_id and a stray index", () => {
@@ -452,6 +479,204 @@ describe("validateTrackerCall (error-nudging layer)", () => {
         items: [{ item_id: "Work:1", index: 1, deps: [] }],
       }),
     ).toBe(false);
+  });
+});
+
+describe("bare item ids", () => {
+  it("list_id is required for a bare id and optional for a qualified one", () => {
+    const valid = [
+      { action: "remove_item", list_id: 1, item_id: "#2" },
+      { action: "update_items", list_id: 1, item_id: "#2", done: true },
+      { action: "remove_item", item_id: "Work:2" },
+    ];
+    for (const call of valid) {
+      expect(paramsCheck.check(call), JSON.stringify(call)).toBe(true);
+      expect(accepted(validateTrackerCall(call)), JSON.stringify(call)).toBe(true);
+    }
+
+    const bare = { action: "remove_item", item_id: "#2" };
+    const result = validateTrackerCall(bare);
+    expect(accepted(result), JSON.stringify(bare)).toBe(false);
+    expect(refusal(result)).toContain("list_id");
+  });
+
+  it("the needs-list message names the bare id in output form", () => {
+    for (const itemId of ["9", "#9"]) {
+      const result = validateTrackerCall({ action: "remove_item", item_id: itemId });
+      expect(accepted(result), itemId).toBe(false);
+      {
+        expect(refusal(result), itemId).toBe(
+          "Item #9 needs its list. Pass the 'list_id' parameter.",
+        );
+      }
+    }
+  });
+
+  it("a bare item id on the update_items scalar form needs the list name", () => {
+    const result = validateTrackerCall({ action: "update_items", item_id: "#2", done: true });
+    expect(accepted(result)).toBe(false);
+    expect(refusal(result)).toContain("list_id");
+    expect(
+      accepted(
+        validateTrackerCall({ action: "update_items", list_id: 1, item_id: "#2", done: true }),
+      ),
+    ).toBe(true);
+    expect(
+      accepted(validateTrackerCall({ action: "update_items", item_id: "Work:2", done: true })),
+    ).toBe(true);
+  });
+
+  it("deps and groups accept a bare id when list_id is present", () => {
+    const result = validateTrackerCall({
+      action: "add_items",
+      list_id: 1,
+      items: [{ title: "a" }, { title: "b", deps: ["#1"] }],
+    });
+    expect(accepted(result)).toBe(true);
+  });
+
+  it("the item_id description names #2", () => {
+    const properties = (
+      TrackerToolParams as unknown as {
+        readonly properties?: Record<string, { readonly description?: string }>;
+      }
+    ).properties;
+    const description = properties?.item_id?.description ?? "";
+    expect(description).toContain("#2");
+    expect(description).not.toContain("Work:2");
+  });
+});
+
+describe("groups (the second edge label)", () => {
+  it("item objects and item patches accept groups", () => {
+    const added = validateTrackerCall({
+      action: "add_items",
+      list_id: 1,
+      items: [{ title: "a" }, { title: "b", groups: ["#1"] }],
+    });
+    expect(accepted(added)).toBe(true);
+
+    const patched = validateTrackerCall({
+      action: "update_items",
+      list_id: 1,
+      items: [{ item_id: "#1", groups: ["#2"] }],
+    });
+    expect(accepted(patched)).toBe(true);
+
+    const scalar = validateTrackerCall({
+      action: "update_items",
+      list_id: 1,
+      item_id: "#1",
+      groups: ["#2"],
+    });
+    expect(accepted(scalar)).toBe(true);
+  });
+
+  it("enumerates groups in the item copy", () => {
+    const description = TRACKER_TOOL_METADATA.description;
+    expect(description).toContain("groups");
+  });
+
+  it("rejects groups on an action that does not accept an item patch", () => {
+    const result = validateTrackerCall({
+      action: "remove_item",
+      list_id: 1,
+      item_id: "#1",
+      groups: [],
+    });
+    expect(accepted(result)).toBe(false);
+    expect(refusal(result)).toContain("groups");
+  });
+});
+
+describe("update_items list-scoped fields", () => {
+  it("accepts a list-scoped next without item patches", () => {
+    const call = { action: "update_items", list_id: 1, next: "Work:2" };
+    expect(paramsCheck.check(call), JSON.stringify(call)).toBe(true);
+    const result = validateTrackerCall(call);
+    expect(accepted(result), JSON.stringify(call)).toBe(true);
+  });
+
+  it("accepts a list-scoped next alongside item patches", () => {
+    const call = {
+      action: "update_items",
+      list_id: 1,
+      items: [{ item_id: "Work:1", done: true }],
+      next: "Work:2",
+    };
+    expect(paramsCheck.check(call), JSON.stringify(call)).toBe(true);
+    expect(accepted(validateTrackerCall(call))).toBe(true);
+  });
+
+  it("accepts a null next to clear the marker", () => {
+    const call = { action: "update_items", list_id: 1, next: null };
+    expect(paramsCheck.check(call), JSON.stringify(call)).toBe(true);
+    expect(accepted(validateTrackerCall(call))).toBe(true);
+  });
+
+  it("refuses item_id + next naming the missing list_id and does not infer the list", () => {
+    const call = { action: "update_items", item_id: "Work:2", next: "Work:3" };
+    const result = validateTrackerCall(call);
+    expect(accepted(result), JSON.stringify(call)).toBe(false);
+    expect(refusal(result)).toContain("list_id");
+  });
+
+  it("rejects a call carrying neither item patches nor a list-scoped field", () => {
+    const call = { action: "update_items", list_id: 1 };
+    const result = validateTrackerCall(call);
+    expect(accepted(result), JSON.stringify(call)).toBe(false);
+    expect(refusal(result)).toContain("item_id");
+    expect(refusal(result)).toContain("next");
+  });
+
+  it("rejects an empty item batch even beside a list-scoped field", () => {
+    const call = { action: "update_items", list_id: 1, next: "Work:2", items: [] };
+    expect(paramsCheck.check(call), JSON.stringify(call)).toBe(false);
+    const result = validateTrackerCall(call);
+    expect(accepted(result)).toBe(false);
+    expect(refusal(result)).toContain("items");
+  });
+
+  it("rejects an unknown field", () => {
+    const call = { action: "update_items", list_id: 1, next: "Work:2", bogus: 1 };
+    const result = validateTrackerCall(call);
+    expect(accepted(result), JSON.stringify(call)).toBe(false);
+    expect(refusal(result)).toContain("bogus");
+  });
+
+  it("rejects a next that is neither a string nor null", () => {
+    const result = validateTrackerCall({ action: "update_items", list_id: 1, next: 2 });
+    expect(accepted(result)).toBe(false);
+    expect(refusal(result)).toContain("next");
+  });
+});
+
+describe("strict (the list mode)", () => {
+  it("accepts strict alone and beside items", () => {
+    const alone = { action: "update_items", list_id: 1, strict: true };
+    const beside = {
+      action: "update_items",
+      list_id: 1,
+      items: [{ item_id: "#1", done: true }],
+      strict: true,
+    };
+    for (const call of [alone, beside]) {
+      expect(paramsCheck.check(call), JSON.stringify(call)).toBe(true);
+      expect(accepted(validateTrackerCall(call)), JSON.stringify(call)).toBe(true);
+    }
+  });
+
+  it("refuses item_id + strict naming the missing list_id", () => {
+    const result = validateTrackerCall({ action: "update_items", item_id: "#1", strict: true });
+    expect(accepted(result)).toBe(false);
+    expect(refusal(result)).toContain("list_id");
+  });
+
+  it("rejects a non-boolean strict", () => {
+    expect(paramsCheck.check({ action: "update_items", list_id: 1, strict: "yes" })).toBe(false);
+    const result = validateTrackerCall({ action: "update_items", list_id: 1, strict: "yes" });
+    expect(accepted(result)).toBe(false);
+    expect(refusal(result)).toContain("strict");
   });
 });
 
@@ -514,7 +739,7 @@ describe("blockedDoneNote (advisory done-blocked guard)", () => {
     const note = blockedDoneNote([{ id: "Work:1", done: false }], state);
 
     expect(note).not.toBeNull();
-    expect(note).toContain("Work:2");
+    expect(note).toContain("#2");
     expect(note).toContain("done but blocked");
   });
 
@@ -532,7 +757,7 @@ describe("blockedDoneNote (advisory done-blocked guard)", () => {
     const note = blockedDoneNote([{ id: "Work:2", deps: ["Work:1"] }], state);
 
     expect(note).not.toBeNull();
-    expect(note).toContain("Work:2 is done but now waits on Work:1");
+    expect(note).toContain("#2 is done but now waits on #1");
   });
 
   it("is silent when a dependency edit leaves a done item satisfied", () => {
@@ -557,7 +782,7 @@ describe("blockedDoneNote (advisory done-blocked guard)", () => {
       state,
     );
 
-    expect(note?.match(/Work:2/g) ?? []).toHaveLength(1);
+    expect(note?.match(/#2/g) ?? []).toHaveLength(1);
   });
 
   it("is silent when no dependent is done", () => {
@@ -596,12 +821,14 @@ describe("tracker tool prompt metadata", () => {
     expect(TRACKER_TOOL_METADATA.description).toContain("blocked");
     expect(TRACKER_TOOL_METADATA.description).toContain("Ready now");
     expect(TRACKER_TOOL_METADATA.description).toContain("cannot be removed");
-    // A dependency-free list carries no blocked-by marker and no Ready now
+    // A dependency-free list carries no (blocked by ...) note and no Ready now
     // line, so the description has to say what that means.
-    expect(TRACKER_TOOL_METADATA.description).toContain("without a blocked-by marker");
-    // The done-row annotation and the batch order rule are stated too.
+    // The line follows the list's dependencies, not its blocked rows: a list
+    // whose dependencies are all satisfied still prints it.
+    expect(TRACKER_TOOL_METADATA.description).toContain("A list with no dependency");
+    // The done-row note and the order rule are stated too.
     expect(TRACKER_TOOL_METADATA.description).toContain("waiting on");
-    expect(TRACKER_TOOL_METADATA.description).toContain("Patches apply in order");
+    expect(TRACKER_TOOL_METADATA.description).toContain("applied in order");
   });
 
   it("runs tool calls sequentially to avoid mutation races", () => {

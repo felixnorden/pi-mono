@@ -1,7 +1,7 @@
 /**
  * Privacy for the evidence directory.
  *
- * `evals/data/v2/` stays local and keeps the raw case ids, because labels and
+ * `evals/data/<version>/` stays local and keeps the raw case ids, because labels and
  * the gate join on them. The evidence copies are the files a human may read
  * outside the repo, so they carry no session file name and no real list name.
  *

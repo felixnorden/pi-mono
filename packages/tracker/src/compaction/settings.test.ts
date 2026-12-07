@@ -9,12 +9,19 @@ import { fileURLToPath } from "node:url";
 import {
   CLASSIFIER_KEY,
   DEFAULT_MAX_CANDIDATES,
+  DEFAULT_MIN_CONTEXT_FRACTION,
+  DEFAULT_MIN_CONTEXT_TOKENS,
+  DEFAULT_NUDGE_CONTEXT_TOKENS,
   ENABLED_KEY,
   MIN_ANSWER_CONFIDENCE_KEY,
+  MIN_CONTEXT_FRACTION_KEY,
+  MIN_CONTEXT_TOKENS_KEY,
   NEEDS_CONTEXT_PROBABILITY_THRESHOLD_KEY,
   LEGACY_KEEP_CONTEXT_MIN_CONFIDENCE_KEY,
   LEGACY_KEEP_CONTEXT_THRESHOLD_KEY,
   MAX_CANDIDATES_KEY,
+  NUDGE_CONTEXT_FRACTION_KEY,
+  NUDGE_CONTEXT_TOKENS_KEY,
   SMART_COMPACTION_KEY,
   SmartCompactionSettingsService,
   parseClassifierIdentity,
@@ -270,6 +277,10 @@ it.effect("load resolves every value from the shared contract fixture", () =>
     assert.strictEqual(settings.needsContextProbabilityThreshold, 0.5);
     assert.strictEqual(settings.minAnswerConfidence, 0.5);
     assert.strictEqual(settings.maxCandidates, 8);
+    assert.strictEqual(settings.minContextTokens, 100_000);
+    assert.strictEqual(settings.minContextFraction, 0.2);
+    assert.strictEqual(settings.nudgeContextTokens, 450_000);
+    assert.strictEqual(settings.nudgeContextFraction, 0.7);
   }),
 );
 
@@ -287,11 +298,54 @@ it.effect("load reads the enabled, classifier, and probability keys the contract
     assert.strictEqual(LEGACY_KEEP_CONTEXT_THRESHOLD_KEY in parsed.smartCompaction, false);
     assert.strictEqual(LEGACY_KEEP_CONTEXT_MIN_CONFIDENCE_KEY in parsed.smartCompaction, false);
     assert.strictEqual(MAX_CANDIDATES_KEY in parsed.smartCompaction, true);
+    assert.strictEqual(MIN_CONTEXT_TOKENS_KEY in parsed.smartCompaction, true);
+    assert.strictEqual(MIN_CONTEXT_FRACTION_KEY in parsed.smartCompaction, true);
+    assert.strictEqual(NUDGE_CONTEXT_TOKENS_KEY in parsed.smartCompaction, true);
+    assert.strictEqual(NUDGE_CONTEXT_FRACTION_KEY in parsed.smartCompaction, true);
     assert.strictEqual(parsed.smartCompaction[ENABLED_KEY], true);
     assert.strictEqual(parsed.smartCompaction[CLASSIFIER_KEY], "typesafe/jev-latest");
     assert.strictEqual(parsed.smartCompaction[NEEDS_CONTEXT_PROBABILITY_THRESHOLD_KEY], 0.5);
     assert.strictEqual(parsed.smartCompaction[MIN_ANSWER_CONFIDENCE_KEY], 0.5);
     assert.strictEqual(parsed.smartCompaction[MAX_CANDIDATES_KEY], 8);
+    assert.strictEqual(parsed.smartCompaction[MIN_CONTEXT_TOKENS_KEY], 100_000);
+    assert.strictEqual(parsed.smartCompaction[MIN_CONTEXT_FRACTION_KEY], 0.2);
+    assert.strictEqual(parsed.smartCompaction[NUDGE_CONTEXT_TOKENS_KEY], 450_000);
+    assert.strictEqual(parsed.smartCompaction[NUDGE_CONTEXT_FRACTION_KEY], 0.7);
+  }),
+);
+
+it.effect("the four threshold keys decode independently and a bad value falls back alone", () =>
+  Effect.gen(function* () {
+    const mem = makeMemFs({
+      [TEST_PATH]: JSON.stringify({
+        smartCompaction: {
+          enabled: false,
+          minContextTokens: 120_000,
+          minContextFraction: 1.5,
+          nudgeContextTokens: "lots",
+          nudgeContextFraction: 0.6,
+        },
+      }),
+    });
+    const settings = yield* runWithMem(mem, load());
+    assert.strictEqual(settings.minContextTokens, 120_000);
+    assert.strictEqual(settings.nudgeContextFraction, 0.6);
+    assert.strictEqual(settings.minContextFraction, DEFAULT_MIN_CONTEXT_FRACTION);
+    assert.strictEqual(settings.nudgeContextTokens, DEFAULT_NUDGE_CONTEXT_TOKENS);
+    // A bad value must not discard the rest of the section.
+    assert.strictEqual(settings.enabled, false);
+  }),
+);
+
+it.effect("a non-positive or non-integer token threshold falls back to the default", () =>
+  Effect.gen(function* () {
+    for (const invalid of [0, -1, 1.5, "100000"]) {
+      const mem = makeMemFs({
+        [TEST_PATH]: JSON.stringify({ smartCompaction: { minContextTokens: invalid } }),
+      });
+      const settings = yield* runWithMem(mem, load());
+      assert.strictEqual(settings.minContextTokens, DEFAULT_MIN_CONTEXT_TOKENS);
+    }
   }),
 );
 

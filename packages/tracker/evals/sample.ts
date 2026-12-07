@@ -16,14 +16,18 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readJsonl, type StoredCase } from "./case-file.ts";
+import { CORPUS_PASSES, CORPUS_VERSION, corpusDirOf } from "./corpus.ts";
 import { hideSessionIdsDeep } from "./evidence-redact.ts";
 import type { CaseFacts } from "./facts.ts";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 
-/** The two label passes the declared corpus uses. */
-export const V2_PASSES = ["v2-a", "v2-b"] as const;
-export type V2Pass = (typeof V2_PASSES)[number];
+/** The two passes, named once, from the corpus constant. */
+const PASS_A = CORPUS_PASSES[0];
+const PASS_B = CORPUS_PASSES[1];
+
+export { CORPUS_PASSES };
+export type CorpusPass = (typeof CORPUS_PASSES)[number];
 
 /** One sitting: its cards in order, and the blind pilot seeds it opens with. */
 export interface SampleSitting {
@@ -38,7 +42,7 @@ export interface SamplePass {
 
 /** The stored queue and the quota bookkeeping behind it. */
 export interface LabelSample {
-  readonly corpus: "v2";
+  readonly corpus: typeof CORPUS_VERSION;
   readonly createdAt: string;
   readonly seed: number;
   readonly target: number;
@@ -47,7 +51,7 @@ export interface LabelSample {
   readonly unmeasurable: readonly string[];
   readonly belowQuota: readonly string[];
   readonly pilot: readonly string[];
-  readonly passes: Readonly<Record<V2Pass, SamplePass>>;
+  readonly passes: Readonly<Record<CorpusPass, SamplePass>>;
 }
 
 /** One declared row's quota result. */
@@ -57,7 +61,7 @@ export interface SampleRow {
   /** Available declared heads for the row. */
   readonly heads: number;
   /** Reserved firings per pass. */
-  readonly firings: Readonly<Record<V2Pass, number>>;
+  readonly firings: Readonly<Record<CorpusPass, number>>;
   readonly status: "measure" | "unmeasurable" | "below quota" | "reported";
 }
 
@@ -88,8 +92,10 @@ export const seededShuffle = <T>(values: readonly T[], seed: number): readonly T
   const random = prng(seed);
   for (let index = out.length - 1; index > 0; index -= 1) {
     const swap = Math.floor(random() * (index + 1));
-    const value = out[index]!;
-    out[index] = out[swap]!;
+    const value = out[index];
+    const other = out[swap];
+    if (value === undefined || other === undefined) continue;
+    out[index] = other;
     out[swap] = value;
   }
   return out;
@@ -116,9 +122,16 @@ const weaveByKind = (
   let small = 0;
   let large = 0;
   while (small < smaller.length || large < larger.length) {
-    if (small < smaller.length) out.push(smaller[small++]!);
+    const fromSmall = smaller[small];
+    if (fromSmall !== undefined) {
+      out.push(fromSmall);
+      small += 1;
+    }
     for (let step = 0; step < run && large < larger.length; step += 1) {
-      out.push(larger[large++]!);
+      const fromLarge = larger[large];
+      if (fromLarge === undefined) break;
+      out.push(fromLarge);
+      large += 1;
     }
   }
   return out;
@@ -137,7 +150,7 @@ const sittingsOf = (cards: readonly string[], size: number): readonly (readonly 
 const seedsFor = (pilot: readonly string[], index: number): readonly string[] =>
   pilot.length === 0
     ? []
-    : Array.from({ length: 10 }, (_, offset) => pilot[(index * 10 + offset) % pilot.length]!);
+    : Array.from({ length: 10 }, (_, offset) => pilot[(index * 10 + offset) % pilot.length] ?? "");
 
 /**
  * Draw the sample. Every eligible case lands in exactly one pass; the pilot is
@@ -165,7 +178,7 @@ export const drawSample = (
   const passA: CaseFacts[] = [];
   const passB: CaseFacts[] = [];
   const reserved = new Set<string>();
-  const firingsByRow = new Map<string, Record<V2Pass, number>>();
+  const firingsByRow = new Map<string, Record<CorpusPass, number>>();
   for (const [row, cases] of ranked) {
     const even = cases.filter((_, index) => index % 2 === 0);
     const odd = cases.filter((_, index) => index % 2 === 1);
@@ -174,7 +187,7 @@ export const drawSample = (
     for (const entry of [...pickedA, ...pickedB]) reserved.add(entry.caseId);
     passA.push(...pickedA);
     passB.push(...pickedB);
-    firingsByRow.set(row, { "v2-a": pickedA.length, "v2-b": pickedB.length });
+    firingsByRow.set(row, { [PASS_A]: pickedA.length, [PASS_B]: pickedB.length });
   }
 
   const passTargetA = Math.ceil(options.target / 2);
@@ -200,11 +213,14 @@ export const drawSample = (
     .map((entry) => entry.caseId);
 
   // Declared rows that were not reserved are dropped: the remainder is controls.
-  const passes: Record<V2Pass, SamplePass> = { "v2-a": { sittings: [] }, "v2-b": { sittings: [] } };
+  const passes: Record<CorpusPass, SamplePass> = {
+    [PASS_A]: { sittings: [] },
+    [PASS_B]: { sittings: [] },
+  };
   let sittingIndex = 0;
   for (const [name, cards] of [
-    ["v2-a", passA],
-    ["v2-b", passB],
+    [CORPUS_PASSES[0], passA],
+    [CORPUS_PASSES[1], passB],
   ] as const) {
     const byId = new Map(cards.map((entry) => [entry.caseId, entry]));
     passes[name] = {
@@ -213,7 +229,10 @@ export const drawSample = (
         200,
       ).map((cardsHere, index) => {
         const interleaved = weaveByKind(
-          cardsHere.map((id) => byId.get(id)!),
+          cardsHere.flatMap((id) => {
+            const facts = byId.get(id);
+            return facts === undefined ? [] : [facts];
+          }),
           (entry) => entry.declaredHead,
         ).map((entry) => entry.caseId);
         return {
@@ -227,18 +246,22 @@ export const drawSample = (
 
   const rows: SampleRow[] = [];
   const addRow = (row: string, verdict: SampleRow["verdict"], heads: number): void => {
-    const firings = firingsByRow.get(row) ?? { "v2-a": 0, "v2-b": 0 };
+    const firings = firingsByRow.get(row) ?? { [PASS_A]: 0, [PASS_B]: 0 };
     const status: SampleRow["status"] =
       verdict === "abstain"
         ? "reported"
         : heads < options.floorPerRowPerPass * 2
           ? "unmeasurable"
-          : V2_PASSES.some((pass) => firings[pass] < options.targetPerRowPerPass)
+          : CORPUS_PASSES.some((pass) => firings[pass] < options.targetPerRowPerPass)
             ? "below quota"
             : "measure";
     rows.push({ row, verdict, heads, firings, status });
   };
-  for (const [row, cases] of ranked) addRow(row, cases[0]!.head.verdict, cases.length);
+  for (const [row, cases] of ranked) {
+    const first = cases[0];
+    if (first === undefined) continue;
+    addRow(row, first.head.verdict, cases.length);
+  }
   // Abstain rows are counted and reported, never reserved.
   const abstain = new Map<string, number>();
   for (const entry of shuffled) {
@@ -250,7 +273,7 @@ export const drawSample = (
   }
 
   const sample: LabelSample = {
-    corpus: "v2",
+    corpus: CORPUS_VERSION,
     createdAt: options.now,
     seed: options.seed,
     target: options.target,
@@ -273,7 +296,7 @@ export const drawSample = (
 /** The quota table the command prints. */
 export const formatSampleTable = (
   rows: readonly SampleRow[],
-  passes: readonly V2Pass[],
+  passes: readonly CorpusPass[],
 ): string => {
   const header = ["declared row", "verdict", "heads", ...passes, "status"];
   const cells = rows.map((row) => [
@@ -284,11 +307,11 @@ export const formatSampleTable = (
     row.status,
   ]);
   const widths = header.map((name, column) =>
-    Math.max(name.length, ...cells.map((line) => line[column]!.length)),
+    Math.max(name.length, ...cells.map((line) => line[column]?.length ?? 0)),
   );
   const line = (values: readonly string[]): string =>
     values
-      .map((value, column) => value.padEnd(widths[column]!))
+      .map((value, column) => value.padEnd(widths[column] ?? 0))
       .join("  ")
       .trimEnd();
   return [
@@ -307,7 +330,7 @@ interface Options {
 
 const usage = `sample.ts [--out <dir>] [--seed <n>] [--target <n>] [--evidence <dir>]
 
-  --out       corpus directory (default: evals/data/v2)
+  --out       corpus directory (default: evals/data/${CORPUS_VERSION})
   --seed      shuffle seed (default: 7)
   --target    sampled cards (default: 660)
   --evidence  also write sample.json to <dir>`;
@@ -315,7 +338,8 @@ const usage = `sample.ts [--out <dir>] [--seed <n>] [--target <n>] [--evidence <
 const parseOptions = (argv: readonly string[]): Options => {
   const values = new Map<string, string>();
   for (let index = 0; index < argv.length; index += 1) {
-    const flag = argv[index]!;
+    const flag = argv[index];
+    if (flag === undefined) continue;
     if (!flag.startsWith("--")) continue;
     const next = argv[index + 1];
     if (next === undefined || next.startsWith("--")) {
@@ -334,7 +358,7 @@ const parseOptions = (argv: readonly string[]): Options => {
     return value;
   };
   return {
-    out: values.get("out") ?? join(HERE, "data", "v2"),
+    out: values.get("out") ?? corpusDirOf(HERE),
     ...(values.get("evidence") === undefined ? {} : { evidence: values.get("evidence") }),
     seed: positive("seed", 7),
     target: positive("target", 660),
@@ -380,7 +404,7 @@ const main = (): void => {
       `${JSON.stringify(hideSessionIdsDeep(sample), null, 2)}\n`,
     );
   }
-  process.stdout.write(`${formatSampleTable(rows, V2_PASSES)}\n`);
+  process.stdout.write(`${formatSampleTable(rows, CORPUS_PASSES)}\n`);
   process.stdout.write(
     `\nsample: ${Object.values(sample.passes)
       .flatMap((pass) => pass.sittings)

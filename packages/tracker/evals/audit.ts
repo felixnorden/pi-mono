@@ -14,6 +14,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readJsonl, type StoredCase, type StoredEvidence } from "./case-file.ts";
+import { CORPUS_VERSION, corpusDirOf } from "./corpus.ts";
 import { hideSessionIdsDeep } from "./evidence-redact.ts";
 import { caseFacts, type CaseFacts } from "./facts.ts";
 import { sessionProbe } from "./probe.ts";
@@ -110,7 +111,7 @@ interface Options {
 
 const usage = `audit.ts [--out <dir>] [--per-row <n>] [--seed <n>] [--evidence <dir>]
 
-  --out       corpus directory (default: evals/data/v2)
+  --out       corpus directory (default: evals/data/${CORPUS_VERSION})
   --per-row   replays sampled per declared row (default: 10)
   --seed      selection seed (default: 7)
   --evidence  also write audit.jsonl to <dir>`;
@@ -118,7 +119,8 @@ const usage = `audit.ts [--out <dir>] [--per-row <n>] [--seed <n>] [--evidence <
 const parseOptions = (argv: readonly string[]): Options => {
   const values = new Map<string, string>();
   for (let index = 0; index < argv.length; index += 1) {
-    const flag = argv[index]!;
+    const flag = argv[index];
+    if (flag === undefined) continue;
     if (!flag.startsWith("--")) continue;
     const next = argv[index + 1];
     if (next === undefined || next.startsWith("--")) {
@@ -137,7 +139,7 @@ const parseOptions = (argv: readonly string[]): Options => {
     return value;
   };
   return {
-    out: values.get("out") ?? join(HERE, "data", "v2"),
+    out: values.get("out") ?? corpusDirOf(HERE),
     ...(values.get("evidence") === undefined ? {} : { evidence: values.get("evidence") }),
     perRow: positive("per-row", 10),
     seed: positive("seed", 7),

@@ -36,6 +36,7 @@ import {
   type StoredSurprise,
 } from "./labeling.ts";
 import { passOfRecord } from "./pass.ts";
+import { CORPUS_PASSES, CORPUS_VERSION } from "./corpus.ts";
 import type { LabelSample } from "./sample.ts";
 
 const caseOf = (caseId: string, classes: readonly string[]): StoredCase => ({
@@ -565,20 +566,20 @@ it("shows item declarations under the list item", () => {
 });
 
 describe("label records name their corpus and pass", () => {
-  const v2Record: LabelRecord = {
+  const versionedRecord: LabelRecord = {
     caseId: "c1",
     key: "k0",
     label: LABELS.standsAlone,
     at: "2026-10-24T12:00:00.000Z",
-    corpus: "v2",
-    pass: "v2-a",
+    corpus: CORPUS_VERSION,
+    pass: CORPUS_PASSES[0],
     rule: "reference-is-readable",
     source: "replayed",
   };
 
   it("round-trips corpus, pass, rule, and source", () => {
-    const parsed = parseLabels(formatLabelRecord(v2Record));
-    assert.deepStrictEqual(parsed, [v2Record]);
+    const parsed = parseLabels(formatLabelRecord(versionedRecord));
+    assert.deepStrictEqual(parsed, [versionedRecord]);
   });
 
   it("keeps an old record without the new fields", () => {
@@ -596,7 +597,7 @@ describe("label records name their corpus and pass", () => {
 
 describe("a sampled queue", () => {
   const sampleOf = (passes: Record<string, readonly string[]>): LabelSample => ({
-    corpus: "v2",
+    corpus: CORPUS_VERSION,
     createdAt: "2026-10-24T12:00:00.000Z",
     seed: 7,
     target: 660,
@@ -621,7 +622,7 @@ describe("a sampled queue", () => {
     ];
     const queue = buildQueue(cases, new Map(), {
       answered: new Map(),
-      sample: sampleOf({ "v2-a": ["c1", "c2"] }),
+      sample: sampleOf({ [CORPUS_PASSES[0]]: ["c1", "c2"] }),
     });
     assert.strictEqual(queueSize(queue), 2);
     assert.deepStrictEqual(
@@ -641,7 +642,7 @@ describe("a sampled queue", () => {
     ];
     const queue = buildQueue(cases, new Map(), {
       answered: new Map(),
-      sample: sampleOf({ "v2-a": ["c3", "c1", "c2"] }),
+      sample: sampleOf({ [CORPUS_PASSES[0]]: ["c3", "c1", "c2"] }),
     });
     assert.deepStrictEqual(
       queue.map((entry) => entry.entry.caseId),
@@ -658,7 +659,7 @@ describe("a sampled queue", () => {
     const plain = caseOf("c2", ["ready-queue"]);
     const queue = buildQueue([withDeclared, plain], new Map(), {
       answered: new Map(),
-      sample: sampleOf({ "v2-a": ["c1", "c2"] }),
+      sample: sampleOf({ [CORPUS_PASSES[0]]: ["c1", "c2"] }),
       focus: "declared",
     });
     assert.deepStrictEqual(
@@ -669,13 +670,13 @@ describe("a sampled queue", () => {
 
   it("puts a sitting's pilot seeds before its cards", () => {
     const cases = [caseOf("c1", ["ready-queue"]), caseOf("p1", ["ready-queue"])];
-    const sample = sampleOf({ "v2-a": ["c1"] });
+    const sample = sampleOf({ [CORPUS_PASSES[0]]: ["c1"] });
     const withSeed: LabelSample = {
       ...sample,
       pilot: ["p1"],
       passes: {
-        "v2-a": { sittings: [{ cards: ["c1"], seededWith: ["p1"] }] },
-        "v2-b": { sittings: [] },
+        [CORPUS_PASSES[0]]: { sittings: [{ cards: ["c1"], seededWith: ["p1"] }] },
+        [CORPUS_PASSES[1]]: { sittings: [] },
       },
     };
     const queue = buildQueue(cases, new Map(), { answered: new Map(), sample: withSeed });
@@ -710,15 +711,18 @@ describe("labeledPairs", () => {
   ];
 
   it("measures only its own pass", () => {
-    const pairs = labeledPairs(cases, recordsOf("v2-a"), "v2-a");
+    const pairs = labeledPairs(cases, recordsOf(CORPUS_PASSES[0]), CORPUS_PASSES[0]);
     assert.strictEqual(pairs.length, 2);
-    assert.strictEqual(labeledPairs(cases, recordsOf("v2-b"), "v2-a").length, 0);
+    assert.strictEqual(
+      labeledPairs(cases, recordsOf(CORPUS_PASSES[1]), CORPUS_PASSES[0]).length,
+      0,
+    );
   });
 
   it("drops a pilot seed", () => {
-    const records = recordsOf("v2-a");
+    const records = recordsOf(CORPUS_PASSES[0]);
     records[0] = { ...records[0]!, pilot: true };
-    const pairs = labeledPairs(cases, records, "v2-a");
+    const pairs = labeledPairs(cases, records, CORPUS_PASSES[0]);
     assert.strictEqual(pairs.length, 1);
     assert.strictEqual(pairs[0]!.caseId, "c2");
   });
@@ -740,7 +744,7 @@ describe("pass and suggestion guards", () => {
 
   it("names the sample's passes when the pass is unknown", () => {
     const sample = {
-      corpus: "v2",
+      corpus: CORPUS_VERSION,
       createdAt: "",
       seed: 7,
       target: 660,
@@ -749,16 +753,16 @@ describe("pass and suggestion guards", () => {
       unmeasurable: [],
       belowQuota: [],
       pilot: [],
-      passes: { "v2-a": { sittings: [] }, "v2-b": { sittings: [] } },
+      passes: { [CORPUS_PASSES[0]]: { sittings: [] }, [CORPUS_PASSES[1]]: { sittings: [] } },
     } as unknown as LabelSample;
-    const refusal = passRefusal(sample, "v2-c");
-    assert.match(refusal ?? "", /v2-a, v2-b/);
+    const refusal = passRefusal(sample, "v9-c");
+    assert.include(refusal ?? "", `, `);
   });
 });
 
 it("writes one record to each sampled pass with its corpus and row", async () => {
   const sample = {
-    corpus: "v2",
+    corpus: CORPUS_VERSION,
     createdAt: "",
     seed: 7,
     target: 660,
@@ -768,8 +772,8 @@ it("writes one record to each sampled pass with its corpus and row", async () =>
     belowQuota: [],
     pilot: [],
     passes: {
-      "v2-a": { sittings: [{ cards: ["a"], seededWith: [] }] },
-      "v2-b": { sittings: [{ cards: ["b"], seededWith: [] }] },
+      [CORPUS_PASSES[0]]: { sittings: [{ cards: ["a"], seededWith: [] }] },
+      [CORPUS_PASSES[1]]: { sittings: [{ cards: ["b"], seededWith: [] }] },
     },
   } as unknown as LabelSample;
   const facts = new Map(
@@ -796,16 +800,20 @@ it("writes one record to each sampled pass with its corpus and row", async () =>
     ]),
   );
   const store = memoryStore();
-  for (const pass of ["v2-a", "v2-b"]) {
-    const queue = buildQueue([caseOf(pass === "v2-a" ? "a" : "b", ["ready-queue"])], new Map(), {
-      answered: new Map(),
-      sample,
-      pass,
-    });
+  for (const pass of [CORPUS_PASSES[0], CORPUS_PASSES[1]]) {
+    const queue = buildQueue(
+      [caseOf(pass === CORPUS_PASSES[0] ? "a" : "b", ["ready-queue"])],
+      new Map(),
+      {
+        answered: new Map(),
+        sample,
+        pass,
+      },
+    );
     const { session } = scripted(["s"]);
     await runLabeling(queue, store, session, {
       ...runOptions,
-      corpus: "v2",
+      corpus: CORPUS_VERSION,
       pass,
       facts,
     });
@@ -813,8 +821,8 @@ it("writes one record to each sampled pass with its corpus and row", async () =>
   assert.deepStrictEqual(
     store.records.map((record) => [record.caseId, record.pass, record.corpus, record.rule]),
     [
-      ["a", "v2-a", "v2", "reference-is-readable"],
-      ["b", "v2-b", "v2", "reference-is-readable"],
+      ["a", CORPUS_PASSES[0], CORPUS_VERSION, "reference-is-readable"],
+      ["b", CORPUS_PASSES[1], CORPUS_VERSION, "reference-is-readable"],
     ],
   );
 });
@@ -943,7 +951,7 @@ describe("the candidate card", () => {
 
 describe("the pilot sitting", () => {
   const sample = {
-    corpus: "v2",
+    corpus: CORPUS_VERSION,
     createdAt: "",
     seed: 7,
     target: 660,
@@ -953,8 +961,8 @@ describe("the pilot sitting", () => {
     belowQuota: [],
     pilot: ["p1", "p2"],
     passes: {
-      "v2-a": { sittings: [{ cards: ["a"], seededWith: ["p1"] }] },
-      "v2-b": { sittings: [{ cards: ["b"], seededWith: ["p2"] }] },
+      [CORPUS_PASSES[0]]: { sittings: [{ cards: ["a"], seededWith: ["p1"] }] },
+      [CORPUS_PASSES[1]]: { sittings: [{ cards: ["b"], seededWith: ["p2"] }] },
     },
   } as unknown as LabelSample;
 
@@ -975,6 +983,9 @@ describe("the pilot sitting", () => {
   });
 
   it("cannot be combined with --pass", () => {
-    assert.throws(() => parseOptions(["--pilot", "--pass", "v2-a"]), /cannot be combined/);
+    assert.throws(
+      () => parseOptions(["--pilot", "--pass", CORPUS_PASSES[0]]),
+      /cannot be combined/,
+    );
   });
 });

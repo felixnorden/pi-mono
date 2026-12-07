@@ -29,6 +29,12 @@ const itemDeps = Schema.Array(Schema.String).pipe(
   Schema.withConstructorDefault(Effect.succeed([])),
 );
 
+/** Same-list group partners, as `listName:id` references; defaults to empty. */
+const itemGroups = Schema.Array(Schema.String).pipe(
+  Schema.withDecodingDefaultType(Effect.succeed([])),
+  Schema.withConstructorDefault(Effect.succeed([])),
+);
+
 /** The optional longer explanation of an item; defaults to empty. */
 const itemDescription = Schema.String.pipe(
   Schema.withDecodingDefaultType(Effect.succeed("")),
@@ -83,6 +89,25 @@ const itemCounter = Schema.Int.pipe(
   Schema.withConstructorDefault(Effect.succeed(1)),
 );
 
+/**
+ * The list's chosen next item (`markerId`), or null when nothing is chosen.
+ * Optional with a default, so a snapshot written before markers existed loads
+ * as "no marker" and the derived marker takes over.
+ */
+const listMarker = Schema.NullOr(Schema.Int).pipe(
+  Schema.withDecodingDefaultType(Effect.succeed(null)),
+  Schema.withConstructorDefault(Effect.succeed(null)),
+);
+
+/**
+ * The list's strict mode. Optional with a default, so an older snapshot loads
+ * as soft: it refuses no work.
+ */
+const listStrict = Schema.Boolean.pipe(
+  Schema.withDecodingDefaultType(Effect.succeed(false)),
+  Schema.withConstructorDefault(Effect.succeed(false)),
+);
+
 export class TodoItem extends Schema.Class<TodoItem, { readonly brand: unique symbol }>(
   "tracker/TodoItem",
 )({
@@ -93,6 +118,7 @@ export class TodoItem extends Schema.Class<TodoItem, { readonly brand: unique sy
   produces: itemProduces,
   done: Schema.Boolean,
   deps: itemDeps,
+  groups: itemGroups,
 }) {}
 
 export class TodoList extends Schema.Class<TodoList, { readonly brand: unique symbol }>(
@@ -102,6 +128,10 @@ export class TodoList extends Schema.Class<TodoList, { readonly brand: unique sy
   name: Schema.String,
   // Strictly-increasing counter ⇒ stable item ids, never reused after deletes.
   nextItemId: itemCounter,
+  // The stored next choice; the effective marker is derived from it.
+  markerId: listMarker,
+  // Strict refuses work outside the active group; soft refuses nothing.
+  strict: listStrict,
   items: Schema.Array(TodoItem),
 }) {}
 
@@ -139,6 +169,7 @@ const withId = (item: TodoItem, id: number): TodoItem =>
     produces: item.produces,
     done: item.done,
     deps: item.deps,
+    groups: item.groups,
   });
 
 /**
@@ -155,6 +186,8 @@ const migrateList = (list: TodoList): TodoList => {
     return TodoList.make({
       id: list.id,
       name: list.name,
+      markerId: list.markerId,
+      strict: list.strict,
       items: list.items.map((item, index) => withId(item, index + 1)),
       nextItemId: list.items.length + 1,
     });
@@ -169,7 +202,14 @@ const migrateList = (list: TodoList): TodoList => {
     counter += 1;
     return assigned;
   });
-  return TodoList.make({ id: list.id, name: list.name, items, nextItemId: counter });
+  return TodoList.make({
+    id: list.id,
+    name: list.name,
+    markerId: list.markerId,
+    strict: list.strict,
+    items,
+    nextItemId: counter,
+  });
 };
 
 /**

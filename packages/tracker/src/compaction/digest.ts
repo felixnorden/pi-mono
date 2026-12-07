@@ -1,7 +1,7 @@
 import type { JsonObject } from "@earendil-works/pi-ai";
 import { formatItemRef } from "../core/deps.ts";
 import { NEEDS_CONTEXT_LABEL, NEEDS_NONE_LABEL, type CompactionQuestion } from "./classifier.ts";
-import type { CompactionCandidate } from "./candidate.ts";
+import type { CompactionCandidate, Subject } from "./candidate.ts";
 import type { DeclaredReference, ProductState, ReferenceState } from "./observations.ts";
 
 /**
@@ -34,10 +34,13 @@ export const SURVIVAL_INSTRUCTION =
 export const questionKey = (ref: string, index: number): string =>
   `${QUESTION_KEY_PREFIX}.${ref.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 60)}.${index}`;
 
-const relationshipOf = (candidate: CompactionCandidate): string =>
-  candidate.class === "dependent-successor"
-    ? `depends on ${candidate.completed[0]?.ref ?? "the completed work"}`
-    : `independent of ${candidate.completed.map((item) => item.ref).join(", ")}`;
+/** The candidate's relationship, relative to the next chunk. */
+const relationshipOf = (candidate: CompactionCandidate, subject: Subject): string => {
+  const where = `group ‹${subject.chunk.ordinal}› (head ${subject.marker})`;
+  return candidate.class === "dependent-successor"
+    ? `depends on earlier work in ${where}`
+    : `independent of ${where}`;
+};
 
 /** The first paragraph of a text, then the cap with a marker naming the cut. */
 const descriptionOf = (text: string): string => {
@@ -72,6 +75,7 @@ const candidateOf = (
       readonly state: ProductState;
     }[];
   },
+  subject: Subject,
 ): JsonObject => {
   const references = facts.references.slice(0, REFERENCE_CAP);
   const products = facts.products.slice(0, PRODUCT_CAP);
@@ -84,7 +88,7 @@ const candidateOf = (
       ? {}
       : { description: descriptionOf(candidate.description) }),
     class: candidate.class,
-    relationship: relationshipOf(candidate),
+    relationship: relationshipOf(candidate, subject),
     references: references.map((entry) => referenceOf(entry.reference, entry.state)),
     products: products.map((entry) => ({ path: entry.product.path, state: entry.state })),
     ...(droppedReferences === 0
@@ -100,6 +104,9 @@ const candidateOf = (
  * One entry per candidate plus the completed batch once, plus the survival
  * instruction. The state is facts only: a title, a description, a class, a
  * relationship, resolved references, resolved products, and their cut markers.
+ *
+ * The digest names the next chunk: its ordered members, its head marker, its
+ * remaining count and its ordinal.
  */
 export const buildDigests = (
   candidates: readonly CompactionCandidate[],
@@ -112,10 +119,18 @@ export const buildDigests = (
       readonly product: { readonly path: string };
       readonly state: ProductState;
     }[];
-  }[] = [],
+  }[],
+  subject: Subject,
 ): JsonObject => ({
+  chunk: {
+    name: subject.chunk.name,
+    members: [...subject.chunk.members],
+    remaining: subject.chunk.remaining,
+    ordinal: subject.chunk.ordinal,
+  },
+  marker: subject.marker,
   candidates: candidates.map((candidate, index) =>
-    candidateOf(candidate, facts[index] ?? { references: [], products: [] }),
+    candidateOf(candidate, facts[index] ?? { references: [], products: [] }, subject),
   ),
   completed: (candidates[0]?.completed ?? []).map((item) => ({
     ref: item.ref,
@@ -126,25 +141,34 @@ export const buildDigests = (
 });
 
 /**
- * One two-label choice question per candidate, keyed by the candidate's
- * reference, so a single classifier call judges the whole ready frontier. The
- * candidate class chooses the wording, so a dependent successor and independent
- * work are asked different questions in the same call. The two labels stay
- * binary either way; `confidence` rides along on the answer.
+ * One two-label choice question per judged member. The candidate class chooses
+ * the wording, so a dependent successor and independent work are asked
+ * different questions in the same call. With a subject the marker is named as
+ * the chunk's head and every other member as a later member, so the classifier
+ * can tell the head from its fellows. The two labels stay binary either way;
+ * `confidence` rides along on the answer.
  */
 export const compactQuestions = (
   candidates: readonly CompactionCandidate[],
+  subject: Subject,
 ): readonly CompactionQuestion[] =>
   candidates.map((candidate, index) => {
     const ref = formatItemRef(candidate.listName, candidate.id);
     const dependent = candidate.class === "dependent-successor";
+    // The head is the item the subject names, not whichever candidate happens to
+    // be first, so a caller's order cannot mislabel a later member.
+    const place =
+      ref === subject.marker
+        ? `, the head of group ‹${subject.chunk.ordinal}›,`
+        : `, a later member of group ‹${subject.chunk.ordinal}›,`;
+    const instructions = dependent
+      ? `The completed work is about to leave the context. Does this next item ${ref}${place} ("${candidate.text}") need the detail of the completed work it follows?`
+      : `The completed work is about to leave the context. Does this next item ${ref}${place} ("${candidate.text}") need the detail of the completed work?`;
     return {
       key: questionKey(ref, index),
       question: {
         type: "choice",
-        instructions: dependent
-          ? `The completed work is about to leave the context. Does this ready item #${ref} ("${candidate.text}") need the detail of the completed item it depends on?`
-          : `The completed work is about to leave the context. Does this ready item #${ref} ("${candidate.text}") need the detail of the completed work?`,
+        instructions,
         criteria: {
           [NEEDS_CONTEXT_LABEL]: dependent
             ? "The item needs specifics of the completed work — an interface, decision, or value — that its own text does not carry."

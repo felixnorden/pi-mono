@@ -1,0 +1,118 @@
+import { assert, it } from "@effect/vitest";
+import { TodoItem, TodoList } from "./domain.ts";
+import { buildView } from "./view.ts";
+
+/**
+ * A list whose items have ids 1..n in order and the given dependency sets. The
+ * view is pure input for every surface, so the fixture is a plain domain list.
+ */
+const listWith = (
+  deps: ReadonlyArray<readonly string[]>,
+  options: {
+    readonly done?: readonly number[];
+    readonly markerId?: number | null;
+    readonly groups?: ReadonlyArray<readonly string[]>;
+  } = {},
+): TodoList => {
+  const done = options.done ?? [];
+  return TodoList.make({
+    id: 1,
+    name: "Work",
+    nextItemId: deps.length + 1,
+    markerId: options.markerId ?? null,
+    items: deps.map((itemDeps, index) =>
+      TodoItem.make({
+        id: index + 1,
+        title: `item ${index + 1}`,
+        done: done.includes(index),
+        deps: itemDeps,
+        groups: options.groups?.[index] ?? [],
+      }),
+    ),
+  });
+};
+
+/** The ids of a view's ordered items, so an order is easy to assert. */
+const idsOf = (items: readonly TodoItem[]): number[] => items.map((item) => item.id);
+
+it("the view orders items by the declared total tie-break: topological rank, then stored index", () => {
+  // Item 2 waits for item 1; item 3 is independent and stays at rank 0.
+  const view = buildView(listWith([[], ["Work:1"], []]));
+
+  assert.deepStrictEqual(idsOf(view.ordered), [1, 3, 2]);
+});
+
+it("an identical snapshot yields an identical view", () => {
+  const list = listWith([[], ["Work:1"], []], { markerId: 2 });
+
+  assert.deepStrictEqual(
+    buildView(list),
+    buildView(listWith([[], ["Work:1"], []], { markerId: 2 })),
+  );
+});
+
+it("the view's readiness runs parallel to its ordered items", () => {
+  const view = buildView(listWith([[], ["Work:1"], []]));
+
+  // Item 3 is ordered second and is ready; item 2 is ordered last and blocked.
+  assert.deepStrictEqual(
+    view.readiness.map((entry) => [entry.index, entry.ready]),
+    [
+      [0, true],
+      [2, true],
+      [1, false],
+    ],
+  );
+  assert.deepStrictEqual(
+    view.ordered.map((item) => item.id),
+    view.readiness.map((entry) => entry.index + 1),
+  );
+});
+
+it("the view assigns every item a component and lists members in derived order", () => {
+  // Two chains joined by one group edge: one component, members in derived order.
+  const list = listWith([[], ["Work:1"], [], ["Work:3"]], {
+    groups: [[], ["Work:3"], [], ["Work:2"]],
+  });
+
+  const view = buildView(list);
+
+  assert.strictEqual(view.components.length, 1);
+  assert.deepStrictEqual(
+    view.components[0]?.members.map((item) => item.id),
+    [1, 3, 2, 4],
+  );
+  assert.strictEqual(view.components[0]?.ordinal, 1);
+});
+
+it("the view names the active component and its remaining members", () => {
+  // Components: {1,2}, {3,4}, {5}. The marker sits on item 3.
+  const list = listWith([[], ["Work:1"], [], ["Work:3"], []], { markerId: 3 });
+
+  const view = buildView(list);
+
+  assert.strictEqual(view.activeComponent?.ordinal, 2);
+  assert.deepStrictEqual(
+    view.activeComponent?.members.map((item) => item.id),
+    [3, 4],
+  );
+  assert.deepStrictEqual(
+    view.activeComponent?.remaining.map((item) => item.id),
+    [3, 4],
+  );
+  assert.strictEqual(view.activeComponent?.mergedByGroup, false);
+});
+
+it("the active component is null when nothing is ready", () => {
+  const list = listWith([[], ["Work:1"], [], ["Work:3"], []], { done: [0, 1, 2, 3, 4] });
+
+  assert.strictEqual(buildView(list).activeComponent, null);
+});
+
+it("a component fused by a group edge reports the merge", () => {
+  const list = listWith([[], [], []], { groups: [[], ["Work:3"], ["Work:2"]] });
+
+  const component = buildView(list).components.find((entry) => entry.members.length > 1);
+
+  assert.strictEqual(component?.mergedByGroup, true);
+});

@@ -1,7 +1,8 @@
 import { assert, layer } from "@effect/vitest";
 import { Effect, Option, Result } from "effect";
+import { parseItemRef, componentsOf } from "./deps.ts";
 import { TodoList, TrackerState, decodeStateEffect, encodeState, migrateState } from "./domain.ts";
-import { TrackerStore } from "./store.ts";
+import { TrackerStore, type TrackerError } from "./store.ts";
 
 /**
  * `buildPerTest` gives every case its own store (`TrackerStore.layer` builds one
@@ -398,7 +399,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
 
       const list = yield* store.createList("Work");
       yield* store.addItem(list.id, "write plan");
-      const updated = yield* store.updateItem("Work:1", { done: true });
+      const updated = yield* store.updateItem(undefined, "Work:1", { done: true });
       assert.strictEqual(updated.done, true);
       assert.strictEqual(updated.title, "write plan");
 
@@ -413,7 +414,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
 
       const list = yield* store.createList("Work");
       yield* store.addItem(list.id, "write plan");
-      const updated = yield* store.updateItem("Work:1", { title: "ship it" });
+      const updated = yield* store.updateItem(undefined, "Work:1", { title: "ship it" });
       assert.strictEqual(updated.title, "ship it");
       assert.strictEqual(updated.done, false); // untouched field preserved
 
@@ -428,7 +429,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
 
       const list = yield* store.createList("Work");
       yield* store.addItem(list.id, "write plan");
-      const updated = yield* store.updateItem("Work:1", { title: "done!", done: true });
+      const updated = yield* store.updateItem(undefined, "Work:1", { title: "done!", done: true });
       assert.strictEqual(updated.title, "done!");
       assert.strictEqual(updated.done, true);
     }),
@@ -440,7 +441,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
 
       const list = yield* store.createList("Work");
       yield* store.addItem(list.id, { title: "T", description: "D" });
-      const updated = yield* store.updateItem("Work:1", { title: "T2" });
+      const updated = yield* store.updateItem(undefined, "Work:1", { title: "T2" });
       assert.strictEqual(updated.title, "T2");
       assert.strictEqual(updated.description, "D");
       const state = yield* store.state;
@@ -490,7 +491,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
           { kind: "decision", topic: "old" },
         ],
       });
-      yield* store.updateItem("Work:1", { refs: [{ kind: "decision", topic: "new" }] });
+      yield* store.updateItem(undefined, "Work:1", { refs: [{ kind: "decision", topic: "new" }] });
       const item = (yield* store.state).lists[0]!.items[0]!;
       assert.deepStrictEqual(item.refs, [{ kind: "decision", topic: "new" }]);
     }),
@@ -503,7 +504,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       const list = yield* store.createList("Work");
       yield* store.addItem(list.id, "write plan");
       const stateBefore = yield* store.state;
-      const result = yield* store.updateItem("Work:1", {});
+      const result = yield* store.updateItem(undefined, "Work:1", {});
       const stateAfter = yield* store.state;
 
       assert.strictEqual(result.title, "write plan");
@@ -519,7 +520,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       yield* store.addItem(list.id, "write plan");
       const stateBefore = yield* store.state;
 
-      const result = yield* Effect.result(store.updateItem("Work:1", { title: "  " }));
+      const result = yield* Effect.result(store.updateItem(undefined, "Work:1", { title: "  " }));
       if (!Result.isFailure(result)) assert.fail("expected a failure");
       assert.strictEqual(Result.getFailure(result).pipe(Option.getOrThrow).reason, "EmptyText");
 
@@ -647,7 +648,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
 
       yield* store.createList("Work");
       for (const bad of ["Work", "Work:", ":1", "Work:0", "Work:x", "Work:007"]) {
-        const result = yield* Effect.result(store.updateItem(bad, { done: true }));
+        const result = yield* Effect.result(store.updateItem(undefined, bad, { done: true }));
         if (!Result.isFailure(result)) assert.fail(`expected "${bad}" to be rejected`);
         const failure = Result.getFailure(result).pipe(Option.getOrThrow);
         assert.strictEqual(failure.reason, "ItemNotFound");
@@ -663,20 +664,20 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       const list = yield* store.createList("Work");
       yield* store.addItem(list.id, "write plan");
 
-      const noList = yield* Effect.result(store.updateItem("Nope:1", { done: true }));
+      const noList = yield* Effect.result(store.updateItem(undefined, "Nope:1", { done: true }));
       if (!Result.isFailure(noList)) assert.fail("expected a failure");
       const noListFailure = Result.getFailure(noList).pipe(Option.getOrThrow);
       assert.strictEqual(noListFailure.reason, "ItemNotFound");
       assert.match(noListFailure.message, /no list named "Nope"/);
       assert.match(noListFailure.message, /Work/); // names the available list
 
-      const noItem = yield* Effect.result(store.updateItem("Work:99", { done: true }));
+      const noItem = yield* Effect.result(store.updateItem(undefined, "Work:99", { done: true }));
       if (!Result.isFailure(noItem)) assert.fail("expected a failure");
       const failure = Result.getFailure(noItem).pipe(Option.getOrThrow);
       assert.strictEqual(failure.reason, "ItemNotFound");
       assert.strictEqual(failure.listId, list.id);
       assert.strictEqual(failure.itemId, "Work:99");
-      assert.match(failure.message, /Work:1/); // lists the available ids
+      assert.match(failure.message, /#1/); // lists the available ids
     }),
   );
 
@@ -689,7 +690,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       yield* store.addItem(list.id, "b");
       yield* store.addItem(list.id, "c");
 
-      yield* store.removeItem("Work:2");
+      yield* store.removeItem(undefined, "Work:2");
 
       const state = yield* store.state;
       const items = state.lists[0]?.items ?? [];
@@ -707,13 +708,37 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       const list = yield* store.createList("Work");
       yield* store.addItem(list.id, "a");
 
-      const noList = yield* Effect.result(store.removeItem("Nope:1"));
+      const noList = yield* Effect.result(store.removeItem(undefined, "Nope:1"));
       if (!Result.isFailure(noList)) assert.fail("expected a failure");
       assert.strictEqual(Result.getFailure(noList).pipe(Option.getOrThrow).reason, "ItemNotFound");
 
-      const noItem = yield* Effect.result(store.removeItem("Work:99"));
+      const noItem = yield* Effect.result(store.removeItem(undefined, "Work:99"));
       if (!Result.isFailure(noItem)) assert.fail("expected a failure");
       assert.strictEqual(Result.getFailure(noItem).pipe(Option.getOrThrow).reason, "ItemNotFound");
+    }),
+  );
+
+  it.effect("a bare id with no list names the id in output form", () =>
+    Effect.gen(function* () {
+      const store = yield* TrackerStore;
+
+      const list = yield* store.createList("Work");
+      yield* store.addItem(list.id, "a");
+      const expected = "Item #9 needs its list. Pass list_id.";
+
+      for (const itemId of ["9", "#9"]) {
+        const removed = yield* Effect.result(store.removeItem(undefined, itemId));
+        if (!Result.isFailure(removed)) assert.fail(`expected a failure for ${itemId}`);
+        assert.strictEqual(
+          Result.getFailure(removed).pipe(Option.getOrThrow).message,
+          expected,
+          itemId,
+        );
+      }
+
+      const updated = yield* Effect.result(store.updateItem(undefined, "9", { done: true }));
+      if (!Result.isFailure(updated)) assert.fail("expected a failure for updateItem");
+      assert.strictEqual(Result.getFailure(updated).pipe(Option.getOrThrow).message, expected);
     }),
   );
 
@@ -727,7 +752,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       const before = yield* store.state;
       yield* Effect.result(store.addItem(999, "x")); // ListNotFound
       yield* Effect.result(store.addItem(list.id, "   ")); // EmptyText
-      yield* Effect.result(store.updateItem("Work:999", { done: true })); // ItemNotFound
+      yield* Effect.result(store.updateItem(undefined, "Work:999", { done: true })); // ItemNotFound
       yield* Effect.result(store.deleteList(999)); // ListNotFound
       yield* Effect.result(store.createList("Work")); // DuplicateListName
       yield* Effect.result(store.setActiveList(999)); // ListNotFound
@@ -749,20 +774,20 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       yield* store.addItem(b.id, "two");
 
       // Ids are per-list counters, assigned in creation order.
-      const first = yield* store.updateItem("B:1", { done: true });
+      const first = yield* store.updateItem(undefined, "B:1", { done: true });
       assert.strictEqual(first.title, "one");
       assert.strictEqual(first.done, true);
 
       // Removing "one" leaves a gap: "two" keeps id 2 instead of becoming B:1.
-      yield* store.removeItem("B:1");
-      const stale = yield* Effect.result(store.updateItem("B:1", { done: true }));
+      yield* store.removeItem(undefined, "B:1");
+      const stale = yield* Effect.result(store.updateItem(undefined, "B:1", { done: true }));
       if (!Result.isFailure(stale)) assert.fail("expected a failure");
-      const second = yield* store.updateItem("B:2", { done: true });
+      const second = yield* store.updateItem(undefined, "B:2", { done: true });
       assert.strictEqual(second.title, "two");
 
       // New items take the next counter value, never the gap.
       yield* store.addItem(b.id, "three");
-      const third = yield* store.updateItem("B:3", { done: true });
+      const third = yield* store.updateItem(undefined, "B:3", { done: true });
       assert.strictEqual(third.title, "three");
 
       // List ids are still strictly monotonic, never reused after deletes.
@@ -802,7 +827,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       const store = yield* TrackerStore;
 
       yield* store.createList("Work", { initialItems: ["a", "b", "c"] });
-      yield* store.removeItem("Work:2");
+      yield* store.removeItem(undefined, "Work:2");
 
       const list = (yield* store.state).lists[0];
       assert.deepStrictEqual(
@@ -818,7 +843,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       const store = yield* TrackerStore;
 
       const list = yield* store.createList("Work", { initialItems: ["a", "b", "c"] });
-      yield* store.removeItem("Work:2");
+      yield* store.removeItem(undefined, "Work:2");
       const item = yield* store.addItem(list.id, "d");
 
       assert.strictEqual(item.id, 4);
@@ -834,9 +859,9 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       const store = yield* TrackerStore;
 
       yield* store.createList("Work", { initialItems: ["a", "b", "c"] });
-      yield* store.removeItem("Work:1");
+      yield* store.removeItem(undefined, "Work:1");
 
-      const updated = yield* store.updateItem("Work:3", { title: "cee" });
+      const updated = yield* store.updateItem(undefined, "Work:3", { title: "cee" });
 
       assert.strictEqual(updated.title, "cee");
       assert.deepStrictEqual(
@@ -854,7 +879,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       const store = yield* TrackerStore;
 
       yield* store.createList("Work", { initialItems: ["a"] });
-      const updated = yield* store.updateItem("Work:1", { done: true, title: "ay" });
+      const updated = yield* store.updateItem(undefined, "Work:1", { done: true, title: "ay" });
 
       assert.strictEqual(updated.id, 1);
       assert.strictEqual((yield* store.state).lists[0]?.nextItemId, 2);
@@ -887,16 +912,16 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       const store = yield* TrackerStore;
 
       yield* store.createList("Work", { initialItems: ["a", "b", "c"] });
-      yield* store.removeItem("Work:2");
+      yield* store.removeItem(undefined, "Work:2");
       const before = yield* store.state;
 
-      const result = yield* Effect.result(store.updateItem("Work:9", { done: true }));
+      const result = yield* Effect.result(store.updateItem(undefined, "Work:9", { done: true }));
       if (!Result.isFailure(result)) assert.fail("expected a failure");
       const failure = Result.getFailure(result).pipe(Option.getOrThrow);
       assert.strictEqual(failure.reason, "ItemNotFound");
-      assert.match(failure.message, /Work:1/);
-      assert.match(failure.message, /Work:3/);
-      assert.equal(failure.message.includes("Work:2"), false);
+      assert.match(failure.message, /#1/);
+      assert.match(failure.message, /#3/);
+      assert.equal(failure.message.includes("#2"), false);
       // A stale reference changes nothing.
       const after = yield* store.state;
       assert.deepStrictEqual(after, before);
@@ -910,7 +935,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       const list = yield* store.createList("Work:2024");
       yield* store.addItem(list.id, "a");
 
-      const updated = yield* store.updateItem("Work:2024:1", { done: true });
+      const updated = yield* store.updateItem(undefined, "Work:2024:1", { done: true });
       assert.strictEqual(updated.title, "a");
       assert.strictEqual(updated.done, true);
     }),
@@ -971,7 +996,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       if (!Result.isFailure(result)) assert.fail("expected a failure");
       const failure = Result.getFailure(result).pipe(Option.getOrThrow);
       assert.strictEqual(failure.reason, "DependencyNotFound");
-      assert.match(failure.message, /Work:9/);
+      assert.match(failure.message, /#9/);
       const after = yield* store.state;
       assert.deepStrictEqual(after, before);
     }),
@@ -1010,7 +1035,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       if (!Result.isFailure(result)) assert.fail("expected a failure");
       const failure = Result.getFailure(result).pipe(Option.getOrThrow);
       assert.strictEqual(failure.reason, "CrossListDependency");
-      assert.match(failure.message, /Home:1/);
+      assert.match(failure.message, /Home/);
       const after = yield* store.state;
       assert.deepStrictEqual(after, before);
     }),
@@ -1025,13 +1050,15 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       });
       const before = yield* store.state;
 
-      const result = yield* Effect.result(store.updateItem("Work:1", { deps: ["Work:2"] }));
+      const result = yield* Effect.result(
+        store.updateItem(undefined, "Work:1", { deps: ["Work:2"] }),
+      );
 
       if (!Result.isFailure(result)) assert.fail("expected a failure");
       const failure = Result.getFailure(result).pipe(Option.getOrThrow);
       assert.strictEqual(failure.reason, "DependencyCycle");
-      assert.match(failure.message, /Work:1/);
-      assert.match(failure.message, /Work:2/);
+      assert.match(failure.message, /#1/);
+      assert.match(failure.message, /#2/);
       const after = yield* store.state;
       assert.deepStrictEqual(after, before);
     }),
@@ -1042,10 +1069,10 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       const store = yield* TrackerStore;
 
       yield* store.createList("Work", { initialItems: ["a", "b"] });
-      yield* store.updateItem("Work:2", { deps: ["Work:1"] });
+      yield* store.updateItem(undefined, "Work:2", { deps: ["Work:1"] });
       assert.deepStrictEqual((yield* store.state).lists[0]?.items[1]?.deps, ["Work:1"]);
 
-      yield* store.updateItem("Work:2", { deps: [] });
+      yield* store.updateItem(undefined, "Work:2", { deps: [] });
       assert.deepStrictEqual((yield* store.state).lists[0]?.items[1]?.deps, []);
     }),
   );
@@ -1122,12 +1149,12 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       yield* store.createList("Work", { initialItems: ["a", { title: "b", deps: ["Work:1"] }] });
       const before = yield* store.state;
 
-      const result = yield* Effect.result(store.updateItem("Work:2", { done: true }));
+      const result = yield* Effect.result(store.updateItem(undefined, "Work:2", { done: true }));
 
       if (!Result.isFailure(result)) assert.fail("expected a failure");
       const failure = Result.getFailure(result).pipe(Option.getOrThrow);
       assert.strictEqual(failure.reason, "ItemBlocked");
-      assert.match(failure.message, /Work:1/);
+      assert.match(failure.message, /#1/);
       assert.match(failure.message, /blocked/);
       const after = yield* store.state;
       assert.deepStrictEqual(after, before);
@@ -1141,11 +1168,11 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       // "b" is done, then its dependency is reopened, so "b" is blocked but
       // must stay reopenable (only completion is gated).
       yield* store.createList("Work", { initialItems: ["a", { title: "b", deps: ["Work:1"] }] });
-      yield* store.updateItem("Work:1", { done: true });
-      yield* store.updateItem("Work:2", { done: true });
-      yield* store.updateItem("Work:1", { done: false });
+      yield* store.updateItem(undefined, "Work:1", { done: true });
+      yield* store.updateItem(undefined, "Work:2", { done: true });
+      yield* store.updateItem(undefined, "Work:1", { done: false });
 
-      const reopened = yield* store.updateItem("Work:2", { done: false });
+      const reopened = yield* store.updateItem(undefined, "Work:2", { done: false });
 
       assert.strictEqual(reopened.done, false);
     }),
@@ -1156,9 +1183,9 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       const store = yield* TrackerStore;
 
       yield* store.createList("Work", { initialItems: ["a", { title: "b", deps: ["Work:1"] }] });
-      yield* store.updateItem("Work:1", { done: true });
+      yield* store.updateItem(undefined, "Work:1", { done: true });
 
-      const completed = yield* store.updateItem("Work:2", { done: true });
+      const completed = yield* store.updateItem(undefined, "Work:2", { done: true });
 
       assert.strictEqual(completed.done, true);
     }),
@@ -1169,10 +1196,10 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       const store = yield* TrackerStore;
 
       yield* store.createList("Work", { initialItems: ["a", { title: "b", deps: ["Work:1"] }] });
-      yield* store.updateItem("Work:1", { done: true });
-      yield* store.updateItem("Work:2", { done: true });
+      yield* store.updateItem(undefined, "Work:1", { done: true });
+      yield* store.updateItem(undefined, "Work:2", { done: true });
 
-      yield* store.updateItem("Work:1", { done: false });
+      yield* store.updateItem(undefined, "Work:1", { done: false });
 
       const items = (yield* store.state).lists[0]?.items;
       assert.deepStrictEqual(
@@ -1189,12 +1216,12 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       yield* store.createList("Work", { initialItems: ["a", { title: "b", deps: ["Work:1"] }] });
       const before = yield* store.state;
 
-      const result = yield* Effect.result(store.removeItem("Work:1"));
+      const result = yield* Effect.result(store.removeItem(undefined, "Work:1"));
 
       if (!Result.isFailure(result)) assert.fail("expected a failure");
       const failure = Result.getFailure(result).pipe(Option.getOrThrow);
       assert.strictEqual(failure.reason, "ItemDependedOn");
-      assert.match(failure.message, /Work:2/);
+      assert.match(failure.message, /#2/);
       const after = yield* store.state;
       assert.deepStrictEqual(after, before);
     }),
@@ -1207,7 +1234,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       yield* store.createList("Work", {
         initialItems: ["a", "b", { title: "c", deps: ["Work:2"] }],
       });
-      yield* store.removeItem("Work:1");
+      yield* store.removeItem(undefined, "Work:1");
 
       const list = (yield* store.state).lists[0];
       assert.deepStrictEqual(
@@ -1294,11 +1321,412 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       const list = yield* store.createList("Work", {
         initialItems: ["a", { title: "b", deps: ["Work:1"] }],
       });
-      yield* store.updateItem("Work:1", { done: true });
+      yield* store.updateItem(undefined, "Work:1", { done: true });
 
       const updated = yield* store.updateItems(list.id, [{ itemId: "Work:2", done: true }]);
 
       assert.strictEqual(updated[0]?.done, true);
+    }),
+  );
+
+  it.effect("a list-scoped next sets markerId and is preserved by a later item rebuild", () =>
+    Effect.gen(function* () {
+      const store = yield* TrackerStore;
+
+      yield* store.createList("Work", { initialItems: ["a", "b"] });
+      yield* store.updateItems(1, [], { next: "Work:1" });
+      yield* store.addItem(1, "c");
+
+      const state = yield* store.state;
+      assert.strictEqual(state.lists[0]?.markerId, 1);
+    }),
+  );
+
+  it.effect("a list-scoped next may be set beside item patches in one call", () =>
+    Effect.gen(function* () {
+      const store = yield* TrackerStore;
+
+      yield* store.createList("Work", { initialItems: ["a", "b"] });
+      yield* store.updateItems(1, [{ itemId: "Work:2", done: true }], { next: "Work:1" });
+
+      const state = yield* store.state;
+      assert.strictEqual(state.lists[0]?.markerId, 1);
+      assert.strictEqual(state.lists[0]?.items[1]?.done, true);
+    }),
+  );
+
+  it.effect("a null next clears the marker", () =>
+    Effect.gen(function* () {
+      const store = yield* TrackerStore;
+
+      yield* store.createList("Work", { initialItems: ["a"] });
+      yield* store.updateItems(1, [], { next: "Work:1" });
+      yield* store.updateItems(1, [], { next: null });
+
+      assert.strictEqual((yield* store.state).lists[0]?.markerId, null);
+    }),
+  );
+
+  it.effect("next accepts a same-list reference and refuses a malformed or cross-list one", () =>
+    Effect.gen(function* () {
+      const store = yield* TrackerStore;
+
+      yield* store.createList("Work", { initialItems: ["a"] });
+      yield* store.createList("Home");
+      yield* store.updateItems(1, [], { next: "Work:1" });
+
+      for (const bad of ["Work:9", "Home:1", "Work"]) {
+        const result = yield* Effect.result(store.updateItems(1, [], { next: bad }));
+        if (!Result.isFailure(result)) assert.fail(`expected ${bad} to be refused`);
+        const failure = Result.getFailure(result).pipe(Option.getOrThrow);
+        assert.strictEqual(failure.reason, "ItemNotFound", bad);
+      }
+      assert.strictEqual((yield* store.state).lists[0]?.markerId, 1);
+    }),
+  );
+
+  it.effect("a bare id resolves when the list is named, and a qualified id still resolves", () =>
+    Effect.gen(function* () {
+      const store = yield* TrackerStore;
+
+      const list = yield* store.createList("Work", { initialItems: ["a", "b"] });
+      yield* store.updateItems(list.id, [{ itemId: "#2", done: true }]);
+      assert.strictEqual((yield* store.state).lists[0]?.items[1]?.done, true);
+
+      yield* store.updateItems(list.id, [{ itemId: "Work:1", done: true }]);
+      assert.strictEqual((yield* store.state).lists[0]?.items[0]?.done, true);
+
+      yield* store.updateItems(list.id, [{ itemId: "2", done: false }]);
+      assert.strictEqual((yield* store.state).lists[0]?.items[1]?.done, false);
+
+      // Storage keeps the qualified form, so a snapshot and a classifier call
+      // still name the list.
+      yield* store.addItem(list.id, { title: "c", deps: ["#1"] });
+      assert.deepStrictEqual((yield* store.state).lists[0]?.items[2]?.deps, ["Work:1"]);
+    }),
+  );
+
+  it("a bare id needs the list name and a qualified id carries it", () => {
+    assert.strictEqual(parseItemRef("#2"), null);
+    assert.deepStrictEqual(parseItemRef("#2", "Work"), { name: "Work", id: 2 });
+    assert.deepStrictEqual(parseItemRef("2", "Work"), { name: "Work", id: 2 });
+    assert.deepStrictEqual(parseItemRef("Work:2"), { name: "Work", id: 2 });
+  });
+
+  it.effect("a cross-list id is refused", () =>
+    Effect.gen(function* () {
+      const store = yield* TrackerStore;
+
+      yield* store.createList("Work", { initialItems: ["a"] });
+      yield* store.createList("Home", { initialItems: ["b"] });
+      const result = yield* Effect.result(store.updateItems(1, [{ itemId: "Home:1", done: true }]));
+      if (!Result.isFailure(result)) assert.fail("expected a refusal");
+      const failure = Result.getFailure(result).pipe(Option.getOrThrow);
+      assert.strictEqual(failure.reason, "ItemNotFound");
+      assert.match(failure.message, /Home/);
+      assert.match(failure.message, /Work/);
+      assert.strictEqual((yield* store.state).lists[0]?.items[0]?.done, false);
+    }),
+  );
+
+  it.effect("not-found and blocked messages use bare ids", () =>
+    Effect.gen(function* () {
+      const store = yield* TrackerStore;
+
+      yield* store.createList("Work", {
+        initialItems: ["a", "b", { title: "c", deps: ["Work:1"] }],
+      });
+      const notFound = yield* Effect.result(store.updateItems(1, [{ itemId: "#9", done: true }]));
+      if (!Result.isFailure(notFound)) assert.fail("expected a refusal");
+      assert.strictEqual(
+        Result.getFailure(notFound).pipe(Option.getOrThrow).message,
+        "#9 is not in list Work. Available: #1, #2, #3.",
+      );
+      // Every accepted input form is named back in output form: a bare `9` and a
+      // qualified `Work:9` both read `#9`, never a placeholder.
+      for (const itemId of ["9", "Work:9"]) {
+        const bare = yield* Effect.result(store.updateItems(1, [{ itemId, done: true }]));
+        if (!Result.isFailure(bare)) assert.fail(`expected ${itemId} to be refused`);
+        assert.strictEqual(
+          Result.getFailure(bare).pipe(Option.getOrThrow).message,
+          "#9 is not in list Work. Available: #1, #2, #3.",
+          itemId,
+        );
+      }
+
+      const blocked = yield* Effect.result(store.updateItems(1, [{ itemId: "#3", done: true }]));
+      if (!Result.isFailure(blocked)) assert.fail("expected a refusal");
+      assert.strictEqual(
+        Result.getFailure(blocked).pipe(Option.getOrThrow).message,
+        "#3 is blocked by #1. Finish #1 first, or clear #3's dependency.",
+      );
+    }),
+  );
+
+  it.effect("updateItem and removeItem take the bare id beside the list id", () =>
+    Effect.gen(function* () {
+      const store = yield* TrackerStore;
+
+      const list = yield* store.createList("Work", { initialItems: ["a", "b"] });
+      const updated = yield* store.updateItem(list.id, "#2", { done: true });
+      assert.strictEqual(updated.done, true);
+      yield* store.removeItem(list.id, "#1");
+      assert.deepStrictEqual(
+        (yield* store.state).lists[0]?.items.map((item) => item.id),
+        [2],
+      );
+    }),
+  );
+
+  it.effect("a bare id without a list id is refused naming list_id", () =>
+    Effect.gen(function* () {
+      const store = yield* TrackerStore;
+
+      yield* store.createList("Work", { initialItems: ["a"] });
+      const result = yield* Effect.result(store.updateItem(undefined, "#1", { done: true }));
+      if (!Result.isFailure(result)) assert.fail("expected a refusal");
+      assert.strictEqual(
+        Result.getFailure(result).pipe(Option.getOrThrow).message,
+        "Item #1 needs its list. Pass list_id.",
+      );
+    }),
+  );
+
+  it.effect("a group replacement records both sides and is idempotent", () =>
+    Effect.gen(function* () {
+      const store = yield* TrackerStore;
+
+      yield* store.createList("Work", { initialItems: ["a", "b"] });
+      yield* store.updateItems(1, [{ itemId: "#1", groups: ["#2"] }]);
+      let state = yield* store.state;
+      assert.deepStrictEqual(state.lists[0]?.items[1]?.groups, ["Work:1"]);
+
+      // Repeating the same replacement changes nothing.
+      yield* store.updateItems(1, [{ itemId: "#1", groups: ["#2"] }]);
+      state = yield* store.state;
+      assert.deepStrictEqual(state.lists[0]?.items[0]?.groups, ["Work:2"]);
+      assert.deepStrictEqual(state.lists[0]?.items[1]?.groups, ["Work:1"]);
+    }),
+  );
+
+  it.effect("groups refuses a cross-list, missing or self reference in the dependency order", () =>
+    Effect.gen(function* () {
+      const store = yield* TrackerStore;
+
+      yield* store.createList("Work", { initialItems: ["a"] });
+      yield* store.createList("Home", { initialItems: ["x"] });
+      const reasons: string[] = [];
+      for (const bad of [["Home:1"], ["Work:9"], ["Work:1"], ["nonsense"]]) {
+        const result = yield* Effect.result(store.updateItems(1, [{ itemId: "#1", groups: bad }]));
+        if (!Result.isFailure(result)) assert.fail(`expected ${bad.join(", ")} to be refused`);
+        const failure = Result.getFailure(result).pipe(Option.getOrThrow);
+        reasons.push(failure.reason);
+        assert.match(failure.message, /#1|nonsense/, bad.join());
+      }
+      assert.deepStrictEqual(reasons, [
+        "CrossListDependency",
+        "DependencyNotFound",
+        "DependencyCycle",
+        "DependencyNotFound",
+      ]);
+      assert.deepStrictEqual((yield* store.state).lists[0]?.items[0]?.groups, []);
+    }),
+  );
+
+  it.effect(
+    "an item keeps its groups through a rebuild, and clearing one side unfuses the pair",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* TrackerStore;
+
+        yield* store.createList("Work", { initialItems: ["a", "b"] });
+        yield* store.updateItems(1, [{ itemId: "#1", groups: ["#2"] }]);
+        yield* store.addItem(1, "c");
+        assert.deepStrictEqual((yield* store.state).lists[0]?.items[0]?.groups, ["Work:2"]);
+
+        yield* store.updateItems(1, [{ itemId: "#1", groups: [] }]);
+        const state = yield* store.state;
+        assert.deepStrictEqual(state.lists[0]?.items[0]?.groups, []);
+        assert.deepStrictEqual(state.lists[0]?.items[1]?.groups, []);
+        assert.strictEqual(componentsOf(state.lists[0]!).members.length, 3);
+      }),
+  );
+
+  it.effect("removing an item strips its id from every partner's groups", () =>
+    Effect.gen(function* () {
+      const store = yield* TrackerStore;
+
+      yield* store.createList("Work", { initialItems: ["a", "b"] });
+      yield* store.updateItems(1, [{ itemId: "#1", groups: ["#2"] }]);
+      yield* store.removeItem(1, "#1");
+
+      const state = yield* store.state;
+      assert.deepStrictEqual(state.lists[0]?.items[0]?.groups, []);
+    }),
+  );
+
+  it.effect("completing an item outside the active group is refused under strict", () =>
+    Effect.gen(function* () {
+      const store = yield* TrackerStore;
+
+      yield* store.createList("Work", { initialItems: ["a", "b", "c"] });
+      yield* store.updateItems(1, [{ itemId: "#2", groups: ["#1"] }]);
+      yield* store.updateItems(1, [], { next: "#1", strict: true });
+
+      const result = yield* Effect.result(store.updateItems(1, [{ itemId: "#3", done: true }]));
+      if (!Result.isFailure(result)) assert.fail("expected a refusal");
+      const failure = Result.getFailure(result).pipe(Option.getOrThrow);
+      assert.strictEqual(failure.reason, "StrictBoundary");
+      assert.match(failure.message, /#1/);
+      assert.match(failure.message, /#2/);
+      assert.strictEqual((yield* store.state).lists[0]?.items[2]?.done, false);
+    }),
+  );
+
+  it.effect(
+    "a completion that would move the marker out of the way is still refused because the refusal reads the current view",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* TrackerStore;
+
+        yield* store.createList("Work", { initialItems: ["a", "b"] });
+        yield* store.updateItems(1, [], { next: "#1", strict: true });
+
+        const result = yield* Effect.result(
+          store.updateItems(1, [
+            { itemId: "#1", done: true },
+            { itemId: "#2", done: true },
+          ]),
+        );
+        if (!Result.isFailure(result)) assert.fail("expected a refusal");
+        assert.strictEqual(
+          Result.getFailure(result).pipe(Option.getOrThrow).reason,
+          "StrictBoundary",
+        );
+        const state = yield* store.state;
+        assert.strictEqual(state.lists[0]?.items[0]?.done, false);
+        assert.strictEqual(state.lists[0]?.items[1]?.done, false);
+      }),
+  );
+
+  it.effect("moving the marker outside the active group is refused under strict", () =>
+    Effect.gen(function* () {
+      const store = yield* TrackerStore;
+
+      yield* store.createList("Work", { initialItems: ["a", "b", "c"] });
+      yield* store.updateItems(1, [{ itemId: "#2", groups: ["#1"] }]);
+      yield* store.updateItems(1, [], { next: "#1", strict: true });
+
+      const result = yield* Effect.result(store.updateItems(1, [], { next: "#3" }));
+      if (!Result.isFailure(result)) assert.fail("expected a refusal");
+      assert.strictEqual(
+        Result.getFailure(result).pipe(Option.getOrThrow).reason,
+        "StrictBoundary",
+      );
+      assert.strictEqual((yield* store.state).lists[0]?.markerId, 1);
+    }),
+  );
+
+  it.effect(
+    "clearing the marker is refused when the derived marker would leave the active group",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* TrackerStore;
+
+        yield* store.createList("Work", { initialItems: ["a", "b"] });
+        yield* store.updateItems(1, [], { next: "#2", strict: true });
+
+        const result = yield* Effect.result(store.updateItems(1, [], { next: null }));
+        if (!Result.isFailure(result)) assert.fail("expected a refusal");
+        assert.strictEqual(
+          Result.getFailure(result).pipe(Option.getOrThrow).reason,
+          "StrictBoundary",
+        );
+        assert.strictEqual((yield* store.state).lists[0]?.markerId, 2);
+      }),
+  );
+
+  it.effect("reopening an item outside the active group is allowed under strict", () =>
+    Effect.gen(function* () {
+      const store = yield* TrackerStore;
+
+      yield* store.createList("Work", { initialItems: ["a", "b"] });
+      yield* store.updateItems(1, [{ itemId: "#2", done: true }]);
+      yield* store.updateItems(1, [], { next: "#1", strict: true });
+
+      const updated = yield* store.updateItems(1, [{ itemId: "#2", done: false }]);
+      assert.strictEqual(updated[0]?.done, false);
+    }),
+  );
+
+  it.effect("strict never refuses an automatic advance", () =>
+    Effect.gen(function* () {
+      const store = yield* TrackerStore;
+
+      yield* store.createList("Work", { initialItems: ["a", "b"] });
+      yield* store.updateItems(1, [], { next: "#1", strict: true });
+
+      // Completing the marker item advances the marker into another
+      // component; strict gates the user's moves, never the tracker's.
+      const updated = yield* store.updateItems(1, [{ itemId: "#1", done: true }]);
+      assert.strictEqual(updated[0]?.done, true);
+      assert.strictEqual((yield* store.state).lists[0]?.markerId, 1);
+    }),
+  );
+
+  it.effect("a soft list refuses neither completion nor marker move across groups", () =>
+    Effect.gen(function* () {
+      const store = yield* TrackerStore;
+
+      yield* store.createList("Work", { initialItems: ["a", "b", "c"] });
+      yield* store.updateItems(1, [{ itemId: "#2", groups: ["#1"] }]);
+      yield* store.updateItems(1, [], { next: "#1" });
+
+      const completed = yield* store.updateItems(1, [{ itemId: "#3", done: true }]);
+      assert.strictEqual(completed[0]?.done, true);
+      yield* store.updateItems(1, [], { next: "#3" });
+      assert.strictEqual((yield* store.state).lists[0]?.markerId, 3);
+    }),
+  );
+
+  it.effect("a dependency-blocked completion keeps ItemBlocked priority over strict", () =>
+    Effect.gen(function* () {
+      const store = yield* TrackerStore;
+
+      yield* store.createList("Work", {
+        initialItems: ["a", "b", { title: "c", deps: ["Work:2"] }],
+      });
+      yield* store.updateItems(1, [{ itemId: "#2", groups: ["#3"] }]);
+      yield* store.updateItems(1, [], { next: "#1", strict: true });
+
+      const result = yield* Effect.result(store.updateItems(1, [{ itemId: "#3", done: true }]));
+      if (!Result.isFailure(result)) assert.fail("expected a refusal");
+      assert.strictEqual(Result.getFailure(result).pipe(Option.getOrThrow).reason, "ItemBlocked");
+    }),
+  );
+
+  it.effect("strict survives every item mutation, not only the batched form", () =>
+    Effect.gen(function* () {
+      const store = yield* TrackerStore;
+
+      // Each mutation rebuilds the item array through `withItems`; a rebuild
+      // that forgets `strict` would silently turn the mode off.
+      const paths: ReadonlyArray<
+        readonly [string, (listId: number) => Effect.Effect<unknown, TrackerError>]
+      > = [
+        ["addItem", (listId) => store.addItem(listId, "d")],
+        ["addItems", (listId) => store.addItems(listId, ["d"])],
+        ["updateItem", (listId) => store.updateItem(listId, "#2", { title: "b2" })],
+        ["updateItems", (listId) => store.updateItems(listId, [{ itemId: "#2", title: "b3" }])],
+        ["removeItem", (listId) => store.removeItem(listId, "#3")],
+      ];
+      for (const [name, mutate] of paths) {
+        const list = yield* store.createList(name, { initialItems: ["a", "b", "c"] });
+        yield* store.updateItems(list.id, [], { next: "#1", strict: true });
+        yield* Effect.ignore(mutate(list.id));
+        const strict = (yield* store.state).lists.find((entry) => entry.id === list.id)?.strict;
+        assert.strictEqual(strict, true, `${name} cleared strict`);
+      }
     }),
   );
 

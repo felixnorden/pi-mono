@@ -219,7 +219,8 @@ const usage = `review.ts [--out <dir>]
 export const parseOptions = (argv: readonly string[]): Options => {
   const values = new Map<string, string>();
   for (let index = 0; index < argv.length; index += 1) {
-    const flag = argv[index]!;
+    const flag = argv[index];
+    if (flag === undefined) continue;
     if (!flag.startsWith("--")) continue;
     const next = argv[index + 1];
     if (next === undefined || next.startsWith("--")) {

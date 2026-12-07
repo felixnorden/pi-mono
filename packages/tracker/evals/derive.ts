@@ -1,10 +1,18 @@
 import type { JsonObject } from "@earendil-works/pi-ai";
-import { type CompactionCandidate, selectCandidates } from "../src/compaction/candidate.ts";
+import { Option } from "effect";
+import { type BoundaryKind, judgedChunkOf } from "../src/compaction/boundary.ts";
+import {
+  type CompactionCandidate,
+  selectSubject,
+  type Subject,
+} from "../src/compaction/candidate.ts";
 import { completedInActiveList } from "../src/compaction/completion.ts";
 import { buildDigests, compactQuestions } from "../src/compaction/digest.ts";
 import { formatItemRef } from "../src/core/deps.ts";
 import type { DeclaredProduct, DeclaredReference, TrackerState } from "../src/core/domain.ts";
+import { buildView } from "../src/core/view.ts";
 import { textOf } from "./case-file.ts";
+import type { TimedDecision } from "./session.ts";
 
 /**
  * Derive one eval case per smart-compaction decision from a session's tracker
@@ -12,8 +20,8 @@ import { textOf } from "./case-file.ts";
  *
  * The derivation calls the product's own pure functions, so a case is exactly
  * what the live settle path would have seen: `completedInActiveList` finds the
- * open → done transition, `selectCandidates` picks the ready frontier in
- * decision order, and `buildDigests` plus `compactQuestions` produce the
+ * open → done transition, `judgedChunkOf` and `selectSubject` build the next
+ * chunk's subject, and `buildDigests` plus `compactQuestions` produce the
  * classifier input. Nothing here re-implements that logic, so the corpus
  * cannot drift from the product.
  *
@@ -38,6 +46,8 @@ export interface EventCandidate {
   /** The declarations the item carried, as authored. */
   readonly refs?: readonly DeclaredReference[];
   readonly produces?: readonly DeclaredProduct[];
+  /** The next chunk every judged member belongs to. */
+  readonly chunk?: EventChunk;
 }
 
 /** One item of the completed batch, as referenced prior work. */
@@ -60,6 +70,8 @@ export interface EventItem {
   readonly done: boolean;
   /** `listName:id` references to same-list items. */
   readonly deps: readonly string[];
+  /** `listName:id` group partners. */
+  readonly groups?: readonly string[];
 }
 
 /** One classifier question, without the constant `type` field. */
@@ -67,6 +79,14 @@ export interface EventQuestion {
   readonly key: string;
   readonly instructions: string;
   readonly criteria: Readonly<Record<string, string>>;
+}
+
+/** The next chunk's identity, as the digest named it. */
+export interface EventChunk {
+  readonly name: string;
+  readonly members: readonly string[];
+  readonly remaining: number;
+  readonly ordinal: number;
 }
 
 /** One decision the live tracker would have taken. */
@@ -102,6 +122,18 @@ export interface CompletionEvent {
   readonly doneCount: number;
   /** Open items that declare at least one dependency. */
   readonly declaredDeps: number;
+  /** The list's stored next marker, when it had one. */
+  readonly markerId: number | null;
+  /** The list's strict mode. */
+  readonly strict: boolean;
+  /** The effective marker's ref at the decision. */
+  readonly marker?: string;
+  /** The items the batch completed, by reference. */
+  readonly justCompleted: readonly string[];
+  /** The next chunk's identity, when the gate judged one. */
+  readonly chunk?: EventChunk;
+  /** The boundary gate's outcome for this event, when a record carried one. */
+  readonly boundary?: BoundaryKind;
 }
 
 const asRecord = (value: unknown): Record<string, unknown> =>
@@ -116,7 +148,8 @@ const stringField = (record: Record<string, unknown>, key: string): string =>
  * Read the digest back into a typed shape. A missing field yields an empty
  * string rather than failing the whole harvest; `manifest.json` reports how
  * many cases carried an empty field. The candidate list, when given, supplies
- * the declarations the digest rendered without resolved states.
+ * the declarations the digest rendered without resolved states, and the digest's
+ * chunk identity is attached to every judged member.
  */
 export const candidateViews = (
   digest: JsonObject,
@@ -124,6 +157,7 @@ export const candidateViews = (
 ): readonly EventCandidate[] => {
   const raw = digest.candidates;
   if (!Array.isArray(raw)) return [];
+  const chunk = chunkView(digest);
   return raw.map((entry, index) => {
     const record = asRecord(entry);
     const candidate = candidates[index];
@@ -142,14 +176,27 @@ export const candidateViews = (
       ...(candidate?.produces === undefined || candidate.produces.length === 0
         ? {}
         : { produces: candidate.produces }),
+      ...(chunk === undefined ? {} : { chunk }),
     };
   });
 };
 
+/** The digest's chunk identity, when it carried one. */
+export const chunkView = (digest: JsonObject): EventChunk | undefined => {
+  const raw = digest.chunk;
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
+  const record = raw as Record<string, unknown>;
+  const members = Array.isArray(record.members) ? record.members.map(String) : [];
+  const remaining = typeof record.remaining === "number" ? record.remaining : members.length;
+  const ordinal = typeof record.ordinal === "number" ? record.ordinal : 1;
+  return { name: stringField(record, "name"), members, remaining, ordinal };
+};
+
 export const questionViews = (
   candidates: readonly CompactionCandidate[],
+  subject: Subject,
 ): readonly EventQuestion[] =>
-  compactQuestions(candidates).map(({ key, question }) => ({
+  compactQuestions(candidates, subject).map(({ key, question }) => ({
     key,
     instructions: question.instructions,
     criteria: Object.fromEntries(
@@ -158,28 +205,93 @@ export const questionViews = (
   }));
 
 /**
+ * The boundary outcome the live decision named for this event: the first
+ * decision entry after the snapshot line. A record may name the candidate (the
+ * classifier path) or carry no candidate row at all — proven, truncated and
+ * mid-component keeps carry none — so a record that names a different
+ * candidate belongs to another completion and is skipped.
+ */
+export const boundaryAfter = (
+  decisions: readonly TimedDecision[],
+  snapshotLine: number,
+  ref: string | undefined,
+): Option.Option<BoundaryKind> => {
+  for (const entry of decisions) {
+    if (entry.line <= snapshotLine) continue;
+    const named = entry.record.candidateRef;
+    if (named !== undefined && ref !== undefined && named !== ref) continue;
+    const boundary = entry.record.boundary;
+    // A record without an outcome cannot answer for this event, and a later
+    // record belongs to a different settle.
+    return boundary === undefined ? Option.none() : Option.some(boundary);
+  }
+  return Option.none();
+};
+
+/**
  * One event per open → done transition in the active list.
  *
- * `candidateLimit` bounds the stored frontier, not the product's cap: the
- * replay slices this list again for each `maxCandidates` under test, and
- * `selectCandidates` fills in order, so a slice is the same list the product
- * would have built.
+ * `candidateLimit` bounds the stored next chunk, the way the product's
+ * `maxCandidates` does: the subject is built from the gate's judged refs, so a
+ * replay slices the same list the live decision judged.
+ *
+ * `boundaryFor` supplies the boundary outcome the live decision record carried
+ * for this event. The derivation owns the event, so the outcome is recorded on
+ * the event itself; the caller only says which outcome a record names. The
+ * lookup receives the snapshot's index and the event's head ref, so it can join
+ * the record the same way the harvest already does.
  */
 export const deriveEvents = (
   snapshots: readonly TimedSnapshot[],
   candidateLimit: number,
+  boundaryFor: (
+    snapshotIndex: number,
+    headRef: string | undefined,
+  ) => BoundaryKind | undefined = () => undefined,
 ): readonly CompletionEvent[] => {
   const events: CompletionEvent[] = [];
   for (let index = 1; index < snapshots.length; index += 1) {
-    const previous = snapshots[index - 1]!;
-    const current = snapshots[index]!;
+    const previous = snapshots[index - 1];
+    const current = snapshots[index];
+    if (previous === undefined || current === undefined) continue;
     const completedItemIds = completedInActiveList(previous.state, current.state);
     if (completedItemIds.length === 0) continue;
     const list = current.state.lists.find((entry) => entry.id === current.state.activeListId);
     if (list === undefined) continue;
 
-    const frontier = selectCandidates({ list, completedItemIds }, Number.MAX_SAFE_INTEGER);
-    const judged = frontier.slice(0, candidateLimit);
+    // The subject is the next chunk the effective marker points into, exactly
+    // as the settle path builds it from the gate's judged refs.
+    const view = buildView(list);
+    const judged = judgedChunkOf({ view, listName: list.name });
+    const marker = view.marker;
+    const subject: Option.Option<Subject> =
+      marker === null
+        ? Option.none()
+        : Option.flatMap(judged, (chunk) =>
+            selectSubject({
+              completion: { list, completedItemIds },
+              refs: chunk.refs,
+              markerRef: marker.ref,
+              ordinal: chunk.ordinal,
+              cap: candidateLimit,
+            }),
+          );
+    const judgedCandidates = Option.match(subject, {
+      onNone: (): readonly CompactionCandidate[] => [],
+      onSome: (picked) => picked.candidates,
+    });
+    const head = judgedCandidates[0];
+    const boundary = boundaryFor(
+      index,
+      head === undefined ? undefined : formatItemRef(head.listName, head.id),
+    );
+    // The digest always names a chunk; an event with no judged work carries an
+    // empty one, so a stored case keeps the same shape either way.
+    const digestSubject: Subject = Option.getOrElse(subject, () => ({
+      chunk: { name: list.name, members: [], remaining: 0, ordinal: 1 },
+      marker: marker?.ref ?? "",
+      candidates: [],
+    }));
     events.push({
       index: events.length,
       snapshotIndex: index,
@@ -194,6 +306,7 @@ export const deriveEvents = (
         ...(item.produces.length === 0 ? {} : { produces: item.produces }),
         done: item.done,
         deps: [...item.deps],
+        ...(item.groups.length === 0 ? {} : { groups: [...item.groups] }),
       })),
       completedItemIds,
       completed: completedItemIds.flatMap((id) => {
@@ -208,13 +321,25 @@ export const deriveEvents = (
               },
             ];
       }),
-      candidates: candidateViews(buildDigests(judged), judged),
-      questions: questionViews(judged),
-      frontier: frontier.length,
+      candidates: candidateViews(
+        buildDigests(judgedCandidates, [], digestSubject),
+        judgedCandidates,
+      ),
+      questions: questionViews(judgedCandidates, digestSubject),
+      frontier: judgedCandidates.length,
       itemCount: list.items.length,
       openCount: list.items.filter((item) => !item.done).length,
       doneCount: list.items.filter((item) => item.done).length,
       declaredDeps: list.items.filter((item) => !item.done && item.deps.length > 0).length,
+      markerId: list.markerId ?? null,
+      strict: list.strict,
+      ...(view.marker === null ? {} : { marker: view.marker.ref }),
+      justCompleted: completedItemIds.map((id) => formatItemRef(list.name, id)),
+      ...Option.match(subject, {
+        onNone: () => ({}),
+        onSome: (picked) => ({ chunk: picked.chunk }),
+      }),
+      ...(boundary === undefined ? {} : { boundary }),
     });
   }
   return events;
