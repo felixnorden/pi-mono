@@ -44,6 +44,7 @@ import type { TrackerToolDetails, TrackerToolParams } from "./presentation/tool-
 const AGENT_DIR_ENV = "PI_CODING_AGENT_DIR";
 
 /** The agent directory the runner started with; a stub must not outlive its test. */
+// oxlint-disable-next-line effecttsgo/process-env -- the module-load snapshot is the control the test compares against
 const AGENT_DIR_AT_MODULE_LOAD = process.env[AGENT_DIR_ENV];
 
 /** The console functions the runner started with; a capture must not outlive its test. */
@@ -367,6 +368,7 @@ describe("tracker tool bridge", () => {
   });
 
   it("the agent-directory override does not leak into the next test", () => {
+    // oxlint-disable-next-line effecttsgo/process-env -- the test asserts the real process environment
     expect(process.env[AGENT_DIR_ENV]).toBe(AGENT_DIR_AT_MODULE_LOAD);
   });
 

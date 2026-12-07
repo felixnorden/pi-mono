@@ -1,5 +1,6 @@
 // Each test is its own entry point: it builds a fresh layer for one scenario and
 // runs its effects inside it, so providing there is the pattern the rule allows.
+/* oxlint-disable effecttsgo/process-env -- these tests pin what the live process environment held, so they read it directly */
 /* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it, vi } from "@effect/vitest";
 import { join } from "node:path";

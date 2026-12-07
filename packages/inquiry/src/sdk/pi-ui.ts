@@ -9,6 +9,7 @@
  * This is the thickest part of the fringe. Everything above this file in the
  * core is pi-free.
  */
+/* oxlint-disable effecttsgo/process-env -- resolveFdPath reads the live PATH and agent dirs in a host callback, where no Effect runtime exists */
 
 import { Console, Effect, Fiber, Queue, Schema } from "effect";
 import { existsSync } from "fs";

@@ -88,6 +88,9 @@ const parseOptions = (argv: readonly string[]): Options => {
   return {
     root:
       values.get("root") ??
+      // An eval CLI that runs outside any Effect runtime; the variable is a flag
+      // default, not configuration the eval reads back.
+      // oxlint-disable-next-line effecttsgo/process-env -- a CLI flag default, with no Effect runtime to read a `Config` from
       process.env.PI_SESSION_DIR ??
       join(homedir(), ".config", "pi", "agent", "sessions"),
     out: values.get("out") ?? join(HERE, "data"),

@@ -34,6 +34,9 @@ it("a stubbed environment variable is set for the test that stubs it", () => {
 });
 
 it("a stubbed environment variable is absent in the next test", () => {
+  // The policy under test is vitest restoring the real environment; a `Config`
+  // read would go through the provider the harness provides, not `process.env`.
+  // oxlint-disable-next-line effecttsgo/process-env -- the test asserts the real process environment
   expect(process.env[PROBE]).toBeUndefined();
 });
 

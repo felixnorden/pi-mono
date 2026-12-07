@@ -376,6 +376,7 @@ export default function (pi: ExtensionAPI) {
   const host = createTuiSessionHost();
   // The entry point injects the two primitives no Effect service covers (D19);
   // `getEnv` stays live because `process.env` changes.
+  // oxlint-disable-next-line effecttsgo/process-env -- the live-env seam is injected here on purpose; a `Config` snapshot would go stale
   const platform = { homeDir: homedir(), getEnv: (name: string) => process.env[name] };
   Effect.runSync(main(pi, host).pipe(Effect.provide(makeTuiServices(host, platform))));
 }

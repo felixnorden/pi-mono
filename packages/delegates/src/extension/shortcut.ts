@@ -100,6 +100,9 @@ export const resolveInspectShortcut = (
   agentDir: string = getAgentDir(),
 ): string =>
   accepted(configured) ??
+  // This pure resolver's documented fallback is the variable, and its tests
+  // stub `process.env`; no Effect runtime is in scope to read a `Config` from.
+  // oxlint-disable-next-line effecttsgo/process-env -- the env var is this resolver's documented fallback
   accepted(process.env[INSPECT_SHORTCUT_ENV]) ??
   fromFile(agentDir) ??
   DEFAULT_INSPECT_SHORTCUT;
