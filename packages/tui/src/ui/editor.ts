@@ -485,6 +485,10 @@ export function installEditor(
           `[pi-tui] built-in autocomplete internals no longer match the expected contract ` +
           `(${detail}); suggestion framing disabled. ` +
           `This usually means the bundled pi editor changed shape — please update this extension.`;
+        // The editor calls this from its key handling, after the runtime's fiber
+        // has handed control back to the host, so no `Console` service is in scope;
+        // the line is a developer diagnostic that has to reach the terminal.
+        // oxlint-disable-next-line effecttsgo/global-console -- a host callback runs outside the Effect runtime
         console.warn(message);
         // notify may request a render; defer so we never re-enter from inside a render pass.
         queueMicrotask(() =>
