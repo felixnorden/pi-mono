@@ -173,7 +173,7 @@ export const wordCursorArbitrary = Arbitrary.map(
   }),
   ({ lines, lineSeed, colSeed }) => {
     const line = Math.min(lineSeed, lines.length - 1);
-    const length = lines[line]!.length;
+    const length = lines[line]?.length ?? 0;
     return { lines, cursor: { line, col: colSeed % (length + 1) } };
   },
 );
@@ -185,6 +185,10 @@ const probability = (value: number): number =>
 /** A candidate cap the file schema accepts: a finite integer in [1, 20]. */
 const candidateCap = (value: number): number =>
   Number.isFinite(value) ? Math.min(20, Math.max(1, Math.round(value))) : 1;
+
+/** A token threshold the file schema accepts: a positive integer in [1, 2_000_000]. */
+const contextTokens = (value: number): number =>
+  Number.isFinite(value) ? Math.min(2_000_000, Math.max(1, Math.round(value))) : 1;
 
 /**
  * A complete config, with the smart-compaction knobs mapped into the ranges the
@@ -203,6 +207,10 @@ export const configArbitrary: Arbitrary.Arbitrary<TuiConfig> = Arbitrary.map(
       ),
       minAnswerConfidence: probability(config.smartCompaction.minAnswerConfidence),
       maxCandidates: candidateCap(config.smartCompaction.maxCandidates),
+      minContextTokens: contextTokens(config.smartCompaction.minContextTokens),
+      minContextFraction: probability(config.smartCompaction.minContextFraction),
+      nudgeContextTokens: contextTokens(config.smartCompaction.nudgeContextTokens),
+      nudgeContextFraction: probability(config.smartCompaction.nudgeContextFraction),
     },
   }),
 );

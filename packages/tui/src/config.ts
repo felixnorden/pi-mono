@@ -43,7 +43,11 @@ export const TuiConfig = Schema.Struct({
     classifier: Schema.NullOr(Schema.String),
     needsContextProbabilityThreshold: Schema.Finite,
     minAnswerConfidence: Schema.Finite,
-    maxCandidates: Schema.Finite,
+    maxCandidates: Schema.Int,
+    minContextTokens: Schema.Int,
+    minContextFraction: Schema.Finite,
+    nudgeContextTokens: Schema.Int,
+    nudgeContextFraction: Schema.Finite,
   }),
 });
 
@@ -82,6 +86,10 @@ export const DEFAULT_CONFIG: TuiConfig = {
     needsContextProbabilityThreshold: 0.5,
     minAnswerConfidence: 0.5,
     maxCandidates: 8,
+    minContextTokens: 100_000,
+    minContextFraction: 0.2,
+    nudgeContextTokens: 450_000,
+    nudgeContextFraction: 0.7,
   },
 };
 
@@ -122,6 +130,28 @@ export const isMaxCandidates = (value: number): boolean =>
 /** Nudge a cap by `delta`, clamped to the bounds. */
 export const adjustMaxCandidates = (value: number, delta: number): number =>
   Math.min(MAX_CANDIDATES_MAX, Math.max(MAX_CANDIDATES_MIN, Math.round(value + delta)));
+
+/**
+ * Step and bounds for the settings dialog's token editors. A token threshold is
+ * a positive whole number; the dialog clamps to this interval so a user cannot
+ * write a value the tracker would reject.
+ */
+export const CONTEXT_TOKENS_STEP = 10_000;
+export const MIN_CONTEXT_TOKENS_MIN = 10_000;
+export const MIN_CONTEXT_TOKENS_MAX = 1_000_000;
+export const NUDGE_CONTEXT_TOKENS_MIN = 10_000;
+export const NUDGE_CONTEXT_TOKENS_MAX = 2_000_000;
+
+/** True when `value` is a usable token threshold: a positive whole number. */
+export const isContextTokens = (value: number): boolean => Number.isInteger(value) && value > 0;
+
+/** Nudge a token threshold by `delta`, clamped to `[min, max]`. */
+export const adjustContextTokens = (
+  value: number,
+  delta: number,
+  min: number,
+  max: number,
+): number => Math.min(max, Math.max(min, Math.round(value + delta)));
 
 export function getConfigPath(): string {
   return join(getAgentDir(), CONFIG_FILE_NAME);
@@ -175,6 +205,10 @@ const FileSchema = Schema.fromJsonString(
         keepContextThreshold: Schema.optional(Schema.Finite),
         keepContextMinConfidence: Schema.optional(Schema.Finite),
         maxCandidates: Schema.optional(Schema.Int),
+        minContextTokens: Schema.optional(Schema.Int),
+        minContextFraction: Schema.optional(Schema.Finite),
+        nudgeContextTokens: Schema.optional(Schema.Int),
+        nudgeContextFraction: Schema.optional(Schema.Finite),
       }),
     ),
   }),
@@ -200,6 +234,14 @@ const probabilityValue = (
   const raw = current ?? legacy;
   return raw !== undefined && isSmartCompactionProbability(raw) ? raw : fallback;
 };
+
+/**
+ * Resolve a token threshold: the value when it is a positive whole number, else
+ * the default. The dialog clamps its own edits; a hand-edited file may exceed
+ * the dialog's bounds and is still honoured.
+ */
+const tokenValue = (value: number | undefined, fallback: number): number =>
+  value !== undefined && isContextTokens(value) ? value : fallback;
 
 export function applyDefaults(partial: TuiConfigFile): TuiConfig {
   return {
@@ -249,6 +291,24 @@ export function applyDefaults(partial: TuiConfigFile): TuiConfig {
         isMaxCandidates(partial.smartCompaction.maxCandidates)
           ? partial.smartCompaction.maxCandidates
           : DEFAULT_CONFIG.smartCompaction.maxCandidates,
+      minContextTokens: tokenValue(
+        partial.smartCompaction?.minContextTokens,
+        DEFAULT_CONFIG.smartCompaction.minContextTokens,
+      ),
+      minContextFraction: probabilityValue(
+        partial.smartCompaction?.minContextFraction,
+        undefined,
+        DEFAULT_CONFIG.smartCompaction.minContextFraction,
+      ),
+      nudgeContextTokens: tokenValue(
+        partial.smartCompaction?.nudgeContextTokens,
+        DEFAULT_CONFIG.smartCompaction.nudgeContextTokens,
+      ),
+      nudgeContextFraction: probabilityValue(
+        partial.smartCompaction?.nudgeContextFraction,
+        undefined,
+        DEFAULT_CONFIG.smartCompaction.nudgeContextFraction,
+      ),
     },
   };
 }

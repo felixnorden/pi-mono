@@ -1,5 +1,4 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { GitStatus } from "./commands/git-status.ts";
 import type { RuntimeInfo } from "./runtime.ts";
 import { ActivityTracker } from "./activity.ts";
@@ -44,8 +43,7 @@ export const foldUsageTotals = (entries: readonly SessionEntry[]): UsageTotals =
   };
   for (const entry of entries) {
     if (entry.type === "message" && entry.message?.role === "assistant") {
-      const m = entry.message as AssistantMessage;
-      const u = m.usage;
+      const u = entry.message.usage;
       if (u === undefined) continue;
       totals.input += u.input ?? 0;
       totals.output += u.output ?? 0;

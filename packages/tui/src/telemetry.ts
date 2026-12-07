@@ -255,7 +255,7 @@ export class TurnTelemetryTracker {
     const validRate = costUsd > 0 && totalTokens > 0;
     return {
       tps,
-      ttftMs: turns[0]!.ttftMs,
+      ttftMs: turns[0]?.ttftMs ?? 0,
       totalMs: this.now() - startMs,
       inputTokens,
       outputTokens,

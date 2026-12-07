@@ -317,13 +317,26 @@ const goToCompaction = (ui: SettingsUiHandle): void => {
   ui.handleInput("\t");
 };
 
-type CompactionRow = "toggle" | "classifier" | "probability" | "answerConfidence" | "cap";
+type CompactionRow =
+  | "toggle"
+  | "classifier"
+  | "probability"
+  | "answerConfidence"
+  | "minContextTokens"
+  | "minContextFraction"
+  | "nudgeContextTokens"
+  | "nudgeContextFraction"
+  | "cap";
 const ROW_OFFSET: Record<CompactionRow, number> = {
   toggle: 0,
   classifier: 1,
   probability: 2,
   answerConfidence: 3,
-  cap: 4,
+  minContextTokens: 4,
+  minContextFraction: 5,
+  nudgeContextTokens: 6,
+  nudgeContextFraction: 7,
+  cap: 8,
 };
 
 /** Switch to the Compaction tab and move to the named row. */
@@ -343,7 +356,7 @@ it("the Compaction tab is hidden when the tracker extension is not loaded", () =
   );
 });
 
-it("the Compaction tab shows the toggle, classifier, two probability knobs, and cap", () => {
+it("the Compaction tab shows nine rows with the vocabulary labels", () => {
   const { ui } = makeUi();
   goToCompaction(ui);
   const lines = rendered(ui);
@@ -351,8 +364,12 @@ it("the Compaction tab shows the toggle, classifier, two probability knobs, and 
     "Smart compaction",
     "Compaction classifier",
     "Needs-context probability",
-    "Answer confidence floor",
-    "Max candidates",
+    "Minimum answer confidence",
+    "Compaction minimum (tokens)",
+    "Compaction minimum (window fraction)",
+    "Context warning (tokens)",
+    "Context warning (window fraction)",
+    "Max items judged",
   ]) {
     assert.strictEqual(
       lines.some((line) => line.includes(label)),
@@ -412,10 +429,10 @@ it("the classifier row shows the label of the chosen model", () => {
   );
 });
 
-it("the Compaction tab adds exactly the five smart-compaction rows", () => {
+it("the Compaction tab adds exactly the nine smart-compaction rows", () => {
   const { ui } = makeUi();
   selectCompactionRow(ui, "cap");
-  assert.strictEqual(selectedShows(ui, "Max candidates"), true);
+  assert.strictEqual(selectedShows(ui, "Max items judged"), true);
   ui.handleInput("j"); // wraps to the first item, proving no extra row follows
   assert.strictEqual(selectedShows(ui, "Smart compaction"), true);
 });
@@ -456,21 +473,23 @@ it("the +/- keys adjust the needs-context probability row and clamp inside the o
   assert.strictEqual(changes.at(-1)?.smartCompaction.needsContextProbabilityThreshold, 0.9);
 });
 
-it("the answer confidence floor row shows the current value with two decimals", () => {
+it("the minimum answer confidence row shows the current value with two decimals", () => {
   const { ui } = makeUi({
     smartCompaction: { ...DEFAULT_CONFIG.smartCompaction, minAnswerConfidence: 0.7 },
   });
   goToCompaction(ui);
   assert.strictEqual(
-    rendered(ui).some((line) => line.includes("Answer confidence floor") && line.includes("0.70")),
+    rendered(ui).some(
+      (line) => line.includes("Minimum answer confidence") && line.includes("0.70"),
+    ),
     true,
   );
 });
 
-it("Enter on the answer confidence floor row steps the value up by 0.05", () => {
+it("Enter on the minimum answer confidence row steps the value up by 0.05", () => {
   const { ui, changes } = makeUi();
   selectCompactionRow(ui, "answerConfidence");
-  assert.strictEqual(selectedShows(ui, "Answer confidence floor"), true);
+  assert.strictEqual(selectedShows(ui, "Minimum answer confidence"), true);
 
   ui.handleInput("\r");
 
@@ -478,7 +497,7 @@ it("Enter on the answer confidence floor row steps the value up by 0.05", () => 
   assert.strictEqual(changes[0]!.smartCompaction.minAnswerConfidence, 0.55);
 });
 
-it("the +/- keys adjust the answer confidence floor row and clamp inside the open interval", () => {
+it("the +/- keys adjust the minimum answer confidence row and clamp inside the open interval", () => {
   const { ui, changes } = makeUi({
     smartCompaction: { ...DEFAULT_CONFIG.smartCompaction, minAnswerConfidence: 0.95 },
   });
@@ -490,18 +509,18 @@ it("the +/- keys adjust the answer confidence floor row and clamp inside the ope
   assert.strictEqual(changes.at(-1)?.smartCompaction.minAnswerConfidence, 0.9);
 });
 
-it("the cap row shows the integer value", () => {
+it("the max items judged row shows the integer value", () => {
   const { ui } = makeUi({
     smartCompaction: { ...DEFAULT_CONFIG.smartCompaction, maxCandidates: 3 },
   });
   goToCompaction(ui);
   assert.strictEqual(
-    rendered(ui).some((line) => line.includes("Max candidates") && line.includes("3")),
+    rendered(ui).some((line) => line.includes("Max items judged") && line.includes("3")),
     true,
   );
 });
 
-it("Enter on the cap row steps the value up by one", () => {
+it("Enter on the max items judged row steps the value up by one", () => {
   const { ui, changes } = makeUi();
   selectCompactionRow(ui, "cap");
 
@@ -511,7 +530,7 @@ it("Enter on the cap row steps the value up by one", () => {
   assert.strictEqual(changes[0]!.smartCompaction.maxCandidates, 9);
 });
 
-it("the +/- keys adjust the cap row and clamp to the bounds", () => {
+it("the +/- keys adjust the max items judged row and clamp to the bounds", () => {
   const { ui, changes } = makeUi({
     smartCompaction: { ...DEFAULT_CONFIG.smartCompaction, maxCandidates: 20 },
   });
@@ -521,6 +540,60 @@ it("the +/- keys adjust the cap row and clamp to the bounds", () => {
   assert.strictEqual(changes.at(-1)?.smartCompaction.maxCandidates, 20);
   ui.handleInput("-");
   assert.strictEqual(changes.at(-1)?.smartCompaction.maxCandidates, 19);
+});
+
+it("the four threshold rows show their configured values", () => {
+  const { ui } = makeUi({
+    smartCompaction: {
+      ...DEFAULT_CONFIG.smartCompaction,
+      minContextTokens: 120_000,
+      minContextFraction: 0.25,
+      nudgeContextTokens: 500_000,
+      nudgeContextFraction: 0.75,
+    },
+  });
+  goToCompaction(ui);
+  const lines = rendered(ui);
+  const shows = (label: string, value: string): boolean =>
+    lines.some((line) => line.includes(label) && line.includes(value));
+  assert.strictEqual(shows("Compaction minimum (tokens)", "120000"), true);
+  assert.strictEqual(shows("Compaction minimum (window fraction)", "0.25"), true);
+  assert.strictEqual(shows("Context warning (tokens)", "500000"), true);
+  assert.strictEqual(shows("Context warning (window fraction)", "0.75"), true);
+});
+
+it("Enter on a token threshold row steps the value up by 10,000", () => {
+  const { ui, changes } = makeUi();
+  selectCompactionRow(ui, "minContextTokens");
+  assert.strictEqual(selectedShows(ui, "Compaction minimum (tokens)"), true);
+
+  ui.handleInput("\r");
+
+  assert.strictEqual(changes.length, 1);
+  assert.strictEqual(changes[0]!.smartCompaction.minContextTokens, 110_000);
+});
+
+it("the +/- keys adjust a token threshold row and clamp to the bounds", () => {
+  const { ui, changes } = makeUi({
+    smartCompaction: { ...DEFAULT_CONFIG.smartCompaction, minContextTokens: 1_000_000 },
+  });
+  selectCompactionRow(ui, "minContextTokens");
+
+  ui.handleInput("+");
+  assert.strictEqual(changes.at(-1)?.smartCompaction.minContextTokens, 1_000_000);
+  ui.handleInput("-");
+  assert.strictEqual(changes.at(-1)?.smartCompaction.minContextTokens, 990_000);
+});
+
+it("Enter on a window fraction row steps the value up by 0.05", () => {
+  const { ui, changes } = makeUi();
+  selectCompactionRow(ui, "nudgeContextFraction");
+  assert.strictEqual(selectedShows(ui, "Context warning (window fraction)"), true);
+
+  ui.handleInput("\r");
+
+  assert.strictEqual(changes.length, 1);
+  assert.strictEqual(changes[0]!.smartCompaction.nudgeContextFraction, 0.75);
 });
 
 // ---------------------------------------------------------------------------

@@ -12,8 +12,14 @@ import { makeBorderedBox } from "../components/bordered-box.ts";
 import {
   adjustSmartCompactionProbability,
   adjustMaxCandidates,
+  adjustContextTokens,
   SMART_COMPACTION_PROBABILITY_STEP,
   MAX_CANDIDATES_STEP,
+  CONTEXT_TOKENS_STEP,
+  MIN_CONTEXT_TOKENS_MIN,
+  MIN_CONTEXT_TOKENS_MAX,
+  NUDGE_CONTEXT_TOKENS_MIN,
+  NUDGE_CONTEXT_TOKENS_MAX,
   type IconMode,
   type TuiConfig,
   type SettingsLanguage,
@@ -58,8 +64,12 @@ const COPY = {
       smartCompactionEnabled: "Smart compaction",
       smartCompactionClassifier: "Compaction classifier",
       smartCompactionNeedsContextProbability: "Needs-context probability",
-      smartCompactionMinAnswerConfidence: "Answer confidence floor",
-      smartCompactionMaxCandidates: "Max candidates",
+      smartCompactionMinAnswerConfidence: "Minimum answer confidence",
+      smartCompactionMinContextTokens: "Compaction minimum (tokens)",
+      smartCompactionMinContextFraction: "Compaction minimum (window fraction)",
+      smartCompactionNudgeContextTokens: "Context warning (tokens)",
+      smartCompactionNudgeContextFraction: "Context warning (window fraction)",
+      smartCompactionMaxCandidates: "Max items judged",
     },
     values: {
       on: "On",
@@ -85,7 +95,7 @@ function toggleSetting(config: TuiConfig, key: keyof TuiConfig["footerSegments"]
 function cycleIconMode(config: TuiConfig): TuiConfig {
   const order: IconMode[] = ["auto", "nerd", "ascii"];
   const currentIdx = order.indexOf(config.icons.mode);
-  const next = order[(currentIdx + 1) % order.length]!;
+  const next = order[(currentIdx + 1) % order.length] ?? order[0] ?? config.icons.mode;
   return { ...config, icons: { mode: next } };
 }
 
@@ -222,6 +232,9 @@ function buildFeaturesItems(config: TuiConfig, copy: SettingsCopy): SettingItem[
 /** Integer display for the max-candidates row. */
 const formatMaxCandidates = (value: number): string => String(value);
 
+/** Integer display for the token threshold rows. */
+const formatContextTokens = (value: number): string => String(value);
+
 function buildCompactionItems(
   config: TuiConfig,
   copy: SettingsCopy,
@@ -247,6 +260,26 @@ function buildCompactionItems(
       id: "smartCompactionMinAnswerConfidence",
       label: copy.labels.smartCompactionMinAnswerConfidence,
       currentValue: formatProbability(config.smartCompaction.minAnswerConfidence),
+    },
+    {
+      id: "smartCompactionMinContextTokens",
+      label: copy.labels.smartCompactionMinContextTokens,
+      currentValue: formatContextTokens(config.smartCompaction.minContextTokens),
+    },
+    {
+      id: "smartCompactionMinContextFraction",
+      label: copy.labels.smartCompactionMinContextFraction,
+      currentValue: formatProbability(config.smartCompaction.minContextFraction),
+    },
+    {
+      id: "smartCompactionNudgeContextTokens",
+      label: copy.labels.smartCompactionNudgeContextTokens,
+      currentValue: formatContextTokens(config.smartCompaction.nudgeContextTokens),
+    },
+    {
+      id: "smartCompactionNudgeContextFraction",
+      label: copy.labels.smartCompactionNudgeContextFraction,
+      currentValue: formatProbability(config.smartCompaction.nudgeContextFraction),
     },
     {
       id: "smartCompactionMaxCandidates",
@@ -412,6 +445,54 @@ export const makeSettingsUi = (
     rebuild("smartCompactionMaxCandidates");
   };
 
+  /** Step one of the four threshold rows by `delta` and repaint it. */
+  const adjustThreshold = (itemId: string, patch: Partial<TuiConfig["smartCompaction"]>): void => {
+    currentConfig = {
+      ...currentConfig,
+      smartCompaction: { ...currentConfig.smartCompaction, ...patch },
+    };
+    onChange(currentConfig);
+    rebuild(itemId);
+  };
+
+  const adjustMinContextTokens = (delta: number): void => {
+    const current = currentConfig.smartCompaction.minContextTokens;
+    adjustThreshold("smartCompactionMinContextTokens", {
+      minContextTokens: adjustContextTokens(
+        current,
+        delta,
+        MIN_CONTEXT_TOKENS_MIN,
+        MIN_CONTEXT_TOKENS_MAX,
+      ),
+    });
+  };
+
+  const adjustMinContextFraction = (delta: number): void => {
+    const current = currentConfig.smartCompaction.minContextFraction;
+    adjustThreshold("smartCompactionMinContextFraction", {
+      minContextFraction: adjustSmartCompactionProbability(current, delta),
+    });
+  };
+
+  const adjustNudgeContextTokens = (delta: number): void => {
+    const current = currentConfig.smartCompaction.nudgeContextTokens;
+    adjustThreshold("smartCompactionNudgeContextTokens", {
+      nudgeContextTokens: adjustContextTokens(
+        current,
+        delta,
+        NUDGE_CONTEXT_TOKENS_MIN,
+        NUDGE_CONTEXT_TOKENS_MAX,
+      ),
+    });
+  };
+
+  const adjustNudgeContextFraction = (delta: number): void => {
+    const current = currentConfig.smartCompaction.nudgeContextFraction;
+    adjustThreshold("smartCompactionNudgeContextFraction", {
+      nudgeContextFraction: adjustSmartCompactionProbability(current, delta),
+    });
+  };
+
   const applySetting = (itemId: string): void => {
     selectedItemByTab[tab] = itemId;
     // The numeric rows have no enumerated value: Enter/Space steps them up, and
@@ -428,6 +509,22 @@ export const makeSettingsUi = (
       adjustMaxCandidatesBy(MAX_CANDIDATES_STEP);
       return;
     }
+    if (itemId === "smartCompactionMinContextTokens") {
+      adjustMinContextTokens(CONTEXT_TOKENS_STEP);
+      return;
+    }
+    if (itemId === "smartCompactionMinContextFraction") {
+      adjustMinContextFraction(SMART_COMPACTION_PROBABILITY_STEP);
+      return;
+    }
+    if (itemId === "smartCompactionNudgeContextTokens") {
+      adjustNudgeContextTokens(CONTEXT_TOKENS_STEP);
+      return;
+    }
+    if (itemId === "smartCompactionNudgeContextFraction") {
+      adjustNudgeContextFraction(SMART_COMPACTION_PROBABILITY_STEP);
+      return;
+    }
     currentConfig = handleSettingChange(tab, itemId, currentConfig, classifierChoices);
     onChange(currentConfig);
     rebuild(itemId);
@@ -435,7 +532,7 @@ export const makeSettingsUi = (
 
   const switchTab = (offset: number): void => {
     const idx = tabs.indexOf(tab);
-    tab = tabs[(idx + offset + tabs.length) % tabs.length]!;
+    tab = tabs[(idx + offset + tabs.length) % tabs.length] ?? tab;
     rebuild();
   };
 
@@ -461,13 +558,21 @@ export const makeSettingsUi = (
           description: compact ? undefined : item.currentValue,
         }) as SelectItem,
     );
-    selectList = new SelectList(items, Math.min(items.length, 10), {
-      selectedPrefix: (t) => theme.fg("accent", t),
-      selectedText: (t) => theme.fg("accent", t),
-      description: (t) => theme.fg("muted", t),
-      scrollInfo: (t) => theme.fg("dim", t),
-      noMatch: (t) => theme.fg("warning", t),
-    });
+    selectList = new SelectList(
+      items,
+      Math.min(items.length, 10),
+      {
+        selectedPrefix: (t) => theme.fg("accent", t),
+        selectedText: (t) => theme.fg("accent", t),
+        description: (t) => theme.fg("muted", t),
+        scrollInfo: (t) => theme.fg("dim", t),
+        noMatch: (t) => theme.fg("warning", t),
+      },
+      // The compaction labels are longer than the default primary column
+      // (`Compaction minimum (window fraction)` is 35 cells); widen it so the
+      // row reads whole at a normal terminal width.
+      { maxPrimaryColumnWidth: 40 },
+    );
     const selectedIndex = items.findIndex((item) => item.value === preferredItemId);
     if (selectedIndex >= 0) {
       selectList.setSelectedIndex(selectedIndex);
@@ -547,6 +652,14 @@ export const makeSettingsUi = (
         adjustMinAnswerConfidence(sign * SMART_COMPACTION_PROBABILITY_STEP);
       } else if (selected === "smartCompactionMaxCandidates") {
         adjustMaxCandidatesBy(sign * MAX_CANDIDATES_STEP);
+      } else if (selected === "smartCompactionMinContextTokens") {
+        adjustMinContextTokens(sign * CONTEXT_TOKENS_STEP);
+      } else if (selected === "smartCompactionMinContextFraction") {
+        adjustMinContextFraction(sign * SMART_COMPACTION_PROBABILITY_STEP);
+      } else if (selected === "smartCompactionNudgeContextTokens") {
+        adjustNudgeContextTokens(sign * CONTEXT_TOKENS_STEP);
+      } else if (selected === "smartCompactionNudgeContextFraction") {
+        adjustNudgeContextFraction(sign * SMART_COMPACTION_PROBABILITY_STEP);
       } else {
         selectList.handleInput?.(data);
       }

@@ -58,6 +58,19 @@ wrapper object it was given, so an unbound class method would lose `this`.
 `makeBorderedBox` and `defineComponent` build closure components that carry
 no `this` and survive any hand-off.
 
+## The `/settings` command
+
+`/settings` opens the TUI settings UI and writes `tui.json` in the pi agent
+directory. The **Compaction** tab is shown only when the tracker extension is
+loaded. It carries nine rows: the on/off switch, the classifier choice,
+`Needs-context probability`, `Minimum answer confidence`, `Compaction minimum
+(tokens)`, `Compaction minimum (window fraction)`, `Context warning (tokens)`,
+`Context warning (window fraction)` and `Max items judged`. The four threshold
+rows take `+`/`-` steps (10,000 tokens or 0.05 of the window); the token rows
+clamp to 10,000–1,000,000 and 10,000–2,000,000, and the fraction rows to
+0.05–0.95. The tracker reads the same keys; `packages/tracker/README.md` holds
+the full table.
+
 ## Development
 
 | Command             | Purpose                                      |

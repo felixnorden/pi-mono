@@ -73,8 +73,8 @@ const IMAGE_MIME_BY_EXT: Readonly<Record<string, string>> = {
  */
 export function mimeFromPath(path: string): string | undefined {
   const lower = path.toLowerCase();
-  for (const ext of Object.keys(IMAGE_MIME_BY_EXT)) {
-    if (lower.endsWith(ext)) return IMAGE_MIME_BY_EXT[ext]!;
+  for (const [ext, mime] of Object.entries(IMAGE_MIME_BY_EXT)) {
+    if (lower.endsWith(ext)) return mime;
   }
   return undefined;
 }

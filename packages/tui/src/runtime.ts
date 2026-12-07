@@ -207,7 +207,8 @@ export const platformRuntimeEnv = (
     }
     if (def.extensions !== undefined && def.extensions.length > 0) {
       const entries = yield* readDirectory(fs, cwd);
-      if (entries.some((entry) => def.extensions!.some((ext) => entry.endsWith(ext)))) {
+      const extensions = def.extensions ?? [];
+      if (entries.some((entry) => extensions.some((ext) => entry.endsWith(ext)))) {
         return true;
       }
     }

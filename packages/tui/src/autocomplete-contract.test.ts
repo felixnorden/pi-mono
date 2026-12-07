@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { Result } from "effect";
 import { SelectList } from "@earendil-works/pi-tui";
 import {
   decodeAutocompleteInternals,
@@ -68,8 +69,10 @@ it("inspect reports ok with the decoded view on a matching editor", () => {
   const inspection = inspectAutocompleteInternals(
     editorWith({ autocompleteList: { render: () => ["item"] } }),
   );
-  assert.strictEqual(inspection.ok, true);
-  if (inspection.ok) assert.strictEqual(inspection.view.autocompleteList?.render(10)[0], "item");
+  assert.strictEqual(Result.isSuccess(inspection), true);
+  if (Result.isSuccess(inspection)) {
+    assert.strictEqual(inspection.success.autocompleteList?.render(10)[0], "item");
+  }
 });
 
 it("inspect reports a non-empty issue with the field path on a mismatch", () => {
@@ -79,10 +82,10 @@ it("inspect reports a non-empty issue with the field path on a mismatch", () => 
       autocompletePrefix: "@src/",
     }),
   );
-  assert.strictEqual(inspection.ok, false);
-  if (!inspection.ok) {
-    assert.strictEqual(inspection.issue.length > 0, true);
-    assert.strictEqual(inspection.issue.includes("autocompleteList"), true);
+  assert.strictEqual(Result.isFailure(inspection), true);
+  if (Result.isFailure(inspection)) {
+    assert.strictEqual(inspection.failure.length > 0, true);
+    assert.strictEqual(inspection.failure.includes("autocompleteList"), true);
   }
 });
 
@@ -103,10 +106,10 @@ it("accepts a real SelectList instance (prototype render) and preserves identity
     autocompleteList: list,
     autocompletePrefix: "@",
   });
-  assert.strictEqual(inspection.ok, true);
-  if (inspection.ok) {
-    assert.strictEqual(inspection.view.autocompleteList, list);
-    const lines = inspection.view.autocompleteList?.render(20) ?? [];
+  assert.strictEqual(Result.isSuccess(inspection), true);
+  if (Result.isSuccess(inspection)) {
+    assert.strictEqual(inspection.success.autocompleteList, list);
+    const lines = inspection.success.autocompleteList?.render(20) ?? [];
     assert.strictEqual(lines.length > 0, true);
     assert.strictEqual(
       lines.some((line) => line.includes("A")),

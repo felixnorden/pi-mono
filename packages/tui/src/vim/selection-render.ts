@@ -52,7 +52,9 @@ export function paintVisibleSpan(
       i += escLen;
       continue;
     }
-    const width = visibleWidth(line[i]!);
+    const char = line[i];
+    if (char === undefined) break;
+    const width = visibleWidth(char);
     if (startRaw < 0 && visible + width > from) startRaw = i;
     visible += width;
     lastVisibleEnd = i + 1;

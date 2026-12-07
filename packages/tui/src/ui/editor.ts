@@ -8,6 +8,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { Color, EditorTheme, TUI } from "@earendil-works/pi-tui";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { Result } from "effect";
 import {
   inspectAutocompleteInternals,
   type AutocompleteInternals,
@@ -233,16 +234,16 @@ export class TuiEditor extends CustomEditor {
    */
   private getAutocompleteView(): AutocompleteInternals | undefined {
     const inspection = inspectAutocompleteInternals(this);
-    if (inspection.ok) {
+    if (Result.isSuccess(inspection)) {
       // Both fields are set and cleared together in the built-in editor, so
       // active suggestions without a render-able list mean a rename/shape
       // change rather than a transient in-flight state.
-      if (this.isShowingAutocomplete() && inspection.view.autocompleteList === undefined) {
+      if (this.isShowingAutocomplete() && inspection.success.autocompleteList === undefined) {
         this.reportAutocompleteMismatch("autocomplete is active but no render-able list was found");
       }
-      return inspection.view;
+      return inspection.success;
     }
-    this.reportAutocompleteMismatch(inspection.issue);
+    this.reportAutocompleteMismatch(inspection.failure);
     return undefined;
   }
 
@@ -450,9 +451,7 @@ export class TuiEditor extends CustomEditor {
       );
       result.push(...box.render(width));
     } else {
-      for (let i = bottomIdx + 1; i < baseLines.length; i++) {
-        result.push(baseLines[i]!);
-      }
+      result.push(...baseLines.slice(bottomIdx + 1));
     }
 
     return result.map((line) => truncateToWidth(line, width, ""));

@@ -102,6 +102,10 @@ const config: TuiConfig = {
     needsContextProbabilityThreshold: 0.5,
     minAnswerConfidence: 0.5,
     maxCandidates: 8,
+    minContextTokens: 100_000,
+    minContextFraction: 0.2,
+    nudgeContextTokens: 450_000,
+    nudgeContextFraction: 0.7,
   },
 };
 const getConfig = () => config;

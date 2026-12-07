@@ -59,13 +59,14 @@ export function truncatePath(path: string, maxLen: number): string {
   const tail: string[] = [];
   let tailLen = 0;
   for (let i = parts.length - 1; i >= 1; i--) {
-    const seg = parts[i]!;
+    const seg = parts[i];
+    if (seg === undefined) break;
     const segWidth = visibleWidth(seg);
     if (tailLen + segWidth + 4 > maxLen) break;
     tail.unshift(seg);
     tailLen += segWidth + 1;
   }
-  const head = parts[0]!;
+  const head = parts[0] ?? "";
   const result = `${head}${sepChar}${ellipsis}${sepChar}${tail.join(sepChar)}`;
   return visibleWidth(result) > maxLen
     ? sliceByColumn(result, 0, maxLen - 3, true) + ellipsis
@@ -208,7 +209,8 @@ export function isEditorBorderLine(line: string): boolean {
  */
 export function findBottomBorderIndex(lines: string[]): number {
   for (let i = lines.length - 1; i >= 1; i--) {
-    if (isEditorBorderLine(lines[i]!)) return i;
+    const line = lines[i];
+    if (line !== undefined && isEditorBorderLine(line)) return i;
   }
   return Math.max(0, lines.length - 1);
 }

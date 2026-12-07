@@ -54,12 +54,11 @@ export type AutocompleteInternals = (typeof AutocompleteInternals)["Type"];
  */
 export function decodeAutocompleteInternals(target: unknown): AutocompleteInternals | undefined {
   const inspection = inspectAutocompleteInternals(target);
-  return inspection.ok ? inspection.view : undefined;
+  return Result.isSuccess(inspection) ? inspection.success : undefined;
 }
 
-export type AutocompleteInternalsInspection =
-  | { readonly ok: true; readonly view: AutocompleteInternals }
-  | { readonly ok: false; readonly issue: string };
+/** The decoded view, or the reason the editor no longer matches the contract. */
+export type AutocompleteInternalsInspection = Result.Result<AutocompleteInternals, string>;
 
 /**
  * Decode an editor instance against the contract, keeping the failure
@@ -68,8 +67,8 @@ export type AutocompleteInternalsInspection =
  */
 export function inspectAutocompleteInternals(target: unknown): AutocompleteInternalsInspection {
   const result = Schema.decodeUnknownResult(AutocompleteInternals)(target);
-  if (Result.isSuccess(result)) return { ok: true, view: result.success };
-  return { ok: false, issue: describeIssue(result.failure.issue) };
+  if (Result.isSuccess(result)) return Result.succeed(result.success);
+  return Result.fail(describeIssue(result.failure.issue));
 }
 
 function describeIssue(issue: SchemaIssue.Issue, depth = 0): string {

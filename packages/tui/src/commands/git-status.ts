@@ -171,8 +171,8 @@ export function parseFileLines(lines: ReadonlyArray<string>): FileCounts {
   const counts = FileCounts.empty();
   for (const line of lines) {
     if (line.length < 3 || line.startsWith("#")) continue; // skip empty and header lines
-    const x = line[0]!;
-    const y = line[1]!;
+    const x = line.charAt(0);
+    const y = line.charAt(1);
     if (x === "U" || y === "U" || (x === "C" && y === "C")) counts.conflicted++;
     else if (x === "?" && y === "?") counts.untracked++;
     else if (x === "R") counts.renamed++;

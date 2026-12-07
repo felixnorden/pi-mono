@@ -585,6 +585,12 @@ it.effect("the shared contract fixture decodes into the smart-compaction section
     assert.strictEqual(config.smartCompaction.needsContextProbabilityThreshold, 0.5);
     assert.strictEqual(config.smartCompaction.minAnswerConfidence, 0.5);
     assert.strictEqual(config.smartCompaction.maxCandidates, 8);
+    // The four threshold keys are pinned by the fixture, so both suites read
+    // the same names and defaults.
+    assert.strictEqual(config.smartCompaction.minContextTokens, 100_000);
+    assert.strictEqual(config.smartCompaction.minContextFraction, 0.2);
+    assert.strictEqual(config.smartCompaction.nudgeContextTokens, 450_000);
+    assert.strictEqual(config.smartCompaction.nudgeContextFraction, 0.7);
   }).pipe(Effect.provide(NodeFileSystem.layer)),
 );
 
@@ -596,6 +602,10 @@ it("a config file without the smart-compaction section applies the smart-compact
     needsContextProbabilityThreshold: 0.5,
     minAnswerConfidence: 0.5,
     maxCandidates: 8,
+    minContextTokens: 100_000,
+    minContextFraction: 0.2,
+    nudgeContextTokens: 450_000,
+    nudgeContextFraction: 0.7,
   });
 });
 
@@ -609,7 +619,39 @@ it("an encoded default config carries all smart-compaction keys", () => {
     needsContextProbabilityThreshold: 0.5,
     minAnswerConfidence: 0.5,
     maxCandidates: 8,
+    minContextTokens: 100_000,
+    minContextFraction: 0.2,
+    nudgeContextTokens: 450_000,
+    nudgeContextFraction: 0.7,
   });
+});
+
+it("a config file keeps valid threshold values and defaults each bad one alone", () => {
+  const kept = applyDefaults({
+    smartCompaction: {
+      minContextTokens: 120_000,
+      minContextFraction: 0.25,
+      nudgeContextTokens: 500_000,
+      nudgeContextFraction: 0.75,
+    },
+  });
+  assert.strictEqual(kept.smartCompaction.minContextTokens, 120_000);
+  assert.strictEqual(kept.smartCompaction.minContextFraction, 0.25);
+  assert.strictEqual(kept.smartCompaction.nudgeContextTokens, 500_000);
+  assert.strictEqual(kept.smartCompaction.nudgeContextFraction, 0.75);
+
+  const mixed = applyDefaults({
+    smartCompaction: { minContextTokens: 120_000, minContextFraction: 1.5 },
+  });
+  assert.strictEqual(mixed.smartCompaction.minContextTokens, 120_000);
+  assert.strictEqual(mixed.smartCompaction.minContextFraction, 0.2);
+});
+
+it("a non-positive token threshold falls back to the default", () => {
+  for (const invalid of [0, -1, 1.5]) {
+    const config = applyDefaults({ smartCompaction: { minContextTokens: invalid } });
+    assert.strictEqual(config.smartCompaction.minContextTokens, 100_000);
+  }
 });
 
 it("an encoded default config omits the legacy probability aliases", () => {
@@ -707,6 +749,7 @@ it.effect("save keeps a chosen classifier through a load round trip", () =>
         yield* svc.save({
           ...DEFAULT_CONFIG,
           smartCompaction: {
+            ...DEFAULT_CONFIG.smartCompaction,
             enabled: false,
             classifier: "typesafe/jev-latest",
             needsContextProbabilityThreshold: 0.8,
@@ -718,6 +761,7 @@ it.effect("save keeps a chosen classifier through a load round trip", () =>
       }),
     );
     assert.deepStrictEqual(config.smartCompaction, {
+      ...DEFAULT_CONFIG.smartCompaction,
       enabled: false,
       classifier: "typesafe/jev-latest",
       needsContextProbabilityThreshold: 0.8,
