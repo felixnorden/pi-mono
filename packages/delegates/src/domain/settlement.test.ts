@@ -138,6 +138,7 @@ it("a turn-limit run records the budget text as its detail", async () => {
 
 it("a package-native failure keeps its diagnostic text under reason internal", async () => {
   let release = (): void => {};
+  // oxlint-disable-next-line effecttsgo/new-promise -- the host double's whole contract is a promise the test releases by hand
   const held = new Promise<void>((resolve) => {
     release = resolve;
   });

@@ -270,6 +270,7 @@ it.effect("an end stops the consumer before the detaches", () =>
         reads += 1;
         if (reads === 1) return Promise.resolve(oneRunningView());
         Deferred.doneUnsafe(readStarted, Exit.void);
+        // oxlint-disable-next-line effecttsgo/new-promise -- the view seam returns a Promise the test settles by hand
         return new Promise<SessionView>((resolve) => {
           resolveRead = resolve;
         });

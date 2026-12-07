@@ -335,21 +335,27 @@ const budgetOf = (input: {
 export const DETACHED_ADMIT_MS = 5_000;
 
 /** Waits, bounded, until the run's children are claimed: a detached group's whole wait. */
-export const awaitChildren = async (
+export const awaitChildren = (
   runtime: SessionRuntime,
   runId: string,
   count: number,
   boundMs: number = DETACHED_ADMIT_MS,
-): Promise<void> => {
-  const deadline = runtime.now() + boundMs;
-  while (runtime.now() < deadline) {
-    const doc = await runtime.snapshot(RunDoc, runId);
-    if ((doc?.childRunIds.length ?? 0) >= count) return;
-    await new Promise<void>((resolve) => {
-      runtime.timers.setTimeout(resolve, 10);
-    });
-  }
-};
+): Promise<void> =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const deadline = runtime.now() + boundMs;
+      while (runtime.now() < deadline) {
+        const doc = yield* Effect.promise(() => runtime.snapshot(RunDoc, runId));
+        if ((doc?.childRunIds.length ?? 0) >= count) return;
+        // The wait arms the injected timer, so the loop sees the same clock the
+        // rest of the domain does; interrupting the fiber clears it.
+        yield* Effect.callback<void>((resume) => {
+          const handle = runtime.timers.setTimeout(() => resume(Effect.void), 10);
+          return Effect.sync(() => runtime.timers.clearTimeout(handle));
+        });
+      }
+    }),
+  );
 
 /**
  * Wait enters the frozen wait unchanged; detached returns the opening view at

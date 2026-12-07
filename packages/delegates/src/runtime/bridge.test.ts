@@ -40,6 +40,7 @@ it.effect("interrupting the effect aborts the operation's signal once", () => {
   const entered = Deferred.makeUnsafe<void>();
   const calls: HarnessCalls = {
     call: <A>(_operation: (context: Context) => Promise<A>, signal?: AbortSignal) =>
+      // oxlint-disable-next-line effecttsgo/new-promise -- the harness seam is a Promise API; the double resolves it on abort
       new Promise<A>((resolve) => {
         signal?.addEventListener("abort", () => {
           aborts += 1;

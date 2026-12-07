@@ -528,38 +528,42 @@ type CallOutcome =
  * Bounds one server call by the server's timeout and the run's cancellation. The losing promise
  * is abandoned: a call that never answers no longer holds the child.
  */
-const boundedCall = async (
+const boundedCall = (
   call: Promise<CallToolResult>,
   signal: AbortSignal | undefined,
   timers: Timers,
   timeoutMs: number,
-): Promise<CallOutcome> => {
-  let handle: unknown;
-  let onAbort: (() => void) | undefined;
-  const races: Promise<CallOutcome>[] = [
-    call.then(
-      (result) => ({ kind: "result" as const, result }),
-      (error: unknown) => ({ kind: "error" as const, error }),
-    ),
-    new Promise<CallOutcome>((resolve) => {
-      handle = timers.setTimeout(() => resolve({ kind: "timeout" }), timeoutMs);
-    }),
-  ];
-  if (signal !== undefined) {
-    races.push(
-      new Promise<CallOutcome>((resolve) => {
-        onAbort = () => resolve({ kind: "aborted" });
-        signal.addEventListener("abort", onAbort, { once: true });
+): Promise<CallOutcome> =>
+  Effect.runPromise(
+    Effect.raceAll([
+      // The call's rejection is a value, not an error-channel entry, so the race
+      // keeps one shape whether the server answered, failed, timed out or aborted.
+      Effect.promise(() =>
+        call.then(
+          (result) => ({ kind: "result" as const, result }),
+          (error: unknown) => ({ kind: "error" as const, error }),
+        ),
+      ),
+      // The timer and the abort are waits, so they become effects whose
+      // interruption clears the handle and the listener the race leaves behind.
+      Effect.callback<CallOutcome>((resume) => {
+        const handle = timers.setTimeout(
+          () => resume(Effect.succeed({ kind: "timeout" })),
+          timeoutMs,
+        );
+        return Effect.sync(() => timers.clearTimeout(handle));
       }),
-    );
-  }
-  try {
-    return await Promise.race(races);
-  } finally {
-    timers.clearTimeout(handle);
-    if (onAbort !== undefined) signal?.removeEventListener("abort", onAbort);
-  }
-};
+      ...(signal === undefined
+        ? []
+        : [
+            Effect.callback<CallOutcome>((resume) => {
+              const onAbort = () => resume(Effect.succeed({ kind: "aborted" as const }));
+              signal.addEventListener("abort", onAbort, { once: true });
+              return Effect.sync(() => signal.removeEventListener("abort", onAbort));
+            }),
+          ]),
+    ]),
+  );
 
 /**
  * One durable tool over one server tool. `replay: "unsafe"`: a call has external effects, so an
@@ -822,26 +826,29 @@ const watchLiveness = (
   return liveness;
 };
 
-const raceConnect = async (
+const raceConnect = (
   work: Promise<McpClientPort>,
   timers: Timers,
 ): Promise<
   { kind: "value"; value: McpClientPort } | { kind: "error"; error: unknown } | { kind: "timeout" }
-> => {
-  let handle: unknown;
-  const settled = work.then(
-    (value) => ({ kind: "value" as const, value }),
-    (error: unknown) => ({ kind: "error" as const, error }),
+> =>
+  Effect.runPromise(
+    Effect.raceAll([
+      Effect.promise(() =>
+        work.then(
+          (value) => ({ kind: "value" as const, value }),
+          (error: unknown) => ({ kind: "error" as const, error }),
+        ),
+      ),
+      Effect.callback<{ kind: "timeout" }>((resume) => {
+        const handle = timers.setTimeout(
+          () => resume(Effect.succeed({ kind: "timeout" as const })),
+          CONNECT_TIMEOUT_MS,
+        );
+        return Effect.sync(() => timers.clearTimeout(handle));
+      }),
+    ]),
   );
-  const deadline = new Promise<{ kind: "timeout" }>((resolve) => {
-    handle = timers.setTimeout(() => resolve({ kind: "timeout" }), CONNECT_TIMEOUT_MS);
-  });
-  try {
-    return await Promise.race([settled, deadline]);
-  } finally {
-    timers.clearTimeout(handle);
-  }
-};
 
 /** Connects one entry, lists its visible tools and degrades it on any failure. */
 const connectOne = async (

@@ -1,5 +1,6 @@
 // Each test is its own entry point: it builds a fresh layer for one scenario and
 // runs its effects inside it, so providing there is the pattern the rule allows.
+/* oxlint-disable effecttsgo/new-promise -- these doubles hold a Promise-shaped host API, so the promise is the double's contract */
 /* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it } from "@effect/vitest";
 import { Effect, Fiber, Option } from "effect";

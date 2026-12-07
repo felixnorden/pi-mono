@@ -217,6 +217,7 @@ it("chooses the last valid object after prose with two objects", () => {
 
 const deferred = (): { readonly promise: Promise<void>; readonly release: () => void } => {
   let release: () => void = () => {};
+  // oxlint-disable-next-line effecttsgo/new-promise -- the host double's whole contract is a promise the test releases by hand
   const promise = new Promise<void>((resolve) => {
     release = resolve;
   });

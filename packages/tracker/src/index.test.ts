@@ -6,6 +6,7 @@
  * contract broke once: the scalar form returned one `TodoItem`, the renderer
  * called `.map` on it, and the tool failed with `items.map is not a function`.
  */
+/* oxlint-disable effecttsgo/new-promise -- these doubles hold a Promise-shaped host API, so the promise is the double's contract */
 import {
   type AgentBeforeSettleEvent,
   type AgentToolResult,
