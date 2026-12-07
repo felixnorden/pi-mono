@@ -139,7 +139,7 @@ it("an inline definition cannot carry extensions or approval", () => {
       caught = error;
     }
     assert.ok(
-      caught instanceof DefinitionFieldNotAllowed &&
+      Schema.is(DefinitionFieldNotAllowed)(caught) &&
         caught.field === field &&
         caught.message.includes(field),
       `${field} was not refused`,
@@ -177,7 +177,7 @@ it("an inline definition cannot declare a turn budget", () => {
     caught = error;
   }
   assert.ok(
-    caught instanceof DefinitionFieldNotAllowed &&
+    Schema.is(DefinitionFieldNotAllowed)(caught) &&
       caught.field === "maxTurns" &&
       caught.message.includes("maxTurns"),
     "maxTurns was not refused",

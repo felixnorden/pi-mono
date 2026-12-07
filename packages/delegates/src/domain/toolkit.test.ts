@@ -1,7 +1,7 @@
 import type { AgentChange, Extension, ToolRegistration } from "@earendil-works/pi-durable";
 import { assert, it } from "@effect/vitest";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
-import { Effect, Result } from "effect";
+import { Effect, Result, Schema } from "effect";
 import { definitionPairArbitrary } from "../../test-support/arbitraries.ts";
 import {
   createCatalogue,
@@ -60,7 +60,7 @@ it.effect("a definition's tools replace the inherited selection", () =>
 it.effect("an unresolved name fails and lists the available names", () =>
   Effect.gen(function* () {
     const failure = yield* bindToolkit(scout, resolver([], ["bash"])).pipe(Effect.flip);
-    assert.ok(failure instanceof ToolkitUnresolved);
+    assert.ok(Schema.is(ToolkitUnresolved)(failure));
     assert.ok(failure.message.includes(CODING_EXTENSION), failure.message);
     assert.ok(failure.message.includes("bash"), failure.message);
   }),
@@ -144,7 +144,7 @@ it.prop(
     ).pipe(Effect.result, Effect.runSync);
     if (widening.length > 0) {
       assert.ok(Result.isFailure(outcome), "an inline definition with extra tools must be refused");
-      assert.ok(outcome.failure instanceof DefinitionWidened);
+      assert.ok(Schema.is(DefinitionWidened)(outcome.failure));
       return;
     }
     assert.ok(Result.isSuccess(outcome));
@@ -173,7 +173,7 @@ it("an inline definition that adds a registered tool is refused", async () => {
     createCatalogue(),
     host,
   ).pipe(Effect.flip, Effect.runPromise);
-  assert.ok(failure instanceof DefinitionWidened);
+  assert.ok(Schema.is(DefinitionWidened)(failure));
   assert.ok(failure.message.includes("bash"), failure.message);
 });
 

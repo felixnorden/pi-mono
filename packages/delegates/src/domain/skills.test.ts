@@ -1,7 +1,7 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { defineDoc, MemoryStorage, type JsonObject } from "@earendil-works/pi-durable";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import { assert, it } from "@effect/vitest";
 import { join, makeDir, makeTempDir, removePath, writeText } from "../../test-support/platform.ts";
 import { rejects, throws } from "../../test-support/assertions.ts";
@@ -210,7 +210,7 @@ it("an inline definition cannot declare skills", () => {
         tools: ["read"],
         skills: ["alpha"],
       }),
-    (error: unknown) => error instanceof DefinitionFieldNotAllowed && error.field === "skills",
+    (error: unknown) => Schema.is(DefinitionFieldNotAllowed)(error) && error.field === "skills",
   );
 });
 
@@ -222,7 +222,7 @@ it("an unknown skill name fails before any run is claimed", async () => {
     await rejects(
       launch({ kind: "single", agent: "tester", task: "look" }, launchDeps(runtime, definition)),
       (error: unknown) =>
-        error instanceof ToolkitUnresolved &&
+        Schema.is(ToolkitUnresolved)(error) &&
         error.message.includes("gamma") &&
         error.message.includes("alpha"),
     );
@@ -277,7 +277,7 @@ it("an empty catalogue names no available skills", async () => {
     }),
     resolver,
   ).pipe(Effect.flip, Effect.runPromise);
-  assert.ok(failure instanceof ToolkitUnresolved);
+  assert.ok(Schema.is(ToolkitUnresolved)(failure));
   assert.ok(failure.message.endsWith("Available skills: (none)."), failure.message);
 });
 

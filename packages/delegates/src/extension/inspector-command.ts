@@ -372,7 +372,7 @@ const activate = async (
     snapshot = await Effect.runPromise(opened.service.snapshot);
   } catch (error) {
     // The failure keeps its type: a read that failed says so, in one log entry.
-    if (error instanceof InspectorReadFailed) {
+    if (Schema.is(InspectorReadFailed)(error)) {
       runtime.log.write("error", "inspector.read_failed", errorFields(error));
     }
     const line = endNotice({

@@ -13,7 +13,7 @@ import {
   setCapabilities,
   Text,
 } from "@earendil-works/pi-tui";
-import { Context, Effect, PlatformError } from "effect";
+import { Context, Effect, PlatformError, Schema } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import type { Component } from "@earendil-works/pi-tui";
 import {
@@ -431,7 +431,7 @@ it.effect("read fails with PreviewReadError when an image file is missing", () =
         onSuccess: () => undefined,
       }),
     );
-    assert.ok(err instanceof PreviewReadError);
+    assert.ok(Schema.is(PreviewReadError)(err));
     assert.strictEqual(err.path, "/missing.png");
   }),
 );
@@ -453,7 +453,7 @@ it.effect("read fails with PreviewReadError when the file is missing", () =>
         onSuccess: () => undefined,
       }),
     );
-    assert.ok(err instanceof PreviewReadError);
+    assert.ok(Schema.is(PreviewReadError)(err));
     assert.strictEqual(err.path, "/missing.md");
     assert.strictEqual(typeof err.message === "string" && err.message.length > 0, true);
   }),
@@ -480,7 +480,7 @@ it.effect("read fails with PreviewReadError on a permission error", () =>
         onSuccess: () => undefined,
       }),
     );
-    assert.ok(err instanceof PreviewReadError);
+    assert.ok(Schema.is(PreviewReadError)(err));
     assert.strictEqual(err.path, "/denied.md");
   }),
 );

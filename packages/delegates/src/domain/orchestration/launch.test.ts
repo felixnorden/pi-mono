@@ -2,6 +2,7 @@
 import { AgentDoc, MemoryStorage } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { assert, it } from "@effect/vitest";
+import { Schema } from "effect";
 import { makeTempDir } from "../../../test-support/platform.ts";
 import { rejects } from "../../../test-support/assertions.ts";
 import { stubHostSource, type StubModelSource } from "../../../test-support/stub-model-source.ts";
@@ -94,7 +95,7 @@ it("a launch fails before task creation when the host model is empty", async () 
         },
       ),
       (error: unknown) =>
-        error instanceof HostModelMissing &&
+        Schema.is(HostModelMissing)(error) &&
         error.message.includes("scout") &&
         error.message.includes("model.provider") &&
         error.message.includes("model.modelId"),

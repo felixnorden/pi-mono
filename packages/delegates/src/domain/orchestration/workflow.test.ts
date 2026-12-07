@@ -7,7 +7,7 @@ import type { Message } from "@earendil-works/pi-ai";
 import { assert, it } from "@effect/vitest";
 import { makeTempDir } from "../../../test-support/platform.ts";
 import { rejects, throws } from "../../../test-support/assertions.ts";
-import { Effect, Layer, Ref } from "effect";
+import { Effect, Layer, Ref, Schema } from "effect";
 import { stubHostSource, type StubModelSource } from "../../../test-support/stub-model-source.ts";
 import { createCatalogue, defineAgent, decodeInlineDefinition } from "../definitions.ts";
 import { RUN_TOOL_NAMES, CODING_EXTENSION } from "../names.ts";
@@ -236,7 +236,7 @@ it("a definition without code mode refuses a workflow launch", async () => {
     await rejects(
       launch({ kind: "workflow", agent: "scout", script: "return 1" }, deps(runtime)),
       (error: unknown) =>
-        error instanceof WorkflowNotEnabled &&
+        Schema.is(WorkflowNotEnabled)(error) &&
         error.message.includes("scout") &&
         error.message.includes('codemode: "runs"'),
     );
@@ -291,7 +291,7 @@ it("a codemode definition refuses a single launch", async () => {
     await rejects(
       launch({ kind: "single", agent: "composer", task: "hello" }, deps(runtime)),
       (error: unknown) =>
-        error instanceof WorkflowOnly &&
+        Schema.is(WorkflowOnly)(error) &&
         error.message.includes("composer") &&
         error.message.includes('kind: "workflow"'),
     );
@@ -309,11 +309,11 @@ it("a codemode definition refuses a fanout and a review launch", async () => {
         { kind: "fanout", lane: "workflow", agents: [{ agent: "composer", task: "a" }] },
         deps(runtime),
       ),
-      (error: unknown) => error instanceof WorkflowOnly && error.message.includes("composer"),
+      (error: unknown) => Schema.is(WorkflowOnly)(error) && error.message.includes("composer"),
     );
     await rejects(
       launch({ kind: "review", task: "a", reviewers: [{ agent: "composer" }] }, deps(runtime)),
-      (error: unknown) => error instanceof WorkflowOnly && error.message.includes("composer"),
+      (error: unknown) => Schema.is(WorkflowOnly)(error) && error.message.includes("composer"),
     );
     assert.strictEqual(await runtime.snapshot(RunIndexDoc), undefined);
   } finally {
@@ -326,7 +326,7 @@ it("a script over 64 KiB is refused", async () => {
   try {
     await rejects(
       launch({ kind: "workflow", agent: "composer", script: "x".repeat(65_537) }, deps(runtime)),
-      (error: unknown) => error instanceof WorkflowTooLarge && error.message.includes("65536"),
+      (error: unknown) => Schema.is(WorkflowTooLarge)(error) && error.message.includes("65536"),
     );
     assert.strictEqual(await runtime.snapshot(RunIndexDoc), undefined);
   } finally {
@@ -352,7 +352,7 @@ it("codemode and runs are reserved extension names", async () => {
       bindToolkit({ ...composer, codemode: undefined, extensions: ["runs"] }, resolver),
     ),
     (error: unknown) =>
-      error instanceof ToolkitUnresolved &&
+      Schema.is(ToolkitUnresolved)(error) &&
       error.message.includes("runs") &&
       error.message.includes("codemode"),
   );
@@ -841,7 +841,7 @@ it("a service method refuses an unknown run", async () => {
         );
       }).pipe(Effect.provide(workflowLayerFor(runtime))),
     );
-    assert.ok(error instanceof RunNotFound, String(error));
+    assert.ok(Schema.is(RunNotFound)(error), String(error));
     assert.ok(error.message.includes("run:missing#1"), error.message);
   } finally {
     await runtime.close();
@@ -1261,7 +1261,7 @@ it("a gate is refused when the conversation has no toolkit", async () => {
         );
       }).pipe(Effect.provide(workflowLayerFor(runtime))),
     );
-    assert.ok(error instanceof WorkflowRefused, String(error));
+    assert.ok(Schema.is(WorkflowRefused)(error), String(error));
     assert.strictEqual(error.reason, "unknown-gate");
     assert.strictEqual(await runtime.snapshot(GateIndexDoc), undefined);
   } finally {
@@ -1337,7 +1337,7 @@ it("a script steers and stops a child", async () => {
         );
       }).pipe(Effect.provide(workflowLayerFor(runtime))),
     );
-    assert.ok(refused instanceof RunNotRunning, String(refused));
+    assert.ok(Schema.is(RunNotRunning)(refused), String(refused));
   } finally {
     await runtime.close();
   }

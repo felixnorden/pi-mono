@@ -2,7 +2,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { AgentDoc } from "@earendil-works/pi-durable";
 import { assert, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import {
   join,
   makeDir,
@@ -142,7 +142,7 @@ it("a steer without a message is refused and the session still reads", async () 
         wait: { policy: "settle", waitMs: 1_000 },
       }),
       (error: unknown) =>
-        error instanceof InvalidControlRequest &&
+        Schema.is(InvalidControlRequest)(error) &&
         error.message.includes("steer") &&
         error.message.includes("message"),
     );
@@ -365,7 +365,7 @@ it("a stored resume input that no longer matches its shape is refused", () => {
     { runId: "r", definition: { name: 1 } },
   ];
   for (const input of bad) {
-    const refused = (error: unknown): boolean => error instanceof RunNotResumable;
+    const refused = (error: unknown): boolean => Schema.is(RunNotResumable)(error);
     throws(() => decodeStoredInput(RunInputSchema, input, "r"), refused);
     throws(() => decodeStoredInput(FanoutInputSchema, input, "r"), refused);
   }
@@ -452,7 +452,7 @@ it("resume refuses a live run without waiting", async () => {
         { action: "resume", run: result.view.runId },
         { runtime, wait: { policy: "settle", waitMs: 10_000 } },
       ),
-      (error: unknown) => error instanceof RunNotResumable && error.message.includes("running"),
+      (error: unknown) => Schema.is(RunNotResumable)(error) && error.message.includes("running"),
     );
     assert.deepStrictEqual(
       entries.filter((entry) => entry.code.startsWith("wait.")),
@@ -602,7 +602,8 @@ it("a refused resume records the names that no longer resolve", async () => {
           { action: "resume", run: result.view.runId },
           { runtime, wait: { policy: "settle", waitMs: 1_000 } },
         ),
-        (error: unknown) => error instanceof RunNotResumable && error.message.includes("gone-tool"),
+        (error: unknown) =>
+          Schema.is(RunNotResumable)(error) && error.message.includes("gone-tool"),
       );
     await refuse();
     await refuse();
@@ -749,7 +750,7 @@ it("a steer refuses a run whose declared skill was deleted", async () => {
         { action: "steer", run: result.view.runId, message: "again" },
         { runtime, wait: { policy: "settle", waitMs: 1_000 } },
       ),
-      (error: unknown) => error instanceof RunNotRunning && error.message.includes("alpha"),
+      (error: unknown) => Schema.is(RunNotRunning)(error) && error.message.includes("alpha"),
     );
   } finally {
     await runtime.close();
@@ -958,7 +959,7 @@ it("a second answer is refused", async () => {
         { run: launched.view.runId, request, answer: "production", sessionId: runtime.sessionId },
         runtime,
       ),
-      (error) => error instanceof RequestAlreadyAnswered,
+      (error) => Schema.is(RequestAlreadyAnswered)(error),
     );
     const record = await runtime.snapshot(RequestDoc, request);
     assert.strictEqual(record?.answer, "staging");
@@ -1012,7 +1013,7 @@ it("an unknown request is refused", async () => {
         { run: "run:9", request: "99:x", answer: "a", sessionId: runtime.sessionId },
         runtime,
       ),
-      (error) => error instanceof RequestNotFound,
+      (error) => Schema.is(RequestNotFound)(error),
     );
   } finally {
     await runtime.close();
@@ -1088,7 +1089,7 @@ it("a run id or a child run id is accepted", async () => {
         { run: "run:9", request: "12:parent", answer: "staging", sessionId: runtime.sessionId },
         runtime,
       ),
-      (error) => error instanceof RequestNotFound,
+      (error) => Schema.is(RequestNotFound)(error),
     );
   } finally {
     await runtime.close();
@@ -1108,7 +1109,7 @@ it("a pending record past its deadline is refused and recorded expired", async (
         { run: "run:1", request: "12:late", answer: "staging", sessionId: runtime.sessionId },
         runtime,
       ),
-      (error) => error instanceof RequestAlreadyDecided,
+      (error) => Schema.is(RequestAlreadyDecided)(error),
     );
     const record = await runtime.snapshot(RequestDoc, "12:late");
     assert.strictEqual(record?.status, "expired");
@@ -1138,7 +1139,7 @@ it("a declined request refuses the answer", async () => {
         runtime,
       ),
       (error) =>
-        error instanceof RequestAlreadyDecided && error.message.includes("cancelled: declined"),
+        Schema.is(RequestAlreadyDecided)(error) && error.message.includes("cancelled: declined"),
     );
   } finally {
     await runtime.close();
@@ -1176,7 +1177,7 @@ it("an answer outside the options leaves the request pending", async () => {
         runtime,
       ),
       (error) =>
-        error instanceof InvalidRequestAnswer && error.message.includes("staging, production"),
+        Schema.is(InvalidRequestAnswer)(error) && error.message.includes("staging, production"),
     );
 
     const record = await runtime.snapshot(RequestDoc, request);
@@ -1214,7 +1215,7 @@ it("the answer is normalized to the canonical label", () => {
   throws(
     () => normalizeAnswer(record, "qa"),
     (error) => {
-      assert.ok(error instanceof InvalidRequestAnswer, String(error));
+      assert.ok(Schema.is(InvalidRequestAnswer)(error), String(error));
       assert.ok(error.message.includes("staging, production"), error.message);
       return true;
     },
@@ -1311,7 +1312,7 @@ it("control names the action's own missing field before run when both are absent
     await rejects(
       control({ action: "answer" }, { runtime, wait: { policy: "commit" } }),
       (error: unknown) =>
-        error instanceof InvalidControlRequest &&
+        Schema.is(InvalidControlRequest)(error) &&
         error.message === 'Control action "answer" is invalid: request is required.',
     );
   } finally {
@@ -1328,7 +1329,7 @@ it("control names run last when the action is complete but the run is absent", a
     await rejects(
       control({ action: "approve", gate: "deploy" }, { runtime, wait: { policy: "commit" } }),
       (error: unknown) =>
-        error instanceof InvalidControlRequest && error.message.endsWith("run is required."),
+        Schema.is(InvalidControlRequest)(error) && error.message.endsWith("run is required."),
     );
   } finally {
     await runtime.close();
@@ -1360,7 +1361,7 @@ it("resume refuses a budget that does not raise the recorded budget", async () =
         { runtime, wait: { policy: "settle", waitMs: 10_000 } },
       ),
       (error: unknown) =>
-        error instanceof RunNotResumable &&
+        Schema.is(RunNotResumable)(error) &&
         error.message ===
           `Run ${result.view.runId} ran with maxTurns 1; resume needs a larger maxTurns.`,
     );
@@ -1406,7 +1407,7 @@ it("resume refuses a group that carries a budget", async () => {
         { runtime, wait: { policy: "settle", waitMs: 10_000 } },
       ),
       (error: unknown) =>
-        error instanceof RunNotResumable &&
+        Schema.is(RunNotResumable)(error) &&
         error.message ===
           `Run ${result.view.runId} is a group; resume with a larger maxTurns is not supported yet.`,
     );
@@ -1448,7 +1449,7 @@ it("a resume that cannot add rounds is refused naming the ceiling", async () => 
           { action: "resume", run: result.view.runId, maxTurns: budget },
           { runtime, wait: { policy: "settle", waitMs: 10_000 } },
         ),
-        (error: unknown) => error instanceof RunNotResumable && error.message === refusal,
+        (error: unknown) => Schema.is(RunNotResumable)(error) && error.message === refusal,
       );
     }
 
@@ -1524,7 +1525,7 @@ it("a resume falls back to the stored input when the run document recorded no bu
         { runtime, wait: { policy: "settle", waitMs: 10_000 } },
       ),
       (error: unknown) =>
-        error instanceof RunNotResumable &&
+        Schema.is(RunNotResumable)(error) &&
         error.message === `Run ${runId} ran with maxTurns 1; resume needs a larger maxTurns.`,
     );
 
@@ -1613,7 +1614,7 @@ it("a chained resume takes its baseline from the budget the previous resume wrot
         { runtime, wait: { policy: "settle", waitMs: 10_000 } },
       ),
       (error: unknown) =>
-        error instanceof RunNotResumable &&
+        Schema.is(RunNotResumable)(error) &&
         error.message === `Run ${runId} ran with maxTurns 5; resume needs a larger maxTurns.`,
     );
 

@@ -3,6 +3,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { createRegistry, Harness, MemoryStorage } from "@earendil-works/pi-durable";
 import { assert, it } from "@effect/vitest";
+import { Schema } from "effect";
 import {
   stubHostSource,
   stubModel,
@@ -79,7 +80,7 @@ it("each unsupported capability names itself", async () => {
     } catch (error) {
       caught = error;
     }
-    assert.ok(caught instanceof UnsupportedModelCapability, capability);
+    assert.ok(Schema.is(UnsupportedModelCapability)(caught), capability);
     assert.strictEqual(caught.capability, capability);
     assert.ok(caught.message.includes(capability), caught.message);
     const namesProvider =

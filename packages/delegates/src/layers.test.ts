@@ -1,7 +1,7 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { assert, it } from "@effect/vitest";
 import { makeTempDir } from "../test-support/platform.ts";
-import { Context, Effect, Layer, Ref } from "effect";
+import { Context, Effect, Layer, Ref, Schema } from "effect";
 import { stubHostSource } from "../test-support/stub-model-source.ts";
 import { ClockService, systemTimers, TimersService } from "./runtime/clock.ts";
 import { HostModelAdapter } from "./runtime/models.ts";
@@ -88,7 +88,7 @@ it.effect("the storage layer fails the build with a StorageError when its open r
   Effect.gen(function* () {
     const failing = Layer.build(StorageService.layer(() => Promise.reject(new Error("no store"))));
     const error = yield* Effect.flip(failing);
-    assert.ok(error instanceof StorageError, String(error));
+    assert.ok(Schema.is(StorageError)(error), String(error));
 
     const context = yield* Layer.build(
       makeSessionSeams({

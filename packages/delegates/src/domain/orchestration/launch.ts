@@ -146,7 +146,7 @@ const planFor = async (request: SingleRequest, deps: LaunchDeps): Promise<RunPla
   try {
     return await Effect.runPromise(planLaunch(request, deps.catalogue, deps.host));
   } catch (error) {
-    if (error instanceof HostModelMissing) {
+    if (Schema.is(HostModelMissing)(error)) {
       deps.runtime.log.write("error", "launch.host_model_missing", { agent: request.agent });
     }
     throw error;

@@ -18,10 +18,10 @@ const failureOf = async (call: () => Promise<unknown>): Promise<Error | undefine
   call().then(() => undefined, asError);
 
 it("rejects passes a rejection to the check and agrees on the field", async () => {
-  await rejects(Promise.reject(named("skills")), (error) => error instanceof Named);
+  await rejects(Promise.reject(named("skills")), (error) => Schema.is(Named)(error));
   await rejects(
     Promise.reject(named("skills")),
-    (error) => error instanceof Named && error.field === "skills",
+    (error) => Schema.is(Named)(error) && error.field === "skills",
   );
 });
 
@@ -36,7 +36,7 @@ it("rejects fails a rejection the check does not accept, and names the failure",
   const failure = await failureOf(() =>
     rejects(
       Promise.reject(named("tools")),
-      (error) => error instanceof Named && error.field === "skills",
+      (error) => Schema.is(Named)(error) && error.field === "skills",
     ),
   );
 
@@ -52,7 +52,7 @@ it("throws hands the thrown value to the check", () => {
     () => {
       throw named("gates");
     },
-    (error) => error instanceof Named && error.field === "gates",
+    (error) => Schema.is(Named)(error) && error.field === "gates",
   );
 });
 
@@ -74,7 +74,7 @@ it("throws fails a throw the check does not accept", () => {
       () => {
         throw named("gates");
       },
-      (error) => error instanceof Named && error.field === "tools",
+      (error) => Schema.is(Named)(error) && error.field === "tools",
     );
   } catch (error) {
     failure = asError(error);

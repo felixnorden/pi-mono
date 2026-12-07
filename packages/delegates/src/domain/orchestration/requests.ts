@@ -445,7 +445,7 @@ export const askTool = (log: LogSink): ToolRegistration =>
           context,
         );
       } catch (error) {
-        if (error instanceof InvalidRequestQuestion) return blockedResult(error.message);
+        if (Schema.is(InvalidRequestQuestion)(error)) return blockedResult(error.message);
         throw error;
       }
       // An answer can land between the read above and this commit; the signal then reaches no

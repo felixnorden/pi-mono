@@ -1,7 +1,7 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { MemoryStorage, type Harness, type Storage } from "@earendil-works/pi-durable";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import type { CodemodeSandboxBase } from "@earendil-works/pi-codemode/portable";
 import { assert, it } from "@effect/vitest";
 import { rejects } from "../../test-support/assertions.ts";
@@ -153,7 +153,7 @@ it("a failing storage ends the runtime with its reason", async () => {
   assert.ok(runtime.state.kind === "closed" && runtime.state.reason?.includes("storage failed"));
 
   const failure = await runtime.bridge.call(async () => 1).pipe(Effect.flip, Effect.runPromise);
-  assert.ok(failure instanceof HarnessClosed);
+  assert.ok(Schema.is(HarnessClosed)(failure));
   assert.ok(failure.reason.includes("storage failed"));
   unsubscribe();
   await runtime.close();

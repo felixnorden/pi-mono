@@ -118,10 +118,10 @@ export type WorkflowError =
 
 /** The refusals a script sees as a value: an `isError` result that names why. */
 const isRefusal = (error: unknown): error is WorkflowError =>
-  error instanceof WorkflowRefused ||
-  error instanceof RunNotFound ||
-  error instanceof RunNotResumable ||
-  error instanceof RunNotRunning;
+  Schema.is(WorkflowRefused)(error) ||
+  Schema.is(RunNotFound)(error) ||
+  Schema.is(RunNotResumable)(error) ||
+  Schema.is(RunNotRunning)(error);
 
 const step = <A>(operation: () => Promise<A>): Effect.Effect<A, WorkflowError> =>
   Effect.tryPromise({

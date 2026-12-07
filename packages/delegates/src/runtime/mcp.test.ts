@@ -4,7 +4,7 @@ import type { McpExposure, McpServerEntry } from "@earendil-works/pi-coding-agen
 import { AgentDoc, type ToolRegistration } from "@earendil-works/pi-durable";
 import type { CallToolResult, Tool } from "@earendil-works/pi-mcp";
 import { MCP_OUTPUT_MAX_BYTES } from "@earendil-works/pi-mcp";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import { assert, it } from "@effect/vitest";
 import { rejects } from "../../test-support/assertions.ts";
 import type { SkillsCatalogue } from "../domain/skills.ts";
@@ -1068,7 +1068,7 @@ it("an unknown namespace fails the launch", async () => {
     await rejects(
       launch({ kind: "single", agent: "absentees", task: "go" }, validHost(runtime)),
       (error: unknown) =>
-        error instanceof ToolkitUnresolved &&
+        Schema.is(ToolkitUnresolved)(error) &&
         error.message.includes("mcp__absent__") &&
         error.message.includes("mcp__demo") &&
         error.message.includes("absent") &&
@@ -1091,7 +1091,7 @@ it("a pattern that matches no tool of a known server fails", async () => {
     await rejects(
       launch({ kind: "single", agent: "echoer", task: "go" }, validHost(runtime)),
       (error: unknown) =>
-        error instanceof ToolkitUnresolved &&
+        Schema.is(ToolkitUnresolved)(error) &&
         error.message.includes("mcp__demo__zzz*") &&
         error.message.includes("mcp__demo__echo"),
     );
@@ -1117,7 +1117,7 @@ it("a cross-server pattern is refused", async () => {
       await rejects(
         launch({ kind: "single", agent, task: "go" }, validHost(runtime)),
         (error: unknown) =>
-          error instanceof ToolkitUnresolved &&
+          Schema.is(ToolkitUnresolved)(error) &&
           error.message.includes("mcp__<server>__*") &&
           error.message.includes("mcp__demo"),
       );

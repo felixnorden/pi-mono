@@ -5,7 +5,7 @@ import type { Context } from "@earendil-works/chord/context";
 import { assert, it } from "@effect/vitest";
 import { SessionFailed } from "@earendil-works/pi-durable";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
-import { Deferred, Effect, Fiber } from "effect";
+import { Deferred, Effect, Fiber, Schema } from "effect";
 import { sessionIdArbitrary, singleRequestArbitrary } from "../../test-support/arbitraries.ts";
 import {
   DurableBridge,
@@ -70,7 +70,7 @@ it.effect("a storage failure reports one closed state and short-circuits", () =>
   return Effect.gen(function* () {
     const bridge = yield* DurableBridge;
     const first = yield* bridge.call(async () => 1).pipe(Effect.flip);
-    assert.ok(first instanceof HarnessClosed);
+    assert.ok(Schema.is(HarnessClosed)(first));
     assert.strictEqual(first.reason, "disk gone");
     const closed = yield* bridge.closed;
     assert.strictEqual(closed?.reason, "disk gone");
@@ -95,7 +95,7 @@ it.effect("a non-fatal rejection fails once and leaves the bridge open", () => {
   return Effect.gen(function* () {
     const bridge = yield* DurableBridge;
     const first = yield* bridge.call(async () => 1).pipe(Effect.flip);
-    assert.ok(first instanceof HarnessFailure);
+    assert.ok(Schema.is(HarnessFailure)(first));
     assert.strictEqual(first.reason, "malformed operation");
     assert.ok(first.cause instanceof Error);
     const closed = yield* bridge.closed;

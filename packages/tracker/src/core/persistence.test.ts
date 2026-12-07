@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/instance-of-schema -- this file asserts class identity, which a structural check cannot prove */
 import { assert, layer } from "@effect/vitest";
 import { Effect, Option, Result, Schema } from "effect";
 import { TodoItem, TodoList, TrackerState, emptyState, encodeState } from "./domain.ts";

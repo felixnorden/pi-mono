@@ -1,6 +1,7 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { assert, it } from "@effect/vitest";
+import { Schema } from "effect";
 import { makeTempDir } from "../../../test-support/platform.ts";
 import { rejects } from "../../../test-support/assertions.ts";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
@@ -185,7 +186,7 @@ it("two concurrent approvals commit one decision", async () => {
     assert.strictEqual(fulfilled.length, 1);
     assert.strictEqual(rejected.length, 1);
     const loser = rejected[0];
-    assert.ok(loser?.status === "rejected" && loser.reason instanceof GateAlreadyDecided);
+    assert.ok(loser?.status === "rejected" && Schema.is(GateAlreadyDecided)(loser.reason));
 
     const record = await runtime.snapshot(GateDoc, gateKey(view.runId, "deploy"));
     assert.strictEqual(record?.status, "approved");
@@ -213,7 +214,7 @@ it("a concurrent approval and denial keep exactly one decision", async () => {
     assert.strictEqual(fulfilled.length, 1);
     assert.strictEqual(rejected.length, 1);
     const loser = rejected[0];
-    assert.ok(loser?.status === "rejected" && loser.reason instanceof GateAlreadyDecided);
+    assert.ok(loser?.status === "rejected" && Schema.is(GateAlreadyDecided)(loser.reason));
 
     const record = await runtime.snapshot(GateDoc, gateKey(view.runId, "deploy"));
     assert.ok(

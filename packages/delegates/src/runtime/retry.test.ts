@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Effect, Fiber } from "effect";
+import { Effect, Fiber, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { RetryAttemptFailed, retryEffect, retryPromise } from "./retry.ts";
 
@@ -90,7 +90,7 @@ it.effect("a promise that keeps rejecting fails with its own error", () =>
     yield* TestClock.adjust(1_000);
     const error = yield* Fiber.join(fiber);
 
-    assert.ok(error instanceof RetryAttemptFailed);
+    assert.ok(Schema.is(RetryAttemptFailed)(error));
     assert.ok(error.cause instanceof Error);
     assert.strictEqual(error.cause.message, "attempt 2");
     assert.strictEqual(state.attempts, 2);
