@@ -990,6 +990,38 @@ describe("tracker smart-compaction bridge", () => {
     );
   });
 
+  it("a mid-component settle over the warning band nudges through the real decider", async () => {
+    // No decider override: the real thresholds, boundary gate and nudger run,
+    // and the reading sits above the warning band's token threshold.
+    const harness = await makeHarness({
+      usage: { tokens: 500_000, contextWindow: 1_000_000, percent: 50 },
+    });
+    await run(harness, {
+      action: "create_list",
+      name: "Work",
+      initial_items: [{ title: "one" }, { title: "two" }, { title: "three" }],
+    });
+    await run(harness, {
+      action: "update_items",
+      list_id: 1,
+      items: [{ item_id: "#2", groups: ["#1"] }],
+    });
+    // Completing item 1 leaves its fused group open, so the boundary is mid-component.
+    await run(harness, { action: "update_items", item_id: "Work:1", done: true });
+
+    const result = await harness.settle({ outcome: "completed" });
+
+    expect(harness.compacts).toHaveLength(0);
+    expect(harness.notifications).toHaveLength(1);
+    expect(harness.notifications[0]?.message).toContain("group ‹1›");
+    expect(result).toMatchObject({ continue: true });
+    expect(result?.entries).toHaveLength(1);
+    expect(result?.entries?.[0]).toMatchObject({ customType: "tracker/context-warning" });
+    expect(String((result?.entries?.[0] as { content?: unknown })?.content)).toContain(
+      "nothing was compacted",
+    );
+  });
+
   it("a keep result returns no entry, no continuation and no notice", async () => {
     const harness = await makeHarness({
       decider: Layer.succeed(
