@@ -1,4 +1,4 @@
-import { Effect, Option, Schema } from "effect";
+import { Effect, Option, Result, Schema } from "effect";
 import { REFERENCE_CAP, PRODUCT_CAP } from "./digest.ts";
 import type { BoundaryKind } from "./boundary.ts";
 import type { ResolvedProduct, ResolvedReference } from "./observations.ts";
@@ -113,7 +113,7 @@ export const buildDecisionRecord = (input: {
 
 /** Encode a record into its plain JSON shape, throwing on a malformed value. */
 export const encodeDecisionRecord = (record: DecisionRecord): unknown =>
-  Schema.encodeSync(decisionRecordSchema)(record);
+  Result.getOrThrow(Schema.encodeResult(decisionRecordSchema)(record));
 
 /**
  * Decode an untrusted session entry into a record. Unknown extra keys are

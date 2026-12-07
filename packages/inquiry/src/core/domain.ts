@@ -6,7 +6,7 @@
  * `QuestionResult`) are the validated internal representation.
  */
 
-import { Effect, Schema } from "effect";
+import { Effect, Result, Schema } from "effect";
 import { isNonEmptyString, stripLeadingEmoji } from "./text.ts";
 
 // ---------------------------------------------------------------------------
@@ -108,7 +108,7 @@ export const QuestionListParamsJsonSchema = Schema.toJsonSchemaDocument(Question
 
 /** Decode raw tool arguments into validated params. Throws `Schema.SchemaError` on invalid input. */
 export const decodeParams = (input: unknown): QuestionListParams =>
-  Schema.decodeUnknownSync(QuestionListParamsSchema)(input);
+  Result.getOrThrow(Schema.decodeUnknownResult(QuestionListParamsSchema)(input));
 
 /**
  * Shim legacy tool arguments into the current wire shape.

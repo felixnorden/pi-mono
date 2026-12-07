@@ -1,6 +1,6 @@
 import { dirname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { Context, Effect, Layer, Schema } from "effect";
+import { Context, Effect, Layer, Result, Schema } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import * as PlatformError from "effect/PlatformError";
 import { FACTS } from "./chrome/facts.ts";
@@ -217,8 +217,10 @@ const FileSchema = Schema.fromJsonString(
 
 type TuiConfigFile = typeof FileSchema.Type;
 
-export const encodeConfig = Schema.encodeSync(FileSchema);
-export const decodeConfig = Schema.decodeSync(FileSchema);
+export const encodeConfig = (config: TuiConfigFile): string =>
+  Result.getOrThrow(Schema.encodeResult(FileSchema)(config));
+export const decodeConfig = (text: string): TuiConfigFile =>
+  Result.getOrThrow(Schema.decodeResult(FileSchema)(text));
 
 export const decodeConfigEffect = Schema.decodeEffect(FileSchema);
 

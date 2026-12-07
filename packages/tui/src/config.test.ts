@@ -3,7 +3,7 @@
 /* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it } from "@effect/vitest";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
-import { Effect, PlatformError, Schema } from "effect";
+import { Effect, PlatformError, Result, Schema } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import { join } from "node:path";
@@ -32,7 +32,8 @@ const TEST_PATH = "/tmp/tui-test/tui.json";
  * A fixture file's text: arbitrary JSON, because some fixtures are deliberately
  * invalid and no config schema can encode them.
  */
-const jsonText = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const jsonText = (value: unknown): string =>
+  Result.getOrThrow(Schema.encodeResult(Schema.fromJsonString(Schema.Unknown))(value));
 
 it("the defaults are the registry's defaults", () => {
   // Arrange: the registry-derived expected values. Each mapping is explicit
@@ -91,7 +92,7 @@ it("the defaults are the registry's defaults", () => {
 
 it("every registry key exists in the schema and every schema flag maps to a fact", () => {
   // Arrange: the decoded config and the registry's keyed facts.
-  const decoded = Schema.decodeSync(TuiConfig)(DEFAULT_CONFIG);
+  const decoded = Result.getOrThrow(Schema.decodeResult(TuiConfig)(DEFAULT_CONFIG));
   const facts: readonly FactRecord[] = Object.values(FACTS);
   const registryKeys = facts.flatMap((fact) => (fact.key === undefined ? [] : [fact.key]));
 
@@ -537,7 +538,7 @@ it("getConfigPath returns tui.json inside the agent directory", () => {
 });
 
 it("DEFAULT_CONFIG decodes cleanly through the TuiConfig schema", () => {
-  const decoded = Schema.decodeSync(TuiConfig)(DEFAULT_CONFIG);
+  const decoded = Result.getOrThrow(Schema.decodeResult(TuiConfig)(DEFAULT_CONFIG));
   assert.deepStrictEqual({ ...decoded }, DEFAULT_CONFIG);
 });
 

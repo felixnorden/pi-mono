@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Result, Schema } from "effect";
 
 /** One Effect Schema with the JSON Schema durable validates and the model sees. */
 export interface DeclaredSchema<T> {
@@ -17,4 +17,4 @@ export const declared = <T>(schema: Schema.ConstraintDecoder<T>): DeclaredSchema
 
 /** The arguments durable validated, decoded to their TypeScript shape. */
 export const decode = <T>(schema: Schema.ConstraintDecoder<T>, args: unknown): T =>
-  Schema.decodeUnknownSync(schema)(args);
+  Result.getOrThrow(Schema.decodeUnknownResult(schema)(args));

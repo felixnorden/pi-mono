@@ -2,14 +2,15 @@
 // runs its effects inside it, so providing there is the pattern the rule allows.
 /* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it } from "@effect/vitest";
-import { Effect, PlatformError, Schema } from "effect";
+import { Effect, PlatformError, Result, Schema } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import { readVimEnabled, VimSettingsService } from "./vim-settings.ts";
 
 const TEST_PATH = "/tmp/tracker-vim-test/tui.json";
 
 /** A fixture file's text: arbitrary JSON, because one fixture stores a wrong type. */
-const jsonText = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const jsonText = (value: unknown): string =>
+  Result.getOrThrow(Schema.encodeResult(Schema.fromJsonString(Schema.Unknown))(value));
 
 interface MemFs {
   readonly fs: Partial<FileSystem.FileSystem>;

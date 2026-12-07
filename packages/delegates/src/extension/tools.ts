@@ -1,7 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { MODEL_THINKING_LEVELS } from "@earendil-works/pi-ai/providers/model-schema";
 import { arr, lit, num, obj, oneOf, opt, str, union, type Static } from "@earendil-works/pi-schema";
-import { Option, Predicate, Ref, Schema } from "effect";
+import { Option, Predicate, Ref, Result, Schema } from "effect";
 import type { SessionRuntime } from "../runtime/session.ts";
 import type { SessionHandle } from "../runtime/handle.ts";
 import {
@@ -391,7 +391,7 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
         if (Predicate.isObject(rawRequest) && rawRequest.kind === "single") {
           assertInlineDefinition(rawRequest.definition);
         }
-        const { request } = Schema.decodeUnknownSync(LaunchParams)(rawParams);
+        const { request } = Result.getOrThrow(Schema.decodeUnknownResult(LaunchParams)(rawParams));
         const runtime = currentRuntime(deps);
         const result = await launch(request, {
           runtime,
@@ -499,7 +499,7 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
     parameters: statusParameters,
     async execute(_toolCallId, rawParams, _signal, _onUpdate, _ctx) {
       try {
-        const params = Schema.decodeUnknownSync(StatusParams)(rawParams);
+        const params = Result.getOrThrow(Schema.decodeUnknownResult(StatusParams)(rawParams));
         if (params.run !== undefined) {
           const runtime = currentRuntime(deps);
           const doc = await runtime.snapshot(RunDoc, params.run);

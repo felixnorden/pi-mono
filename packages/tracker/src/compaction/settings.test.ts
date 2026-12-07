@@ -2,7 +2,7 @@
 // runs its effects inside it, so providing there is the pattern the rule allows.
 /* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it } from "@effect/vitest";
-import { Effect, Option, PlatformError, Schema } from "effect";
+import { Effect, Option, PlatformError, Result, Schema } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import { fileURLToPath } from "node:url";
@@ -42,7 +42,8 @@ const FIXTURE_PATH = fileURLToPath(
  * invalid and no settings schema can encode them.
  */
 const JsonText = Schema.fromJsonString(Schema.Unknown);
-const jsonText = Schema.encodeSync(JsonText);
+const jsonText = (value: unknown): string =>
+  Result.getOrThrow(Schema.encodeResult(JsonText)(value));
 
 /** Read the shared contract fixture through the FileSystem service. */
 const readFixture: Effect.Effect<string, PlatformError.PlatformError> = Effect.gen(function* () {

@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
-import { Arbitrary, Schema } from "effect";
+import { Arbitrary, Result, Schema } from "effect";
 import { throws } from "../../test-support/assertions.ts";
 import { decode, declared } from "./tool-schema.ts";
 
@@ -21,7 +21,7 @@ it.prop(
   "decode reads back the type that encode wrote as its encoded side",
   { value: countedArbitrary },
   ({ value }) => {
-    const encoded = Schema.encodeSync(Counted)(value);
+    const encoded = Result.getOrThrow(Schema.encodeResult(Counted)(value));
     assert.strictEqual(typeof encoded.count, "string");
     assert.deepStrictEqual(decode(Counted, encoded), value);
   },

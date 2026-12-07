@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Schema } from "effect";
+import { Result, Schema } from "effect";
 import {
   decodeInlineDefinition,
   DefinitionFieldNotAllowed,
@@ -10,9 +10,15 @@ import { FanoutRequest } from "./orchestration/fanout.ts";
 import { ReviewRequest, SingleRequest } from "./orchestration/launch.ts";
 import { ChildView, LaneView, RunView, SessionView } from "./view.ts";
 
+/** The decoded value; a schema failure throws, as the sync decoder did. */
+const decodeOrThrow = <S extends Schema.ConstraintDecoder<unknown>>(schema: S) => {
+  const decode = Schema.decodeResult(schema);
+  return (input: S["Encoded"]): S["Type"] => Result.getOrThrow(decode(input));
+};
+
 it("the request shapes decode their wire values", () => {
   assert.deepStrictEqual(
-    Schema.decodeSync(SingleRequest)({ kind: "single", agent: "scout", task: "look" }),
+    decodeOrThrow(SingleRequest)({ kind: "single", agent: "scout", task: "look" }),
     {
       kind: "single",
       agent: "scout",
@@ -20,7 +26,7 @@ it("the request shapes decode their wire values", () => {
     },
   );
   assert.deepStrictEqual(
-    Schema.decodeSync(FanoutRequest)({
+    decodeOrThrow(FanoutRequest)({
       kind: "fanout",
       lane: "review",
       agents: [{ agent: "scout", task: "look" }],
@@ -34,7 +40,7 @@ it("the request shapes decode their wire values", () => {
     },
   );
   assert.deepStrictEqual(
-    Schema.decodeSync(ReviewRequest)({
+    decodeOrThrow(ReviewRequest)({
       kind: "review",
       task: "review",
       reviewers: [{ agent: "reviewer" }],
@@ -42,17 +48,17 @@ it("the request shapes decode their wire values", () => {
     { kind: "review", task: "review", reviewers: [{ agent: "reviewer" }] },
   );
   assert.deepStrictEqual(
-    Schema.decodeSync(ControlRequest)({ action: "steer", run: "r-1", message: "go on" }),
+    decodeOrThrow(ControlRequest)({ action: "steer", run: "r-1", message: "go on" }),
     { action: "steer", run: "r-1", message: "go on" },
   );
   assert.deepStrictEqual(
-    Schema.decodeSync(ControlRequest)({ action: "approve", run: "r-1", gate: "deploy" }),
+    decodeOrThrow(ControlRequest)({ action: "approve", run: "r-1", gate: "deploy" }),
     { action: "approve", run: "r-1", gate: "deploy" },
   );
 });
 
 it("the view shapes decode their values", () => {
-  const child = Schema.decodeSync(ChildView)({
+  const child = decodeOrThrow(ChildView)({
     child: 0,
     runId: "r-1",
     conversationId: null,
@@ -64,13 +70,13 @@ it("the view shapes decode their values", () => {
     maxTurns: null,
     failure: null,
   });
-  const lane = Schema.decodeSync(LaneView)({
+  const lane = decodeOrThrow(LaneView)({
     name: "default",
     running: 0,
     queued: 0,
     answered: 1,
   });
-  const run = Schema.decodeSync(RunView)({
+  const run = decodeOrThrow(RunView)({
     runId: "r-1",
     definition: "scout",
     mode: "single",
@@ -90,7 +96,7 @@ it("the view shapes decode their values", () => {
     diagnostic: null,
   });
   assert.deepStrictEqual(
-    Schema.decodeSync(SessionView)({
+    decodeOrThrow(SessionView)({
       runs: [run],
       lanes: [lane],
       gates: [],
@@ -109,7 +115,7 @@ it("an inline definition decodes as part of a single request", () => {
     tools: ["read"],
   });
   assert.deepStrictEqual(
-    Schema.decodeSync(SingleRequest)({
+    decodeOrThrow(SingleRequest)({
       kind: "single",
       agent: "custom",
       task: "look",
@@ -153,7 +159,7 @@ it("an inline definition strips other unknown keys", () => {
 });
 
 it("a valid inline definition carries no extensions or approval", () => {
-  const decoded = Schema.decodeSync(InlineDefinition)({
+  const decoded = decodeOrThrow(InlineDefinition)({
     ...inlineValue,
     model: { provider: "stub", modelId: "stub-1" },
     thinkingLevel: "low",

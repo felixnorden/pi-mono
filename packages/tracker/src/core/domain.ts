@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect";
+import { Effect, Result, Schema } from "effect";
 
 /**
  * Domain model for the tracker extension.
@@ -296,7 +296,8 @@ const normalizeSnapshot = (snapshot: unknown): unknown => {
  * Encode a `TrackerState` into its plain JSON shape (the session snapshot).
  * Guarantees the snapshot is JSON-serializable and schema-valid.
  */
-export const encodeState = Schema.encodeSync(TrackerState);
+export const encodeState = (state: TrackerState) =>
+  Result.getOrThrow(Schema.encodeResult(TrackerState)(state));
 
 /**
  * Encode a `TrackerState` into its plain JSON shape, as an Effect.

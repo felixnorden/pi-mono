@@ -609,7 +609,8 @@ export const settleOutcome = async <A>(
 };
 
 /** Bounded outputs are local values, but the tool seam requires JSON: encode, never cast. */
-const jsonOf = (value: unknown): JsonValue => Schema.encodeUnknownSync(Schema.MutableJson)(value);
+const jsonOf = (value: unknown): JsonValue =>
+  Result.getOrThrow(Schema.encodeUnknownResult(Schema.MutableJson)(value));
 
 const settle = async <A>(
   effect: Effect.Effect<A, WorkflowError>,

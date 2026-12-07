@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { Schema } from "effect";
+import { Result, Schema } from "effect";
 import { KeyEvent, KeyEventSchema } from "./keyboard.ts";
+
+/** The decoded value; a schema failure throws, as the sync decoder did. */
+const decodeOrThrow = <S extends Schema.ConstraintDecoder<unknown>>(schema: S) => {
+  const decode = Schema.decodeResult(schema);
+  return (input: S["Encoded"]): S["Type"] => Result.getOrThrow(decode(input));
+};
 
 describe("KeyEvent", () => {
   it("exports a canonical singleton for every tag-only variant", () => {
@@ -23,7 +29,7 @@ describe("KeyEvent", () => {
     expect(new Set(events).size).toBe(13); // distinct instances
     // each singleton survives a decode round-trip
     for (const event of events) {
-      expect(Schema.decodeSync(KeyEventSchema)(event)).toEqual(event);
+      expect(decodeOrThrow(KeyEventSchema)(event)).toEqual(event);
     }
   });
 
@@ -32,13 +38,19 @@ describe("KeyEvent", () => {
     const pasted = KeyEvent.paste("hello\nworld");
     expect(typed).toEqual({ _tag: "char", char: "a" });
     expect(pasted).toEqual({ _tag: "paste", text: "hello\nworld" });
-    expect(Schema.decodeSync(KeyEventSchema)(typed)).toEqual(typed);
-    expect(Schema.decodeSync(KeyEventSchema)(pasted)).toEqual(pasted);
+    expect(decodeOrThrow(KeyEventSchema)(typed)).toEqual(typed);
+    expect(decodeOrThrow(KeyEventSchema)(pasted)).toEqual(pasted);
   });
 
   it("rejects unknown tags and missing payloads", () => {
-    expect(() => Schema.decodeUnknownSync(KeyEventSchema)({ _tag: "nope" })).toThrow();
-    expect(() => Schema.decodeUnknownSync(KeyEventSchema)({ _tag: "char" })).toThrow();
-    expect(() => Schema.decodeUnknownSync(KeyEventSchema)({ _tag: "paste" })).toThrow();
+    expect(Result.isFailure(Schema.decodeUnknownResult(KeyEventSchema)({ _tag: "nope" }))).toBe(
+      true,
+    );
+    expect(Result.isFailure(Schema.decodeUnknownResult(KeyEventSchema)({ _tag: "char" }))).toBe(
+      true,
+    );
+    expect(Result.isFailure(Schema.decodeUnknownResult(KeyEventSchema)({ _tag: "paste" }))).toBe(
+      true,
+    );
   });
 });

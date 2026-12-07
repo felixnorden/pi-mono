@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Result, Schema } from "effect";
 import { MODEL_THINKING_LEVELS } from "@earendil-works/pi-ai/providers/model-schema";
 import { CODING_EXTENSION } from "../domain/names.ts";
 import { ApprovalRule } from "./toolkit.ts";
@@ -91,7 +91,7 @@ export const assertInlineDefinition = (input: unknown): void => {
 /** Decode an inline definition, refusing the owner-only fields before they are stripped. */
 export const decodeInlineDefinition = (input: unknown): InlineDefinition => {
   assertInlineDefinition(input);
-  return Schema.decodeUnknownSync(InlineDefinition)(input);
+  return Result.getOrThrow(Schema.decodeUnknownResult(InlineDefinition)(input));
 };
 
 const preset = (
