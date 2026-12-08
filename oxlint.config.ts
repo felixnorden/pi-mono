@@ -13,15 +13,16 @@ import {
 //   124 report, because `missing-pipeable-signature` is switched off below.
 // - `effectNative` adds the 28 rules that keep Effect code off the platform
 //   directly. One of them, `abort-controller-in-effect`, is already in
-//   `recommended`. 18 of the 28 report on this tree, and 10 report nothing:
+//   `recommended`. All 28 are on and none reports on this tree; 10 never did:
 //   `abort-controller-in-effect`, `crypto-random-uuid`,
 //   `crypto-random-uuid-in-effect`, `global-fetch`, `global-fetch-in-effect`,
 //   `global-random`, `global-random-in-effect`, `global-timers-in-effect`,
 //   `promise-all-in-effect`, `promise-race-in-effect`.
-// - the 18 `"off"` entries in `rules` are the migration work list. One entry is
-//   deleted per slice of `docs/handoffs/effect-native-lint.md`, in the same
-//   commit that converts its sites. Each names the count measured when the entry
-//   was added, so a stale entry is visible.
+// - every `effecttsgo` rule reports, except `missing-pipeable-signature`, which
+//   is switched off below for the reason stated there. A rule that stops at a
+//   path sits in `overrides`, with its reason beside it: a path with no Effect
+//   dependency, the pi host's Promise boundary, and the released Promise ports
+//   under `packages/delegates` (`docs/handoffs/effect-port-services.md`).
 // - a package with no Effect dependency cannot satisfy those rules, so the
 //   overrides switch the whole set off for `packages/qrspi`, `**/scripts/**`,
 //   `**/*.mjs`, and every file that carries a `no Effect module` header.

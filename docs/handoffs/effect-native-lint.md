@@ -20,7 +20,14 @@ report on this tree and need work. 10 report nothing:
   disables, the guard test and 2 changesets: done. With the three heavy rules
   flipped to `warn`, `bunx oxlint --type-aware packages` reports 2599 warnings,
   which is exactly 1315 + 928 + 356: every header and every override holds.
-- Slices 2-17: open.
+- Slices 2-15 — one rule each, converted in the commit that deletes its `"off"`
+  entry: done. `prefer-effect-array` closed at all 1315 sites.
+- Slice 16 — `async-function` at 353 measured sites, not 356: done in five
+  commits. 13 sites were converted; 17 were already the pi entry points; 128 are
+  the delegates port boundary; 169 are test files that drive a Promise-shaped
+  double. Each exemption is one override entry or one file header, with a reason.
+- Slice 17 — the last `"off"` entry, the policy section and this table: done.
+  `bunx oxlint --type-aware packages` reports 0 diagnostics.
 
 ## Measured baseline
 
@@ -55,7 +62,7 @@ Two measurements drive the decisions below:
 | ------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | Exemption shape           | Per rule, not per directory: only the Promise-shaped rules stop at the host boundary                          |
 | Effect-free modules       | Exempt, written as one file-header disable per file                                                           |
-| `async-function` scope    | Off in `packages/*/src/extension/**`; convert the other 145 source and 211 test sites                         |
+| `async-function` scope    | Off at the pi host, the delegates port boundary and Promise-driven test files; convert the rest               |
 | Promise-driven test files | File-header disable; the trigger is an import from `test-support` of `stub-*`, `wait`, `platform` or `fake-*` |
 | `lint:root` surface       | File-header disable in `oxlint-plugins/effect-conventions.ts`                                                 |
 | Stale-header drift        | A test fails when a file with a `imports no Effect module` header imports `effect`                            |
@@ -80,6 +87,7 @@ header in the file itself. Nothing else is exempt.
 | Files that import no `effect` module                                | 1162  | Header disable in 89 files     |
 | `async-function` and `new-promise` in `packages/*/src/extension/**` | 281   | Override in `oxlint.config.ts` |
 | `async-function` in 29 Promise-driven test files                    | 494   | Header disable in 29 files     |
+| `async-function` under `packages/delegates/src/{domain,runtime}`    | 128   | Override in `oxlint.config.ts` |
 
 That is 118 header-disabled files in `packages/` plus
 `oxlint-plugins/effect-conventions.ts`, 119 in total. 91 files import no `effect`
@@ -184,32 +192,35 @@ fails when a changeset naming `pi-delegates` also names a fixed-group package.
 
 ## Slices
 
-| #   | Slice                                     | Sites | Commits | API or shape                                   |
-| --- | ----------------------------------------- | ----- | ------- | ---------------------------------------------- |
-| 0   | Dependency bump, 4 void sites, effect pin | 5     | 1       | three `void` shapes, then the 4.2.0 pin        |
-| 1   | Preset, overrides, headers, changesets    | 0     | 1       | config, 119 headers, guard test, 2 changesets  |
-| 2   | `extends-native-error`                    | 1     | 1       | `Schema.TaggedError`                           |
-| 3   | the four `*-in-effect` rules              | 44    | 1       | `Clock`, `Console`, `Config`, `Schema`         |
-| 4   | `instance-of-schema`                      | 67    | 1       | `Schema.is(schema)(value)`                     |
-| 5   | `schema-sync`                             | 30    | 1       | move the decode out of the Effect body         |
-| 6   | `process-env`                             | 17    | 1       | read the value at layer construction           |
-| 7   | `global-date`                             | 19    | 1       | `DateTime.now`, or a `Clock` from the layer    |
-| 8   | `global-timers`                           | 38    | 1       | `Effect.sleep`, `TestClock` in tests           |
-| 9   | `global-console`                          | 1     | 1       | `Console.log`                                  |
-| 10  | `new-promise`                             | 51    | 1       | `Effect.async`, `Effect.tryPromise`            |
-| 11  | `node-builtin-import`                     | 50    | 1       | `FileSystem`, `Path` from the layer            |
-| 12  | `global-json`                             | 140   | 1       | `Schema.fromJsonString`, `Schema.toCodecJson`  |
-| 13  | `prefer-effect-record`                    | 61    | 1       | `Record.keys/values/entries/fromEntries`       |
-| 14  | `prefer-effect-string`                    | 928   | 5       | `String.*`, one commit per package             |
-| 15  | `prefer-effect-array`                     | 1315  | 5       | `Array.*`, one commit per package              |
-| 16  | `async-function`                          | 356   | 5       | `Effect.fn`, `Effect.gen`, `Effect.tryPromise` |
-| 17  | Close out                                 | 0     | 1       | last `"off"` line, policy section in the docs  |
+| #   | Slice                                     | Sites | Commits | API or shape                                    |
+| --- | ----------------------------------------- | ----- | ------- | ----------------------------------------------- |
+| 0   | Dependency bump, 4 void sites, effect pin | 5     | 1       | three `void` shapes, then the 4.2.0 pin         |
+| 1   | Preset, overrides, headers, changesets    | 0     | 1       | config, 119 headers, guard test, 2 changesets   |
+| 2   | `extends-native-error`                    | 1     | 1       | `Schema.TaggedError`                            |
+| 3   | the four `*-in-effect` rules              | 44    | 1       | `Clock`, `Console`, `Config`, `Schema`          |
+| 4   | `instance-of-schema`                      | 67    | 1       | `Schema.is(schema)(value)`                      |
+| 5   | `schema-sync`                             | 30    | 1       | move the decode out of the Effect body          |
+| 6   | `process-env`                             | 17    | 1       | read the value at layer construction            |
+| 7   | `global-date`                             | 19    | 1       | `DateTime.now`, or a `Clock` from the layer     |
+| 8   | `global-timers`                           | 38    | 1       | `Effect.sleep`, `TestClock` in tests            |
+| 9   | `global-console`                          | 1     | 1       | `Console.log`                                   |
+| 10  | `new-promise`                             | 51    | 1       | `Effect.async`, `Effect.tryPromise`             |
+| 11  | `node-builtin-import`                     | 50    | 1       | `FileSystem`, `Path` from the layer             |
+| 12  | `global-json`                             | 140   | 1       | `Schema.fromJsonString`, `Schema.toCodecJson`   |
+| 13  | `prefer-effect-record`                    | 61    | 1       | `Record.keys/values/entries/fromEntries`        |
+| 14  | `prefer-effect-string`                    | 928   | 5       | `String.*`, one commit per package              |
+| 15  | `prefer-effect-array`                     | 1315  | 5       | `Array.*`, one commit per package               |
+| 16  | `async-function`                          | 353   | 5       | `Effect.fn`, `withVitest`; the rest name a port |
+| 17  | Close out                                 | 0     | 1       | last `"off"` line, policy section in the docs   |
 
 30 commits. No commit exceeds ~600 sites.
 
 Slice 14 and 15 order the packages largest first: `prefer-effect-string`
 delegates 518, tui 240, tracker 120, inquiry 37, test-kit 13;
-`prefer-effect-array` delegates 577, tracker 515, tui 151, inquiry 57, test-kit 15. Slice 16 splits as delegates 158, tracker 148, tui 44, test-kit 5, inquiry 1.
+`prefer-effect-array` delegates 577, tracker 515, tui 151, inquiry 57, test-kit 15.
+Slice 16 measured 353 and splits as delegates 155, tracker 137, tui 38, test-kit 5,
+inquiry 1; extending the host override to the three pi entry points removed 17
+before the first package commit.
 
 ## What each rule costs
 
@@ -217,7 +228,7 @@ delegates 518, tui 240, tracker 120, inquiry 37, test-kit 13;
 | ---------------------------- | ------ | ---- | ----- | ----------------------------------------------------------------- |
 | `prefer-effect-array`        | 459    | 856  | 1315  | 248 of them are `join`; 2 use a 3-parameter callback              |
 | `prefer-effect-string`       | 113    | 815  | 928   | `repeat` with a negative count stops throwing                     |
-| `async-function`             | 145    | 211  | 356   | 29 files carry a header instead                                   |
+| `async-function`             | 145    | 208  | 353   | 252 sites name a Promise port; 101 are converted                  |
 | `global-json`                | 11     | 129  | 140   | most are assertions on a fixture                                  |
 | `instance-of-schema`         | 10     | 57   | 67    | a class instance is not a decoded value                           |
 | `prefer-effect-record`       | 11     | 50   | 61    | `Record.keys` types the key union, not `string[]`                 |
@@ -264,12 +275,19 @@ reason instead, as with the 119 exempt files.
 - **`prefer-effect-string` (928).** `includes`, `startsWith`, `slice`, `trim` and
   `toLowerCase` behave the same. `repeat` with a negative count returns an empty
   string instead of throwing. `localeCompare` and `match` change shape.
-- **`async-function` (356).** In source, `Effect.fn("Name")` for a span and
+- **`async-function` (353).** In source, `Effect.fn("Name")` for a span and
   `Effect.tryPromise` for the host call. In a convertible test,
   `it.effect("name", () => Effect.gen(function* () { … }))` replaces
   `it("name", async () => { … })`. A test file that imports a host double keeps
   `async` and carries the header, because `it.effect` runs on the test clock and
   the test fiber, which changes what the test proves about timing.
+  The slice found most flagged test bodies to be methods of a Promise-shaped
+  double or a `await makeHarness(…)` helper, which is the header case, not a
+  conversion. Converted were the 21 sites that boot a Vitest instance: they call
+  `withVitest` from `@ftrdotdev/pi-test-kit`.
+  The 128 delegates source sites cannot convert: every port they call resolves a
+  promise in a released package, so the rule stops at that boundary and
+  `docs/handoffs/effect-port-services.md` records the service-per-port follow-up.
 - **`global-json` (140).** A production site that persists state uses the schema
   the repo already declares. A test that asserts on a fixture reads the raw string
   with one `Schema.decodeUnknownSync` at the top.

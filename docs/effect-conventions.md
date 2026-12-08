@@ -194,6 +194,29 @@ The host's `Timers` port stays for a wait the host drives: a deadline, an abort
 racer, or a backstop that fires once. Do not put a retry delay in both places
 for one loop.
 
+## Where a `Promise` may sit
+
+Effect code runs inside the boundary. A `Promise` appears only at a port that
+resolves one, and the repo names those ports:
+
+- The pi host's callbacks: `pi.on`, a tool's `execute`, a section's `render`,
+  and the extension entry points they live in. `oxlint.config.ts` stops
+  `async-function` and `new-promise` at `packages/*/src/extension/**`,
+  `tracker/src/index.ts`, `tui/src/index.ts` and `tui/src/ui/preview.ts`.
+- The released `@earendil-works/pi-durable` interfaces: `Session.commit`, `Tx`,
+  `Harness` and `ToolRegistration.execute`. The delegates domain and runtime are
+  that boundary one level down, and `runtime/session.ts` bridges with
+  `Effect.runPromise`. `async-function` stops there; `new-promise` does not,
+  because a hand-built promise is a choice and a port's promise is not.
+- A test that drives a Promise-shaped double keeps `async` under a one-line file
+  header that names the double.
+
+Anywhere else an `async` function is a defect: use `Effect.fn` for a reusable
+function, and `Effect.gen` for a body consumed once. Do not wrap a port in
+`Effect.tryPromise` at the call site to satisfy the rule. Wrap it once, in a
+service the layer provides: `docs/handoffs/effect-port-services.md` holds that
+plan for the delegates ports, and deletes the override when it lands.
+
 ## Test a law with an `Arbitrary`
 
 Use a property test when the claim holds for every input of a pure function: a
@@ -228,6 +251,7 @@ message, or one wiring.
 | User-facing words                                        | `packages/tracker/src/presentation/vocabulary.test.ts`                                |
 | Code, docs and evals still pass                          | `bun run check`: format, package and root typecheck, lint, root lint, test, evals     |
 | No lint warning remains                                  | `bun run lint` and `bun run lint:root`, both with `--deny-warnings`                   |
+| A `Promise` only at a host or a released port            | `effecttsgo/async-function`; the `overrides` in `oxlint.config.ts` name each path     |
 
 Add a rule to `oxlint-plugins/effect-conventions.ts` in the same change as the
 practice it protects. A structural practice with no rule drifts on the next
