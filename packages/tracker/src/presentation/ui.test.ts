@@ -671,7 +671,9 @@ it("starts every item text at the same column, whatever the marker", () => {
 
   const lines = EffectString.split(text, "\n").filter((line) => /item \d+/.test(line));
   const columns = lines.map((line) =>
-    visibleWidth(EffectString.slice(line, 0, line.indexOf("item"))),
+    visibleWidth(
+      EffectString.slice(line, 0, Option.getOrThrow(EffectString.indexOf(line, "item"))),
+    ),
   );
 
   // Every marker state is on screen: done, current ready, other ready, blocked.

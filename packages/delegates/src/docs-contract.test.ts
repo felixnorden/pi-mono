@@ -61,9 +61,8 @@ it("the skill teaches the budget and the remedies", async () => {
     "the failures section states the format",
   );
   assert.ok(
-    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     EffectString.includes(failures, "retryable") &&
-      EffectString.includes(failures.toLowerCase(), "already"),
+      EffectString.includes(EffectString.toLowerCase(failures), "already"),
     "the failures section states that retryable means durable already retried",
   );
 

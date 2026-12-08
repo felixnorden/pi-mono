@@ -710,6 +710,9 @@ export const expandEnv = (
 } => {
   if (EffectString.startsWith(value, "!")) return { value, missing: [], unsupported: true };
   const missing: string[] = [];
+  // `String.replace` takes no replacer callback, so the expansion keeps the
+  // native call.
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- `effect/String.replace` takes no replacer callback
   const expanded = value.replace(ENV_REFERENCE, (match, name: string) => {
     const found = env[name];
     if (found === undefined) {
