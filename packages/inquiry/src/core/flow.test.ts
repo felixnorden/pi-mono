@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, String as EffectString } from "effect";
 import { Option, Question, type Question as QuestionType, type QuestionResult } from "./domain.ts";
 import { FileSuggestions, Keyboard, Renderer, type SuggestionItem } from "./services.ts";
 import { runQuestionnaire } from "./flow.ts";
@@ -56,7 +56,7 @@ const scriptedFileSuggestions = (
         const at = Math.min(cursor, chars.length);
         const before = chars.slice(0, at - prefix.length).join("");
         const after = chars.slice(at).join("");
-        const suffix = item.label.endsWith("/") ? "" : " ";
+        const suffix = EffectString.endsWith(item.label, "/") ? "" : " ";
         const next = before + item.value + suffix + after;
         return { text: next, cursor: Array.from(before + item.value + suffix).length };
       }),
@@ -302,7 +302,7 @@ describe("runQuestionnaire", () => {
   it.effect("preselects the exact-match item", () =>
     Effect.gen(function* () {
       const suggestions = scriptedFileSuggestions((text) =>
-        text.startsWith("@")
+        EffectString.startsWith(text, "@")
           ? {
               prefix: "@src/main",
               items: [
@@ -348,7 +348,7 @@ describe("runQuestionnaire", () => {
   it.effect("closes the popup when an edit breaks the @ context", () =>
     Effect.gen(function* () {
       const suggestions = scriptedFileSuggestions((text) =>
-        text.endsWith("@") ? { prefix: "@", items: fileItems } : null,
+        EffectString.endsWith(text, "@") ? { prefix: "@", items: fileItems } : null,
       );
       const harness = yield* run(
         [question()],
@@ -366,7 +366,7 @@ describe("runQuestionnaire", () => {
   it.effect("navigates the popup with up and down, wrapping", () =>
     Effect.gen(function* () {
       const suggestions = scriptedFileSuggestions((text) =>
-        text.startsWith("@") ? { prefix: "@", items: fileItems } : null,
+        EffectString.startsWith(text, "@") ? { prefix: "@", items: fileItems } : null,
       );
       const harness = yield* run(
         [question()],
@@ -381,7 +381,7 @@ describe("runQuestionnaire", () => {
   it.effect("escape closes the popup without touching the text", () =>
     Effect.gen(function* () {
       const suggestions = scriptedFileSuggestions((text) =>
-        text.startsWith("@") ? { prefix: "@", items: fileItems } : null,
+        EffectString.startsWith(text, "@") ? { prefix: "@", items: fileItems } : null,
       );
       const harness = yield* run(
         [question()],
@@ -404,7 +404,7 @@ describe("runQuestionnaire", () => {
   it.effect("tab applies the selected completion and closes the popup", () =>
     Effect.gen(function* () {
       const suggestions = scriptedFileSuggestions((text) =>
-        text.startsWith("@") ? { prefix: "@", items: fileItems } : null,
+        EffectString.startsWith(text, "@") ? { prefix: "@", items: fileItems } : null,
       );
       const harness = yield* run(
         [question()],
@@ -419,7 +419,7 @@ describe("runQuestionnaire", () => {
   it.effect("enter applies the completion instead of submitting while the popup is open", () =>
     Effect.gen(function* () {
       const suggestions = scriptedFileSuggestions((text) =>
-        text.startsWith("@") ? { prefix: "@", items: fileItems } : null,
+        EffectString.startsWith(text, "@") ? { prefix: "@", items: fileItems } : null,
       );
       const harness = yield* run(
         [question()],

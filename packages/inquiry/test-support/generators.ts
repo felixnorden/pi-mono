@@ -1,5 +1,5 @@
 import { textFrom } from "@ftrdotdev/pi-test-kit";
-import { Arbitrary, Schema } from "effect";
+import { Arbitrary, Schema, String as EffectString } from "effect";
 import type { QuestionListParams } from "../src/core/domain.ts";
 
 /**
@@ -41,7 +41,7 @@ const bodyTextArbitrary = textFrom(permittedAlphabet, { minLength: 0, maxLength:
  * width the laws draw (the wrap law must break it).
  */
 const leadingEmojiCanary = "➡️ ➡️ twice";
-const longTokenCanary = "x".repeat(220);
+const longTokenCanary = EffectString.repeat("x", 220);
 
 /** Permitted text, with the boundary canaries drawn as literals. */
 export const permittedTextArbitrary: Arbitrary.Arbitrary<string> = Arbitrary.map(

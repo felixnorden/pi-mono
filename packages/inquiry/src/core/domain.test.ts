@@ -1,6 +1,6 @@
 import { assert, describe, expect, it } from "@effect/vitest";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
-import { Schema, Record as EffectRecord } from "effect";
+import { Schema, Record as EffectRecord, String as EffectString } from "effect";
 import { questionParamsArbitrary } from "../../test-support/generators.ts";
 import {
   Option,
@@ -128,7 +128,7 @@ describe("decodeParams", () => {
     };
     const message = decodeError(params);
     expect(message).toContain("has 3 recommended options");
-    expect(message.startsWith("this question is single-choice")).toBe(true);
+    expect(EffectString.startsWith(message, "this question is single-choice")).toBe(true);
     expect(message).toContain('at ["questions"][0]["options"][1]');
   });
 

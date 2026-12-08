@@ -20,6 +20,7 @@ import {
   emptyEditor,
   sanitizePaste,
 } from "./editor.ts";
+import { Option, String as EffectString } from "effect";
 
 describe("editorFromText", () => {
   it("places the cursor at the end of the text", () => {
@@ -159,9 +160,9 @@ it.prop(
   ({ text }) => {
     const once = sanitizePaste(text);
     assert.strictEqual(sanitizePaste(once), once);
-    assert(!once.includes("\r"));
+    assert(!EffectString.includes(once, "\r"));
     for (const character of once) {
-      const codePoint = character.codePointAt(0) ?? 0;
+      const codePoint = Option.getOrElse(EffectString.codePointAt(character, 0), () => 0);
       assert(codePoint === 0x0a || codePoint >= 0x20);
     }
   },

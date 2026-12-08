@@ -12,7 +12,7 @@
  */
 /* oxlint-disable effecttsgo/process-env -- resolveFdPath reads the live PATH and agent dirs in a host callback, where no Effect runtime exists */
 
-import { Console, Effect, Fiber, Queue, Schema } from "effect";
+import { Console, Effect, Fiber, Queue, Schema, String as EffectString } from "effect";
 import { existsSync } from "fs";
 import { homedir } from "os";
 import { delimiter, join } from "path";
@@ -251,7 +251,7 @@ export const codePointToUtf16 = (text: string, cursor: number): number =>
 
 /** UTF-16 code-unit offset -> code-point index. */
 export const utf16ToCodePoint = (text: string, offset: number): number =>
-  Array.from(text.slice(0, Math.max(0, Math.min(offset, text.length)))).length;
+  Array.from(EffectString.slice(text, 0, Math.max(0, Math.min(offset, text.length)))).length;
 
 /**
  * Locate the `fd` binary used by the provider for fuzzy file search.
@@ -263,7 +263,7 @@ export const utf16ToCodePoint = (text: string, offset: number): number =>
  */
 const resolveFdPath = (): string | undefined => {
   for (const name of ["fd", "fdfind"]) {
-    for (const dir of (process.env.PATH ?? "").split(delimiter)) {
+    for (const dir of EffectString.split(process.env.PATH ?? "", delimiter)) {
       if (dir !== "" && existsSync(join(dir, name))) return name;
     }
   }

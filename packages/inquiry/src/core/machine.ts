@@ -14,7 +14,7 @@
  * program (and its tests) drive it with keyboard events.
  */
 
-import { Match } from "effect";
+import { Match, String as EffectString } from "effect";
 import type { KeyEvent } from "./keyboard.ts";
 import {
   editorBackspace,
@@ -210,7 +210,7 @@ const edit = (state: MachineState, editor: EditorState): StepResult => ({
 const bestSuggestionIndex = (items: readonly SuggestionItem[], prefix: string): number => {
   const exact = items.findIndex((item) => item.value === prefix);
   if (exact !== -1) return exact;
-  const starting = items.findIndex((item) => item.value.startsWith(prefix));
+  const starting = items.findIndex((item) => EffectString.startsWith(item.value, prefix));
   return starting === -1 ? 0 : starting;
 };
 
@@ -450,7 +450,7 @@ const exitEditor = (state: MachineState): StepResult => ({
 const submitEditor = (state: MachineState): StepResult => {
   const question = state.questions[state.currentTab];
   if (question === undefined) return ignore(state);
-  const label = state.editor.text.trim() || "(no response)";
+  const label = EffectString.trim(state.editor.text) || "(no response)";
   const closed = { inputMode: false, editor: emptyEditor(), suggestions: null } as const;
   if (question.multiple) {
     // Multi-select: each typed answer becomes one added alternative and the
