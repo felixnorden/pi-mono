@@ -1,5 +1,6 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { assert, it } from "@effect/vitest";
+import { Option, String as EffectString } from "effect";
 import { join, readText } from "../test-support/platform.ts";
 import { DEFAULTS } from "./runtime/config.ts";
 
@@ -9,11 +10,15 @@ const read = (relative: string): Promise<string> => readText(join(root, relative
 /** The document an agent reads before it launches work. */
 it("the skill teaches the budget and the remedies", async () => {
   const skill = await read("skills/pi-delegates/SKILL.md");
-  assert.ok(skill.includes("## Turn budget"), "the skill has a Turn budget section");
-  assert.ok(skill.includes("## Failures"), "the skill has a Failures section");
-  const budget = skill.slice(skill.indexOf("## Turn budget"), skill.indexOf("## Failures"));
+  assert.ok(EffectString.includes(skill, "## Turn budget"), "the skill has a Turn budget section");
+  assert.ok(EffectString.includes(skill, "## Failures"), "the skill has a Failures section");
+  const budget = EffectString.slice(
+    skill,
+    Option.getOrThrow(EffectString.indexOf(skill, "## Turn budget")),
+    Option.getOrThrow(EffectString.indexOf(skill, "## Failures")),
+  );
   for (const part of ["maxTurns", "caps.maxTurns", "turn_limit", "defaults.maxTurns"]) {
-    assert.ok(budget.includes(part), `the budget section names ${part}`);
+    assert.ok(EffectString.includes(budget, part), `the budget section names ${part}`);
   }
   assert.match(budget, /never\s+goes\s+below\s+one\s+round/, "the budget section states the floor");
   // The four levels in order: child, request, definition, then the default. Compared
@@ -23,7 +28,7 @@ it("the skill teaches the budget and the remedies", async () => {
     "the request's",
     "the definition's",
     "`defaults.maxTurns`",
-  ].map((part) => budget.indexOf(part));
+  ].map((part) => Option.getOrElse(EffectString.indexOf(budget, part), () => -1));
   assert.ok(
     order.every((at) => at >= 0),
     "the budget section states every level of the precedence",
@@ -34,7 +39,10 @@ it("the skill teaches the budget and the remedies", async () => {
     "the budget section states the precedence in order",
   );
 
-  const failures = skill.slice(skill.indexOf("## Failures"));
+  const failures = EffectString.slice(
+    skill,
+    Option.getOrElse(EffectString.indexOf(skill, "## Failures"), () => -1),
+  );
   for (const part of [
     "model_error",
     "turn_limit",
@@ -45,53 +53,75 @@ it("the skill teaches the budget and the remedies", async () => {
     "narrow",
     "fix_config",
   ]) {
-    assert.ok(failures.includes(part), `the failures section names ${part}`);
+    assert.ok(EffectString.includes(failures, part), `the failures section names ${part}`);
   }
   // The rendering is `(reason): detail`, the form `delegate_status` prints.
-  assert.ok(failures.includes("`(reason): detail`"), "the failures section states the format");
   assert.ok(
-    failures.includes("retryable") && failures.toLowerCase().includes("already"),
+    EffectString.includes(failures, "`(reason): detail`"),
+    "the failures section states the format",
+  );
+  assert.ok(
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
+    EffectString.includes(failures, "retryable") &&
+      EffectString.includes(failures.toLowerCase(), "already"),
     "the failures section states that retryable means durable already retried",
   );
 
   // The asynchronous half must be on the page an agent reads first, not only in
   // the reference: an agent that never opens the reference still launches work.
-  assert.ok(skill.includes('"execution": "detached"'), "the skill names the detached value");
-  const detached = skill.slice(skill.indexOf("## Detached runs"), skill.indexOf("## Turn budget"));
+  assert.ok(
+    EffectString.includes(skill, '"execution": "detached"'),
+    "the skill names the detached value",
+  );
+  const detached = EffectString.slice(
+    skill,
+    Option.getOrThrow(EffectString.indexOf(skill, "## Detached runs")),
+    Option.getOrThrow(EffectString.indexOf(skill, "## Turn budget")),
+  );
   assert.ok(detached.length > 0, "the skill has a Detached runs section");
   for (const part of ["starts a turn", "needs no decision", "delegate_status", "5 seconds"]) {
-    assert.ok(detached.includes(part), `the detached section states ${part}`);
+    assert.ok(EffectString.includes(detached, part), `the detached section states ${part}`);
   }
   assert.ok(
-    skill.includes("Never run `sleep`"),
+    EffectString.includes(skill, "Never run `sleep`"),
     "the skill forbids sleeping inside the turn while a run works",
   );
-  assert.ok(skill.includes("`· detached`"), "the skill states the detached status marker");
-  assert.ok(skill.includes("`· turns N`"), "the skill states the budget marker");
+  assert.ok(
+    EffectString.includes(skill, "`· detached`"),
+    "the skill states the detached status marker",
+  );
+  assert.ok(EffectString.includes(skill, "`· turns N`"), "the skill states the budget marker");
 });
 
 it("the reference documents execution and the empty answer", async () => {
   const reference = await read("skills/pi-delegates/references/launch.md");
-  assert.ok(reference.includes('"execution": "detached"'), "the reference names the value");
-  assert.ok(reference.includes("empty"), "the reference states the empty scripted answer");
   assert.ok(
-    reference.includes("A gate or request alert still starts a turn"),
+    EffectString.includes(reference, '"execution": "detached"'),
+    "the reference names the value",
+  );
+  assert.ok(
+    EffectString.includes(reference, "empty"),
+    "the reference states the empty scripted answer",
+  );
+  assert.ok(
+    EffectString.includes(reference, "A gate or request alert still starts a turn"),
     "the reference states that a gate or request alert still starts a turn",
   );
   assert.ok(
-    reference.includes("at most 5 seconds"),
+    EffectString.includes(reference, "at most 5 seconds"),
     "the reference states the detached group's admission bound",
   );
   assert.ok(
-    reference.includes("the status at claim, which is `queued`"),
+    EffectString.includes(reference, "the status at claim, which is `queued`"),
     "the reference states the scripted detached status",
   );
   assert.ok(
-    reference.includes("starts a turn") && reference.includes("needs no answer"),
+    EffectString.includes(reference, "starts a turn") &&
+      EffectString.includes(reference, "needs no answer"),
     "the reference states that a settle notice starts a turn and needs no answer",
   );
   assert.ok(
-    reference.includes("absent") && reference.includes("wait"),
+    EffectString.includes(reference, "absent") && EffectString.includes(reference, "wait"),
     "the reference states that an absent field means waiting",
   );
 });
@@ -99,27 +129,31 @@ it("the reference documents execution and the empty answer", async () => {
 it("OPERATIONS lists the codes, their cardinality and three narrow warnings", async () => {
   const operations = await read("OPERATIONS.md");
   for (const code of ["run.retry", "run.failed", "run.settled"]) {
-    assert.ok(operations.includes(code), `OPERATIONS lists ${code}`);
+    assert.ok(EffectString.includes(operations, code), `OPERATIONS lists ${code}`);
   }
   assert.ok(
-    operations.includes("one `run.retry` warning per scheduled retry attempt") ||
-      operations.includes("one warning per scheduled retry attempt"),
+    EffectString.includes(operations, "one `run.retry` warning per scheduled retry attempt") ||
+      EffectString.includes(operations, "one warning per scheduled retry attempt"),
     "OPERATIONS states one retry line per attempt",
   );
   assert.ok(
-    operations.includes("exactly one") && operations.includes("run.failed"),
+    EffectString.includes(operations, "exactly one") &&
+      EffectString.includes(operations, "run.failed"),
     "OPERATIONS states one failure line per failed run",
   );
   for (const code of ["settle.notify_failed", "retry.observer_failed", "settle.scan_truncated"]) {
-    assert.ok(operations.includes(code), `OPERATIONS lists ${code}`);
+    assert.ok(EffectString.includes(operations, code), `OPERATIONS lists ${code}`);
   }
 });
 
 it("the README sample matches the defaults", async () => {
   const readme = await read("README.md");
-  assert.ok(readme.includes(`"maxTurns": ${DEFAULTS.maxTurns}`), "the sample shows the default");
   assert.ok(
-    readme.includes(`"maxTurns": ${DEFAULTS.maxTurnsCeiling}`),
+    EffectString.includes(readme, `"maxTurns": ${DEFAULTS.maxTurns}`),
+    "the sample shows the default",
+  );
+  assert.ok(
+    EffectString.includes(readme, `"maxTurns": ${DEFAULTS.maxTurnsCeiling}`),
     "the sample shows the ceiling under caps",
   );
   assert.match(readme, /no\s+budget\s+goes\s+below\s+one\s+round/, "the README states the floor");
@@ -127,22 +161,40 @@ it("the README sample matches the defaults", async () => {
 
 it("the control reference documents the resume budget, the ceiling and the group limit", async () => {
   const reference = await read("skills/pi-delegates/references/control.md");
-  assert.ok(reference.includes("optional `maxTurns`"), "the actions table names the resume budget");
-  assert.ok(reference.includes("larger `maxTurns`"), "the reference states the raise rule");
-  assert.ok(reference.includes("not supported yet"), "the reference states the group limit");
-  assert.ok(reference.includes("ceiling"), "the reference states the clamp and its refusal");
   assert.ok(
-    reference.includes("resume needs a larger maxTurns"),
+    EffectString.includes(reference, "optional `maxTurns`"),
+    "the actions table names the resume budget",
+  );
+  assert.ok(
+    EffectString.includes(reference, "larger `maxTurns`"),
+    "the reference states the raise rule",
+  );
+  assert.ok(
+    EffectString.includes(reference, "not supported yet"),
+    "the reference states the group limit",
+  );
+  assert.ok(
+    EffectString.includes(reference, "ceiling"),
+    "the reference states the clamp and its refusal",
+  );
+  assert.ok(
+    EffectString.includes(reference, "resume needs a larger maxTurns"),
     "the errors table names the raise refusal",
   );
-  assert.ok(reference.includes("cannot add rounds"), "the errors table names the ceiling refusal");
+  assert.ok(
+    EffectString.includes(reference, "cannot add rounds"),
+    "the errors table names the ceiling refusal",
+  );
 });
 
 it("the launch reference states the failed answer form", async () => {
   const reference = await read("skills/pi-delegates/references/launch.md");
-  assert.ok(reference.includes("failed:"), "the reference states the failed answer form");
   assert.ok(
-    reference.includes("Resume it with delegate_control"),
+    EffectString.includes(reference, "failed:"),
+    "the reference states the failed answer form",
+  );
+  assert.ok(
+    EffectString.includes(reference, "Resume it with delegate_control"),
     "the reference names the resume remedy",
   );
 });
@@ -161,7 +213,7 @@ it("no agent-facing doc teaches polling a delegated run", async () => {
   ];
   for (const file of files) {
     const text = await read(file);
-    for (const [index, line] of text.split("\n").entries()) {
+    for (const [index, line] of EffectString.split(text, "\n").entries()) {
       if (!/\bpoll/i.test(line)) continue;
       assert.match(
         line,

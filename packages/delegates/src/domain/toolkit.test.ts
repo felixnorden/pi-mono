@@ -1,7 +1,7 @@
 import type { AgentChange, Extension, ToolRegistration } from "@earendil-works/pi-durable";
 import { assert, it } from "@effect/vitest";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
-import { Effect, Result, Schema } from "effect";
+import { Effect, Result, Schema, String as EffectString } from "effect";
 import { definitionPairArbitrary } from "../../test-support/arbitraries.ts";
 import {
   createCatalogue,
@@ -61,8 +61,8 @@ it.effect("an unresolved name fails and lists the available names", () =>
   Effect.gen(function* () {
     const failure = yield* bindToolkit(scout, resolver([], ["bash"])).pipe(Effect.flip);
     assert.ok(Schema.is(ToolkitUnresolved)(failure));
-    assert.ok(failure.message.includes(CODING_EXTENSION), failure.message);
-    assert.ok(failure.message.includes("bash"), failure.message);
+    assert.ok(EffectString.includes(failure.message, CODING_EXTENSION), failure.message);
+    assert.ok(EffectString.includes(failure.message, "bash"), failure.message);
   }),
 );
 
@@ -127,7 +127,7 @@ it("an unknown definition name fails and lists the presets", async () => {
     host,
   ).pipe(Effect.flip, Effect.runPromise);
   for (const part of ["nope", "scout", "builder", "reviewer"]) {
-    assert.ok(failure.message.includes(part), failure.message);
+    assert.ok(EffectString.includes(failure.message, part), failure.message);
   }
 });
 
@@ -174,7 +174,7 @@ it("an inline definition that adds a registered tool is refused", async () => {
     host,
   ).pipe(Effect.flip, Effect.runPromise);
   assert.ok(Schema.is(DefinitionWidened)(failure));
-  assert.ok(failure.message.includes("bash"), failure.message);
+  assert.ok(EffectString.includes(failure.message, "bash"), failure.message);
 });
 
 it.effect("a definition that selects skills and declares them names the extension once", () =>
@@ -211,5 +211,6 @@ it("the tool names expand as a Result when a pattern matches no tool", () => {
     readonly failure?: ToolkitUnresolved;
   };
   assert.strictEqual(result._tag, "Failure");
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(result.failure?.message.includes("mcp__missing__*"), result.failure?.message);
 });

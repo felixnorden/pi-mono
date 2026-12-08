@@ -1,5 +1,5 @@
 import type { Report } from "@earendil-works/pi-durable";
-import { Context, DateTime, Layer, Result, Schema } from "effect";
+import { Context, DateTime, Layer, Result, Schema, String as EffectString } from "effect";
 /* oxlint-disable-next-line effecttsgo/node-builtin-import -- a log sink is synchronous by contract */
 import { appendFileSync } from "node:fs";
 
@@ -34,11 +34,11 @@ export const failureDetailText = (detail: string | undefined): string | null => 
   if (detail === undefined || detail === "") return null;
   if (detail.length <= DETAIL_LIMIT) return detail;
   const tail = DETAIL_LIMIT - DETAIL_HEAD - DETAIL_ELISION.length;
-  return `${detail.slice(0, DETAIL_HEAD)}${DETAIL_ELISION}${detail.slice(-tail)}`;
+  return `${EffectString.slice(detail, 0, DETAIL_HEAD)}${DETAIL_ELISION}${EffectString.slice(detail, -tail)}`;
 };
 
 export const truncate = (text: string, max: number): string =>
-  text.length <= max ? text : text.slice(0, max);
+  text.length <= max ? text : EffectString.slice(text, 0, max);
 
 export const reasonOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);

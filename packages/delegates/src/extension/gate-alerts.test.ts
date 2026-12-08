@@ -82,7 +82,9 @@ it("a pending gate alerts while the inspector is off", async () => {
 
     await waitFor(() => stub.notices.length === 1, "the gate warning landed");
     await waitFor(() => stub.messages.length === 1, "the gate message landed");
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(stub.notices[0]?.message.includes("gate deploy on run run:fan"));
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(stub.notices[0]?.message.includes("run:fan:child:0"));
     assert.strictEqual(stub.notices[0]?.severity, "warning");
     assert.strictEqual(

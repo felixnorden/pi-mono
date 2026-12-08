@@ -1,5 +1,6 @@
 /* oxlint-disable effecttsgo/node-builtin-import -- a synchronous helper or host callback, with no Effect runtime to take Path or FileSystem from */
 import type { Context } from "@earendil-works/chord/context";
+import { String as EffectString } from "effect";
 import type { McpExposure, McpServerConfig, McpServerEntry } from "@earendil-works/pi-coding-agent";
 import type { ToolExecutionResult, ToolRegistration } from "@earendil-works/pi-durable";
 import {
@@ -79,7 +80,8 @@ const shown = (value: unknown): string =>
         String(value),
       );
 
-const stripBom = (text: string): string => (text.startsWith("\uFEFF") ? text.slice(1) : text);
+const stripBom = (text: string): string =>
+  EffectString.startsWith(text, "\uFEFF") ? EffectString.slice(text, 1) : text;
 
 /** One `mcp.json`, parsed far enough to read its entries; every problem is a diagnostic. */
 const readConfigFile = (
@@ -488,17 +490,18 @@ export const referencedServers = (
     const named = definitions.some(
       (definition) =>
         definition.extensions.includes(extension) ||
-        definition.tools.some((name) => name.startsWith(prefix)),
+        definition.tools.some((name) => EffectString.startsWith(name, prefix)),
     );
     if (named) referenced.add(entry.name);
   }
   return referenced;
 };
 
-const escapePattern = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const escapePattern = (text: string): string =>
+  EffectString.replace(text, /[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const patternMatches = (pattern: string, name: string): boolean =>
-  new RegExp(`^${pattern.split("*").map(escapePattern).join(".*")}$`).test(name);
+  new RegExp(`^${EffectString.split(pattern, "*").map(escapePattern).join(".*")}$`).test(name);
 
 /** An exact `toolExposure` name wins, then the first matching `*` pattern, then the server exposure. */
 export const toolExposureFor = (config: McpServerConfig, serverToolName: string): McpExposure => {
@@ -507,7 +510,8 @@ export const toolExposureFor = (config: McpServerConfig, serverToolName: string)
     const exact = overrides[serverToolName];
     if (exact !== undefined) return exact;
     for (const [pattern, exposure] of EffectRecord.toEntries(overrides)) {
-      if (pattern.includes("*") && patternMatches(pattern, serverToolName)) return exposure;
+      if (EffectString.includes(pattern, "*") && patternMatches(pattern, serverToolName))
+        return exposure;
     }
   }
   return config.exposure ?? "codemode";
@@ -704,7 +708,7 @@ export const expandEnv = (
   readonly missing: readonly string[];
   readonly unsupported: boolean;
 } => {
-  if (value.startsWith("!")) return { value, missing: [], unsupported: true };
+  if (EffectString.startsWith(value, "!")) return { value, missing: [], unsupported: true };
   const missing: string[] = [];
   const expanded = value.replace(ENV_REFERENCE, (match, name: string) => {
     const found = env[name];

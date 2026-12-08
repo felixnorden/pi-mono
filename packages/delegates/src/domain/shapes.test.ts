@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Result, Schema } from "effect";
+import { Result, Schema, String as EffectString } from "effect";
 import {
   decodeInlineDefinition,
   DefinitionFieldNotAllowed,
@@ -147,7 +147,7 @@ it("an inline definition cannot carry extensions or approval", () => {
     assert.ok(
       Schema.is(DefinitionFieldNotAllowed)(caught) &&
         caught.field === field &&
-        caught.message.includes(field),
+        EffectString.includes(caught.message, field),
       `${field} was not refused`,
     );
   }
@@ -185,7 +185,7 @@ it("an inline definition cannot declare a turn budget", () => {
   assert.ok(
     Schema.is(DefinitionFieldNotAllowed)(caught) &&
       caught.field === "maxTurns" &&
-      caught.message.includes("maxTurns"),
+      EffectString.includes(caught.message, "maxTurns"),
     "maxTurns was not refused",
   );
 });

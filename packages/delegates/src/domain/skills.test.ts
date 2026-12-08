@@ -1,7 +1,7 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { defineDoc, MemoryStorage, type JsonObject } from "@earendil-works/pi-durable";
-import { Effect, Schema } from "effect";
+import { Effect, Schema, String as EffectString } from "effect";
 import { assert, it } from "@effect/vitest";
 import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { join, makeDir, makeTempDir, removePath, writeText } from "../../test-support/platform.ts";
@@ -101,7 +101,7 @@ const skillFile = (name: string, options: { readonly hidden?: boolean } = {}): s
     ...((options.hidden ?? false) ? ["disable-model-invocation: true"] : []),
     "---",
     "",
-    `${name.toUpperCase()}_BODY_MARKER`,
+    `${EffectString.toUpperCase(name)}_BODY_MARKER`,
     "",
   ].join("\n");
 
@@ -224,8 +224,8 @@ it("an unknown skill name fails before any run is claimed", async () => {
       launch({ kind: "single", agent: "tester", task: "look" }, launchDeps(runtime, definition)),
       (error: unknown) =>
         Schema.is(ToolkitUnresolved)(error) &&
-        error.message.includes("gamma") &&
-        error.message.includes("alpha"),
+        EffectString.includes(error.message, "gamma") &&
+        EffectString.includes(error.message, "alpha"),
     );
     const index = await runtime.snapshot(RunIndexDoc);
     assert.deepStrictEqual(index?.runIds ?? [], []);
@@ -279,7 +279,7 @@ it("an empty catalogue names no available skills", async () => {
     resolver,
   ).pipe(Effect.flip, Effect.runPromise);
   assert.ok(Schema.is(ToolkitUnresolved)(failure));
-  assert.ok(failure.message.endsWith("Available skills: (none)."), failure.message);
+  assert.ok(EffectString.endsWith(failure.message, "Available skills: (none)."), failure.message);
 });
 
 it("a child prompt lists only its declared skills", async () => {
@@ -293,10 +293,10 @@ it("a child prompt lists only its declared skills", async () => {
     );
     assert.strictEqual(result.view.status, "answered");
     const prompt = source.requests[0]?.systemPrompt ?? "";
-    assert.ok(prompt.includes("alpha"), prompt);
-    assert.ok(prompt.includes("read tool"), prompt);
-    assert.ok(!prompt.includes("beta"), prompt);
-    assert.ok(!prompt.includes("BETA_BODY_MARKER"), prompt);
+    assert.ok(EffectString.includes(prompt, "alpha"), prompt);
+    assert.ok(EffectString.includes(prompt, "read tool"), prompt);
+    assert.ok(!EffectString.includes(prompt, "beta"), prompt);
+    assert.ok(!EffectString.includes(prompt, "BETA_BODY_MARKER"), prompt);
   } finally {
     await runtime.close();
   }
@@ -313,8 +313,8 @@ it("a skill marked disable-model-invocation is omitted from the prompt", async (
     );
     assert.strictEqual(result.view.status, "answered");
     const prompt = source.requests[0]?.systemPrompt ?? "";
-    assert.ok(prompt.includes("alpha"), prompt);
-    assert.ok(!prompt.includes("gamma"), prompt);
+    assert.ok(EffectString.includes(prompt, "alpha"), prompt);
+    assert.ok(!EffectString.includes(prompt, "gamma"), prompt);
   } finally {
     await runtime.close();
   }
@@ -334,7 +334,7 @@ it("the toolkit document records the names and no bodies", async () => {
       runtime.harness.snapshot(ToolkitDoc, childId as never, context),
     );
     assert.deepStrictEqual(toolkit?.skills, ["alpha"]);
-    assert.ok(!jsonText(toolkit).includes("ALPHA_BODY_MARKER"));
+    assert.ok(!EffectString.includes(jsonText(toolkit), "ALPHA_BODY_MARKER"));
   } finally {
     await runtime.close();
   }
@@ -360,6 +360,7 @@ it("the skills reload hands back its diagnostics when one root cannot be read", 
   const skills = SkillsCatalogue.make({ cwd: root, agentDir: root, skillPaths: [root, missing] });
   const diagnostics = await Effect.runPromise(skills.reload);
   assert.strictEqual(diagnostics.length, 1);
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(diagnostics[0]?.detail.includes(missing), jsonText(diagnostics));
 });
 

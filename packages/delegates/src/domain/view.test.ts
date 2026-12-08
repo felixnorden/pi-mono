@@ -16,7 +16,7 @@ import { countingRuntime } from "../../test-support/counting-runtime.ts";
 import { type SessionRuntime } from "../runtime/session.ts";
 import type { SessionHandle } from "../runtime/handle.ts";
 import { handleFor } from "../../test-support/session-handle.ts";
-import { Ref } from "effect";
+import { Ref, String as EffectString } from "effect";
 
 import {
   laneViews,
@@ -354,7 +354,7 @@ it("status text shows gates, missing names, children and reviews", () => {
     "review run-1 changes_requested",
     "reviewer 0",
   ]) {
-    assert.ok(text.includes(part), `${part}\n${text}`);
+    assert.ok(EffectString.includes(text, part), `${part}\n${text}`);
   }
 });
 
@@ -640,10 +640,11 @@ it("status lists waiting runs before finished ones", () => {
     reviews: [],
     requests: [],
   };
-  const lines = renderStatusText(view).split("\n");
+  const lines = EffectString.split(renderStatusText(view), "\n");
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(lines[0]?.startsWith("run:waiting"), lines[0]);
-  const answered = lines.findIndex((line) => line.startsWith("run:answered"));
-  const lane = lines.findIndex((line) => line.startsWith("default:"));
+  const answered = lines.findIndex((line) => EffectString.startsWith(line, "run:answered"));
+  const lane = lines.findIndex((line) => EffectString.startsWith(line, "default:"));
   assert.ok(answered >= 0 && lane > answered, lines.join("\n"));
 });
 
@@ -656,8 +657,8 @@ it("a waiting row names the gate it waits on", () => {
     requests: [],
   };
   const text = renderStatusText(view);
-  assert.ok(text.includes("waiting on gate approve-deploy"), text);
-  assert.ok(!text.includes("gates:"), text);
+  assert.ok(EffectString.includes(text, "waiting on gate approve-deploy"), text);
+  assert.ok(!EffectString.includes(text, "gates:"), text);
 });
 
 it("the status text reports omitted runs", () => {
@@ -670,7 +671,7 @@ it("the status text reports omitted runs", () => {
     omitted: 3,
   };
   const text = renderStatusText(view);
-  assert.ok(text.endsWith("3 older runs not shown."), text);
+  assert.ok(EffectString.endsWith(text, "3 older runs not shown."), text);
 });
 
 it("the status text shows a run's mode except for single", () => {
@@ -681,8 +682,8 @@ it("the status text shows a run's mode except for single", () => {
     reviews: [],
     requests: [],
   });
-  assert.ok(single.includes("run:one scout · answered"), single);
-  assert.ok(!single.includes("single"), single);
+  assert.ok(EffectString.includes(single, "run:one scout · answered"), single);
+  assert.ok(!EffectString.includes(single, "single"), single);
 
   const workflow = renderStatusText({
     runs: [{ ...viewRow("run:two", "answered"), definition: "composer", mode: "workflow" }],
@@ -691,7 +692,7 @@ it("the status text shows a run's mode except for single", () => {
     reviews: [],
     requests: [],
   });
-  assert.ok(workflow.includes("run:two composer · workflow · answered"), workflow);
+  assert.ok(EffectString.includes(workflow, "run:two composer · workflow · answered"), workflow);
 });
 
 it("a launched run row names its child conversation", async () => {

@@ -1,5 +1,6 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { MemoryStorage } from "@earendil-works/pi-durable";
+import { String as EffectString } from "effect";
 import { assert, it } from "@effect/vitest";
 import { makeTempDir } from "../../test-support/platform.ts";
 import { stubHostSource } from "../../test-support/stub-model-source.ts";
@@ -167,7 +168,10 @@ it("an already-decided gate renders the pinned refusal naming gate and run", asy
       },
     });
     assert.strictEqual(result.ok, false);
-    assert.ok(result.message.startsWith(`gate deploy on run ${runId}: `), result.message);
+    assert.ok(
+      EffectString.startsWith(result.message, `gate deploy on run ${runId}: `),
+      result.message,
+    );
     assert.strictEqual(refreshed, 0);
     const failures = log.entries.filter((entry) => entry.code === "inspector.action_failed");
     assert.strictEqual(failures.length, 1);
@@ -215,7 +219,7 @@ it("a refused write names the target and writes no notification", async () => {
       },
     });
     assert.strictEqual(result.ok, false);
-    assert.ok(result.message.startsWith("run run-absent: "), result.message);
+    assert.ok(EffectString.startsWith(result.message, "run run-absent: "), result.message);
     assert.deepStrictEqual(notices, []);
   } finally {
     await runtime.close();

@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { DateTime } from "effect";
+import { DateTime, String as EffectString } from "effect";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { VimRouter } from "@ftrdotdev/pi-tui";
@@ -92,13 +92,15 @@ it("the overlay lists runs newest first under the pinned headers", () => {
   });
   const overlay = make(() => current);
   const lines = overlay.render(80);
-  const runs = lines.findIndex((line) => line.includes("Runs"));
-  const first = lines.findIndex((line) => line.includes("deployer"));
-  const second = lines.findIndex((line) => line.includes("scout"));
-  const gates = lines.findIndex((line) => line.includes("Gates"));
+  const runs = lines.findIndex((line) => EffectString.includes(line, "Runs"));
+  const first = lines.findIndex((line) => EffectString.includes(line, "deployer"));
+  const second = lines.findIndex((line) => EffectString.includes(line, "scout"));
+  const gates = lines.findIndex((line) => EffectString.includes(line, "Gates"));
   assert.ok(runs >= 0 && runs < first, lines.join("\n"));
   assert.ok(first < second && second < gates, lines.join("\n"));
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(lines[first]?.includes("deployer · running · bash"));
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(lines[second]?.includes("scout · running · 1m 12s ago"));
 });
 
@@ -138,15 +140,15 @@ it("a group row hides its children until enter opens it", () => {
 
   const collapsed = overlay.render(80);
   assert.ok(
-    collapsed.some((line) => line.includes("fanout")),
+    collapsed.some((line) => EffectString.includes(line, "fanout")),
     collapsed.join("\n"),
   );
-  assert.ok(!collapsed.some((line) => line.includes("scout")), collapsed.join("\n"));
+  assert.ok(!collapsed.some((line) => EffectString.includes(line, "scout")), collapsed.join("\n"));
 
   overlay.handleInput("\r");
   const open = overlay.render(80);
   assert.ok(
-    open.some((line) => line.includes("scout")),
+    open.some((line) => EffectString.includes(line, "scout")),
     open.join("\n"),
   );
   assert.strictEqual(overlay.selectedId(), "run:parent");
@@ -155,14 +157,14 @@ it("a group row hides its children until enter opens it", () => {
   assert.strictEqual(overlay.selectedId(), "child:c1");
   overlay.handleInput("\r");
   assert.ok(
-    overlay.render(80).some((line) => line.includes("definition scout")),
+    overlay.render(80).some((line) => EffectString.includes(line, "definition scout")),
     overlay.render(80).join("\n"),
   );
 
   overlay.handleInput("\x1b[A");
   overlay.handleInput("\r");
   const closed = overlay.render(80);
-  assert.ok(!closed.some((line) => line.includes("scout")), closed.join("\n"));
+  assert.ok(!closed.some((line) => EffectString.includes(line, "scout")), closed.join("\n"));
 });
 
 it("a group row at the bottom opens its children inside the overlay window", () => {
@@ -181,15 +183,15 @@ it("a group row at the bottom opens its children inside the overlay window", () 
   overlay.handleInput("\r");
   const open = overlay.render(80);
   assert.ok(
-    open.some((line) => line.includes("fanout")),
+    open.some((line) => EffectString.includes(line, "fanout")),
     open.join("\n"),
   );
   assert.ok(
-    open.some((line) => line.includes("scout")),
+    open.some((line) => EffectString.includes(line, "scout")),
     open.join("\n"),
   );
   assert.ok(
-    open.some((line) => line.includes("reviewer")),
+    open.some((line) => EffectString.includes(line, "reviewer")),
     open.join("\n"),
   );
 });
@@ -217,7 +219,7 @@ it("a gate row names the children that wait on it", () => {
   });
   const overlay = make(() => current);
   assert.ok(
-    overlay.render(80).some((line) => line.includes("2 children")),
+    overlay.render(80).some((line) => EffectString.includes(line, "2 children")),
     overlay.render(80).join("\n"),
   );
 });
@@ -255,7 +257,10 @@ it("a snapshot with no rows still renders the lane summary, the footer and no cu
   });
   const overlay = make(() => current);
   const lines = overlay.render(80);
-  assert.ok(lines.some((line) => line.includes("coding: running 0, queued 0, answered 0")));
+  assert.ok(
+    lines.some((line) => EffectString.includes(line, "coding: running 0, queued 0, answered 0")),
+  );
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.strictEqual(lines.at(-2)?.includes(OVERLAY_FOOTER), true);
   assert.strictEqual(overlay.selectedId(), undefined);
   overlay.handleInput("\r");
@@ -271,7 +276,7 @@ it("the lane summary reuses the house formatter", () => {
   const lines = overlay.render(70);
   for (const lane of lanes) {
     assert.ok(
-      lines.some((line) => line.includes(laneLine(lane))),
+      lines.some((line) => EffectString.includes(line, laneLine(lane))),
       laneLine(lane),
     );
   }
@@ -279,10 +284,14 @@ it("the lane summary reuses the house formatter", () => {
 
 it("the omitted line reuses the house sentence", () => {
   const withOmitted = make(() => snapshot({ rows: [row({ id: "child:r1" })], omitted: 5 }));
-  assert.ok(withOmitted.render(60).some((line) => line.includes("5 older runs not shown.")));
+  assert.ok(
+    withOmitted.render(60).some((line) => EffectString.includes(line, "5 older runs not shown.")),
+  );
 
   const without = make(() => snapshot({ rows: [row({ id: "child:r1" })], omitted: 0 }));
-  assert.ok(!without.render(60).some((line) => line.includes("older runs not shown.")));
+  assert.ok(
+    !without.render(60).some((line) => EffectString.includes(line, "older runs not shown.")),
+  );
 });
 
 it("pending gates are listed oldest first", () => {
@@ -297,7 +306,7 @@ it("pending gates are listed oldest first", () => {
   const overlay = make(() => current);
   const lines = overlay.render(80);
   const order = ["oldest", "middle", "later"].map((name) =>
-    lines.findIndex((line) => line.includes(`gate ${name}`)),
+    lines.findIndex((line) => EffectString.includes(line, `gate ${name}`)),
   );
   assert.ok(order[0]! >= 0 && order[0]! < order[1]! && order[1]! < order[2]!, lines.join("\n"));
 });
@@ -310,19 +319,21 @@ it("the overlay bounds itself and scrolls to the cursor", () => {
   overlay.handleInput("\x1b[A");
   for (let index = 0; index < 39; index += 1) overlay.handleInput("\x1b[B");
   const lines = overlay.render(80);
-  assert.ok(lines.some((line) => line.includes("row 39")));
-  assert.ok(!lines.some((line) => line.includes("row 0")), lines.join("\n"));
-  assert.strictEqual(lines.filter((line) => line.includes("row ")).length, 12);
+  assert.ok(lines.some((line) => EffectString.includes(line, "row 39")));
+  assert.ok(!lines.some((line) => EffectString.includes(line, "row 0")), lines.join("\n"));
+  assert.strictEqual(lines.filter((line) => EffectString.includes(line, "row ")).length, 12);
 });
 
 it("the footer is the pinned key line", () => {
   const overlay = make(() => snapshot({ rows: [row({ id: "child:r1" })] }));
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.strictEqual(overlay.render(80).at(-2)?.includes(OVERLAY_FOOTER), true);
 });
 
 it("the overlay renders inside the house box with its label", () => {
   const overlay = make(() => snapshot({ rows: [row({ id: "child:r1" })] }));
   const lines = overlay.render(80);
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(lines[0]?.includes("Delegates"));
   for (const line of lines) assert.ok(visibleWidth(line) <= 80, `${visibleWidth(line)}: ${line}`);
 });
@@ -332,8 +343,8 @@ it("the status line renders above the footer when present", () => {
     statusLine: () => "stopped run run:one",
   });
   const lines = overlay.render(80);
-  const status = lines.findIndex((line) => line.includes("stopped run run:one"));
-  const footer = lines.findIndex((line) => line.includes(OVERLAY_FOOTER));
+  const status = lines.findIndex((line) => EffectString.includes(line, "stopped run run:one"));
+  const footer = lines.findIndex((line) => EffectString.includes(line, OVERLAY_FOOTER));
   assert.ok(status >= 0 && status < footer, lines.join("\n"));
 });
 
@@ -359,9 +370,9 @@ it("i expands the selected row into its detail block", () => {
   assert.match(lines, /definition deployer · lane coding · status waiting/);
   assert.match(lines, /conversation 7 · gates deploy/);
   assert.match(lines, /diagnostic none · age 4s/);
-  assert.ok(rendered.some((line) => line.includes("  ├ definition deployer")));
-  assert.ok(rendered.some((line) => line.includes("  └ diagnostic none")));
-  assert.ok(!rendered.some((line) => line.includes("→ definition")));
+  assert.ok(rendered.some((line) => EffectString.includes(line, "  ├ definition deployer")));
+  assert.ok(rendered.some((line) => EffectString.includes(line, "  └ diagnostic none")));
+  assert.ok(!rendered.some((line) => EffectString.includes(line, "→ definition")));
 });
 
 it("a finished detail block names took instead of an age", () => {
@@ -380,7 +391,7 @@ it("a finished detail block names took instead of an age", () => {
   overlay.handleInput("i");
   const lines = overlay.render(80).join("\n");
   assert.match(lines, /took 12s/);
-  assert.ok(!lines.includes("age 1m"), lines);
+  assert.ok(!EffectString.includes(lines, "age 1m"), lines);
 });
 
 it("i again collapses it", () => {
@@ -389,7 +400,7 @@ it("i again collapses it", () => {
   overlay.handleInput("i");
   assert.match(overlay.render(80).join("\n"), /definition/);
   overlay.handleInput("i");
-  assert.ok(!overlay.render(80).join("\n").includes("definition "));
+  assert.ok(!EffectString.includes(overlay.render(80).join("\n"), "definition "));
   assert.strictEqual(overlay.selectedId(), "child:r1");
 });
 
@@ -441,14 +452,14 @@ it("a finished row names took with a fixed duration, not an age", () => {
   const overlay = make(() => current);
   const lines = overlay.render(80);
   assert.ok(
-    lines.some((line) => line.includes("deployer · stopped · took 12s")),
+    lines.some((line) => EffectString.includes(line, "deployer · stopped · took 12s")),
     lines.join("\n"),
   );
   assert.ok(
-    lines.some((line) => line.includes("scout · answered · took 1m 12s")),
+    lines.some((line) => EffectString.includes(line, "scout · answered · took 1m 12s")),
     lines.join("\n"),
   );
-  assert.ok(!lines.some((line) => line.includes("ago")), lines.join("\n"));
+  assert.ok(!lines.some((line) => EffectString.includes(line, "ago")), lines.join("\n"));
 });
 
 it("s stops, a approves and d denies", () => {
@@ -487,9 +498,9 @@ it("one row expands at a time", () => {
   overlay.handleInput("\x1b[B");
   overlay.handleInput("i");
   const lines = overlay.render(80);
-  assert.strictEqual(lines.filter((line) => line.includes("definition ")).length, 1);
-  const expanded = lines.findIndex((line) => line.includes("definition "));
-  const second = lines.findIndex((line) => line.includes("r2 · running"));
+  assert.strictEqual(lines.filter((line) => EffectString.includes(line, "definition ")).length, 1);
+  const expanded = lines.findIndex((line) => EffectString.includes(line, "definition "));
+  const second = lines.findIndex((line) => EffectString.includes(line, "r2 · running"));
   assert.ok(expanded > second, lines.join("\n"));
 });
 
@@ -512,7 +523,7 @@ it("the expansion closes when its row leaves the snapshot", () => {
   overlay.handleInput("i");
   current = snapshot({ rows: [row({ id: "child:r2", label: "r2" })] });
   const lines = overlay.render(80);
-  assert.ok(!lines.some((line) => line.includes("definition ")), lines.join("\n"));
+  assert.ok(!lines.some((line) => EffectString.includes(line, "definition ")), lines.join("\n"));
   assert.strictEqual(overlay.selectedId(), "child:r2");
 });
 
@@ -532,6 +543,7 @@ it("the overlay names a request on its run row and in its own section", () => {
   });
   const rows = rowsOf(current);
   const run = rows.find((entry) => entry.id === "run:run:one");
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(run?.lines[0]?.endsWith("request 12:c1"), run?.lines[0] ?? "");
   assert.strictEqual(rows.filter((entry) => entry.header === GATES_HEADER).length, 0);
   assert.strictEqual(rows.filter((entry) => entry.header === REQUESTS_HEADER).length, 1);
@@ -539,15 +551,17 @@ it("the overlay names a request on its run row and in its own section", () => {
   const expanded = rowsOf(current, "request:run:one:12:c1");
   const detail = expanded.find((entry) => entry.id === "request:run:one:12:c1")?.lines ?? [];
   assert.ok(
-    detail.some((line) => line.includes("Which environment?")),
+    detail.some((line) => EffectString.includes(line, "Which environment?")),
     detail.join("\n"),
   );
   assert.ok(
-    detail.some((line) => line.includes(DateTime.formatIso(DateTime.makeUnsafe(9_000)))),
+    detail.some((line) =>
+      EffectString.includes(line, DateTime.formatIso(DateTime.makeUnsafe(9_000))),
+    ),
     detail.join("\n"),
   );
   assert.ok(
-    detail.some((line) => line.includes("staging, production")),
+    detail.some((line) => EffectString.includes(line, "staging, production")),
     detail.join("\n"),
   );
   for (const line of detail.slice(1)) assert.ok(line.length <= REQUEST_DETAIL_WIDTH, line);

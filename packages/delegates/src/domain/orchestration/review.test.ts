@@ -1,5 +1,6 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { MemoryStorage } from "@earendil-works/pi-durable";
+import { String as EffectString } from "effect";
 import { assert, it } from "@effect/vitest";
 import { jsonText, PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { makeTempDir } from "../../../test-support/platform.ts";
@@ -169,7 +170,7 @@ it.prop(
   "text without a disposition object never parses",
   { text: freeTextArbitrary },
   ({ text }) => {
-    if (text.includes("{")) return;
+    if (EffectString.includes(text, "{")) return;
     assert.strictEqual(parseDisposition(text), undefined);
   },
   { arbitrary: { runs: PROPERTY_RUNS } },

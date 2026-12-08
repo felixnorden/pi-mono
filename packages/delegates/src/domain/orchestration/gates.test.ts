@@ -4,7 +4,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { assert, it } from "@effect/vitest";
 import { jsonText, PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
-import { DateTime, Schema } from "effect";
+import { DateTime, Schema, String as EffectString } from "effect";
 import { makeTempDir } from "../../../test-support/platform.ts";
 import { rejects } from "../../../test-support/assertions.ts";
 import { ruleCallArbitrary, ruleListArbitrary } from "../../../test-support/arbitraries.ts";
@@ -135,8 +135,11 @@ it("a gated call parks and commits a pending gate", async () => {
     const parkedText = (parkedResult?.content ?? [])
       .map((part) => (part.type === "text" ? part.text : ""))
       .join("");
-    assert.ok(!parkedText.includes("deploy\n"), parkedText);
-    assert.ok(parkedText.includes("unavailable") || parkedText.length === 0, parkedText);
+    assert.ok(!EffectString.includes(parkedText, "deploy\n"), parkedText);
+    assert.ok(
+      EffectString.includes(parkedText, "unavailable") || parkedText.length === 0,
+      parkedText,
+    );
   } finally {
     await runtime.close();
   }
@@ -165,7 +168,8 @@ it("an approval commits once and the call runs", async () => {
         { action: "approve", run: view.runId, gate: "deploy" },
         { runtime, wait: { policy: "settle", waitMs: 1_000 } },
       ),
-      (error: unknown) => error instanceof Error && error.message.includes("approved"),
+      (error: unknown) =>
+        error instanceof Error && EffectString.includes(error.message, "approved"),
     );
   } finally {
     await runtime.close();
@@ -257,7 +261,7 @@ it("a denial ends the call blocked and does not run the tool", async () => {
     const text = (toolResult?.content ?? [])
       .map((part) => (part.type === "text" ? part.text : ""))
       .join("");
-    assert.ok(text.includes("denied"), text);
+    assert.ok(EffectString.includes(text, "denied"), text);
   } finally {
     await runtime.close();
   }
@@ -334,7 +338,8 @@ it.prop(
     const expected = rules.find(
       (rule) =>
         rule.tools.includes(call.tool) &&
-        (rule.match === undefined || (call.tool === "bash" && call.command.includes(rule.match))),
+        (rule.match === undefined ||
+          (call.tool === "bash" && EffectString.includes(call.command, rule.match))),
     );
     assert.deepStrictEqual(matched, expected);
   },
@@ -385,6 +390,7 @@ it("expiry ends the call blocked", async () => {
       context: unknown,
     ) => Promise<{ readonly output: readonly { readonly text?: string }[] }>
   )({ command: "echo deploy" }, api, BACKGROUND_CONTEXT);
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(result.output[0]?.text?.includes("expired"), result.output[0]?.text ?? "");
   assert.strictEqual(committed[0]?.status, "expired");
 });
@@ -512,7 +518,7 @@ it("the gate deadline reads the injected clock", async () => {
         { action: "approve", run: view.runId, gate: "deploy" },
         { runtime, wait: { policy: "settle", waitMs: 1_000 } },
       ),
-      (error: unknown) => error instanceof Error && error.message.includes("expired"),
+      (error: unknown) => error instanceof Error && EffectString.includes(error.message, "expired"),
     );
     const expired = await runtime.snapshot(GateDoc, key);
     assert.strictEqual(expired?.status, "expired");
@@ -537,7 +543,7 @@ it("a decision after the gate deadline is refused", async () => {
         { action: "approve", run: view.runId, gate: "deploy" },
         { runtime, wait: { policy: "settle", waitMs: 1_000 } },
       ),
-      (error: unknown) => error instanceof Error && error.message.includes("expired"),
+      (error: unknown) => error instanceof Error && EffectString.includes(error.message, "expired"),
     );
     const record = await runtime.snapshot(GateDoc, key);
     assert.strictEqual(record?.status, "expired");

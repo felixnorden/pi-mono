@@ -1,4 +1,5 @@
 import type { Context, Message } from "@earendil-works/pi-ai";
+import { String as EffectString } from "effect";
 import { assert, it } from "@effect/vitest";
 import { stubHostSource, stubModel } from "./stub-model-source.ts";
 
@@ -27,9 +28,9 @@ const answerOf = async (
 it("each conversation gets its own scripted step", async () => {
   const source = stubHostSource({
     respond: ({ systemPrompt, messages }) => {
-      if (systemPrompt.includes("alpha")) return { text: "A" };
+      if (EffectString.includes(systemPrompt, "alpha")) return { text: "A" };
       const user = messages.filter((message: Message) => message.role === "user").length;
-      return { text: systemPrompt.includes("beta") ? `b${user}` : "other" };
+      return { text: EffectString.includes(systemPrompt, "beta") ? `b${user}` : "other" };
     },
   });
   const alpha = contextOf("alpha", "one");

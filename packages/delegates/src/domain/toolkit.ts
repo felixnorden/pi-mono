@@ -11,7 +11,7 @@ import {
   type ToolRegistration,
   type Tx,
 } from "@earendil-works/pi-durable";
-import { Effect, Result, Schema } from "effect";
+import { Effect, Result, Schema, String as EffectString } from "effect";
 import { CODEMODE_TOOL_NAME } from "@earendil-works/pi-durable/codemode";
 import type { Skill } from "@earendil-works/pi-coding-agent";
 import {
@@ -166,7 +166,9 @@ const grammarFailure = (pattern: string, resolver: ToolkitResolver): ToolkitUnre
 
 /** A pattern that matches nothing names what this runtime has, and what is configured but down. */
 const patternMessage = (pattern: string, resolver: ToolkitResolver): string => {
-  const server = resolver.mcpServers.find((entry) => pattern.startsWith(`${entry.namespace}__`));
+  const server = resolver.mcpServers.find((entry) =>
+    EffectString.startsWith(pattern, `${entry.namespace}__`),
+  );
   const parts = [
     server === undefined
       ? `No MCP server matches ${pattern}.`
@@ -190,7 +192,7 @@ export const expandToolNames = (
 ): Result.Result<readonly string[], ToolkitUnresolved> => {
   const expanded: string[] = [];
   for (const name of declared) {
-    if (!name.includes("*")) {
+    if (!EffectString.includes(name, "*")) {
       expanded.push(name);
       continue;
     }
@@ -348,13 +350,13 @@ export const resolveStoredToolkit = (
   const verifyMcp = resolver.unconnected !== undefined;
   if (Array.isArray(state?.extensions)) {
     for (const name of state.extensions) {
-      if (!verifyMcp && name.startsWith("mcp:")) continue;
+      if (!verifyMcp && EffectString.startsWith(name, "mcp:")) continue;
       if (resolver.extension(name) === undefined) missing.push(name);
     }
   }
   if (Array.isArray(state?.tools)) {
     for (const name of state.tools) {
-      if (!verifyMcp && name.startsWith("mcp__")) continue;
+      if (!verifyMcp && EffectString.startsWith(name, "mcp__")) continue;
       if (resolver.tool(name) === undefined) missing.push(name);
     }
   }

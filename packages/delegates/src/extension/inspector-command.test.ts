@@ -3,7 +3,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { MemoryStorage } from "@earendil-works/pi-durable";
-import { Effect, Ref } from "effect";
+import { Effect, Ref, String as EffectString } from "effect";
 import { assert, beforeEach, it } from "@effect/vitest";
 import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { makeTempDir } from "../../test-support/platform.ts";
@@ -276,7 +276,9 @@ it("activation resolves one inspector, writes one marker and registers one widge
 
     const component = widgetFactory(stub)(makeStubTui(), plainTheme);
     const lines = component.render(80);
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(lines[1]?.includes("running 1"), String(lines[1]));
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(lines[2]?.includes("deployer"), String(lines[2]));
   } finally {
     await reset();
@@ -303,6 +305,7 @@ it("a failed activation provisions nothing and writes one ending line", async ()
     assert.strictEqual(stub.customCalls.length, 0);
     assert.strictEqual(stub.notices.length, 1);
     assert.strictEqual(stub.notices[0]?.severity, "warning");
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(stub.notices[0]?.message.includes("failed to start: boom"));
 
     // A second press retries and succeeds.
@@ -346,6 +349,7 @@ it("the mount requests one render per published revision and drops the replay", 
     await waitFor(() => tui.renders === 3, "one render for the fourth revision");
 
     const component = widgetFactory(stub)(makeStubTui(), plainTheme);
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(component.render(80)[2]?.includes("fourth"));
   } finally {
     await reset();
@@ -447,6 +451,7 @@ it("a third press reactivates at revision 1", async () => {
 
     const component = widgetFactory(stub)(makeStubTui(), plainTheme);
     const lines = component.render(80);
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(lines[2]?.includes("second"), String(lines[2]));
   } finally {
     await reset();
@@ -541,10 +546,10 @@ it("the command prints today's listing outside tui mode and touches nothing", as
     assert.strictEqual(stub.notices.length, 1);
     assert.strictEqual(stub.notices[0]?.severity, "info");
     const text = stub.notices[0]?.message ?? "";
-    assert.ok(text.includes("scout"), text);
-    assert.ok(text.includes("run:seed"), text);
-    assert.ok(text.includes("coding: running"), text);
-    assert.ok(text.includes("gate deploy pending for run:seed"), text);
+    assert.ok(EffectString.includes(text, "scout"), text);
+    assert.ok(EffectString.includes(text, "run:seed"), text);
+    assert.ok(EffectString.includes(text, "coding: running"), text);
+    assert.ok(EffectString.includes(text, "gate deploy pending for run:seed"), text);
   } finally {
     await runtime.close();
   }
@@ -721,6 +726,7 @@ it("the shortcut mounts one overlay per press", async () => {
     assert.strictEqual(typeof overlayOptions, "function");
     assert.deepStrictEqual(overlayOptions?.(), OVERLAY_OPTIONS);
     const mounted = mountOverlay(stub);
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(mounted.component.render(80)[0]?.includes("Delegates"));
   } finally {
     await reset();
@@ -745,6 +751,7 @@ it("a configured shortcut registers that key and the strip names it", async () =
     assert.ok(stub.registrations.shortcuts.has("ctrl+alt+i"));
     assert.strictEqual(stub.registrations.shortcuts.has(DEFAULT_INSPECT_SHORTCUT), false);
     const lines = widgetFactory(stub)(makeStubTui(), plainTheme).render(80);
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(lines[1]?.includes("ctrl+alt+i"), lines.join("\n"));
 
     fireShortcut(stub, "ctrl+alt+i");
@@ -876,7 +883,7 @@ it("a publication repaints the open overlay", async () => {
       "the publication repainted the overlay",
       2_000,
     );
-    assert.ok(component.render(80).some((line) => line.includes("second")));
+    assert.ok(component.render(80).some((line) => EffectString.includes(line, "second")));
   } finally {
     await reset();
     await runtime.close();
@@ -921,7 +928,8 @@ it("the action status line survives the push that settles the row", async () => 
 
     component.handleInput("s");
     await waitFor(
-      () => component.render(80).some((line) => line.includes(`stopped run ${runId}`)),
+      () =>
+        component.render(80).some((line) => EffectString.includes(line, `stopped run ${runId}`)),
       "the action line landed",
       2_000,
     );
@@ -931,11 +939,16 @@ it("the action status line survives the push that settles the row", async () => 
       () =>
         component
           .render(80)
-          .some((line) => line.includes(`${runId} ·`) || line.includes("· stopped")),
+          .some(
+            (line) =>
+              EffectString.includes(line, `${runId} ·`) || EffectString.includes(line, "· stopped"),
+          ),
       "the settling push landed",
       2_000,
     );
-    assert.ok(component.render(80).some((line) => line.includes(`stopped run ${runId}`)));
+    assert.ok(
+      component.render(80).some((line) => EffectString.includes(line, `stopped run ${runId}`)),
+    );
   } finally {
     await reset();
     await runtime.close();
@@ -976,7 +989,7 @@ it("a gate on a waiting child is approved through the parent run", async () => {
     component.handleInput("\r");
     component.handleInput("\x1b[B");
     assert.strictEqual(
-      component.render(80).some((line) => line.includes("deployer")),
+      component.render(80).some((line) => EffectString.includes(line, "deployer")),
       true,
     );
     component.handleInput("a");
@@ -1020,7 +1033,10 @@ it("a late action result writes no status line after the overlay closes", async 
     fireShortcut(stub);
     await waitFor(() => stub.customCalls.length === 2, "the overlay reopened");
     const lines = mountOverlay(stub).component.render(80);
-    assert.ok(!lines.some((line) => line.includes("stopped run run:a")), lines.join("\n"));
+    assert.ok(
+      !lines.some((line) => EffectString.includes(line, "stopped run run:a")),
+      lines.join("\n"),
+    );
   } finally {
     await reset();
     await runtime.close();
@@ -1051,8 +1067,9 @@ it("a rejected action is logged and leaves no status line", async () => {
     );
     const failures = log.entries.filter((entry) => entry.code === "inspector.action_failed");
     assert.strictEqual(failures.length, 1);
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(String(failures[0]?.fields.detail).includes("boom"), jsonText(failures));
-    assert.ok(!component.render(80).some((line) => line.includes("stopped run")));
+    assert.ok(!component.render(80).some((line) => EffectString.includes(line, "stopped run")));
   } finally {
     await reset();
     await runtime.close();
@@ -1102,10 +1119,13 @@ it("a second verb while one is in flight is dispatched and the last result wins"
 
     const lines = component.render(80);
     assert.ok(
-      lines.some((line) => line.includes("approved gate smoke")),
+      lines.some((line) => EffectString.includes(line, "approved gate smoke")),
       lines.join("\n"),
     );
-    assert.ok(!lines.some((line) => line.includes("approved gate deploy")), lines.join("\n"));
+    assert.ok(
+      !lines.some((line) => EffectString.includes(line, "approved gate deploy")),
+      lines.join("\n"),
+    );
   } finally {
     await reset();
     await runtime.close();
@@ -1141,7 +1161,9 @@ it("the footer line follows the toggle", async () => {
     const deps = depsOf(stub, runtime, { observe: fake, view: views.read });
     await runDelegatesCommand(deps, ctxOf(stub));
     const on = stub.statusCalls.at(-1);
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(on?.text?.startsWith("delegates ") === true);
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(on?.text?.includes(DEFAULT_INSPECT_SHORTCUT) === true);
     await runDelegatesCommand(deps, ctxOf(stub));
     assert.strictEqual(stub.statusCalls.at(-1)?.text, "delegates off · /delegates");
@@ -1173,6 +1195,7 @@ it("a forced close writes exactly one notice", async () => {
 
     await waitFor(() => stub.notices.length === 1, "the forced-close notice", 3_000);
     assert.strictEqual(stub.notices[0]?.severity, "warning");
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(stub.notices[0]?.message.includes("the session closed"));
     assert.strictEqual(call.doneCalls, 1);
     assert.strictEqual(stub.widgetCalls.at(-1)?.content, undefined);
@@ -1190,7 +1213,7 @@ const requestNotice = (): RequestNotice => ({
   runId: "run:1",
   childRunId: "run:1",
   requestId: "12:c1",
-  prompt: "x".repeat(400),
+  prompt: EffectString.repeat("x", 400),
   options: [
     { label: "staging", description: null, recommended: false },
     { label: "production", description: null, recommended: false },
@@ -1207,7 +1230,7 @@ it("the Pi surface posts one bounded toast and one follow-up message", () => {
 
   assert.strictEqual(stub.notices.length, 1);
   assert.deepStrictEqual(stub.notices[0], {
-    message: `request 12:c1 asks: ${"x".repeat(120)}`,
+    message: `request 12:c1 asks: ${EffectString.repeat("x", 120)}`,
     severity: "warning",
   });
 
@@ -1219,12 +1242,12 @@ it("the Pi surface posts one bounded toast and one follow-up message", () => {
   };
   assert.strictEqual(sent.customType, "delegates.request");
   assert.deepStrictEqual(sent.details, { runId: "run:1", requestId: "12:c1" });
-  assert.ok(sent.content.includes('"prompt":"'), sent.content);
-  assert.ok(sent.content.includes('"questions"'), sent.content);
-  assert.ok(sent.content.includes("question tool when it exists"), sent.content);
-  assert.ok(sent.content.includes("Do not answer for them"), sent.content);
-  assert.ok(sent.content.includes('"action":"decline"'), sent.content);
-  assert.ok(!sent.content.includes('"label":"staging"' + "x"), sent.content);
+  assert.ok(EffectString.includes(sent.content, '"prompt":"'), sent.content);
+  assert.ok(EffectString.includes(sent.content, '"questions"'), sent.content);
+  assert.ok(EffectString.includes(sent.content, "question tool when it exists"), sent.content);
+  assert.ok(EffectString.includes(sent.content, "Do not answer for them"), sent.content);
+  assert.ok(EffectString.includes(sent.content, '"action":"decline"'), sent.content);
+  assert.ok(!EffectString.includes(sent.content, '"label":"staging"' + "x"), sent.content);
   assert.deepStrictEqual(stub.messages[0]?.options, {
     deliverAs: "followUp",
     triggerTurn: true,
@@ -1257,8 +1280,11 @@ it("a settle notice starts a turn, like a gate or a request", () => {
   };
   assert.strictEqual(sent.customType, "delegates.settled");
   assert.deepStrictEqual(sent.details, { runIds: ["run:1"] });
-  assert.ok(sent.content.includes("1 run settled."), sent.content);
-  assert.ok(sent.content.includes("end the turn when nothing is scheduled"), sent.content);
+  assert.ok(EffectString.includes(sent.content, "1 run settled."), sent.content);
+  assert.ok(
+    EffectString.includes(sent.content, "end the turn when nothing is scheduled"),
+    sent.content,
+  );
   assert.deepStrictEqual(stub.messages[0]?.options, {
     deliverAs: "followUp",
     triggerTurn: true,
@@ -1292,6 +1318,7 @@ it("an activation reports the read failure type when the layer fails to build", 
     assert.ok(recorded !== undefined, "the read failure is recorded");
     assert.strictEqual(recorded.level, "error");
     assert.strictEqual(stub.notices.length, 1);
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(stub.notices[0]?.message.includes("failed to start: boom"));
   } finally {
     await reset();
@@ -1378,7 +1405,10 @@ it("a second activation reads the store again instead of reusing the first snaps
 
     assert.strictEqual(views.reads(), 2, "the new activation read the store again");
     assert.ok(
-      widgetFactory(stub)(makeStubTui(), plainTheme).render(80).join("\n").includes("deployer"),
+      EffectString.includes(
+        widgetFactory(stub)(makeStubTui(), plainTheme).render(80).join("\n"),
+        "deployer",
+      ),
     );
   } finally {
     await reset();

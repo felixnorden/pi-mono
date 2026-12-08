@@ -1,5 +1,5 @@
 import { defineDocFamily, type JsonObject } from "@earendil-works/pi-durable";
-import { Option, Schema } from "effect";
+import { Option, Schema, String as EffectString } from "effect";
 
 export const Disposition = Schema.Literals([
   "accepted",
@@ -90,7 +90,7 @@ const objects = (text: string): readonly string[] => {
       else if (character === "}") {
         depth -= 1;
         if (depth === 0) {
-          found.push(text.slice(start, end + 1));
+          found.push(EffectString.slice(text, start, end + 1));
           start = end;
           break;
         }
@@ -102,9 +102,9 @@ const objects = (text: string): readonly string[] => {
 
 /** The last object in the text that decodes as a disposition answer and ends the text. */
 const lastObject = (text: string): ReviewOutcome | undefined => {
-  const trimmed = text.trimEnd();
+  const trimmed = EffectString.trimEnd(text);
   for (const candidate of [...objects(trimmed)].reverse()) {
-    if (!trimmed.endsWith(candidate)) continue;
+    if (!EffectString.endsWith(trimmed, candidate)) continue;
     const parsed = parseObject(candidate);
     if (parsed !== undefined) return parsed;
   }
@@ -116,7 +116,7 @@ const lastObject = (text: string): ReviewOutcome | undefined => {
  * at the end of a prose answer. Any other text yields `undefined`; never throws.
  */
 export const parseDisposition = (answer: string): ReviewOutcome | undefined =>
-  parseObject(answer.trim()) ?? lastObject(answer);
+  parseObject(EffectString.trim(answer)) ?? lastObject(answer);
 
 export const REVIEW_INSTRUCTION =
   'End your answer with one JSON object: {"disposition":"accepted"|"changes_requested"|"rejected"|"inconclusive","note":"..."}';

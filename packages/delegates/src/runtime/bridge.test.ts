@@ -5,7 +5,7 @@ import type { Context } from "@earendil-works/chord/context";
 import { assert, it } from "@effect/vitest";
 import { SessionFailed } from "@earendil-works/pi-durable";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
-import { Deferred, Effect, Fiber, Schema } from "effect";
+import { Deferred, Effect, Fiber, Schema, String as EffectString } from "effect";
 import { sessionIdArbitrary, singleRequestArbitrary } from "../../test-support/arbitraries.ts";
 import {
   DurableBridge,
@@ -126,7 +126,7 @@ it.prop(
     const first = requestId(sessionId, request);
     assert.strictEqual(first, requestId(sessionId, { ...request }));
     assert.notStrictEqual(first, requestId(`${sessionId}x`, request));
-    if (request.task.length >= 4) assert.ok(!first.includes(request.task), first);
+    if (request.task.length >= 4) assert.ok(!EffectString.includes(first, request.task), first);
   },
   { arbitrary: { runs: PROPERTY_RUNS } },
 );

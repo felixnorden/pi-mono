@@ -11,7 +11,7 @@ import {
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
 import { obj, str } from "@earendil-works/pi-schema";
-import { Schema } from "effect";
+import { Schema, String as EffectString } from "effect";
 import type { SessionRuntime } from "../../runtime/session.ts";
 import { errorFields, type LogSink } from "../../runtime/log.ts";
 import type { ViewPort } from "../view.ts";
@@ -214,7 +214,7 @@ export interface QuestionShape {
 
 const normalizePrompt = (prompt: string): string => {
   const size = bytes(prompt);
-  if (prompt.trim().length === 0) {
+  if (EffectString.trim(prompt).length === 0) {
     throw refusal(`The prompt is required; a prompt may be at most ${PROMPT_MAX_BYTES} bytes.`);
   }
   if (size > PROMPT_MAX_BYTES) {
@@ -262,7 +262,7 @@ const normalizeOptions = (
           `at most ${DESCRIPTION_MAX_BYTES} bytes.`,
       );
     }
-    const folded = option.label.toLowerCase();
+    const folded = EffectString.toLowerCase(option.label);
     if (labels.has(folded)) {
       throw refusal(`Option ${index} repeats the label "${option.label}"; labels must be unique.`);
     }
@@ -516,7 +516,7 @@ const NUMBER = /^\d+$/;
  * mismatch is refused and names the allowed labels.
  */
 export const normalizeAnswer = (record: RequestRecord, raw: string): string => {
-  const trimmed = raw.trim();
+  const trimmed = EffectString.trim(raw);
   if (trimmed.length === 0) {
     throw answerRefusal("An answer is required.");
   }
@@ -526,9 +526,10 @@ export const normalizeAnswer = (record: RequestRecord, raw: string): string => {
       `The answer is ${size} bytes; an answer may be at most ${ANSWER_MAX_BYTES} bytes.`,
     );
   }
-  const candidate = trimmed.replace(NUMBERED, "").trim();
-  const folded = candidate.toLowerCase();
-  const match = record.options.find((option) => option.label.toLowerCase() === folded);
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
+  const candidate = EffectString.trim(trimmed.replace(NUMBERED, ""));
+  const folded = EffectString.toLowerCase(candidate);
+  const match = record.options.find((option) => EffectString.toLowerCase(option.label) === folded);
   if (match !== undefined) return match.label;
   const labels = record.options.map((option) => option.label).join(", ");
   if (NUMBER.test(candidate)) {

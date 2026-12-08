@@ -1,4 +1,5 @@
 import type { Context } from "@earendil-works/chord/context";
+import { String as EffectString } from "effect";
 import { ReadOnlySession, SessionFailed } from "@earendil-works/pi-durable";
 /* oxlint-disable-next-line effecttsgo/node-builtin-import -- the run-id hash is computed on a sync path with no Effect runtime */
 import { createHash } from "node:crypto";
@@ -137,4 +138,4 @@ export const stableJson = (value: unknown): string => {
  * unfinished run and starts a new attempt once the run is terminal.
  */
 export const requestId = (sessionId: string, request: object): string =>
-  `run:${sessionId}:${createHash("sha256").update(stableJson(request)).digest("hex").slice(0, 16)}`;
+  `run:${sessionId}:${EffectString.slice(createHash("sha256").update(stableJson(request)).digest("hex"), 0, 16)}`;

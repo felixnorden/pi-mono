@@ -2,6 +2,7 @@
 /* oxlint-disable effecttsgo/global-timers -- these waits run on real timers because they wait on a Promise-shaped host double, never on the test Clock */
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { MemoryStorage, type TaskGraph } from "@earendil-works/pi-durable";
+import { String as EffectString } from "effect";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { assert, it } from "@effect/vitest";
 import { jsonText } from "@ftrdotdev/pi-test-kit";
@@ -134,8 +135,8 @@ it("activity never carries transcript text", async () => {
       }
     }
     const serialized = jsonText(activities);
-    assert.ok(!serialized.includes("echo deploy"), serialized);
-    assert.ok(!serialized.includes("deployed"), serialized);
+    assert.ok(!EffectString.includes(serialized, "echo deploy"), serialized);
+    assert.ok(!EffectString.includes(serialized, "deployed"), serialized);
   } finally {
     await run.runtime.close();
   }
@@ -382,8 +383,8 @@ it("an observation carries no transcript text", async () => {
     });
     await approve(run);
     const serialized = jsonText({ activities, values });
-    assert.ok(!serialized.includes("echo deploy"), serialized);
-    assert.ok(!serialized.includes("deployed"), serialized);
+    assert.ok(!EffectString.includes(serialized, "echo deploy"), serialized);
+    assert.ok(!EffectString.includes(serialized, "deployed"), serialized);
   } finally {
     await run.runtime.close();
   }

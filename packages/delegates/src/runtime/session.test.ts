@@ -2,7 +2,7 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { MemoryStorage, type Harness, type Storage } from "@earendil-works/pi-durable";
-import { Effect, Schema } from "effect";
+import { Effect, Schema, String as EffectString } from "effect";
 import type { CodemodeSandboxBase } from "@earendil-works/pi-codemode/portable";
 import { assert, it } from "@effect/vitest";
 import { jsonText } from "@ftrdotdev/pi-test-kit";
@@ -80,7 +80,9 @@ it("opening a session creates one store under the session directory", async () =
     assert.strictEqual(runtime.storePath, storePathFor(identity));
     assert.ok(await existsPath(runtime.storePath));
     assert.strictEqual(runtime.state.kind, "ready");
-    const stores = (await readDir(identity.sessionDir)).filter((name) => name.endsWith(".sqlite"));
+    const stores = (await readDir(identity.sessionDir)).filter((name) =>
+      EffectString.endsWith(name, ".sqlite"),
+    );
     assert.deepStrictEqual(stores, ["delegates-s-1.sqlite"]);
   } finally {
     await runtime.close();
@@ -152,11 +154,12 @@ it("a failing storage ends the runtime with its reason", async () => {
 
   assert.deepStrictEqual(states, ["failing", "closed"]);
   assert.strictEqual(runtime.state.kind, "closed");
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(runtime.state.kind === "closed" && runtime.state.reason?.includes("storage failed"));
 
   const failure = await runtime.bridge.call(async () => 1).pipe(Effect.flip, Effect.runPromise);
   assert.ok(Schema.is(HarnessClosed)(failure));
-  assert.ok(failure.reason.includes("storage failed"));
+  assert.ok(EffectString.includes(failure.reason, "storage failed"));
   unsubscribe();
   await runtime.close();
 });
@@ -204,6 +207,7 @@ it("config diagnostics are logged when delegates.json is invalid", async () => {
     assert.strictEqual(entries.length, 1);
     assert.strictEqual(entries[0]?.level, "warn");
     assert.strictEqual(entries[0]?.code, "config.invalid_json");
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(String(entries[0]?.fields.detail).includes(path), String(entries[0]?.fields.detail));
   } finally {
     await runtime.close();
@@ -303,7 +307,8 @@ it("a skill scan problem reaches the log at open", async () => {
     assert.ok(
       entries.some(
         (entry) =>
-          entry.code === "skill.warning" && jsonText(entry.fields).includes("absent-skills"),
+          entry.code === "skill.warning" &&
+          EffectString.includes(jsonText(entry.fields), "absent-skills"),
       ),
       jsonText(entries),
     );

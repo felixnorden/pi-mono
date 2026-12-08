@@ -3,7 +3,18 @@ import { assert, it } from "@effect/vitest";
 import { makeTempDir } from "../../test-support/platform.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { MemoryStorage, type Storage } from "@earendil-works/pi-durable";
-import { Context, Deferred, Effect, Exit, Fiber, Layer, Schema, Scope, Stream } from "effect";
+import {
+  Context,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Schema,
+  Scope,
+  Stream,
+  String as EffectString,
+} from "effect";
 import { failingStorage } from "../../test-support/failing-storage.ts";
 import { fakeObservations } from "../../test-support/fake-observations.ts";
 import { inspectorClock } from "../../test-support/inspector-clock.ts";
@@ -153,7 +164,7 @@ it.effect("failing then closed still completes one end event", () =>
     assert.ok(
       collected[0]?.kind === "runtime-ended" &&
         collected[0].reason !== undefined &&
-        collected[0].reason.includes("storage failed"),
+        EffectString.includes(collected[0].reason, "storage failed"),
       shown,
     );
     yield* close(built);
@@ -350,8 +361,8 @@ it.effect("a user shutdown completes the end event as stopped and writes no noti
 it("a forced close carries one notice line naming the reason", () => {
   const line = endNotice({ kind: "runtime-ended", reason: "storage failed" });
   assert.ok(line !== undefined);
-  assert.ok(line.includes("storage failed"));
-  assert.ok(!line.includes("\n"));
+  assert.ok(EffectString.includes(line, "storage failed"));
+  assert.ok(!EffectString.includes(line, "\n"));
 });
 
 it("a failed activation writes the same notice shape as a runtime ending", () => {
@@ -360,6 +371,7 @@ it("a failed activation writes the same notice shape as a runtime ending", () =>
     endNotice({ kind: "runtime-ended", reason: "failed to start: boom" }),
   );
   assert.ok(
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     endNotice({ kind: "runtime-ended", reason: "failed to start: boom" })?.includes("boom"),
   );
 });

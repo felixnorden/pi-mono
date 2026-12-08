@@ -1,5 +1,6 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { assert, it } from "@effect/vitest";
+import { String as EffectString } from "effect";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodePath from "@effect/platform-node/NodePath";
 import { MemoryStorage } from "@earendil-works/pi-durable";
@@ -318,7 +319,9 @@ suite((it) => {
           const snapshot = yield* built.inspector.snapshot;
           assert.strictEqual(snapshot.revision, 1);
           const failures = log.entries.filter(
-            (entry) => entry.code.startsWith("inspector.") && entry.code.endsWith("_failed"),
+            (entry) =>
+              EffectString.startsWith(entry.code, "inspector.") &&
+              EffectString.endsWith(entry.code, "_failed"),
           );
           assert.deepStrictEqual(failures, []);
           yield* close(built);

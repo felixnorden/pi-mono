@@ -1,5 +1,6 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { assert, it } from "@effect/vitest";
+import { String as EffectString } from "effect";
 import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { join, makeTempDir, writeText } from "../../test-support/platform.ts";
 import { DEFAULTS, readDelegatesConfig } from "./config.ts";
@@ -41,6 +42,7 @@ it("a malformed file yields the defaults plus one diagnostic naming the path", a
   assert.strictEqual(config.launchWaitMs, DEFAULTS.launchWaitMs);
   assert.strictEqual(config.diagnostics.length, 1);
   assert.strictEqual(config.diagnostics[0]?.code, "config.invalid_json");
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(config.diagnostics[0]?.detail.includes(path), String(config.diagnostics[0]?.detail));
 });
 
@@ -60,6 +62,6 @@ it("an unusable caps value falls back with one diagnostic", () => {
   const invalid = config.diagnostics.filter((entry) => entry.code === "config.invalid_value");
   assert.strictEqual(invalid.length, 2);
   const details = invalid.map((entry) => entry.detail).join("\n");
-  assert.ok(details.includes("caps.maxTurns"), details);
-  assert.ok(details.includes("defaults.maxTurns"), details);
+  assert.ok(EffectString.includes(details, "caps.maxTurns"), details);
+  assert.ok(EffectString.includes(details, "defaults.maxTurns"), details);
 });

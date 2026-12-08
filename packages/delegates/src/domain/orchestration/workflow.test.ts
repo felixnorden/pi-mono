@@ -9,7 +9,7 @@ import { assert, it } from "@effect/vitest";
 import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { makeTempDir } from "../../../test-support/platform.ts";
 import { rejects, throws } from "../../../test-support/assertions.ts";
-import { Effect, Layer, Ref, Schema } from "effect";
+import { Effect, Layer, Ref, Schema, String as EffectString } from "effect";
 import { stubHostSource, type StubModelSource } from "../../../test-support/stub-model-source.ts";
 import { createCatalogue, defineAgent, decodeInlineDefinition } from "../definitions.ts";
 import { RUN_TOOL_NAMES, CODING_EXTENSION } from "../names.ts";
@@ -128,7 +128,8 @@ const lastToolText = (messages: readonly Message[]): string => {
 const scriptedSource = (script: string, answer: (task: string) => string): StubModelSource =>
   stubHostSource({
     respond: ({ systemPrompt, messages }) => {
-      if (!systemPrompt.includes("verbatim")) return { text: answer(userText(messages)) };
+      if (!EffectString.includes(systemPrompt, "verbatim"))
+        return { text: answer(userText(messages)) };
       const answered = messages.some((message) => message.role === "toolResult");
       return answered
         ? { text: lastToolText(messages) }
@@ -198,7 +199,7 @@ const countingSandbox = (order: string[] = []) => {
 it("a workflow launch runs the script and returns its result", async () => {
   const source = stubHostSource({
     respond: ({ systemPrompt, messages }) => {
-      if (!systemPrompt.includes("verbatim")) return { text: "child answer" };
+      if (!EffectString.includes(systemPrompt, "verbatim")) return { text: "child answer" };
       const answered = messages.some((message) => message.role === "toolResult");
       return answered
         ? { text: "42" }
@@ -239,8 +240,8 @@ it("a definition without code mode refuses a workflow launch", async () => {
       launch({ kind: "workflow", agent: "scout", script: "return 1" }, deps(runtime)),
       (error: unknown) =>
         Schema.is(WorkflowNotEnabled)(error) &&
-        error.message.includes("scout") &&
-        error.message.includes('codemode: "runs"'),
+        EffectString.includes(error.message, "scout") &&
+        EffectString.includes(error.message, 'codemode: "runs"'),
     );
     assert.strictEqual(await runtime.snapshot(RunIndexDoc), undefined);
   } finally {
@@ -294,8 +295,8 @@ it("a codemode definition refuses a single launch", async () => {
       launch({ kind: "single", agent: "composer", task: "hello" }, deps(runtime)),
       (error: unknown) =>
         Schema.is(WorkflowOnly)(error) &&
-        error.message.includes("composer") &&
-        error.message.includes('kind: "workflow"'),
+        EffectString.includes(error.message, "composer") &&
+        EffectString.includes(error.message, 'kind: "workflow"'),
     );
     assert.strictEqual(await runtime.snapshot(RunIndexDoc), undefined);
   } finally {
@@ -311,11 +312,13 @@ it("a codemode definition refuses a fanout and a review launch", async () => {
         { kind: "fanout", lane: "workflow", agents: [{ agent: "composer", task: "a" }] },
         deps(runtime),
       ),
-      (error: unknown) => Schema.is(WorkflowOnly)(error) && error.message.includes("composer"),
+      (error: unknown) =>
+        Schema.is(WorkflowOnly)(error) && EffectString.includes(error.message, "composer"),
     );
     await rejects(
       launch({ kind: "review", task: "a", reviewers: [{ agent: "composer" }] }, deps(runtime)),
-      (error: unknown) => Schema.is(WorkflowOnly)(error) && error.message.includes("composer"),
+      (error: unknown) =>
+        Schema.is(WorkflowOnly)(error) && EffectString.includes(error.message, "composer"),
     );
     assert.strictEqual(await runtime.snapshot(RunIndexDoc), undefined);
   } finally {
@@ -327,8 +330,12 @@ it("a script over 64 KiB is refused", async () => {
   const runtime = await open({ source: workflowSource() });
   try {
     await rejects(
-      launch({ kind: "workflow", agent: "composer", script: "x".repeat(65_537) }, deps(runtime)),
-      (error: unknown) => Schema.is(WorkflowTooLarge)(error) && error.message.includes("65536"),
+      launch(
+        { kind: "workflow", agent: "composer", script: EffectString.repeat("x", 65_537) },
+        deps(runtime),
+      ),
+      (error: unknown) =>
+        Schema.is(WorkflowTooLarge)(error) && EffectString.includes(error.message, "65536"),
     );
     assert.strictEqual(await runtime.snapshot(RunIndexDoc), undefined);
   } finally {
@@ -355,8 +362,8 @@ it("codemode and runs are reserved extension names", async () => {
     ),
     (error: unknown) =>
       Schema.is(ToolkitUnresolved)(error) &&
-      error.message.includes("runs") &&
-      error.message.includes("codemode"),
+      EffectString.includes(error.message, "runs") &&
+      EffectString.includes(error.message, "codemode"),
   );
 });
 
@@ -366,9 +373,9 @@ it("the workflow section tells the model to pass the script", async () => {
   try {
     await launch({ kind: "workflow", agent: "composer", script: "return 6 * 7" }, deps(runtime));
     const prompt = source.requests[0]?.systemPrompt ?? "";
-    assert.ok(prompt.includes("verbatim"), prompt);
-    assert.ok(prompt.includes("codemode"), prompt);
-    assert.ok(prompt.includes("runs"), prompt);
+    assert.ok(EffectString.includes(prompt, "verbatim"), prompt);
+    assert.ok(EffectString.includes(prompt, "codemode"), prompt);
+    assert.ok(EffectString.includes(prompt, "runs"), prompt);
   } finally {
     await runtime.close();
   }
@@ -419,7 +426,7 @@ it("closing a runtime closes its sandbox", async () => {
 const workflowSource = (): StubModelSource =>
   stubHostSource({
     respond: ({ systemPrompt, messages }) => {
-      if (!systemPrompt.includes("verbatim")) return { text: "child answer" };
+      if (!EffectString.includes(systemPrompt, "verbatim")) return { text: "child answer" };
       const answered = messages.some((message) => message.role === "toolResult");
       return answered
         ? { text: "42" }
@@ -436,7 +443,9 @@ it("a script launches two children and returns both answers", async () => {
   try {
     const result = await launch({ kind: "workflow", agent: "composer", script }, deps(runtime));
     assert.strictEqual(result.view.status, "answered", result.view.diagnostic ?? "");
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(result.view.answer?.includes("answer a"), result.view.answer ?? "");
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(result.view.answer?.includes("answer b"), result.view.answer ?? "");
     const parent = await workflowRun(runtime);
     assert.strictEqual(parent.childRunIds.length, 2);
@@ -523,6 +532,7 @@ it("a script reads a lane and a status", async () => {
     const result = await launch({ kind: "workflow", agent: "composer", script }, deps(runtime));
     assert.strictEqual(result.view.status, "answered", result.view.diagnostic ?? "");
     assert.ok(
+      // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
       result.view.answer?.includes("2|number|number|3|definition,lane,run,status"),
       result.view.answer ?? "",
     );
@@ -540,6 +550,7 @@ it("status narrows to one run", async () => {
   try {
     const result = await launch({ kind: "workflow", agent: "composer", script }, deps(runtime));
     assert.strictEqual(result.view.status, "answered", result.view.diagnostic ?? "");
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(result.view.answer?.includes("1|true"), result.view.answer ?? "");
   } finally {
     await runtime.close();
@@ -554,7 +565,9 @@ it("status refuses an unknown run", async () => {
   try {
     const result = await launch({ kind: "workflow", agent: "composer", script }, deps(runtime));
     assert.strictEqual(result.view.status, "answered", result.view.diagnostic ?? "");
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(result.view.answer?.includes("run:missing#1"), result.view.answer ?? "");
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(!(result.view.answer?.includes("listed") ?? false), result.view.answer ?? "");
   } finally {
     await runtime.close();
@@ -571,6 +584,7 @@ it("ref returns the run's conversation and gate run", async () => {
   try {
     const result = await launch({ kind: "workflow", agent: "composer", script }, deps(runtime));
     assert.strictEqual(result.view.status, "answered", result.view.diagnostic ?? "");
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(result.view.answer?.includes("true|number|true"), result.view.answer ?? "");
   } finally {
     await runtime.close();
@@ -586,6 +600,7 @@ it("launch_many starts a group and returns one entry per child", async () => {
   try {
     const result = await launch({ kind: "workflow", agent: "composer", script }, deps(runtime));
     assert.strictEqual(result.view.status, "answered", result.view.diagnostic ?? "");
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(result.view.answer?.includes("answered,answered"), result.view.answer ?? "");
     const parent = await workflowRun(runtime);
     const index = await runtime.snapshot(RunIndexDoc);
@@ -626,7 +641,7 @@ it("a gated child of a group parks under the workflow", async () => {
     'return g.runs.map((run) => run.status + ":" + run.answer).join("|");';
   const source = stubHostSource({
     respond: ({ systemPrompt, messages }) => {
-      if (systemPrompt.includes("verbatim")) {
+      if (EffectString.includes(systemPrompt, "verbatim")) {
         const answered = messages.some((message) => message.role === "toolResult");
         return answered
           ? { text: lastToolText(messages) }
@@ -675,6 +690,7 @@ it("a gated child of a group parks under the workflow", async () => {
       const view = await viewRun(parent.runId, runtime);
       return view.status === "answered" ? view : undefined;
     });
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(done.answer?.includes("answered:deployed"), done.answer ?? "");
     const childId = gate.childRunIds[0]!;
     const childDoc = await runDoc(runtime, childId);
@@ -695,7 +711,7 @@ it("stopping a workflow mid-group keeps its child nested", async () => {
     hold: () => hold.promise,
     holdAt: [2],
     respond: ({ systemPrompt, messages }) => {
-      if (!systemPrompt.includes("verbatim")) return { text: "answer" };
+      if (!EffectString.includes(systemPrompt, "verbatim")) return { text: "answer" };
       const answered = messages.some((message) => message.role === "toolResult");
       return answered
         ? { text: lastToolText(messages) }
@@ -741,6 +757,7 @@ it("a script cannot stop its own run", async () => {
   try {
     const result = await launch({ kind: "workflow", agent: "composer", script }, deps(runtime));
     assert.strictEqual(result.view.status, "answered", result.view.diagnostic ?? "");
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(result.view.answer?.includes("refused"), result.view.answer ?? "");
     const session = await viewSession(runtime);
     assert.strictEqual(session.runs.length, 1);
@@ -758,7 +775,8 @@ it("stopping the workflow stops its running children", async () => {
     hold: () => new Promise<void>(() => {}),
     holdAt: [3],
     respond: ({ systemPrompt, messages }) => {
-      if (!systemPrompt.includes("verbatim")) return { text: `answer ${userText(messages)}` };
+      if (!EffectString.includes(systemPrompt, "verbatim"))
+        return { text: `answer ${userText(messages)}` };
       const answered = messages.some((message) => message.role === "toolResult");
       return answered
         ? { text: lastToolText(messages) }
@@ -844,7 +862,7 @@ it("a service method refuses an unknown run", async () => {
       }).pipe(Effect.provide(workflowLayerFor(runtime))),
     );
     assert.ok(Schema.is(RunNotFound)(error), String(error));
-    assert.ok(error.message.includes("run:missing#1"), error.message);
+    assert.ok(EffectString.includes(error.message, "run:missing#1"), error.message);
   } finally {
     await runtime.close();
   }
@@ -879,7 +897,7 @@ const twoChildSource = (
     hold: () => hold.promise,
     holdAt: [3],
     respond: ({ systemPrompt, messages }) => {
-      if (systemPrompt.includes("verbatim")) {
+      if (EffectString.includes(systemPrompt, "verbatim")) {
         const answered = messages.some((message) => message.role === "toolResult");
         return answered
           ? { text: lastToolText(messages) }
@@ -945,6 +963,7 @@ it("a restart mid-script reattaches without duplicating or re-claiming children"
       return terminal(current.status) ? current : undefined;
     });
     assert.strictEqual(view.status, "answered", view.diagnostic ?? "");
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(view.answer?.includes("both"), view.answer ?? "");
     const parent = await workflowRun(second);
     assert.strictEqual(parent.childRunIds.length, 2);
@@ -991,6 +1010,7 @@ it("a sandbox that cannot start fails the script call with a diagnostic", async 
     const result = await launch({ kind: "workflow", agent: "composer", script }, deps(runtime));
     // A throwing tool is an error result the model sees; the run then answers the error text.
     assert.strictEqual(result.view.status, "answered", result.view.diagnostic ?? "");
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(result.view.answer?.includes("workflow sandbox: boom"), result.view.answer ?? "");
     const parent = await workflowRun(runtime);
     const conversation = await runtime.run((context) =>
@@ -1005,7 +1025,7 @@ it("a sandbox that cannot start fails the script call with a diagnostic", async 
         : [],
     );
     assert.ok(
-      texts.some((text) => text.includes("workflow sandbox: boom")),
+      texts.some((text) => EffectString.includes(text, "workflow sandbox: boom")),
       texts.join("\n"),
     );
     const index = await runtime.snapshot(RunIndexDoc);
@@ -1035,8 +1055,8 @@ it("resuming a workflow is refused", async () => {
       (error: unknown) =>
         error instanceof Error &&
         error.name === "RunNotResumable" &&
-        error.message.includes(result.view.runId) &&
-        error.message.includes("workflow"),
+        EffectString.includes(error.message, result.view.runId) &&
+        EffectString.includes(error.message, "workflow"),
     );
   } finally {
     await runtime.close();
@@ -1102,6 +1122,7 @@ it("approving the gate releases the script", async () => {
       { action: "approve", run: parent.runId, gate: "script:ship" },
       { runtime, wait: { policy: "settle", waitMs: 20_000 } },
     );
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(decided.view!.answer?.includes("answer go"), decided.view!.answer ?? "");
     const after = await workflowRun(runtime);
     assert.strictEqual(after.childRunIds.length, 1);
@@ -1123,6 +1144,7 @@ it("denying the gate lets the script branch", async () => {
       { action: "deny", run: parked.view.runId, gate: "script:ship" },
       { runtime, wait: { policy: "settle", waitMs: 20_000 } },
     );
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(decided.view!.answer?.includes("blocked"), decided.view!.answer ?? "");
     const parent = await workflowRun(runtime);
     assert.strictEqual(parent.childRunIds.length, 0);
@@ -1176,6 +1198,7 @@ it("a script gate survives a restart without a duplicate", async () => {
       { action: "approve", run: runId, gate: "script:ship" },
       { runtime: second, wait: { policy: "settle", waitMs: 20_000 } },
     );
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(decided.view?.answer?.includes("answer go"), decided.view?.answer ?? "");
     const parent = await workflowRun(second);
     assert.strictEqual(parent.childRunIds.length, 1);
@@ -1200,6 +1223,7 @@ it("a repeated gate name in one script is refused", async () => {
       { action: "approve", run: parked.view.runId, gate: "script:ship" },
       { runtime, wait: { policy: "settle", waitMs: 20_000 } },
     );
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(decided.view!.answer?.includes("refused"), decided.view!.answer ?? "");
     const keys = (await runtime.snapshot(GateIndexDoc))?.keys ?? [];
     assert.deepStrictEqual(keys, [gateKeyOf(parked.view.runId, "script:ship")]);
@@ -1234,6 +1258,7 @@ it("a script gate does not collide with an approval rule of the same name", asyn
       { action: "approve", run: parked.view.runId, gate: "script:ship" },
       { runtime, wait: { policy: "settle", waitMs: 20_000 } },
     );
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(decided.view!.answer?.includes("approved"), decided.view!.answer ?? "");
     const rule = await runtime.snapshot(GateDoc, ruleKey);
     assert.strictEqual(rule?.status, "pending");
@@ -1316,7 +1341,10 @@ it("a script steers and stops a child", async () => {
       runtime.harness.conversation(doc!.childConversationId as never, context),
     );
     const transcript = await runtime.run((context) => conversation!.context(context));
-    assert.ok(userText(transcript.messages).includes("hurry"), userText(transcript.messages));
+    assert.ok(
+      EffectString.includes(userText(transcript.messages), "hurry"),
+      userText(transcript.messages),
+    );
 
     const second = await launch(
       { kind: "single", agent: "scout", task: "long-2" },
@@ -1355,7 +1383,7 @@ it("a failed child comes back as a value the script branches on", async () => {
     // The workflow's generation passes the script; the child's generation fails.
     failAt: [2],
     respond: ({ systemPrompt, messages }) => {
-      if (!systemPrompt.includes("verbatim")) return { text: "never" };
+      if (!EffectString.includes(systemPrompt, "verbatim")) return { text: "never" };
       const answered = messages.some((message) => message.role === "toolResult");
       return answered
         ? { text: lastToolText(messages) }
@@ -1366,6 +1394,7 @@ it("a failed child comes back as a value the script branches on", async () => {
   try {
     const result = await launch({ kind: "workflow", agent: "composer", script }, deps(runtime));
     assert.strictEqual(result.view.status, "answered", result.view.diagnostic ?? "");
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(result.view.answer?.includes("failed|empty|string"), result.view.answer ?? "");
     const parent = await workflowRun(runtime);
     assert.strictEqual(parent.childRunIds.length, 1);
@@ -1401,7 +1430,7 @@ it("stopping an already stopped run answers success", async () => {
     hold: () => new Promise<void>(() => {}),
     holdAt: [1],
     respond: ({ systemPrompt, messages }) => {
-      if (!systemPrompt.includes("verbatim")) return { text: "done" };
+      if (!EffectString.includes(systemPrompt, "verbatim")) return { text: "done" };
       const answered = messages.some((message) => message.role === "toolResult");
       return answered
         ? { text: lastToolText(messages) }
@@ -1427,6 +1456,7 @@ it("stopping an already stopped run answers success", async () => {
       { runtime, catalogue, host, waitMs: 20_000 },
     );
     assert.strictEqual(workflow.view.status, "answered", workflow.view.diagnostic ?? "");
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(workflow.view.answer?.includes("again"), workflow.view.answer ?? "");
     assert.strictEqual((await viewRun(stopped.view.runId, runtime)).status, "stopped");
     assert.strictEqual((await viewRun(workflow.view.runId, runtime)).status, "answered");
@@ -1461,7 +1491,7 @@ const heldChildrenSource = (script: string) => {
   const source = stubHostSource({
     hold: () => gate,
     respond: ({ systemPrompt, messages }) => {
-      const workflow = systemPrompt.includes("verbatim");
+      const workflow = EffectString.includes(systemPrompt, "verbatim");
       gate = workflow ? Promise.resolve() : held;
       if (!workflow) return { text: "child" };
       const answered = messages.some((message) => message.role === "toolResult");
@@ -1529,9 +1559,9 @@ it("a detached script group returns one empty-answer entry per child", async () 
     const result = await launched;
     assert.strictEqual(result.view.status, "answered", result.view.diagnostic ?? "");
     const answer = result.view.answer ?? "";
-    assert.ok(answer.includes("empty:queued,empty:queued"), answer);
-    const last = answer.trimEnd().split("\n").at(-1) ?? "";
-    assert.strictEqual(last.split(",").length, 2, answer);
+    assert.ok(EffectString.includes(answer, "empty:queued,empty:queued"), answer);
+    const last = EffectString.split(EffectString.trimEnd(answer), "\n").at(-1) ?? "";
+    assert.strictEqual(EffectString.split(last, ",").length, 2, answer);
   } finally {
     await runtime.close();
   }
@@ -1561,7 +1591,7 @@ it("the script tool descriptions state the detached answer", () => {
   const descriptions = new Map(runTools(current).map((tool) => [tool.name, tool.description]));
   for (const name of ["launch", "launch_many"]) {
     const description = descriptions.get(name) ?? "";
-    assert.ok(description.includes('execution: "detached"'), description);
-    assert.ok(description.includes("empty"), description);
+    assert.ok(EffectString.includes(description, 'execution: "detached"'), description);
+    assert.ok(EffectString.includes(description, "empty"), description);
   }
 });

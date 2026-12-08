@@ -3,7 +3,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { assert, afterEach, it } from "@effect/vitest";
 import { jsonText, jsonValue } from "@ftrdotdev/pi-test-kit";
 import { join, makeDir, makeTempDir, readText, writeText } from "../../test-support/platform.ts";
-import { Ref } from "effect";
+import { Ref, String as EffectString } from "effect";
 import { rejects, throws } from "../../test-support/assertions.ts";
 import { GateDoc, GateIndexDoc, gateKey } from "../domain/orchestration/gates.ts";
 import { RunIndexDoc } from "../domain/run-records.ts";
@@ -60,7 +60,9 @@ it("a first-start conflict registers only the commands", async () => {
   assert.strictEqual(stub.calls.setActiveTools, 1);
   assert.strictEqual(stub.notices.length, 1);
   assert.strictEqual(stub.notices[0]?.severity, "error");
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(stub.notices[0]?.message.includes("pi remove npm:pi-subagents"));
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(stub.notices[0]?.message.includes("resume"));
   assert.strictEqual(opened, 0);
   await stub.fire("before_agent_start", { type: "before_agent_start", prompt: "hello" });
@@ -85,6 +87,7 @@ it("a conflict that registers after the start is refused before the first turn",
   assert.ok(!stub.activeTools.includes("delegate_launch"));
   assert.strictEqual(stub.notices.length, 1);
   assert.strictEqual(stub.notices[0]?.severity, "error");
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(stub.notices[0]?.message.includes("pi remove npm:pi-subagents"));
   await stub.fire("session_shutdown", { type: "session_shutdown" });
 });
@@ -209,9 +212,13 @@ it("print mode gets the message on stderr", async () => {
     stderr.write = original;
   }
   assert.strictEqual(writes.length, 1);
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(writes[0]?.includes("pi remove npm:pi-subagents"), writes[0] ?? "");
   // One stderr line, not the two lines the TUI notice uses.
-  assert.strictEqual((writes[0] ?? "").replace(/\n$/, "").includes("\n"), false);
+  assert.strictEqual(
+    EffectString.includes(EffectString.replace(writes[0] ?? "", /\n$/, ""), "\n"),
+    false,
+  );
 });
 
 it("a refusal writes one log line", async () => {
@@ -224,10 +231,10 @@ it("a refusal writes one log line", async () => {
   createDelegatesExtension({ agentDir: await tempAgentDir() })(stub.api);
   await stub.fire("session_start", { type: "session_start", reason: "startup" });
 
-  const entries = (await readText(join(sessionDir, "delegates.log")))
-    .trim()
-    .split("\n")
-    .map((line) => jsonValue(line) as { code: string; conflict?: string; removed?: string });
+  const entries = EffectString.split(
+    EffectString.trim(await readText(join(sessionDir, "delegates.log"))),
+    "\n",
+  ).map((line) => jsonValue(line) as { code: string; conflict?: string; removed?: string });
   assert.strictEqual(entries.length, 1);
   assert.strictEqual(entries[0]?.code, "coexistence.revoked");
   assert.strictEqual(entries[0]?.conflict, "pi-subagents");
@@ -326,7 +333,7 @@ it("the factory reads no host action while the extension loads", () => {
   throws(
     () => stub.api.getSettings(),
     (error: unknown) =>
-      error instanceof Error && error.message.includes("during extension loading"),
+      error instanceof Error && EffectString.includes(error.message, "during extension loading"),
   );
 });
 
@@ -377,8 +384,8 @@ it("the delegates command lists each agent's tools and gates", async () => {
   assert.ok(handler !== undefined);
   await handler("", stub.context);
   const notice = stub.notices.at(-1)?.message ?? "";
-  assert.ok(notice.includes("deployer — Deploy agent — tools: bash"), notice);
-  assert.ok(notice.includes("gates: deploy"), notice);
+  assert.ok(EffectString.includes(notice, "deployer — Deploy agent — tools: bash"), notice);
+  assert.ok(EffectString.includes(notice, "gates: deploy"), notice);
   await stub.fire("session_shutdown", { type: "session_shutdown" });
 });
 
@@ -437,7 +444,10 @@ it("an unverified version note is logged at session start", async () => {
   })(stub.api);
   await stub.fire("session_start", { type: "session_start", reason: "startup" });
 
-  const lines = (await readText(join(sessionDir, "delegates.log"))).trim().split("\n");
+  const lines = EffectString.split(
+    EffectString.trim(await readText(join(sessionDir, "delegates.log"))),
+    "\n",
+  );
   const entries = lines.map((line) => jsonValue(line) as { code: string; level: string });
   const notes = entries.filter((entry) => entry.code === "version.unverified");
   assert.strictEqual(notes.length, 1);
@@ -475,7 +485,7 @@ it("the delegates command logs a viewer failure and still prints the registry", 
   await handler("", stub.context);
 
   const notice = stub.notices.at(-1)?.message ?? "";
-  assert.ok(notice.includes("deployer — Deploy agent"), notice);
+  assert.ok(EffectString.includes(notice, "deployer — Deploy agent"), notice);
   assert.deepStrictEqual(entries, [{ level: "warn", code: "command.viewer_failed" }]);
 });
 
@@ -951,10 +961,10 @@ it("a close that never settles does not block the start", async () => {
   release();
   await stub.fire("session_shutdown", { type: "session_shutdown" });
 
-  const entries = (await readText(join(sessionDirOf(stub), "delegates.log")))
-    .trim()
-    .split("\n")
-    .map((line) => jsonValue(line) as { code: string });
+  const entries = EffectString.split(
+    EffectString.trim(await readText(join(sessionDirOf(stub), "delegates.log"))),
+    "\n",
+  ).map((line) => jsonValue(line) as { code: string });
   assert.ok(
     entries.some((entry) => entry.code === "revocation.close_timeout"),
     jsonText(entries),
@@ -982,6 +992,7 @@ it("the prompt section is present before the refusal and absent after", async ()
   };
   await stub.fire("before_agent_start", before);
   assert.ok(
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     before.systemPromptOptions.sections.delegates?.startsWith("Delegates (call delegate_launch):"),
     before.systemPromptOptions.sections.delegates ?? "",
   );
@@ -1212,10 +1223,10 @@ it("a close that outlives its bound still closes once when the shutdown drains i
   await stub.fire("session_shutdown", { type: "session_shutdown" });
 
   assert.strictEqual(closes, 1);
-  const entries = (await readText(join(sessionDirOf(stub), "delegates.log")))
-    .trim()
-    .split("\n")
-    .map((line) => jsonValue(line) as { code: string });
+  const entries = EffectString.split(
+    EffectString.trim(await readText(join(sessionDirOf(stub), "delegates.log"))),
+    "\n",
+  ).map((line) => jsonValue(line) as { code: string });
   assert.strictEqual(
     entries.filter((entry) => entry.code === "revocation.close_timeout").length,
     1,

@@ -6,7 +6,7 @@ import { join, makeTempDir, readText } from "../../test-support/platform.ts";
 import { stubHostSource } from "../../test-support/stub-model-source.ts";
 import { makeStubPi } from "../../test-support/stub-pi.ts";
 import { defineAgent } from "../domain/definitions.ts";
-import { Ref } from "effect";
+import { Ref, String as EffectString } from "effect";
 import { RunDoc, RunIndexDoc } from "../domain/run-records.ts";
 import { RequestDoc, RequestIndexDoc } from "../domain/orchestration/requests.ts";
 import type { SessionView } from "../domain/view.ts";
@@ -84,7 +84,7 @@ it("the delegates command lists each definition's declared skills", async () => 
   assert.ok(handler !== undefined);
   await handler("", stub.context);
   const notice = stub.notices.at(-1)?.message ?? "";
-  assert.ok(notice.includes("skills: alpha, beta"), notice);
+  assert.ok(EffectString.includes(notice, "skills: alpha, beta"), notice);
 });
 
 it("the listing prints each run's mode except for single", async () => {
@@ -114,9 +114,9 @@ it("the listing prints each run's mode except for single", async () => {
       log: () => nullLogSink,
     });
     const notice = stub.notices.at(-1)?.message ?? "";
-    assert.ok(notice.includes("run:wf composer · workflow · queued"), notice);
-    assert.ok(notice.includes("run:one scout · queued"), notice);
-    assert.ok(!notice.includes("single"), notice);
+    assert.ok(EffectString.includes(notice, "run:wf composer · workflow · queued"), notice);
+    assert.ok(EffectString.includes(notice, "run:one scout · queued"), notice);
+    assert.ok(!EffectString.includes(notice, "single"), notice);
   } finally {
     await runtime.close();
   }
@@ -135,8 +135,8 @@ it("the refused command prints the message and the runs", async () => {
   await handler("", stub.context);
 
   const notice = stub.notices.at(-1)?.message ?? "";
-  assert.ok(notice.startsWith(refused.message), notice);
-  assert.strictEqual(notice.split("\n").at(-1), "run:kept scout · queued");
+  assert.ok(EffectString.startsWith(notice, refused.message), notice);
+  assert.strictEqual(EffectString.split(notice, "\n").at(-1), "run:kept scout · queued");
 });
 
 it("the refused listing prints the same run line as the live listing", async () => {
@@ -152,6 +152,7 @@ it("the refused listing prints the same run line as the live listing", async () 
   await handler("", stub.context);
 
   assert.strictEqual(
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     stub.notices.at(-1)?.message.split("\n").at(-1),
     "run:kept scout · queued (why it stopped)",
   );
@@ -189,13 +190,13 @@ it("a refused listing with a failing reader prints the message and one line", as
   await handler("", stub.context);
 
   const notice = stub.notices.at(-1)?.message ?? "";
-  assert.ok(notice.startsWith(refused.message), notice);
-  assert.strictEqual(notice.split("\n").at(-1), "The stored runs could not be read.");
-  assert.ok(notice.startsWith(noticeFor(refused)), notice);
-  const entries = (await readText(join(sessionDir, "delegates.log")))
-    .trim()
-    .split("\n")
-    .map((line) => jsonValue(line) as { code: string });
+  assert.ok(EffectString.startsWith(notice, refused.message), notice);
+  assert.strictEqual(EffectString.split(notice, "\n").at(-1), "The stored runs could not be read.");
+  assert.ok(EffectString.startsWith(notice, noticeFor(refused)), notice);
+  const entries = EffectString.split(
+    EffectString.trim(await readText(join(sessionDir, "delegates.log"))),
+    "\n",
+  ).map((line) => jsonValue(line) as { code: string });
   assert.deepStrictEqual(
     entries.map((entry) => entry.code),
     ["command.viewer_failed"],
@@ -220,6 +221,7 @@ it("the refused command never toggles the inspector", async () => {
   await handler("", stub.context);
 
   assert.strictEqual(toggled, 0);
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok((stub.notices.at(-1)?.message ?? "").startsWith(refused.message));
 });
 
@@ -257,8 +259,8 @@ it("the refused listing prints a pending request", async () => {
   await handler("", stub.context);
 
   const notice = stub.notices.at(-1)?.message ?? "";
-  assert.ok(notice.startsWith(refused.message), notice);
-  assert.ok(notice.includes("request 12:c1 pending for run:kept"), notice);
+  assert.ok(EffectString.startsWith(notice, refused.message), notice);
+  assert.ok(EffectString.includes(notice, "request 12:c1 pending for run:kept"), notice);
 });
 
 it("the listing adds a request line", async () => {
@@ -297,7 +299,7 @@ it("the listing adds a request line", async () => {
       log: () => nullLogSink,
     });
     const notice = stub.notices.at(-1)?.message ?? "";
-    assert.ok(notice.includes("request 12:c1 pending for run:one"), notice);
+    assert.ok(EffectString.includes(notice, "request 12:c1 pending for run:one"), notice);
 
     await runtime.harness.commit(async (tx) => {
       const record = await tx.doc(RequestDoc, "12:c1", { requestId: "12:c1" });
@@ -309,7 +311,7 @@ it("the listing adds a request line", async () => {
       log: () => nullLogSink,
     });
     const expired = stub.notices.at(-1)?.message ?? "";
-    assert.ok(!expired.includes("request 12:c1 pending"), expired);
+    assert.ok(!EffectString.includes(expired, "request 12:c1 pending"), expired);
   } finally {
     await runtime.close();
   }

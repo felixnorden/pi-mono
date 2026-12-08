@@ -116,6 +116,7 @@ it("fail-fast aborts the other children and reports the failing child", async ()
     );
     assert.strictEqual(result.view.status, "failed");
     assert.ok(result.view.children.length < 6, String(result.view.children.length));
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(result.view.diagnostic?.includes("child 1"), result.view.diagnostic ?? "");
     assert.ok(
       result.view.children.some((child) => child.status === "stopped"),
@@ -175,6 +176,7 @@ it("fail-fast admits no child after the failing one", async () => {
     assert.strictEqual(result.view.status, "failed");
     assert.strictEqual(result.view.children.length, 1);
     assert.strictEqual(result.view.children[0]?.status, "failed");
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(result.view.diagnostic?.includes("child 0"), result.view.diagnostic ?? "");
   } finally {
     await runtime.close();

@@ -13,7 +13,7 @@ import {
 import { detachedPart, laneLine, runStatusLine } from "../presentation/wording.ts";
 import { errorFields, fileLogSink, type LogSink } from "../runtime/log.ts";
 import type { SessionHandle } from "../runtime/handle.ts";
-import { DateTime, Effect, Ref } from "effect";
+import { DateTime, Effect, Ref, String as EffectString } from "effect";
 import { noticeFor, type RefusedVerdict } from "./revocation.ts";
 
 export interface CommandDeps {
@@ -33,10 +33,9 @@ export interface CommandDeps {
 export const parseAnswerArgs = (
   text: string,
 ): { readonly run: string; readonly request: string; readonly answer: string } | undefined => {
-  const tokens = text
-    .trim()
-    .split(/\s+/)
-    .filter((token) => token.length > 0);
+  const tokens = EffectString.split(EffectString.trim(text), /\s+/).filter(
+    (token) => token.length > 0,
+  );
   if (tokens.length < 3) return undefined;
   const [run, request, ...rest] = tokens;
   if (run === undefined || request === undefined) return undefined;

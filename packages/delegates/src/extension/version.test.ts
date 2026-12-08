@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { String as EffectString } from "effect";
 import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { join, makeDir, makeTempDir, writeText } from "../../test-support/platform.ts";
 import { readVersionSignals, resolveFromPackage, versionVerdict } from "./version.ts";
@@ -8,7 +9,7 @@ it("a version mismatch is refused and names both versions", () => {
   assert.strictEqual(verdict.kind, "refused");
   if (verdict.kind !== "refused") return;
   for (const part of ["1.5.0", "1.6.0", "pi-durable", "pi update"]) {
-    assert.ok(verdict.message.includes(part), verdict.message);
+    assert.ok(EffectString.includes(verdict.message, part), verdict.message);
   }
 });
 
@@ -43,11 +44,11 @@ it("reads durable's pin and the host's installed pi-ai", async () => {
   );
   await writeText(piAi, jsonText({ version: "1.5.0" }));
   const signals = readVersionSignals((specifier) =>
-    specifier.includes("pi-durable")
+    EffectString.includes(specifier, "pi-durable")
       ? durable
-      : specifier.includes("pi-coding-agent")
+      : EffectString.includes(specifier, "pi-coding-agent")
         ? host
-        : specifier.includes("pi-ai")
+        : EffectString.includes(specifier, "pi-ai")
           ? piAi
           : undefined,
   );

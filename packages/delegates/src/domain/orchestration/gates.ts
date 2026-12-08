@@ -11,7 +11,7 @@ import {
   type Tx,
 } from "@earendil-works/pi-durable";
 import { obj, oneOf, opt, str } from "@earendil-works/pi-schema";
-import { Predicate, Schema } from "effect";
+import { Predicate, Schema, String as EffectString } from "effect";
 import type { SessionRuntime } from "../../runtime/session.ts";
 import type { ViewPort } from "../view.ts";
 import { ToolkitDoc, type ApprovalRule } from "../toolkit.ts";
@@ -109,7 +109,7 @@ export const matchRule = (
   return rules.find((rule) => {
     if (!rule.tools.includes(tool)) return false;
     if (rule.match === undefined) return true;
-    return tool === "bash" && command !== undefined && command.includes(rule.match);
+    return tool === "bash" && command !== undefined && EffectString.includes(command, rule.match);
   });
 };
 
@@ -342,7 +342,9 @@ export const gateRecords = async (
 ): Promise<readonly GateRecord[]> => {
   const index = await runtime.snapshot(GateIndexDoc);
   const prefix = runId === undefined ? undefined : `${runId}:`;
-  const keys = (index?.keys ?? []).filter((key) => prefix === undefined || key.startsWith(prefix));
+  const keys = (index?.keys ?? []).filter(
+    (key) => prefix === undefined || EffectString.startsWith(key, prefix),
+  );
   const gates: GateRecord[] = [];
   for (const key of keys) {
     const record = await runtime.snapshot(GateDoc, key);

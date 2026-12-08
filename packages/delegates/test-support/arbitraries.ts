@@ -1,10 +1,10 @@
 import { textFrom } from "@ftrdotdev/pi-test-kit";
-import { Arbitrary, Schema } from "effect";
+import { Arbitrary, Schema, String as EffectString } from "effect";
 import type { AgentDefinition } from "../src/domain/definitions.ts";
 import { ApprovalRule } from "../src/domain/toolkit.ts";
 import type { SingleRequest } from "../src/domain/orchestration/launch.ts";
 
-const ALNUM = "abcdefghijklmnopqrstuvwxyz0123456789-_".split("");
+const ALNUM = EffectString.split("abcdefghijklmnopqrstuvwxyz0123456789-_", "");
 
 /** A session id: enough shape to prove session scoping, never a path. */
 export const sessionIdArbitrary = textFrom(ALNUM, { minLength: 1, maxLength: 24 });

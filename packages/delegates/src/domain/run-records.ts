@@ -12,7 +12,7 @@ import {
   type TaskRuntime,
   type Tx,
 } from "@earendil-works/pi-durable";
-import { Effect, Option, Schema } from "effect";
+import { Effect, Option, Schema, String as EffectString } from "effect";
 import type { DelegatesConfig } from "../runtime/config.ts";
 import { AgentDefinition } from "./definitions.ts";
 import type { SkillsCatalogue } from "./skills.ts";
@@ -233,7 +233,7 @@ export const resolverFor = (deps: {
   const mcpServers: McpServerTools[] = installed.flatMap((extension) => {
     const namespace = extension.namespace;
     // A server extension always has one namespace; a snapshot entry without it is not a server.
-    if (!extension.name.startsWith("mcp:") || namespace === undefined) return [];
+    if (!EffectString.startsWith(extension.name, "mcp:") || namespace === undefined) return [];
     return [
       {
         extension: extension.name,
@@ -253,17 +253,19 @@ export const resolverFor = (deps: {
     // A codemode-exposed MCP tool is callable from scripts only, so `callers` names `tools`.
     codemodeTools: tools
       .filter((entry) => {
-        if (!entry.extension.name.startsWith("mcp:")) return false;
+        if (!EffectString.startsWith(entry.extension.name, "mcp:")) return false;
         const callers = entry.tool.callers ?? ["model", "tools"];
         return callers.includes("tools") && !callers.includes("model");
       })
       .map((entry) => entry.tool.name),
     unconnected: deps.presence?.unconnected,
     matchTools: (pattern) => {
-      const star = pattern.indexOf("*");
-      const prefix = pattern.slice(0, star);
-      const suffix = pattern.slice(star + 1);
-      return availableTools.filter((name) => name.startsWith(prefix) && name.endsWith(suffix));
+      const star = Option.getOrElse(EffectString.indexOf(pattern, "*"), () => -1);
+      const prefix = EffectString.slice(pattern, 0, star);
+      const suffix = EffectString.slice(pattern, star + 1);
+      return availableTools.filter(
+        (name) => EffectString.startsWith(name, prefix) && EffectString.endsWith(name, suffix),
+      );
     },
   };
 };

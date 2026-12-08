@@ -1,6 +1,6 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { assert, it } from "@effect/vitest";
-import { Record as EffectRecord } from "effect";
+import { Record as EffectRecord, String as EffectString } from "effect";
 import { jsonValue } from "@ftrdotdev/pi-test-kit";
 import { existsPath, join, readDir, readText } from "../test-support/platform.ts";
 
@@ -135,13 +135,13 @@ it("the package ships a changeset or a changelog entry, and a grouped roadmap", 
   const fixed = ["@ftrdotdev/pi-tui", "@ftrdotdev/pi-tracker", "@ftrdotdev/pi-inquiry"];
 
   const namingDelegates: string[] = [];
-  for (const entry of entries.filter((name) => name.endsWith(".md"))) {
+  for (const entry of entries.filter((name) => EffectString.endsWith(name, ".md"))) {
     const text = await readText(join(changesetDir, entry));
     const frontmatter = /^---\n([\s\S]*?)\n---/.exec(text)?.[1] ?? "";
-    if (!frontmatter.includes('"@ftrdotdev/pi-delegates"')) continue;
+    if (!EffectString.includes(frontmatter, '"@ftrdotdev/pi-delegates"')) continue;
     namingDelegates.push(entry);
     for (const name of fixed) {
-      assert.ok(!frontmatter.includes(`"${name}"`), `${entry} names ${name}`);
+      assert.ok(!EffectString.includes(frontmatter, `"${name}"`), `${entry} names ${name}`);
     }
   }
 
@@ -168,6 +168,6 @@ it("the package ships a changeset or a changelog entry, and a grouped roadmap", 
     "Agent definitions and toolkits",
     "Isolation and execution",
   ]) {
-    assert.ok(roadmap.includes(heading), `roadmap names ${heading}`);
+    assert.ok(EffectString.includes(roadmap, heading), `roadmap names ${heading}`);
   }
 });

@@ -1,6 +1,6 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { assert, it } from "@effect/vitest";
-import { Record as EffectRecord } from "effect";
+import { Record as EffectRecord, String as EffectString } from "effect";
 import { jsonValue } from "@ftrdotdev/pi-test-kit";
 import { join, makeTempDir, readText, writeText } from "../../test-support/platform.ts";
 import type { Report } from "@earendil-works/pi-durable";
@@ -24,7 +24,7 @@ it("the file sink appends one JSON object per line", async () => {
   sink.write("info", "a.one", { taskId: 7 });
   sink.write("warn", "b.two");
 
-  const lines = (await readText(path)).trim().split("\n");
+  const lines = EffectString.split(EffectString.trim(await readText(path)), "\n");
   assert.strictEqual(lines.length, 2);
   const first = jsonValue(lines[0] ?? "") as Record<string, unknown>;
   assert.strictEqual(first.level, "info");
@@ -42,23 +42,29 @@ it("the file sink never throws when its path cannot be written", async () => {
 });
 
 it("truncate keeps at most its maximum and reasonOf reads a message", () => {
-  assert.strictEqual(truncate("x".repeat(5000), 200).length, 200);
+  assert.strictEqual(truncate(EffectString.repeat("x", 5000), 200).length, 200);
   assert.strictEqual(truncate("short", 200), "short");
   assert.strictEqual(reasonOf(new Error("boom")), "boom");
   assert.strictEqual(reasonOf("text"), "text");
 });
 
 it("the failure detail elides the middle and keeps both ends", () => {
-  const long = `429: rate limit exceeded ${"x".repeat(300)} request_id=abc123`;
+  const long = `429: rate limit exceeded ${EffectString.repeat("x", 300)} request_id=abc123`;
   const text = failureDetailText(long);
   assert.strictEqual(text?.length, 200);
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(text?.startsWith("429: rate limit exceeded"), text ?? "");
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(text?.endsWith("request_id=abc123"), text ?? "");
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(text?.includes("..."), text ?? "");
   assert.strictEqual(failureDetailText(undefined), null);
   assert.strictEqual(failureDetailText(""), null);
   assert.strictEqual(failureDetailText("120 turns"), "120 turns");
-  assert.strictEqual(String(errorFields(new Error("y".repeat(500))).detail).length, 200);
+  assert.strictEqual(
+    String(errorFields(new Error(EffectString.repeat("y", 500))).detail).length,
+    200,
+  );
 });
 
 const reportTask = { id: 7 as never, kind: "delegates.run", conversationId: 3 as never };
@@ -133,7 +139,11 @@ const errorLevels = new Set([
 
 it("an error message is truncated, not dropped", () => {
   const { sink, entries } = recordingSink();
-  logReport(sink, { kind: "task_error", task: reportTask, error: new Error("x".repeat(5000)) });
+  logReport(sink, {
+    kind: "task_error",
+    task: reportTask,
+    error: new Error(EffectString.repeat("x", 5000)),
+  });
 
   const entry = entries[0];
   assert.ok(entry !== undefined);
