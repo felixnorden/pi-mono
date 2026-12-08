@@ -208,8 +208,7 @@ error channel, the interruption and the span the caller would get from
 the layer provides and call the service. A hand-built promise is a choice; an
 interface's promise is not, which is why the rules treat them apart.
 
-`oxlint.config.ts` lists the exempt paths with the reason for each, and
-`docs/handoffs/effect-port-services.md` works through the delegates ports.
+`oxlint.config.ts` lists the exempt paths with the reason for each.
 
 ## Test a law with an `Arbitrary`
 
