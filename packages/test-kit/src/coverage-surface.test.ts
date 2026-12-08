@@ -1,10 +1,9 @@
 import { expect, it } from "@effect/vitest";
-import { Array as EffectArray, Record as EffectRecord } from "effect";
-import { jsonValue } from "@ftrdotdev/pi-test-kit";
+import { Array as EffectArray, Effect, Record as EffectRecord } from "effect";
+import { jsonValue, withVitest } from "@ftrdotdev/pi-test-kit";
 /* oxlint-disable-next-line effecttsgo/node-builtin-import -- the test reads the tree outside the runtime graph */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { createVitest } from "vitest/node";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 
@@ -31,22 +30,21 @@ const manifests = (): readonly {
     }),
   );
 
-it("the coverage surface is one root provider over the package source trees", async () => {
-  const vitest = await createVitest({ root: REPOSITORY_ROOT, watch: false });
-  try {
-    const coverage = vitest.config.coverage;
-    expect(coverage.provider).toBe("v8");
-    expect(coverage.enabled).toBe(false);
-    expect(coverage.include).toContain("packages/*/src/**/*.ts");
-    expect(coverage.exclude).toContain("**/*.test.ts");
-    expect(coverage.exclude).toContain("**/test-support/**");
-    expect(coverage.exclude).toContain("**/test-fixtures/**");
-    expect(coverage.exclude).toContain(".worktrees/**");
-    expect(coverage.thresholds).toBeUndefined();
-  } finally {
-    await vitest.close();
-  }
-});
+it.effect("the coverage surface is one root provider over the package source trees", () =>
+  withVitest({ root: REPOSITORY_ROOT, watch: false }, (vitest) =>
+    Effect.sync(() => {
+      const coverage = vitest.config.coverage;
+      expect(coverage.provider).toBe("v8");
+      expect(coverage.enabled).toBe(false);
+      expect(coverage.include).toContain("packages/*/src/**/*.ts");
+      expect(coverage.exclude).toContain("**/*.test.ts");
+      expect(coverage.exclude).toContain("**/test-support/**");
+      expect(coverage.exclude).toContain("**/test-fixtures/**");
+      expect(coverage.exclude).toContain(".worktrees/**");
+      expect(coverage.thresholds).toBeUndefined();
+    }),
+  ),
+);
 
 it("the provider is installed once, at the root", () => {
   const [root, ...packages] = manifests();
