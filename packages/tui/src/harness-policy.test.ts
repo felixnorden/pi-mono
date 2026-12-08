@@ -1,5 +1,5 @@
 import { expect, it, vi } from "@effect/vitest";
-import { withVitest } from "@ftrdotdev/pi-test-kit";
+import { withVitest } from "@ftrdotdev/pi-test-kit/node";
 import { Effect } from "effect";
 /* oxlint-disable-next-line effecttsgo/node-builtin-import -- the test reads the tree outside the runtime graph */
 import { readFileSync } from "node:fs";

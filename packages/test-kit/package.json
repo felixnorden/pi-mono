@@ -19,6 +19,10 @@
     "./vitest": {
       "types": "./src/vitest-config.ts",
       "default": "./src/vitest-config.ts"
+    },
+    "./node": {
+      "types": "./src/vitest-node.ts",
+      "default": "./src/vitest-node.ts"
     }
   },
   "scripts": {

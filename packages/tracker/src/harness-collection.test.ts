@@ -1,6 +1,6 @@
 /* oxlint-disable effecttsgo/node-builtin-import -- the test reads the tree outside the runtime graph */
 import { expect, it } from "@effect/vitest";
-import { withVitest } from "@ftrdotdev/pi-test-kit";
+import { withVitest } from "@ftrdotdev/pi-test-kit/node";
 import { readdirSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";

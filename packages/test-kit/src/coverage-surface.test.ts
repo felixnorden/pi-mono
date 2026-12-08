@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import { Array as EffectArray, Effect, Record as EffectRecord } from "effect";
-import { jsonValue, withVitest } from "@ftrdotdev/pi-test-kit";
+import { withVitest } from "@ftrdotdev/pi-test-kit/node";
+import { jsonValue } from "@ftrdotdev/pi-test-kit";
 /* oxlint-disable-next-line effecttsgo/node-builtin-import -- the test reads the tree outside the runtime graph */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";

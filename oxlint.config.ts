@@ -23,9 +23,10 @@ import {
 //   path sits in `overrides`, with its reason beside it: a path with no Effect
 //   dependency, the pi host's Promise boundary, and the released Promise ports
 //   under `packages/delegates` (`docs/handoffs/effect-port-services.md`).
-// - a package with no Effect dependency cannot satisfy those rules, so the
-//   overrides switch the whole set off for `packages/qrspi`, `**/scripts/**`,
-//   `**/*.mjs`, and every file that carries a `no Effect module` header.
+// - a package with no Effect dependency cannot satisfy those rules. `packages/qrspi`
+//   and the repository tooling (`**/scripts/**`, `**/*.mjs`) switch the whole set
+//   off in an override; a single file that imports no Effect module switches it
+//   off in its own header, which is a disable comment and not an override.
 // - `recommended` must stay last: oxlint applies a later `extends` entry over an
 //   earlier one, and only `recommended` marks its 13 correctness rules as error.
 //   Moving it earlier downgrades those rules to warning.

@@ -1,5 +1,5 @@
 import { expect, it, vi } from "@effect/vitest";
-import { withVitest } from "@ftrdotdev/pi-test-kit";
+import { withVitest } from "@ftrdotdev/pi-test-kit/node";
 import { Effect } from "effect";
 import { fileURLToPath } from "node:url";
 
