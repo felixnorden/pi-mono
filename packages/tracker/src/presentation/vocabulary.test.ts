@@ -1,4 +1,5 @@
 /* oxlint-disable effecttsgo/node-builtin-import -- the test reads the tree outside the runtime graph */
+/* oxlint-disable effecttsgo/async-function -- these tests drive a promise-shaped host double, so they keep the async form */
 /**
  * The copy pass's guard: every string a user or the model reads uses the
  * vocabulary table's words, and no rendered string uses an internal word. The

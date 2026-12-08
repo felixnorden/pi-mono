@@ -1,4 +1,5 @@
 /* oxlint-disable effecttsgo/node-builtin-import -- the test reads the tree outside the runtime graph */
+/* oxlint-disable effecttsgo/async-function -- the eval harness entry point is promise-returning, so the tests keep the async form */
 import { assert, describe, it } from "@effect/vitest";
 import { Array as EffectArray, Record as EffectRecord, String as EffectString } from "effect";
 import { jsonText } from "@ftrdotdev/pi-test-kit";

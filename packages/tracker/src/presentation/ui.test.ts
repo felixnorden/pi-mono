@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/async-function -- these tests drive a promise-shaped host double, so they keep the async form */
 import { assert, it, vi } from "@effect/vitest";
 import { jsonText, themeDouble } from "@ftrdotdev/pi-test-kit";
 import { visibleWidth } from "@earendil-works/pi-tui";

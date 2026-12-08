@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/async-function -- the double implements the host's promise-returning classifier API */
 // Each test is its own entry point: it builds a fresh layer for one scenario and
 // runs its effects inside it, so providing there is the pattern the rule allows.
 /* oxlint-disable effecttsgo/new-promise -- these doubles hold a Promise-shaped host API, so the promise is the double's contract */

@@ -1,4 +1,5 @@
 /* oxlint-disable effecttsgo/global-timers -- these waits run on real timers because they wait on a Promise-shaped host double, never on the test Clock */
+/* oxlint-disable effecttsgo/async-function -- these tests drive the promise-shaped bridge harness, so they keep the async form */
 /**
  * Bridge tests for `src/index.ts`. The store and the planner have their own
  * suites; these tests pin the thin wiring between them, including the result
