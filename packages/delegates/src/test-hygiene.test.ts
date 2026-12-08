@@ -1,6 +1,6 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { assert, it } from "@effect/vitest";
-import { String as EffectString } from "effect";
+import { Array as EffectArray, String as EffectString } from "effect";
 import { describeViolations, scanHygiene, type HygieneViolation } from "../test-support/hygiene.ts";
 import { dirEntries, join, readText } from "../test-support/platform.ts";
 
@@ -29,12 +29,13 @@ const collect = async (dir: string, found: Source[] = []): Promise<Source[]> => 
 
 /** The tree as the guard reads it: the source tree and the shims, never the exemptions. */
 const tree = async (): Promise<readonly Source[]> =>
-  [...(await collect("src")), ...(await collect("test-support"))].filter(
+  EffectArray.filter(
+    [...(await collect("src")), ...(await collect("test-support"))],
     (source) => !EffectString.startsWith(source.path, "test-support/fixtures/"),
   );
 
 const kinds = (violations: readonly HygieneViolation[]): string[] =>
-  violations.map((violation) => violation.kind).sort();
+  EffectArray.map(violations, (violation) => violation.kind).sort();
 
 it("the scanner reports a node import when a fixture test file imports one", async () => {
   const source = await readText(
@@ -59,7 +60,10 @@ it("the scanner reports a hand-built provider when a fixture shapes a runtime ob
     describeViolations(violations),
   );
   assert.ok(
-    violations.every((violation) => violation.path === "src/fixtures/hand-built-provider.ts"),
+    EffectArray.every(
+      violations,
+      (violation) => violation.path === "src/fixtures/hand-built-provider.ts",
+    ),
   );
 });
 
@@ -84,10 +88,12 @@ it("the tree has no node imports in test files and builds layers in one place wh
   );
 
   const violations = scanHygiene(await tree());
-  const nodeImports = violations.filter(
+  const nodeImports = EffectArray.filter(
+    violations,
     (violation) => violation.kind === "node-import" && !allowList.includes(violation.path),
   );
-  const builders = violations.filter(
+  const builders = EffectArray.filter(
+    violations,
     (violation) =>
       violation.kind !== "node-import" &&
       violation.path !== "src/layers.ts" &&

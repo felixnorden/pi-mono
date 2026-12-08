@@ -1,6 +1,6 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { MemoryStorage } from "@earendil-works/pi-durable";
-import { String as EffectString } from "effect";
+import { Array as EffectArray, String as EffectString } from "effect";
 import { assert, it } from "@effect/vitest";
 import { jsonText, PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { makeTempDir } from "../../../test-support/platform.ts";
@@ -60,6 +60,7 @@ it("each reviewer gets a disposition row", async () => {
     );
     const record = await runtime.snapshot(ReviewDoc, result.view.runId);
     assert.strictEqual(record?.reviewers.length, 3);
+    // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
     assert.deepStrictEqual(record?.reviewers.map((row) => row.disposition).sort(), [
       "accepted",
       "accepted",
@@ -123,6 +124,7 @@ it("a malformed answer is inconclusive and keeps the raw text", async () => {
     );
     const record = await runtime.snapshot(ReviewDoc, result.view.runId);
     assert.deepStrictEqual(
+      // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
       record?.reviewers.map((row) => row.disposition),
       ["inconclusive", "inconclusive"],
     );
@@ -286,7 +288,7 @@ it("a review honours a reviewer's own budget", async () => {
       docs.push(await runtime.snapshot(RunDoc, runId));
     }
     assert.deepStrictEqual(
-      docs.map((doc) => doc?.maxTurns),
+      EffectArray.map(docs, (doc) => doc?.maxTurns),
       [40, 120],
     );
   } finally {

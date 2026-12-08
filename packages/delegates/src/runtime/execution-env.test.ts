@@ -4,6 +4,7 @@ import { join, makeTempDir, writeText } from "../../test-support/platform.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { getOrThrow } from "@earendil-works/pi-durable/env";
 import { conversationEnv } from "./execution-env.ts";
+import { Array as EffectArray } from "effect";
 
 it("a conversation reads the file its cwd names", async () => {
   const dir = await makeTempDir("delegates-env-");
@@ -30,5 +31,5 @@ it("a conversation runs a shell command in its cwd", async () => {
     await env.exec("echo hello", { onOutput: (text) => chunks.push(text) }, BACKGROUND_CONTEXT),
   );
   assert.strictEqual(result.exitCode, 0);
-  assert.match(chunks.join(""), /hello/);
+  assert.match(EffectArray.join(chunks, ""), /hello/);
 });

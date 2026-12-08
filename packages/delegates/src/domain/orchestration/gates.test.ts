@@ -4,7 +4,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { assert, it } from "@effect/vitest";
 import { jsonText, PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
-import { DateTime, Schema, String as EffectString } from "effect";
+import { Array as EffectArray, DateTime, Schema, String as EffectString, Option } from "effect";
 import { makeTempDir } from "../../../test-support/platform.ts";
 import { rejects } from "../../../test-support/assertions.ts";
 import { ruleCallArbitrary, ruleListArbitrary } from "../../../test-support/arbitraries.ts";
@@ -131,10 +131,15 @@ it("a gated call parks and commits a pending gate", async () => {
       BACKGROUND_CONTEXT,
     );
     const context = await conversation!.context(BACKGROUND_CONTEXT);
-    const parkedResult = context.messages.find((message) => message.role === "toolResult");
-    const parkedText = (parkedResult?.content ?? [])
-      .map((part) => (part.type === "text" ? part.text : ""))
-      .join("");
+    const parkedResult = Option.getOrUndefined(
+      EffectArray.findFirst(context.messages, (message) => message.role === "toolResult"),
+    );
+    const parkedText = EffectArray.join(
+      EffectArray.map(parkedResult?.content ?? [], (part) =>
+        part.type === "text" ? part.text : "",
+      ),
+      "",
+    );
     assert.ok(!EffectString.includes(parkedText, "deploy\n"), parkedText);
     assert.ok(
       EffectString.includes(parkedText, "unavailable") || parkedText.length === 0,
@@ -190,8 +195,8 @@ it("two concurrent approvals commit one decision", async () => {
         { runtime, wait: { policy: "settle", waitMs: 10_000 } },
       ),
     ]);
-    const fulfilled = outcomes.filter((outcome) => outcome.status === "fulfilled");
-    const rejected = outcomes.filter((outcome) => outcome.status === "rejected");
+    const fulfilled = EffectArray.filter(outcomes, (outcome) => outcome.status === "fulfilled");
+    const rejected = EffectArray.filter(outcomes, (outcome) => outcome.status === "rejected");
     assert.strictEqual(fulfilled.length, 1);
     assert.strictEqual(rejected.length, 1);
     const loser = rejected[0];
@@ -218,8 +223,8 @@ it("a concurrent approval and denial keep exactly one decision", async () => {
         { runtime, wait: { policy: "settle", waitMs: 10_000 } },
       ),
     ]);
-    const fulfilled = outcomes.filter((outcome) => outcome.status === "fulfilled");
-    const rejected = outcomes.filter((outcome) => outcome.status === "rejected");
+    const fulfilled = EffectArray.filter(outcomes, (outcome) => outcome.status === "fulfilled");
+    const rejected = EffectArray.filter(outcomes, (outcome) => outcome.status === "rejected");
     assert.strictEqual(fulfilled.length, 1);
     assert.strictEqual(rejected.length, 1);
     const loser = rejected[0];
@@ -257,10 +262,13 @@ it("a denial ends the call blocked and does not run the tool", async () => {
       BACKGROUND_CONTEXT,
     );
     const context = await conversation!.context(BACKGROUND_CONTEXT);
-    const toolResult = context.messages.find((message) => message.role === "toolResult");
-    const text = (toolResult?.content ?? [])
-      .map((part) => (part.type === "text" ? part.text : ""))
-      .join("");
+    const toolResult = Option.getOrUndefined(
+      EffectArray.findFirst(context.messages, (message) => message.role === "toolResult"),
+    );
+    const text = EffectArray.join(
+      EffectArray.map(toolResult?.content ?? [], (part) => (part.type === "text" ? part.text : "")),
+      "",
+    );
     assert.ok(EffectString.includes(text, "denied"), text);
   } finally {
     await runtime.close();
@@ -335,11 +343,14 @@ it.prop(
   { rules: ruleListArbitrary, call: ruleCallArbitrary },
   ({ rules, call }) => {
     const matched = matchRule(rules, call.tool, { command: call.command });
-    const expected = rules.find(
-      (rule) =>
-        rule.tools.includes(call.tool) &&
-        (rule.match === undefined ||
-          (call.tool === "bash" && EffectString.includes(call.command, rule.match))),
+    const expected = Option.getOrUndefined(
+      EffectArray.findFirst(
+        rules,
+        (rule) =>
+          rule.tools.includes(call.tool) &&
+          (rule.match === undefined ||
+            (call.tool === "bash" && EffectString.includes(call.command, rule.match))),
+      ),
     );
     assert.deepStrictEqual(matched, expected);
   },
@@ -441,7 +452,7 @@ it("only the child at a gate is reported waiting", async () => {
 
     const viewed = await viewRun(result.view.runId, runtime);
     assert.deepStrictEqual(
-      viewed.children.map((child) => child.status),
+      EffectArray.map(viewed.children, (child) => child.status),
       ["waiting", "running"],
     );
 
@@ -493,7 +504,7 @@ it("every task parked on one gate is signaled", async () => {
     );
     assert.strictEqual(approved.view!.status, "answered");
     assert.deepStrictEqual(
-      approved.view!.children.map((child) => child.status),
+      EffectArray.map(approved.view!.children, (child) => child.status),
       ["answered", "answered"],
     );
   } finally {
@@ -639,7 +650,7 @@ it("each fanout child settles on its own gate", async () => {
 
     const earlierChild = earlierName === "deploy" ? 0 : 1;
     const laterChild = laterName === "deploy" ? 0 : 1;
-    const statuses = approved.view!.children.map((child) => child.status);
+    const statuses = EffectArray.map(approved.view!.children, (child) => child.status);
     assert.strictEqual(statuses[earlierChild], "failed", jsonText(statuses));
     assert.strictEqual(statuses[laterChild], "denied", jsonText(statuses));
   } finally {
@@ -693,7 +704,7 @@ it("a gate query ignores other runs' keys", async () => {
     const counted = countingRuntime(runtime);
     const records = await gateRecords(counted.runtime, "run:a");
     assert.deepStrictEqual(
-      records.map((record) => record.gate),
+      EffectArray.map(records, (record) => record.gate),
       ["approve-deploy"],
     );
     assert.strictEqual(counted.count("delegates.gate", seeds[1]!.key), 0);

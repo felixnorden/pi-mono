@@ -3,7 +3,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { assert, afterEach, it } from "@effect/vitest";
 import { jsonText, jsonValue } from "@ftrdotdev/pi-test-kit";
 import { join, makeDir, makeTempDir, readText, writeText } from "../../test-support/platform.ts";
-import { Ref, String as EffectString } from "effect";
+import { Array as EffectArray, Ref, String as EffectString } from "effect";
 import { rejects, throws } from "../../test-support/assertions.ts";
 import { GateDoc, GateIndexDoc, gateKey } from "../domain/orchestration/gates.ts";
 import { RunIndexDoc } from "../domain/run-records.ts";
@@ -231,10 +231,10 @@ it("a refusal writes one log line", async () => {
   createDelegatesExtension({ agentDir: await tempAgentDir() })(stub.api);
   await stub.fire("session_start", { type: "session_start", reason: "startup" });
 
-  const entries = EffectString.split(
-    EffectString.trim(await readText(join(sessionDir, "delegates.log"))),
-    "\n",
-  ).map((line) => jsonValue(line) as { code: string; conflict?: string; removed?: string });
+  const entries = EffectArray.map(
+    EffectString.split(EffectString.trim(await readText(join(sessionDir, "delegates.log"))), "\n"),
+    (line) => jsonValue(line) as { code: string; conflict?: string; removed?: string },
+  );
   assert.strictEqual(entries.length, 1);
   assert.strictEqual(entries[0]?.code, "coexistence.revoked");
   assert.strictEqual(entries[0]?.conflict, "pi-subagents");
@@ -448,8 +448,11 @@ it("an unverified version note is logged at session start", async () => {
     EffectString.trim(await readText(join(sessionDir, "delegates.log"))),
     "\n",
   );
-  const entries = lines.map((line) => jsonValue(line) as { code: string; level: string });
-  const notes = entries.filter((entry) => entry.code === "version.unverified");
+  const entries = EffectArray.map(
+    lines,
+    (line) => jsonValue(line) as { code: string; level: string },
+  );
+  const notes = EffectArray.filter(entries, (entry) => entry.code === "version.unverified");
   assert.strictEqual(notes.length, 1);
   assert.strictEqual(notes[0]?.level, "warn");
   await stub.fire("session_shutdown", { type: "session_shutdown" });
@@ -561,7 +564,10 @@ const marker = (active: boolean): SessionEntry =>
   ({ type: "custom", customType: ACTIVATION_ENTRY, data: { active } }) as SessionEntry;
 
 const markerEntries = (stub: StubPi): readonly SessionEntry[] =>
-  stub.entries.filter((entry) => entry.type === "custom" && entry.customType === ACTIVATION_ENTRY);
+  EffectArray.filter(
+    stub.entries,
+    (entry) => entry.type === "custom" && entry.customType === ACTIVATION_ENTRY,
+  );
 
 const inspectorOptions = (fake: ReturnType<typeof fakeObservations>) => ({
   observe: fake,
@@ -687,7 +693,10 @@ it("the first delegate launch activates the inspector in a tui session", async (
   );
 
   assert.deepStrictEqual(
-    markerEntries(stub).map((entry) => (entry as { data?: { active?: boolean } }).data),
+    EffectArray.map(
+      markerEntries(stub),
+      (entry) => (entry as { data?: { active?: boolean } }).data,
+    ),
     [{ active: true }],
     result.content[0]?.text ?? "",
   );
@@ -746,7 +755,10 @@ it("a fork starts with no surfaces and its reload stays empty", async () => {
   assert.strictEqual(stub.widgetCalls.length, 0);
   assert.strictEqual(fake.attaches.length, 0);
   assert.deepStrictEqual(
-    markerEntries(stub).map((entry) => (entry as { data?: { active?: boolean } }).data),
+    EffectArray.map(
+      markerEntries(stub),
+      (entry) => (entry as { data?: { active?: boolean } }).data,
+    ),
     [{ active: true }, { active: false }],
   );
 
@@ -765,7 +777,10 @@ it("a fork outside tui still writes the off marker the resume reads", async () =
   await stub.fire("session_start", { type: "session_start", reason: "fork" });
 
   assert.deepStrictEqual(
-    markerEntries(stub).map((entry) => (entry as { data?: { active?: boolean } }).data),
+    EffectArray.map(
+      markerEntries(stub),
+      (entry) => (entry as { data?: { active?: boolean } }).data,
+    ),
     [{ active: true }, { active: false }],
   );
   assert.strictEqual(stub.widgetCalls.length, 0);
@@ -798,7 +813,10 @@ it("a branch switch follows the marker through the session_tree handler", async 
 
   stub.entries.push(marker(true));
   await stub.fire("session_tree", { type: "session_tree" });
-  assert.strictEqual(stub.widgetCalls.filter((call) => call.content !== undefined).length, 2);
+  assert.strictEqual(
+    EffectArray.filter(stub.widgetCalls, (call) => call.content !== undefined).length,
+    2,
+  );
   assert.strictEqual(fake.attaches.length, attaches * 2);
   await stub.fire("session_shutdown", { type: "session_shutdown" });
 });
@@ -815,7 +833,10 @@ it("a second session_start without a shutdown replaces the activation", async ()
   await stub.fire("session_start", { type: "session_start", reason: "reload" });
   assert.strictEqual(fake.detaches.length, attaches);
   assert.strictEqual(fake.attaches.length, attaches * 2);
-  assert.strictEqual(stub.widgetCalls.filter((call) => call.content !== undefined).length, 2);
+  assert.strictEqual(
+    EffectArray.filter(stub.widgetCalls, (call) => call.content !== undefined).length,
+    2,
+  );
   await stub.fire("session_shutdown", { type: "session_shutdown" });
 });
 
@@ -855,7 +876,10 @@ it("a late conflict withdraws the tools and closes the runtime", async () => {
   assert.strictEqual(first.state.kind, "closed");
   assert.deepStrictEqual(stub.activeTools, []);
   assert.strictEqual(stub.notices.length, 1);
-  assert.strictEqual(stub.registrations.commands.filter((name) => name === "delegates").length, 1);
+  assert.strictEqual(
+    EffectArray.filter(stub.registrations.commands, (name) => name === "delegates").length,
+    1,
+  );
 });
 
 it("the notice precedes the close", async () => {
@@ -961,12 +985,15 @@ it("a close that never settles does not block the start", async () => {
   release();
   await stub.fire("session_shutdown", { type: "session_shutdown" });
 
-  const entries = EffectString.split(
-    EffectString.trim(await readText(join(sessionDirOf(stub), "delegates.log"))),
-    "\n",
-  ).map((line) => jsonValue(line) as { code: string });
+  const entries = EffectArray.map(
+    EffectString.split(
+      EffectString.trim(await readText(join(sessionDirOf(stub), "delegates.log"))),
+      "\n",
+    ),
+    (line) => jsonValue(line) as { code: string },
+  );
   assert.ok(
-    entries.some((entry) => entry.code === "revocation.close_timeout"),
+    EffectArray.some(entries, (entry) => entry.code === "revocation.close_timeout"),
     jsonText(entries),
   );
 
@@ -1185,9 +1212,10 @@ it("the catalogue loads Pi's configured skill paths", async () => {
   })(stub.api);
   await stub.fire("session_start", { type: "session_start", reason: "startup" });
   try {
+    // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
     const names = runtimes[0]?.skills.all().map((skill) => skill.name) ?? [];
-    assert.ok(names.includes("gamma"), names.join(", "));
-    assert.ok(names.length === 1, names.join(", "));
+    assert.ok(names.includes("gamma"), EffectArray.join(names, ", "));
+    assert.ok(names.length === 1, EffectArray.join(names, ", "));
   } finally {
     await stub.fire("session_shutdown", { type: "session_shutdown" });
   }
@@ -1223,12 +1251,15 @@ it("a close that outlives its bound still closes once when the shutdown drains i
   await stub.fire("session_shutdown", { type: "session_shutdown" });
 
   assert.strictEqual(closes, 1);
-  const entries = EffectString.split(
-    EffectString.trim(await readText(join(sessionDirOf(stub), "delegates.log"))),
-    "\n",
-  ).map((line) => jsonValue(line) as { code: string });
+  const entries = EffectArray.map(
+    EffectString.split(
+      EffectString.trim(await readText(join(sessionDirOf(stub), "delegates.log"))),
+      "\n",
+    ),
+    (line) => jsonValue(line) as { code: string },
+  );
   assert.strictEqual(
-    entries.filter((entry) => entry.code === "revocation.close_timeout").length,
+    EffectArray.filter(entries, (entry) => entry.code === "revocation.close_timeout").length,
     1,
     jsonText(entries),
   );

@@ -1,5 +1,5 @@
 import { defineDocFamily, type JsonObject } from "@earendil-works/pi-durable";
-import { Option, Schema, String as EffectString } from "effect";
+import { Array as EffectArray, Option, Schema, String as EffectString } from "effect";
 
 export const Disposition = Schema.Literals([
   "accepted",
@@ -158,5 +158,5 @@ export const reviewRow = (input: {
 export const reviewRecord = (runId: string, rows: readonly ReviewEntry[]): ReviewRecord => ({
   runId,
   reviewers: [...rows],
-  aggregate: aggregate(rows.map((row) => row.disposition)),
+  aggregate: aggregate(EffectArray.map(rows, (row) => row.disposition)),
 });

@@ -1,7 +1,14 @@
 import type { AgentChange, Extension, ToolRegistration } from "@earendil-works/pi-durable";
 import { assert, it } from "@effect/vitest";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
-import { Effect, Result, Schema, String as EffectString } from "effect";
+import {
+  Array as EffectArray,
+  Effect,
+  Result,
+  Schema,
+  String as EffectString,
+  Option,
+} from "effect";
 import { definitionPairArbitrary } from "../../test-support/arbitraries.ts";
 import {
   createCatalogue,
@@ -44,9 +51,13 @@ const resolver = (
 });
 
 const toolsOf = (change: AgentChange): readonly string[] =>
-  Array.isArray(change.tools) ? change.tools.map((tool) => tool.name) : [];
+  EffectArray.isArray(change.tools)
+    ? EffectArray.map(change.tools as readonly { readonly name: string }[], (tool) => tool.name)
+    : [];
 
-const scout = presets.find((preset) => preset.name === "scout")!;
+const scout = Option.getOrUndefined(
+  EffectArray.findFirst(presets, (preset) => preset.name === "scout"),
+)!;
 
 it.effect("a definition's tools replace the inherited selection", () =>
   Effect.gen(function* () {
@@ -136,7 +147,10 @@ it.prop(
   { pair: definitionPairArbitrary },
   ({ pair }) => {
     const catalogue = createCatalogue([pair.registered]);
-    const widening = pair.inline.tools.filter((name) => !pair.registered.tools.includes(name));
+    const widening = EffectArray.filter(
+      pair.inline.tools,
+      (name) => !pair.registered.tools.includes(name),
+    );
     const outcome = planLaunch(
       { kind: "single", agent: pair.registered.name, task: "look", definition: pair.inline },
       catalogue,

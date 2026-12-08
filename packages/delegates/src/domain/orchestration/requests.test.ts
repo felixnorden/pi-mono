@@ -2,7 +2,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { assert, it } from "@effect/vitest";
 import { makeTempDir } from "../../../test-support/platform.ts";
-import { Effect, String as EffectString } from "effect";
+import { Array as EffectArray, Effect, String as EffectString, Option } from "effect";
 import { stubHostSource } from "../../../test-support/stub-model-source.ts";
 import { HostModelAdapter } from "../../runtime/models.ts";
 import { openReadOnlyRuntime, storePathFor, type SessionIdentity } from "../../runtime/session.ts";
@@ -182,6 +182,7 @@ it("the ask tool commits a pending request and parks", async () => {
   assert.strictEqual(record?.status, "pending");
   assert.strictEqual(record?.prompt, "Which environment?");
   assert.deepStrictEqual(
+    // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
     record?.options.map((option) => option.label),
     ["staging", "production"],
   );
@@ -378,6 +379,7 @@ it("the registry installs ask under the questions extension", async () => {
   const extension = snapshot.extension(QUESTIONS_EXTENSION);
   assert.ok(extension !== undefined);
   assert.deepStrictEqual(
+    // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
     extension.tools?.map((tool) => tool.name),
     ["ask"],
   );
@@ -393,11 +395,14 @@ it("the registry installs ask under the questions extension", async () => {
   });
   const bound = await Effect.runPromise(
     bindToolkit(definition, {
-      availableExtensions: snapshot.installed().map((entry) => entry.name),
-      availableTools: snapshot.tools().map((entry) => entry.tool.name),
+      availableExtensions: EffectArray.map(snapshot.installed(), (entry) => entry.name),
+      availableTools: EffectArray.map(snapshot.tools(), (entry) => entry.tool.name),
       availableSkills: [],
       extension: (name) => snapshot.extension(name),
-      tool: (name) => snapshot.tools().find((entry) => entry.tool.name === name)?.tool,
+      tool: (name) =>
+        Option.getOrUndefined(
+          EffectArray.findFirst(snapshot.tools(), (entry) => entry.tool.name === name),
+        )?.tool,
       skill: () => undefined,
       mcpServers: [],
       codemodeTools: [],
@@ -451,7 +456,7 @@ it("requestRecords filters by run and orders by request time", async () => {
     requestedAt: 1_000,
   };
   const other: RequestRecord = { ...later, runId: "run:2", requestId: "13:c1" };
-  const rows: RequestIndexRow[] = [later, earlier, other].map((record) => ({
+  const rows: RequestIndexRow[] = EffectArray.map([later, earlier, other], (record) => ({
     key: record.requestId,
     runId: record.runId,
     requestId: record.requestId,
@@ -475,7 +480,7 @@ it("requestRecords filters by run and orders by request time", async () => {
 
   const found = await requestRecords(runtime, "run:1");
   assert.deepStrictEqual(
-    found.map((record) => record.requestId),
+    EffectArray.map(found, (record) => record.requestId),
     ["12:c1", "12:c2"],
   );
 });
@@ -566,7 +571,7 @@ const seedLifecycle = async (
 
 const rowKeys = async (runtime: SessionRuntime): Promise<readonly string[]> => {
   const index = await runtime.snapshot(RequestIndexDoc);
-  return (index?.rows ?? []).map((row) => row.key);
+  return EffectArray.map(index?.rows ?? [], (row) => row.key);
 };
 
 it("the sweep retires a decided request after 7 days", async () => {

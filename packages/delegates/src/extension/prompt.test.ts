@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { String as EffectString } from "effect";
+import { Array as EffectArray, String as EffectString } from "effect";
 import { makeTempDir } from "../../test-support/platform.ts";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import type { AgentDefinition } from "../domain/definitions.ts";
@@ -101,7 +101,10 @@ it("the command lists the full registry", async () => {
   const handler = stub.registrations.commandHandlers.get("delegates");
   assert.ok(handler !== undefined);
   await handler("", stub.context);
-  const text = stub.notices.map((notice) => notice.message).join("\n");
+  const text = EffectArray.join(
+    EffectArray.map(stub.notices, (notice) => notice.message),
+    "\n",
+  );
   assert.ok(EffectString.includes(text, "auditor"), text);
   assert.ok(EffectString.includes(text, "scout"), text);
 

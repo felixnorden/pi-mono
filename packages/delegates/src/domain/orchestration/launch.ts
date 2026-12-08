@@ -1,7 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { ConversationId, Task, TaskOptions, Tx } from "@earendil-works/pi-durable";
-import { Effect, Match, Schema } from "effect";
+import { Array as EffectArray, Effect, Match, Schema } from "effect";
 import type { SessionRuntime } from "../../runtime/session.ts";
 import { requestId } from "../../runtime/bridge.ts";
 import {
@@ -215,13 +215,13 @@ export const planLaunch = (
     );
   }
 
-  const widened = inline.tools.filter((name) => !registered.tools.includes(name));
+  const widened = EffectArray.filter(inline.tools, (name) => !registered.tools.includes(name));
   if (widened.length > 0) {
     return Effect.fail(
       DefinitionWidened.make({
         message:
           `Inline definition "${inline.name}" adds tools the registered definition ` +
-          `"${registered.name}" does not allow: ${widened.join(", ")}.`,
+          `"${registered.name}" does not allow: ${EffectArray.join(widened, ", ")}.`,
       }),
     );
   }
@@ -270,12 +270,12 @@ export const textFor = (view: RunView): string =>
     ),
     Match.when("waiting", () => {
       const parts = [
-        ...(view.gates.length > 0 ? [`gate ${view.gates.join(", ")}`] : []),
-        ...(view.requests.length > 0 ? [`request ${view.requests.join(", ")}`] : []),
+        ...(view.gates.length > 0 ? [`gate ${EffectArray.join(view.gates, ", ")}`] : []),
+        ...(view.requests.length > 0 ? [`request ${EffectArray.join(view.requests, ", ")}`] : []),
       ];
       // Waiting with nothing named is a group whose children run, not a decision.
       return parts.length > 0
-        ? `Run ${view.runId} waits for ${parts.join(" and ")}.`
+        ? `Run ${view.runId} waits for ${EffectArray.join(parts, " and ")}.`
         : `Run ${view.runId} is running.`;
     }),
     Match.when("running", () => `Run ${view.runId} is running.`),

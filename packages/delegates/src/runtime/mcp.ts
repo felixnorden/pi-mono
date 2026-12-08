@@ -1,6 +1,6 @@
 /* oxlint-disable effecttsgo/node-builtin-import -- a synchronous helper or host callback, with no Effect runtime to take Path or FileSystem from */
 import type { Context } from "@earendil-works/chord/context";
-import { String as EffectString } from "effect";
+import { Array as EffectArray, String as EffectString } from "effect";
 import type { McpExposure, McpServerConfig, McpServerEntry } from "@earendil-works/pi-coding-agent";
 import type { ToolExecutionResult, ToolRegistration } from "@earendil-works/pi-durable";
 import {
@@ -264,8 +264,9 @@ export const readMcpConfig = (sources: McpConfigSources): McpConfigResult => {
     for (const [name, raw] of EffectRecord.toEntries(readConfigFile(projectPath, diagnostics))) {
       if (Predicate.isObject(raw) && isMcpServerOverride(raw)) {
         const base = servers.get(name);
-        const extra = EffectRecord.keys(raw).filter(
-          (key) => !OVERRIDE_KEYS.some((allowed) => allowed === key),
+        const extra = EffectArray.filter(
+          EffectRecord.keys(raw),
+          (key) => !EffectArray.some(OVERRIDE_KEYS, (allowed) => allowed === key),
         );
         if (base === undefined) {
           diagnostics.push({
@@ -281,7 +282,7 @@ export const readMcpConfig = (sources: McpConfigSources): McpConfigResult => {
             code: "mcp.server_invalid",
             detail:
               `${projectPath}: server "${name}": an override can only set ` +
-              `${OVERRIDE_KEYS.join(", ")}.`,
+              `${EffectArray.join(OVERRIDE_KEYS, ", ")}.`,
           });
           continue;
         }
@@ -487,10 +488,11 @@ export const referencedServers = (
   for (const entry of entries) {
     const prefix = `${mcpNamespace(entry.name)}__`;
     const extension = `mcp:${entry.name}`;
-    const named = definitions.some(
+    const named = EffectArray.some(
+      definitions,
       (definition) =>
         definition.extensions.includes(extension) ||
-        definition.tools.some((name) => EffectString.startsWith(name, prefix)),
+        EffectArray.some(definition.tools, (name) => EffectString.startsWith(name, prefix)),
     );
     if (named) referenced.add(entry.name);
   }
@@ -501,7 +503,9 @@ const escapePattern = (text: string): string =>
   EffectString.replace(text, /[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const patternMatches = (pattern: string, name: string): boolean =>
-  new RegExp(`^${EffectString.split(pattern, "*").map(escapePattern).join(".*")}$`).test(name);
+  new RegExp(
+    `^${EffectArray.join(EffectArray.map(EffectString.split(pattern, "*"), escapePattern), ".*")}$`,
+  ).test(name);
 
 /** An exact `toolExposure` name wins, then the first matching `*` pattern, then the server exposure. */
 export const toolExposureFor = (config: McpServerConfig, serverToolName: string): McpExposure => {
@@ -961,7 +965,9 @@ export const connectServers = async (
     if (expanded !== undefined) attempted.push(expanded);
   }
   const outcomes = await Promise.all(
-    attempted.map((entry) => connectOne(entry, factory, options.timers, log, options.onLost)),
+    EffectArray.map(attempted, (entry) =>
+      connectOne(entry, factory, options.timers, log, options.onLost),
+    ),
   );
 
   const failures: McpFailure[] = [];
@@ -978,7 +984,7 @@ export const connectServers = async (
     }
     const { entry, client, liveness } = outcome;
     livenessOf.set(entry.name, liveness);
-    const tools: McpTool[] = outcome.tools.map((listed) => {
+    const tools: McpTool[] = EffectArray.map(outcome.tools, (listed) => {
       const name = createMcpToolName(entry.name, listed.serverName, (candidate) =>
         taken.has(candidate),
       );
@@ -1003,7 +1009,7 @@ export const connectServers = async (
     });
   }
 
-  const connected = new Set(connections.map((connection) => connection.server));
+  const connected = new Set(EffectArray.map(connections, (connection) => connection.server));
   let closing: Promise<void> | undefined;
   return {
     connections,
@@ -1012,18 +1018,19 @@ export const connectServers = async (
     presence: {
       // Read at access: a server whose connection dropped is no longer live.
       get unconnected(): readonly string[] {
-        return entries
-          .filter((entry) => {
+        return EffectArray.map(
+          EffectArray.filter(entries, (entry) => {
             if (!connected.has(entry.name)) return true;
             return livenessOf.get(entry.name)?.lost ?? false;
-          })
-          .map((entry) => entry.name);
+          }),
+          (entry) => entry.name,
+        );
       },
     },
     close: () => {
       // Idempotent: a second close is a no-op, and one failing client never blocks the rest.
       closing ??= Promise.all(
-        connections.map((connection) => connection.close().catch(() => undefined)),
+        EffectArray.map(connections, (connection) => connection.close().catch(() => undefined)),
       ).then(() => undefined);
       return closing;
     },

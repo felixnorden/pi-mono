@@ -1,6 +1,6 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { assert, it } from "@effect/vitest";
-import { String as EffectString } from "effect";
+import { Array as EffectArray, String as EffectString } from "effect";
 import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { join, makeTempDir, writeText } from "../../test-support/platform.ts";
 import { DEFAULTS, readDelegatesConfig } from "./config.ts";
@@ -59,9 +59,15 @@ it("an unusable caps value falls back with one diagnostic", () => {
   );
   assert.strictEqual(config.maxTurnsCeiling, DEFAULTS.maxTurnsCeiling);
   assert.strictEqual(config.maxTurns, DEFAULTS.maxTurns);
-  const invalid = config.diagnostics.filter((entry) => entry.code === "config.invalid_value");
+  const invalid = EffectArray.filter(
+    config.diagnostics,
+    (entry) => entry.code === "config.invalid_value",
+  );
   assert.strictEqual(invalid.length, 2);
-  const details = invalid.map((entry) => entry.detail).join("\n");
+  const details = EffectArray.join(
+    EffectArray.map(invalid, (entry) => entry.detail),
+    "\n",
+  );
   assert.ok(EffectString.includes(details, "caps.maxTurns"), details);
   assert.ok(EffectString.includes(details, "defaults.maxTurns"), details);
 });

@@ -12,6 +12,7 @@ import { HostModelAdapter } from "../runtime/models.ts";
 import { taskId as toTaskId } from "../domain/ids.ts";
 import { openTestSession, type TestSession } from "../../test-support/seams.ts";
 import { RETRY_RECONCILE_MS, startRetryObserver } from "./retry-observer.ts";
+import { Array as EffectArray } from "effect";
 
 const host: HostDefaults = {
   model: { provider: "stub", modelId: "stub-1" },
@@ -80,7 +81,7 @@ it("a scheduled retry writes one run.retry warning and one count", async () => {
   try {
     await flush();
     assert.deepStrictEqual(
-      recorder.entries.map((entry) => [entry.level, entry.code, entry.fields]),
+      EffectArray.map(recorder.entries, (entry) => [entry.level, entry.code, entry.fields]),
       [["warn", "run.retry", { runId: "r#1", attempt: 2, at: 5_000, detail: "429: rate limited" }]],
     );
     assert.strictEqual((fake.doc("delegates.run:r#1") as { retryCount: number }).retryCount, 1);
@@ -104,7 +105,7 @@ it("one retry is counted once, not once per live change", async () => {
 
     assert.strictEqual(recorder.entries.length, 2);
     assert.deepStrictEqual(
-      recorder.entries.map((entry) => entry.fields.at),
+      EffectArray.map(recorder.entries, (entry) => entry.fields.at),
       [5_000, 9_000],
     );
     assert.strictEqual((fake.doc("delegates.run:r#1") as { retryCount: number }).retryCount, 2);
@@ -150,7 +151,7 @@ it("a retry seen before its document is readable is counted once it appears", as
     fake.commitDoc("pi.live:12", live({ at: 9_000, error: "429: rate limited again" }, "retry"));
     await flush();
     assert.deepStrictEqual(
-      recorder.entries.map((entry) => entry.fields.at),
+      EffectArray.map(recorder.entries, (entry) => entry.fields.at),
       [5_000, 9_000],
     );
     assert.strictEqual((fake.doc("delegates.run:r#1") as { retryCount: number }).retryCount, 2);
@@ -189,7 +190,7 @@ it("a group child's retry is counted through its parent document", async () => {
   try {
     await flush();
     assert.deepStrictEqual(
-      recorder.entries.map((entry) => [entry.code, entry.fields.runId]),
+      EffectArray.map(recorder.entries, (entry) => [entry.code, entry.fields.runId]),
       [["run.retry", childRunId]],
     );
     assert.strictEqual(
@@ -236,7 +237,7 @@ it("a child added after its parent was watched is still counted", async () => {
     await flush();
 
     assert.deepStrictEqual(
-      recorder.entries.map((entry) => [entry.code, entry.fields.runId]),
+      EffectArray.map(recorder.entries, (entry) => [entry.code, entry.fields.runId]),
       [["run.retry", childRunId]],
     );
     assert.strictEqual(
@@ -269,7 +270,7 @@ it("an observed throttle leaves one retry line and a persisted count", async () 
       { runtime, catalogue: createCatalogue(), host, waitMs: 10_000 },
     );
 
-    const retries = recorder.entries.filter((entry) => entry.code === "run.retry");
+    const retries = EffectArray.filter(recorder.entries, (entry) => entry.code === "run.retry");
     assert.strictEqual(retries.length, 1);
     assert.strictEqual(retries[0]?.level, "warn");
     assert.strictEqual(retries[0]?.fields.runId, result.view.runId);
@@ -284,7 +285,8 @@ it("an observed throttle leaves one retry line and a persisted count", async () 
     );
     assert.strictEqual(statusOf(task), "answered");
     await waitFor(
-      () => recorder.entries.filter((entry) => entry.code === "run.retry").length === 1,
+      () =>
+        EffectArray.filter(recorder.entries, (entry) => entry.code === "run.retry").length === 1,
       "one retry line",
     );
   } finally {

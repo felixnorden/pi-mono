@@ -1,7 +1,7 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { assert, it } from "@effect/vitest";
 import { makeTempDir } from "../test-support/platform.ts";
-import { Context, Effect, Layer, Ref, Schema } from "effect";
+import { Array as EffectArray, Context, Effect, Layer, Ref, Schema, Option } from "effect";
 import { stubHostSource } from "../test-support/stub-model-source.ts";
 import { ClockService, systemTimers, TimersService } from "./runtime/clock.ts";
 import { HostModelAdapter } from "./runtime/models.ts";
@@ -262,7 +262,11 @@ const openCounted = (
 
 /** One script tool call: a refusal still runs the whole call path inside the handle. */
 const callStatus = (current: Ref.Ref<SessionHandle | undefined>): Promise<unknown> => {
-  const tool = runTools(current).find((candidate) => candidate.name === "status");
+  const found = EffectArray.findFirst(
+    runTools(current),
+    (candidate) => candidate.name === "status",
+  );
+  const tool = Option.getOrUndefined(found);
   assert.ok(tool !== undefined);
   return tool.execute({ run: "run:missing" }, undefined as never, undefined as never);
 };

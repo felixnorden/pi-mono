@@ -11,7 +11,7 @@ import {
   type Tx,
 } from "@earendil-works/pi-durable";
 import { obj, oneOf, opt, str } from "@earendil-works/pi-schema";
-import { Predicate, Schema, String as EffectString } from "effect";
+import { Array as EffectArray, Predicate, Schema, String as EffectString, Option } from "effect";
 import type { SessionRuntime } from "../../runtime/session.ts";
 import type { ViewPort } from "../view.ts";
 import { ToolkitDoc, type ApprovalRule } from "../toolkit.ts";
@@ -106,11 +106,13 @@ export const matchRule = (
 ): ApprovalRule | undefined => {
   const record = Predicate.isObject(args) ? args : {};
   const command = typeof record.command === "string" ? record.command : undefined;
-  return rules.find((rule) => {
-    if (!rule.tools.includes(tool)) return false;
-    if (rule.match === undefined) return true;
-    return tool === "bash" && command !== undefined && EffectString.includes(command, rule.match);
-  });
+  return Option.getOrUndefined(
+    EffectArray.findFirst(rules, (rule) => {
+      if (!rule.tools.includes(tool)) return false;
+      if (rule.match === undefined) return true;
+      return tool === "bash" && command !== undefined && EffectString.includes(command, rule.match);
+    }),
+  );
 };
 
 /** The one blocking result: an `isError` whose text names the reason. */
@@ -342,7 +344,8 @@ export const gateRecords = async (
 ): Promise<readonly GateRecord[]> => {
   const index = await runtime.snapshot(GateIndexDoc);
   const prefix = runId === undefined ? undefined : `${runId}:`;
-  const keys = (index?.keys ?? []).filter(
+  const keys = EffectArray.filter(
+    index?.keys ?? [],
     (key) => prefix === undefined || EffectString.startsWith(key, prefix),
   );
   const gates: GateRecord[] = [];
@@ -359,4 +362,4 @@ export const pendingGates = async (
   runtime: SnapshotPort,
   runId?: string,
 ): Promise<readonly GateRecord[]> =>
-  (await gateRecords(runtime, runId)).filter((record) => record.status === "pending");
+  EffectArray.filter(await gateRecords(runtime, runId), (record) => record.status === "pending");

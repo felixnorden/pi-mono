@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { String as EffectString } from "effect";
+import { Array as EffectArray, String as EffectString } from "effect";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { SELECTION_MARKER } from "@ftrdotdev/pi-tui";
 import type { GateRecord } from "../domain/orchestration/gates.ts";
@@ -154,7 +154,10 @@ it("the two child lines name the oldest live rows, running before waiting", () =
   assert.ok(lines[1]?.startsWith("run-old · "), lines[1]);
   // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(lines[2]?.startsWith("run-new · "), lines[2]);
-  assert.ok(!lines.some((line) => EffectString.includes(line, "wait-old")), lines.join("\n"));
+  assert.ok(
+    !EffectArray.some(lines, (line) => EffectString.includes(line, "wait-old")),
+    EffectArray.join(lines, "\n"),
+  );
 });
 
 it("the counter line names queued work only when non-zero", () => {

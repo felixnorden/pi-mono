@@ -1,7 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { MODEL_THINKING_LEVELS } from "@earendil-works/pi-ai/providers/model-schema";
 import { arr, lit, num, obj, oneOf, opt, str, union, type Static } from "@earendil-works/pi-schema";
-import { Option, Predicate, Ref, Result, Schema } from "effect";
+import { Array as EffectArray, Option, Predicate, Ref, Result, Schema } from "effect";
 import type { SessionRuntime } from "../runtime/session.ts";
 import type { SessionHandle } from "../runtime/handle.ts";
 import {
@@ -268,16 +268,17 @@ const collapsedRow = (view: RunView | undefined, expanded: boolean): string => {
   const lines = [
     `run ${view.runId}`,
     `definition ${view.definition} · ${view.mode} · lane ${view.lane} · ${view.status}`,
-    ...(view.missing.length > 0 ? [`missing ${view.missing.join(", ")}`] : []),
+    ...(view.missing.length > 0 ? [`missing ${EffectArray.join(view.missing, ", ")}`] : []),
     ...(view.diagnostic === null ? [] : [`diagnostic ${view.diagnostic}`]),
     ...(view.answer === null ? [] : [view.answer]),
-    ...view.children.map(
+    ...EffectArray.map(
+      view.children,
       (child) =>
         `child ${child.child} ${child.runId} ${child.agent} ${child.status}` +
         (child.answer === null ? "" : `: ${child.answer}`),
     ),
   ];
-  return lines.join("\n");
+  return EffectArray.join(lines, "\n");
 };
 
 /** Attention first: a run that waits for a person outranks one that finished. */
@@ -293,20 +294,26 @@ export const statusRank = (status: RunStatus): number =>
   })[status];
 
 export const renderStatusText = (view: SessionView, lane?: string): string => {
-  const runs = lane === undefined ? view.runs : view.runs.filter((run) => run.lane === lane);
+  const runs =
+    lane === undefined ? view.runs : EffectArray.filter(view.runs, (run) => run.lane === lane);
   const ordered = [...runs].sort(
     (left, right) => statusRank(left.status) - statusRank(right.status),
   );
-  const lanes = lane === undefined ? view.lanes : view.lanes.filter((entry) => entry.name === lane);
-  const runIds = new Set(runs.map((run) => run.runId));
-  const reviews = view.reviews.filter((review) => runIds.has(review.runId));
+  const lanes =
+    lane === undefined
+      ? view.lanes
+      : EffectArray.filter(view.lanes, (entry) => entry.name === lane);
+  const runIds = new Set(EffectArray.map(runs, (run) => run.runId));
+  const reviews = EffectArray.filter(view.reviews, (review) => runIds.has(review.runId));
   const lines: string[] = [];
   for (const run of ordered) {
     const group = run.mode === "fanout" || run.mode === "review";
     lines.push(
       `${run.runId} ${runStatusLine(run)}` +
-        (run.gates.length > 0 ? ` waiting on gate ${run.gates.join(", ")}` : "") +
-        (run.requests.length > 0 ? ` waiting on request ${run.requests.join(", ")}` : "") +
+        (run.gates.length > 0 ? ` waiting on gate ${EffectArray.join(run.gates, ", ")}` : "") +
+        (run.requests.length > 0
+          ? ` waiting on request ${EffectArray.join(run.requests, ", ")}`
+          : "") +
         (run.failure === null
           ? run.diagnostic === null
             ? ""
@@ -318,7 +325,7 @@ export const renderStatusText = (view: SessionView, lane?: string): string => {
         (run.children.length > 1 ? ` · ${run.children.length} children` : "") +
         (!group && run.answer !== null ? `: ${run.answer}` : ""),
     );
-    if (run.missing.length > 0) lines.push(`  missing: ${run.missing.join(", ")}`);
+    if (run.missing.length > 0) lines.push(`  missing: ${EffectArray.join(run.missing, ", ")}`);
     const showChildren = run.children.length > 1 || group;
     if (showChildren) {
       for (const child of run.children) {
@@ -330,7 +337,7 @@ export const renderStatusText = (view: SessionView, lane?: string): string => {
       }
     }
   }
-  lines.push(...lanes.map(laneLine));
+  lines.push(...EffectArray.map(lanes, laneLine));
   for (const review of reviews) {
     lines.push(`review ${review.runId} ${review.aggregate}`);
     for (const row of review.reviewers) {
@@ -342,7 +349,7 @@ export const renderStatusText = (view: SessionView, lane?: string): string => {
     }
   }
   if ((view.omitted ?? 0) > 0) lines.push(omittedLine(view.omitted ?? 0));
-  return lines.length === 0 ? "No delegation runs in this session." : lines.join("\n");
+  return lines.length === 0 ? "No delegation runs in this session." : EffectArray.join(lines, "\n");
 };
 
 export const hostFrom = (ctx: ExtensionContext, fallback: HostDefaults): HostDefaults => {
@@ -512,7 +519,9 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
           const gateRunId = doc.gateRunId === "" ? params.run : doc.gateRunId;
           const gateList = await gateRecords(runtime, gateRunId);
           const run = await viewRun(params.run, runtime, {
-            gateNamesByRun: gateNamesFor(gateList.filter((gate) => gate.status === "pending")),
+            gateNamesByRun: gateNamesFor(
+              EffectArray.filter(gateList, (gate) => gate.status === "pending"),
+            ),
             resolver: resolverFor({
               registry: runtime.registry.snapshot(),
               skills: runtime.skills,
@@ -536,18 +545,18 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
         const runs =
           params.lane === undefined
             ? session.runs
-            : session.runs.filter((run) => run.lane === params.lane);
+            : EffectArray.filter(session.runs, (run) => run.lane === params.lane);
         const lanes =
           params.lane === undefined
             ? session.lanes
-            : session.lanes.filter((entry) => entry.name === params.lane);
-        const runIds = new Set(runs.map((run) => run.runId));
+            : EffectArray.filter(session.lanes, (entry) => entry.name === params.lane);
+        const runIds = new Set(EffectArray.map(runs, (run) => run.runId));
         const view: SessionView = {
           runs,
           lanes,
-          gates: session.gates.filter((gate) => runIds.has(gate.runId)),
-          requests: session.requests.filter((record) => runIds.has(record.runId)),
-          reviews: session.reviews.filter((review) => runIds.has(review.runId)),
+          gates: EffectArray.filter(session.gates, (gate) => runIds.has(gate.runId)),
+          requests: EffectArray.filter(session.requests, (record) => runIds.has(record.runId)),
+          reviews: EffectArray.filter(session.reviews, (review) => runIds.has(review.runId)),
           ...(session.omitted === undefined ? {} : { omitted: session.omitted }),
         };
         return {
@@ -577,10 +586,13 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
         );
       }
       return lineComponent(
-        [
-          ...details.runs.map((run) => collapsedRow(run, true)),
-          ...details.lanes.map(laneLine),
-        ].join("\n"),
+        EffectArray.join(
+          [
+            ...EffectArray.map(details.runs, (run) => collapsedRow(run, true)),
+            ...EffectArray.map(details.lanes, laneLine),
+          ],
+          "\n",
+        ),
       );
     },
   });

@@ -3,7 +3,7 @@ import type { ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-a
 import { MemoryStorage } from "@earendil-works/pi-durable";
 import { assert, it } from "@effect/vitest";
 import { makeTempDir } from "../../test-support/platform.ts";
-import { Ref } from "effect";
+import { Array as EffectArray, Ref, Option } from "effect";
 import { GateDoc, GateIndexDoc, gateKey } from "../domain/orchestration/gates.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
 import { type SessionRuntime } from "../runtime/session.ts";
@@ -193,9 +193,13 @@ it("a restarted watcher does not repeat an announced gate", async () => {
     assert.strictEqual(stub.notices.length, 1);
     assert.strictEqual(stub.messages.length, 1);
     assert.deepStrictEqual(
-      stub.entries
-        .filter((entry) => entry.type === "custom" && entry.customType === GATE_ALERT_ENTRY)
-        .map((entry) => (entry as { data?: { gateId?: string } }).data?.gateId),
+      EffectArray.map(
+        EffectArray.filter(
+          stub.entries,
+          (entry) => entry.type === "custom" && entry.customType === GATE_ALERT_ENTRY,
+        ),
+        (entry) => (entry as { data?: { gateId?: string } }).data?.gateId,
+      ),
       ["gate:run:fan:deploy"],
     );
   } finally {
@@ -262,11 +266,13 @@ it("a read that never recovers logs the read error, not the retry wrapper", asyn
     await seedGate(runtime, { runId: "run:fan", gate: "deploy" });
 
     await waitFor(
-      () => entries.some((entry) => entry.code === "inspector.gate_alert_failed"),
+      () => EffectArray.some(entries, (entry) => entry.code === "inspector.gate_alert_failed"),
       "the failed pass was logged",
       3_000,
     );
-    const failure = entries.find((entry) => entry.code === "inspector.gate_alert_failed");
+    const failure = Option.getOrUndefined(
+      EffectArray.findFirst(entries, (entry) => entry.code === "inspector.gate_alert_failed"),
+    );
     assert.strictEqual(failure?.level, "warn");
     assert.strictEqual(failure?.fields.error, "Error");
     assert.strictEqual(failure?.fields.detail, "read failed");
@@ -303,7 +309,7 @@ it("a rejected agent message is logged without dropping the toast", async () => 
     );
     assert.strictEqual(stub.notices.length, 1);
     assert.deepStrictEqual(
-      entries.map((entry) => [entry.level, entry.code, entry.fields.surface]),
+      EffectArray.map(entries, (entry) => [entry.level, entry.code, entry.fields.surface]),
       [["warn", "inspector.notify_failed", "agent"]],
     );
   } finally {

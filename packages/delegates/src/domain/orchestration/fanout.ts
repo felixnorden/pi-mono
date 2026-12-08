@@ -1,5 +1,5 @@
 import { defineTask, type Task, type TaskOutcome } from "@earendil-works/pi-durable";
-import { Schema } from "effect";
+import { Array as EffectArray, Schema, Option } from "effect";
 import type { AgentDefinition } from "../definitions.ts";
 import { AgentDefinition as AgentDefinitionSchema } from "../definitions.ts";
 import { available, liveCounts, type AdmissionHost } from "./admission.ts";
@@ -122,10 +122,14 @@ const resultOf = (outcome: TaskOutcome<unknown>): RunResult | undefined => {
 };
 
 const aggregate = (input: FanoutInput, outcomes: readonly TaskOutcome<unknown>[]): RunResult => {
-  const results = outcomes.map(resultOf);
-  const answered = results.filter((result) => result?.status === "answered").length;
-  const failedAt = results.findIndex(
-    (result) => result === undefined || result.status === "failed",
+  const results = EffectArray.map(outcomes, resultOf);
+  const answered = EffectArray.filter(results, (result) => result?.status === "answered").length;
+  const failedAt = Option.getOrElse(
+    EffectArray.findFirstIndex(
+      results,
+      (result) => result === undefined || result.status === "failed",
+    ),
+    () => -1,
   );
   if (failedAt >= 0) {
     const result = results[failedAt];
@@ -136,8 +140,10 @@ const aggregate = (input: FanoutInput, outcomes: readonly TaskOutcome<unknown>[]
         (result?.status === "failed" ? `: ${result.diagnostic}` : "."),
     };
   }
-  if (results.some((result) => result?.status === "denied")) return { status: "denied" };
-  if (results.some((result) => result?.status === "stopped")) return { status: "stopped" };
+  if (EffectArray.some(results, (result) => result?.status === "denied"))
+    return { status: "denied" };
+  if (EffectArray.some(results, (result) => result?.status === "stopped"))
+    return { status: "stopped" };
   return { status: "answered", answer: `${answered} children answered` };
 };
 
@@ -154,8 +160,8 @@ export const createFanoutTask = (
     name: "delegates.fanout",
     version: 1,
     initial: (input) => {
-      const childTaskIds: (number | null)[] = input.children.map(() => null);
-      const childRunIds: string[] = input.children.map(() => "");
+      const childTaskIds: (number | null)[] = EffectArray.map(input.children, () => null);
+      const childRunIds: string[] = EffectArray.map(input.children, () => "");
       for (const entry of input.answeredChildren ?? []) {
         childTaskIds[entry.child] = entry.taskId;
         childRunIds[entry.child] = `${input.runId}:child:${entry.child}`;
@@ -167,7 +173,10 @@ export const createFanoutTask = (
         const state = task.state.checkpoint;
         const input = task.input;
 
-        if (input.policy === "failFast" && state.childTaskIds.some((id) => id !== null)) {
+        if (
+          input.policy === "failFast" &&
+          EffectArray.some(state.childTaskIds, (id) => id !== null)
+        ) {
           let failedAt: number | undefined;
           for (const [index, childId] of state.childTaskIds.entries()) {
             if (childId === null) continue;
@@ -181,14 +190,20 @@ export const createFanoutTask = (
           }
           if (failedAt !== undefined) {
             await Promise.all(
-              state.childTaskIds.map((childId, index) =>
+              EffectArray.map(state.childTaskIds, (childId, index) =>
                 index === failedAt || childId === null
                   ? Promise.resolve()
                   : runtime.abortOwned(toTaskId(childId), context),
               ),
             );
-            const childTaskIds = state.childTaskIds.filter((id): id is number => id !== null);
-            const settled = await runtime.outcomes(childTaskIds.map(toTaskId), context);
+            const childTaskIds = EffectArray.filter(
+              state.childTaskIds,
+              (id): id is number => id !== null,
+            );
+            const settled = await runtime.outcomes(
+              EffectArray.map(childTaskIds, toTaskId),
+              context,
+            );
             const result = aggregate(input, settled);
             await runtime.commit(async (tx) => {
               const doc = await tx.doc(RunDoc, input.runId, groupSeed(input.lane));
@@ -297,10 +312,10 @@ export const createFanoutTask = (
             lane: input.lane,
           });
           doc.gateRunId = input.parentRunId ?? input.runId;
-          doc.childRunIds = childRunIds.filter((runId) => runId.length > 0);
+          doc.childRunIds = EffectArray.filter(childRunIds, (runId) => runId.length > 0);
           return {
             status: "waiting",
-            on: toCreate.flatMap((index) => {
+            on: EffectArray.flatMap(toCreate, (index) => {
               const created = childTaskIds[index];
               return created === null || created === undefined ? [] : [toTaskId(created)];
             }),
@@ -316,10 +331,13 @@ export const createFanoutTask = (
       },
       settle: async (task, runtime, context) => {
         const state = task.state.checkpoint;
-        const childTaskIds = state.childTaskIds.filter((id): id is number => id !== null);
-        const outcomes = await runtime.outcomes(childTaskIds.map(toTaskId), context);
+        const childTaskIds = EffectArray.filter(
+          state.childTaskIds,
+          (id): id is number => id !== null,
+        );
+        const outcomes = await runtime.outcomes(EffectArray.map(childTaskIds, toTaskId), context);
         if (task.input.review) {
-          const rows = outcomes.map((outcome, child) => {
+          const rows = EffectArray.map(outcomes, (outcome, child) => {
             const result = resultOf(outcome);
             return reviewRow({
               child,

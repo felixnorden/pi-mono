@@ -1,5 +1,5 @@
 import { formatSkillsForPrompt, loadSkills, type Skill } from "@earendil-works/pi-coding-agent";
-import { Context, Effect, Layer } from "effect";
+import { Array as EffectArray, Context, Effect, Layer, Option } from "effect";
 
 /** Where Pi finds skills for one session. */
 export interface SkillRoots {
@@ -46,7 +46,10 @@ export class SkillsCatalogue extends Context.Service<
 const NONE = "(none)";
 
 const namesOf = (skills: readonly Skill[]): string =>
-  skills.map((skill) => skill.name).join(", ") || NONE;
+  EffectArray.join(
+    EffectArray.map(skills, (skill) => skill.name),
+    ", ",
+  ) || NONE;
 
 interface Scan {
   readonly skills: readonly Skill[];
@@ -64,7 +67,7 @@ const scan = (roots: SkillRoots | undefined): Scan => {
   });
   return {
     skills: result.skills,
-    diagnostics: result.diagnostics.map((entry) => ({
+    diagnostics: EffectArray.map(result.diagnostics, (entry) => ({
       code: `skill.${entry.type}`,
       detail: `${entry.path ?? "skills"}: ${entry.message}`,
     })),
@@ -81,7 +84,7 @@ const serviceFor = (roots: SkillRoots | undefined): SkillsCatalogue["Service"] =
   let dropped: SkillDiagnostic[] = [];
   const all = (): readonly Skill[] => scanned.skills;
   const find = (name: string): Skill | undefined =>
-    scanned.skills.find((skill) => skill.name === name);
+    Option.getOrUndefined(EffectArray.findFirst(scanned.skills, (skill) => skill.name === name));
   const resolve = (names: readonly string[]): readonly Skill[] => {
     const found: Skill[] = [];
     for (const name of names) {
@@ -91,7 +94,7 @@ const serviceFor = (roots: SkillRoots | undefined): SkillsCatalogue["Service"] =
         continue;
       }
       const detail = `Skill "${name}" is not in the catalogue. Available: ${namesOf(all())}.`;
-      if (!dropped.some((entry) => entry.detail === detail)) {
+      if (!EffectArray.some(dropped, (entry) => entry.detail === detail)) {
         dropped.push({ code: "skill.missing", detail });
       }
     }

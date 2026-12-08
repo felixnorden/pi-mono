@@ -7,7 +7,16 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { VimRouter } from "@ftrdotdev/pi-tui";
-import { Effect, Fiber, Option, Predicate, Schema, Stream } from "effect";
+import {
+  Array as EffectArray,
+  Effect,
+  Fiber,
+  Option,
+  Predicate,
+  Ref,
+  Schema,
+  Stream,
+} from "effect";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { endNotice, InspectorReadFailed, type InspectorEnd } from "../presentation/inspector.ts";
@@ -41,7 +50,6 @@ import { errorFields, nullLogSink, type LogSink } from "../runtime/log.ts";
 import { DEFAULT_INSPECT_SHORTCUT } from "../presentation/shortcut.ts";
 import type { ObservationSeam } from "../runtime/observe.ts";
 import type { Timers } from "../runtime/clock.ts";
-import { Ref } from "effect";
 import type { SessionView } from "../domain/view.ts";
 import type { GateAlertHost } from "./gate-alerts.ts";
 import type { SettleAlertHost } from "./settle-alerts.ts";
@@ -66,9 +74,10 @@ const TUI_CONFIG_FILE = "tui.json";
 const readFlag = Schema.is(Schema.Literal(true));
 
 export const readActivation = (entries: readonly SessionEntry[]): boolean => {
-  const last = entries
-    .filter((entry) => entry.type === "custom" && entry.customType === ACTIVATION_ENTRY)
-    .at(-1);
+  const last = EffectArray.filter(
+    entries,
+    (entry) => entry.type === "custom" && entry.customType === ACTIVATION_ENTRY,
+  ).at(-1);
   const data = last?.type === "custom" ? last.data : undefined;
   return Predicate.isObject(data) && readFlag(data.active);
 };
@@ -221,7 +230,7 @@ export const hostFor = (
           customType: "delegates.settled",
           content: settleAgentMessage(notice, omitted),
           display: true,
-          details: { runIds: notice.rows.map((row) => row.runId) },
+          details: { runIds: EffectArray.map(notice.rows, (row) => row.runId) },
         },
         { deliverAs: "followUp", triggerTurn: true },
       );
@@ -230,7 +239,10 @@ export const hostFor = (
       // swallows, so only a synchronous throw — an inactive session refusing the append —
       // reaches this line.
       log().write("warn", "settle.notify_failed", {
-        runs: notice.rows.map((row) => row.runId).join(","),
+        runs: EffectArray.join(
+          EffectArray.map(notice.rows, (row) => row.runId),
+          ",",
+        ),
         ...errorFields(error),
       });
     }
@@ -456,19 +468,26 @@ export const runDelegatesCommand = async (
 
 /** The row a write addresses: a gate row names gate and run, a run row names its run. */
 const targetOf = (snapshot: InspectorSnapshot, rowId: string): ActionTarget | undefined => {
-  const gate = snapshot.gates.find((candidate) => candidate.id === rowId);
+  const gate = Option.getOrUndefined(
+    EffectArray.findFirst(snapshot.gates, (candidate) => candidate.id === rowId),
+  );
   if (gate !== undefined) return { rowId, runId: gate.runId, gate: gate.gate };
-  const row = snapshot.rows.find((candidate) => candidate.id === rowId);
+  const row = Option.getOrUndefined(
+    EffectArray.findFirst(snapshot.rows, (candidate) => candidate.id === rowId),
+  );
   if (row === undefined) return undefined;
   // One gate on a waiting row is actionable there: route to the gate's owner run,
   // which is the parent run for a fanout or review child.
   if (row.gates.length === 1) {
     const gateName = row.gates[0];
     if (gateName === undefined) return undefined;
-    const owned = snapshot.gates.find(
-      (candidate) =>
-        candidate.gate === gateName &&
-        (candidate.runId === row.runId || candidate.childRunIds.includes(row.runId)),
+    const owned = Option.getOrUndefined(
+      EffectArray.findFirst(
+        snapshot.gates,
+        (candidate) =>
+          candidate.gate === gateName &&
+          (candidate.runId === row.runId || candidate.childRunIds.includes(row.runId)),
+      ),
     );
     if (owned !== undefined) return { rowId, runId: owned.runId, gate: owned.gate };
   }

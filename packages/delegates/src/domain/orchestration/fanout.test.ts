@@ -27,6 +27,7 @@ import { RunDoc, RunIndexDoc } from "../run-records.ts";
 import { viewRun, viewSession } from "../view.ts";
 import { waitFor } from "../../../test-support/wait.ts";
 import { openTestSession } from "../../../test-support/seams.ts";
+import { Array as EffectArray } from "effect";
 
 const host: HostDefaults = {
   model: { provider: "stub", modelId: "stub-1" },
@@ -52,7 +53,8 @@ const deferred = (): { readonly promise: Promise<void>; readonly release: () => 
   return { promise, release };
 };
 
-const six = ["scout", "builder", "reviewer", "scout", "builder", "reviewer"].map(
+const six = EffectArray.map(
+  ["scout", "builder", "reviewer", "scout", "builder", "reviewer"],
   (agent, index) => ({
     agent,
     task: `task ${index}`,
@@ -73,7 +75,7 @@ it("a fanout of six runs at most four generations at once", async () => {
     assert.strictEqual(result.view.status, "answered");
     assert.strictEqual(result.view.children.length, 6);
     assert.deepStrictEqual(
-      result.view.children.map((child) => child.status),
+      EffectArray.map(result.view.children, (child) => child.status),
       Array.from({ length: 6 }, () => "answered"),
     );
     assert.ok(source.maxConcurrent <= 4, String(source.maxConcurrent));
@@ -119,7 +121,7 @@ it("fail-fast aborts the other children and reports the failing child", async ()
     // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(result.view.diagnostic?.includes("child 1"), result.view.diagnostic ?? "");
     assert.ok(
-      result.view.children.some((child) => child.status === "stopped"),
+      EffectArray.some(result.view.children, (child) => child.status === "stopped"),
       jsonText(result.view.children),
     );
   } finally {
@@ -390,7 +392,7 @@ it("status reports one row per child and lane counts", async () => {
     );
     const run = await viewRun(result.view.runId, runtime);
     assert.deepStrictEqual(
-      run.children.map((child) => child.status),
+      EffectArray.map(run.children, (child) => child.status),
       Array.from({ length: 6 }, () => "answered"),
     );
     const session = await viewSession(runtime);
@@ -479,7 +481,7 @@ it("a detached fanout returns one entry per child with an empty answer", async (
     const group = await runtime.snapshot(RunDoc, result.view.runId);
     assert.strictEqual(group?.resolution, "answered");
     assert.strictEqual(group?.failure, null);
-    assert.ok(settled.includes(result.view.runId), settled.join(","));
+    assert.ok(settled.includes(result.view.runId), EffectArray.join(settled, ","));
   } finally {
     await runtime.close();
   }
@@ -511,7 +513,7 @@ it("per-child budgets resolve per child inside one group", async () => {
       docs.push(await runtime.snapshot(RunDoc, runId));
     }
     assert.deepStrictEqual(
-      docs.map((doc) => doc?.maxTurns),
+      EffectArray.map(docs, (doc) => doc?.maxTurns),
       [60, 150],
     );
     for (const doc of docs) {

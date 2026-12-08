@@ -5,7 +5,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { AgentDoc } from "@earendil-works/pi-durable";
 import { assert, it } from "@effect/vitest";
 import { jsonText } from "@ftrdotdev/pi-test-kit";
-import { DateTime, Effect, Schema, String as EffectString } from "effect";
+import { Array as EffectArray, DateTime, Effect, Schema, String as EffectString } from "effect";
 import {
   join,
   makeDir,
@@ -116,16 +116,19 @@ it("steering a running child delivers the message", async () => {
       BACKGROUND_CONTEXT,
     );
     const context = await conversation!.context(BACKGROUND_CONTEXT);
-    const contents = context.messages.map((message) =>
+    const contents = EffectArray.map(context.messages, (message) =>
       message.role === "user"
         ? typeof message.content === "string"
           ? message.content
-          : message.content.map((part) => (part.type === "text" ? part.text : "")).join("")
+          : EffectArray.join(
+              EffectArray.map(message.content, (part) => (part.type === "text" ? part.text : "")),
+              "",
+            )
         : "",
     );
     assert.ok(
-      contents.some((text) => EffectString.includes(text, "use pnpm")),
-      contents.join("\n"),
+      EffectArray.some(contents, (text) => EffectString.includes(text, "use pnpm")),
+      EffectArray.join(contents, "\n"),
     );
   } finally {
     await runtime.close();
@@ -260,7 +263,7 @@ it("resume restarts a stopped fanout and signals every child", async () => {
     assert.strictEqual(resumed.view!.status, "answered");
     assert.strictEqual(resumed.view!.children.length, 2);
     assert.deepStrictEqual(
-      resumed.view!.children.map((child) => child.status),
+      EffectArray.map(resumed.view!.children, (child) => child.status),
       ["answered", "answered"],
     );
   } finally {
@@ -294,7 +297,8 @@ it("resume keeps answered fanout children and restarts the rest", async () => {
     );
     for (let i = 0; i < 400; i += 1) {
       const view = await viewRun(result.view.runId, runtime);
-      if (view.children.filter((child) => child.status === "answered").length >= 2) break;
+      if (EffectArray.filter(view.children, (child) => child.status === "answered").length >= 2)
+        break;
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
     await control(
@@ -310,11 +314,11 @@ it("resume keeps answered fanout children and restarts the rest", async () => {
     );
     assert.strictEqual(source.calls.length, callsBefore + 1);
     assert.deepStrictEqual(
-      resumed.view!.children.map((child) => child.status),
+      EffectArray.map(resumed.view!.children, (child) => child.status),
       ["answered", "answered", "answered"],
     );
     assert.deepStrictEqual(
-      resumed.view!.children.map((child) => child.answer),
+      EffectArray.map(resumed.view!.children, (child) => child.answer),
       ["one", "two", "again"],
     );
   } finally {
@@ -354,6 +358,7 @@ it("resume restarts a stopped review and rebuilds its dispositions", async () =>
     assert.strictEqual(resumed.view!.answer, "accepted");
     const record = await runtime.snapshot(ReviewDoc, result.view.runId);
     assert.deepStrictEqual(
+      // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
       record?.reviewers.map((reviewer) => reviewer.disposition),
       ["accepted", "accepted"],
     );
@@ -462,7 +467,7 @@ it("resume refuses a live run without waiting", async () => {
         Schema.is(RunNotResumable)(error) && EffectString.includes(error.message, "running"),
     );
     assert.deepStrictEqual(
-      entries.filter((entry) => EffectString.startsWith(entry.code, "wait.")),
+      EffectArray.filter(entries, (entry) => EffectString.startsWith(entry.code, "wait.")),
       [],
     );
     const view = await viewRun(result.view.runId, runtime);
@@ -532,13 +537,19 @@ it("steering one fanout child uses its child run id", async () => {
     );
     const context = await conversation!.context(BACKGROUND_CONTEXT);
     assert.ok(
-      context.messages.some(
+      EffectArray.some(
+        context.messages,
         (message) =>
           message.role === "user" &&
           EffectString.includes(
             typeof message.content === "string"
               ? message.content
-              : message.content.map((part) => (part.type === "text" ? part.text : "")).join(""),
+              : EffectArray.join(
+                  EffectArray.map(message.content, (part) =>
+                    part.type === "text" ? part.text : "",
+                  ),
+                  "",
+                ),
             "use pnpm",
           ),
       ),
@@ -621,7 +632,7 @@ it("a refused resume records the names that no longer resolve", async () => {
     const stored = await runtime.snapshot(RunDoc, result.view.runId);
     assert.deepStrictEqual(stored?.diagnostics, ["gone-tool"]);
 
-    const warnings = entries.filter((entry) => entry.code === "control.missing_names");
+    const warnings = EffectArray.filter(entries, (entry) => entry.code === "control.missing_names");
     assert.strictEqual(warnings.length, 2);
     assert.strictEqual(warnings[0]?.level, "warn");
     assert.strictEqual(warnings[0]?.fields.runId, result.view.runId);
@@ -668,13 +679,19 @@ it("control missing check reads no child runs", async () => {
     );
     const context = await conversation!.context(BACKGROUND_CONTEXT);
     assert.ok(
-      context.messages.some(
+      EffectArray.some(
+        context.messages,
         (message) =>
           message.role === "user" &&
           EffectString.includes(
             typeof message.content === "string"
               ? message.content
-              : message.content.map((part) => (part.type === "text" ? part.text : "")).join(""),
+              : EffectArray.join(
+                  EffectArray.map(message.content, (part) =>
+                    part.type === "text" ? part.text : "",
+                  ),
+                  "",
+                ),
             "focus",
           ),
       ),
@@ -706,7 +723,7 @@ it("a control wait timeout is logged and a settled wait is not", async () => {
       { runtime, wait: { policy: "settle", waitMs: 10_000 } },
     );
     assert.deepStrictEqual(
-      entries.filter((entry) => EffectString.startsWith(entry.code, "wait.")),
+      EffectArray.filter(entries, (entry) => EffectString.startsWith(entry.code, "wait.")),
       [],
     );
 
@@ -716,9 +733,10 @@ it("a control wait timeout is logged and a settled wait is not", async () => {
     );
     assert.strictEqual(resumed.view!.status, "running");
     assert.deepStrictEqual(
-      entries
-        .filter((entry) => EffectString.startsWith(entry.code, "wait."))
-        .map((entry) => [entry.code, entry.fields.runId]),
+      EffectArray.map(
+        EffectArray.filter(entries, (entry) => EffectString.startsWith(entry.code, "wait.")),
+        (entry) => [entry.code, entry.fields.runId],
+      ),
       [["wait.timeout", runId]],
     );
   } finally {
@@ -796,7 +814,7 @@ const openAsker = async (
 
 const askOnce = {
   respond: ({ messages }: { readonly messages: readonly { readonly role: string }[] }) =>
-    messages.some((message) => message.role === "toolResult")
+    EffectArray.some(messages, (message) => message.role === "toolResult")
       ? { text: "done" }
       : {
           toolCall: {
@@ -811,7 +829,7 @@ const askOnce = {
 
 const askTwice = {
   respond: ({ messages }: { readonly messages: readonly { readonly role: string }[] }) => {
-    const results = messages.filter((message) => message.role === "toolResult").length;
+    const results = EffectArray.filter(messages, (message) => message.role === "toolResult").length;
     if (results === 0) {
       return {
         toolCall: {
@@ -883,7 +901,7 @@ it("stop cancels the parked request and logs it once", async () => {
     assert.strictEqual(record?.status, "cancelled");
     assert.strictEqual(record?.reason, "stopped");
     assert.deepStrictEqual(
-      entries.filter((entry) => entry.code === "request.cancelled"),
+      EffectArray.filter(entries, (entry) => entry.code === "request.cancelled"),
       [
         {
           level: "info",
@@ -1164,7 +1182,7 @@ it("a declined request refuses the answer", async () => {
 it("an answer outside the options leaves the request pending", async () => {
   const strict = {
     respond: ({ messages }: { readonly messages: readonly { readonly role: string }[] }) =>
-      messages.some((message) => message.role === "toolResult")
+      EffectArray.some(messages, (message) => message.role === "toolResult")
         ? { text: "done" }
         : {
             toolCall: {

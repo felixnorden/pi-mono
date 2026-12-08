@@ -1,6 +1,6 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { assert, it } from "@effect/vitest";
-import { Option, String as EffectString } from "effect";
+import { Array as EffectArray, Option, String as EffectString } from "effect";
 import { join, readText } from "../test-support/platform.ts";
 import { DEFAULTS } from "./runtime/config.ts";
 
@@ -23,14 +23,12 @@ it("the skill teaches the budget and the remedies", async () => {
   assert.match(budget, /never\s+goes\s+below\s+one\s+round/, "the budget section states the floor");
   // The four levels in order: child, request, definition, then the default. Compared
   // by position, not as one sentence, so the paragraph may wrap anywhere.
-  const order = [
-    "A child's value wins",
-    "the request's",
-    "the definition's",
-    "`defaults.maxTurns`",
-  ].map((part) => Option.getOrElse(EffectString.indexOf(budget, part), () => -1));
+  const order = EffectArray.map(
+    ["A child's value wins", "the request's", "the definition's", "`defaults.maxTurns`"],
+    (part) => Option.getOrElse(EffectString.indexOf(budget, part), () => -1),
+  );
   assert.ok(
-    order.every((at) => at >= 0),
+    EffectArray.every(order, (at) => at >= 0),
     "the budget section states every level of the precedence",
   );
   assert.deepStrictEqual(

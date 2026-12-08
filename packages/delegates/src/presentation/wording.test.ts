@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { DateTime, Option, String as EffectString } from "effect";
+import { Array as EffectArray, DateTime, Option, String as EffectString } from "effect";
 import type { LaneView, RunView } from "../domain/view.ts";
 import { renderStatusText } from "../extension/tools.ts";
 import { textFor } from "../domain/orchestration/launch.ts";
@@ -195,7 +195,7 @@ it("the run line marks a detached run and child lines do not", () => {
     "scout · running",
   );
 
-  const children = [0, 1].map((child) => ({
+  const children = EffectArray.map([0, 1], (child) => ({
     child,
     runId: `r1:child:${child}`,
     conversationId: null,
@@ -368,14 +368,14 @@ it("requestDetailLines wraps the prompt, labels and deadline to the box", () => 
     "Which environment should the deploy target, given the staging cluster was rebuilt this morning?";
   const lines = requestDetailLines(requestRow(prompt));
   for (const line of lines) assert.ok(line.length <= REQUEST_DETAIL_WIDTH, line);
-  const text = lines.join(" ");
+  const text = EffectArray.join(lines, " ");
   assert.ok(EffectString.includes(text, `prompt ${prompt}`), text);
   assert.ok(EffectString.includes(text, "options staging, production"), text);
   assert.ok(
     EffectString.includes(text, `deadline ${DateTime.formatIso(DateTime.makeUnsafe(1_000))}`),
     text,
   );
-  assert.ok(lines.length > 2, lines.join("\n"));
+  assert.ok(lines.length > 2, EffectArray.join(lines, "\n"));
 });
 
 it("the notice names each run and states the one next step", () => {

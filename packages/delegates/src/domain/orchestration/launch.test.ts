@@ -3,7 +3,7 @@
 import { AgentDoc, MemoryStorage } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { assert, it } from "@effect/vitest";
-import { Schema, String as EffectString } from "effect";
+import { Array as EffectArray, Schema, String as EffectString } from "effect";
 import { makeTempDir } from "../../../test-support/platform.ts";
 import { rejects } from "../../../test-support/assertions.ts";
 import { stubHostSource, type StubModelSource } from "../../../test-support/stub-model-source.ts";
@@ -105,7 +105,7 @@ it("a launch fails before task creation when the host model is empty", async () 
     const index = await runtime.snapshot(RunIndexDoc);
     assert.deepStrictEqual(index?.runIds ?? [], []);
     assert.deepStrictEqual(
-      entries.map((entry) => entry.code),
+      EffectArray.map(entries, (entry) => entry.code),
       ["launch.host_model_missing"],
     );
     assert.strictEqual(entries[0]?.level, "error");
@@ -120,9 +120,11 @@ it("a timeout and a gate are logged with the run id, and settled is not", async 
   const slow = await open(timed.sink, { hang: true });
   try {
     const result = await launch({ kind: "single", agent: "scout", task: "slow" }, deps(slow, 50));
-    const waits = timed.entries.filter((entry) => EffectString.startsWith(entry.code, "wait."));
+    const waits = EffectArray.filter(timed.entries, (entry) =>
+      EffectString.startsWith(entry.code, "wait."),
+    );
     assert.deepStrictEqual(
-      waits.map((entry) => [entry.code, entry.fields.runId]),
+      EffectArray.map(waits, (entry) => [entry.code, entry.fields.runId]),
       [["wait.timeout", result.view.runId]],
     );
   } finally {
@@ -140,9 +142,11 @@ it("a timeout and a gate are logged with the run id, and settled is not", async 
       deps(gatedRuntime, 10_000),
     );
     assert.strictEqual(parked.view.status, "waiting");
-    const waits = gated.entries.filter((entry) => EffectString.startsWith(entry.code, "wait."));
+    const waits = EffectArray.filter(gated.entries, (entry) =>
+      EffectString.startsWith(entry.code, "wait."),
+    );
     assert.deepStrictEqual(
-      waits.map((entry) => [entry.code, entry.fields.runId]),
+      EffectArray.map(waits, (entry) => [entry.code, entry.fields.runId]),
       [["wait.gate", parked.view.runId]],
     );
     await control(
@@ -158,7 +162,7 @@ it("a timeout and a gate are logged with the run id, and settled is not", async 
   try {
     await launch({ kind: "single", agent: "scout", task: "look" }, deps(done));
     assert.deepStrictEqual(
-      answered.entries.filter((entry) => EffectString.startsWith(entry.code, "wait.")),
+      EffectArray.filter(answered.entries, (entry) => EffectString.startsWith(entry.code, "wait.")),
       [],
     );
   } finally {
@@ -214,9 +218,11 @@ it("a cancelled launch logs aborted and ends stopped", async () => {
     const result = await pending;
 
     assert.strictEqual(result.view.status, "stopped");
-    const waits = entries.filter((entry) => EffectString.startsWith(entry.code, "wait."));
+    const waits = EffectArray.filter(entries, (entry) =>
+      EffectString.startsWith(entry.code, "wait."),
+    );
     assert.deepStrictEqual(
-      waits.map((entry) => [entry.code, entry.fields.runId]),
+      EffectArray.map(waits, (entry) => [entry.code, entry.fields.runId]),
       [["wait.aborted", result.view.runId]],
     );
   } finally {
@@ -277,9 +283,10 @@ it("a detached launch arms no deadline and writes no wait line", async () => {
       "the detached run settles",
     );
     assert.deepStrictEqual(
-      entries
-        .filter((entry) => EffectString.startsWith(entry.code, "wait."))
-        .map((entry) => entry.code),
+      EffectArray.map(
+        EffectArray.filter(entries, (entry) => EffectString.startsWith(entry.code, "wait.")),
+        (entry) => entry.code,
+      ),
       [],
     );
   } finally {

@@ -21,7 +21,14 @@ import { storePathFor, type SessionIdentity, type SessionRuntime } from "../runt
 import { openTestSession, type TestSession } from "../../test-support/seams.ts";
 import type { SessionHandle } from "../runtime/handle.ts";
 import { handleFor } from "../../test-support/session-handle.ts";
-import { Effect, Ref, Record as EffectRecord, String as EffectString } from "effect";
+import {
+  Array as EffectArray,
+  Effect,
+  Ref,
+  Record as EffectRecord,
+  String as EffectString,
+  Option,
+} from "effect";
 
 const host: HostDefaults = {
   model: { provider: "stub", modelId: "stub-1" },
@@ -97,7 +104,7 @@ it("delegate_launch accepts a workflow request", async () => {
   const source = stubHostSource({
     respond: ({ systemPrompt, messages }) => {
       if (!EffectString.includes(systemPrompt, "verbatim")) return { text: "child" };
-      const answered = messages.some((message) => message.role === "toolResult");
+      const answered = EffectArray.some(messages, (message) => message.role === "toolResult");
       return answered
         ? { text: "42" }
         : { toolCall: { name: "codemode", arguments: { code: "return 6 * 7" } } };
@@ -134,7 +141,7 @@ it("delegate_launch accepts a workflow request", async () => {
 
 /** Every `maxTurns` description the schema carries, wherever a request shape nests it. */
 const maxTurnsDescriptions = (value: unknown, found: string[] = []): string[] => {
-  if (Array.isArray(value)) {
+  if (EffectArray.isArray(value)) {
     for (const item of value) maxTurnsDescriptions(item, found);
     return found;
   }
@@ -199,7 +206,7 @@ it("the launch tool carries the sizing and notice rules as prompt guidelines", a
     };
     const guidelines = tool.promptGuidelines ?? [];
     assert.ok(guidelines.length >= 3, `the tool declares guidelines: ${guidelines.length}`);
-    const text = guidelines.join("\n");
+    const text = EffectArray.join(guidelines, "\n");
     assert.ok(
       EffectString.includes(text, "one round is one tool call"),
       "the guidelines define a round",
@@ -262,7 +269,7 @@ it("a turn-limit run resumed through the tools raises the child budget, keeps th
   const transcripts: { readonly callNumber: number; readonly roles: readonly string[] }[] = [];
   const source = stubHostSource({
     respond: ({ callNumber, messages }) => {
-      transcripts.push({ callNumber, roles: messages.map((message) => message.role) });
+      transcripts.push({ callNumber, roles: EffectArray.map(messages, (message) => message.role) });
       return callNumber <= 3
         ? { toolCall: { name: "read", arguments: { path: `f${callNumber}` } } }
         : { text: "resumed and done" };
@@ -318,11 +325,15 @@ it("a turn-limit run resumed through the tools raises the child budget, keeps th
     // The resumed attempt continues the conversation: generation 2 receives the
     // tool result the failed attempt produced; generation 1 received none.
     assert.strictEqual(
-      transcripts.find((entry) => entry.callNumber === 1)?.roles.includes("toolResult"),
+      Option.getOrUndefined(
+        EffectArray.findFirst(transcripts, (entry) => entry.callNumber === 1),
+      )?.roles.includes("toolResult"),
       false,
     );
     assert.strictEqual(
-      transcripts.find((entry) => entry.callNumber === 2)?.roles.includes("toolResult"),
+      Option.getOrUndefined(
+        EffectArray.findFirst(transcripts, (entry) => entry.callNumber === 2),
+      )?.roles.includes("toolResult"),
       true,
     );
     assert.strictEqual(source.calls.length, 4, "four rounds ran under the raised budget");
@@ -553,7 +564,7 @@ it("an unknown definition name fails and lists the valid names", async () => {
       launch({ kind: "single", agent: "nope", task: "look" }, depsFor(runtime)),
       (error: unknown) =>
         error instanceof Error &&
-        ["nope", "scout", "builder", "reviewer"].every((part) =>
+        EffectArray.every(["nope", "scout", "builder", "reviewer"], (part) =>
           EffectString.includes(error.message, part),
         ),
     );
@@ -1014,7 +1025,12 @@ it("each delegate tool logs its name and the error", async () => {
   await execute("delegate_status", {});
 
   assert.deepStrictEqual(
-    entries.map((entry) => [entry.level, entry.code, entry.fields.tool, entry.fields.action]),
+    EffectArray.map(entries, (entry) => [
+      entry.level,
+      entry.code,
+      entry.fields.tool,
+      entry.fields.action,
+    ]),
     [
       ["error", "tool.not_ready", "delegate_launch", undefined],
       ["error", "tool.not_ready", "delegate_control", "stop"],
@@ -1059,7 +1075,7 @@ it("malformed tool arguments are refused and logged", async () => {
     assert.ok((status.content[0]?.text ?? "").length > 0);
 
     assert.deepStrictEqual(
-      entries.map((entry) => [entry.code, entry.fields.tool]),
+      EffectArray.map(entries, (entry) => [entry.code, entry.fields.tool]),
       [
         ["tool.not_ready", "delegate_launch"],
         ["tool.not_ready", "delegate_control"],
@@ -1282,7 +1298,10 @@ it("status prints the detail after the reason on the run and child lines", async
       text,
     );
     assert.strictEqual(EffectString.split(text, "failed (model_error)").length - 1, 1, text);
-    assert.strictEqual(entries.filter((entry) => entry.code === "run.failed").length, 1);
+    assert.strictEqual(
+      EffectArray.filter(entries, (entry) => entry.code === "run.failed").length,
+      1,
+    );
   } finally {
     await runtime.close();
   }

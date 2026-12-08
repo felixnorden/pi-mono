@@ -3,7 +3,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { createRegistry, Harness, MemoryStorage } from "@earendil-works/pi-durable";
 import { assert, it } from "@effect/vitest";
-import { Schema, String as EffectString } from "effect";
+import { Array as EffectArray, Schema, String as EffectString, Option } from "effect";
 import {
   stubHostSource,
   stubModel,
@@ -20,10 +20,13 @@ const answerText = async (harness: Harness, conversationId: number): Promise<str
   const conversation = await harness.conversation(conversationId as never, BACKGROUND_CONTEXT);
   assert.ok(conversation);
   const view = await conversation.context(BACKGROUND_CONTEXT);
-  const last = [...view.messages].reverse().find((message) => message.role === "assistant") as
-    | AssistantMessage
-    | undefined;
-  return (last?.content ?? []).map((part) => (part.type === "text" ? part.text : "")).join("");
+  const last = Option.getOrUndefined(
+    EffectArray.findFirst([...view.messages].reverse(), (message) => message.role === "assistant"),
+  ) as AssistantMessage | undefined;
+  return EffectArray.join(
+    EffectArray.map(last?.content ?? [], (part) => (part.type === "text" ? part.text : "")),
+    "",
+  );
 };
 
 it("a durable run is answered by the host registry's model", async () => {

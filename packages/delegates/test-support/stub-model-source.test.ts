@@ -1,5 +1,5 @@
 import type { Context, Message } from "@earendil-works/pi-ai";
-import { String as EffectString } from "effect";
+import { Array as EffectArray, String as EffectString } from "effect";
 import { assert, it } from "@effect/vitest";
 import { stubHostSource, stubModel } from "./stub-model-source.ts";
 
@@ -20,16 +20,22 @@ const answerOf = async (
   context: Context,
 ): Promise<string> => {
   const message = await source.stream(stubModel, context).result();
-  return message.content
-    .map((part) => (part.type === "text" ? part.text : part.type === "toolCall" ? part.name : ""))
-    .join("");
+  return EffectArray.join(
+    EffectArray.map(message.content, (part) =>
+      part.type === "text" ? part.text : part.type === "toolCall" ? part.name : "",
+    ),
+    "",
+  );
 };
 
 it("each conversation gets its own scripted step", async () => {
   const source = stubHostSource({
     respond: ({ systemPrompt, messages }) => {
       if (EffectString.includes(systemPrompt, "alpha")) return { text: "A" };
-      const user = messages.filter((message: Message) => message.role === "user").length;
+      const user = EffectArray.filter(
+        messages,
+        (message: Message) => message.role === "user",
+      ).length;
       return { text: EffectString.includes(systemPrompt, "beta") ? `b${user}` : "other" };
     },
   });

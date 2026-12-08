@@ -1,6 +1,6 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { assert, it } from "@effect/vitest";
-import { Record as EffectRecord, String as EffectString } from "effect";
+import { Array as EffectArray, Record as EffectRecord, String as EffectString } from "effect";
 import { jsonValue } from "@ftrdotdev/pi-test-kit";
 import { existsPath, join, readDir, readText } from "../test-support/platform.ts";
 
@@ -89,7 +89,7 @@ it("the house UI package resolves from inside this package", async () => {
       }) => { readonly render: (width: number) => string[] };
     }
   ).defineComponent({ render: () => ["row"], invalidate: () => {} });
-  assert.ok(Array.isArray(component.render(10)));
+  assert.ok(EffectArray.isArray(component.render(10)));
 });
 
 it("the terminal types resolve from inside this package", async () => {
@@ -135,7 +135,7 @@ it("the package ships a changeset or a changelog entry, and a grouped roadmap", 
   const fixed = ["@ftrdotdev/pi-tui", "@ftrdotdev/pi-tracker", "@ftrdotdev/pi-inquiry"];
 
   const namingDelegates: string[] = [];
-  for (const entry of entries.filter((name) => EffectString.endsWith(name, ".md"))) {
+  for (const entry of EffectArray.filter(entries, (name) => EffectString.endsWith(name, ".md"))) {
     const text = await readText(join(changesetDir, entry));
     const frontmatter = /^---\n([\s\S]*?)\n---/.exec(text)?.[1] ?? "";
     if (!EffectString.includes(frontmatter, '"@ftrdotdev/pi-delegates"')) continue;

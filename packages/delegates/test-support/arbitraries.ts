@@ -1,5 +1,5 @@
 import { textFrom } from "@ftrdotdev/pi-test-kit";
-import { Arbitrary, Schema, String as EffectString } from "effect";
+import { Array as EffectArray, Arbitrary, Schema, String as EffectString } from "effect";
 import type { AgentDefinition } from "../src/domain/definitions.ts";
 import { ApprovalRule } from "../src/domain/toolkit.ts";
 import type { SingleRequest } from "../src/domain/orchestration/launch.ts";
@@ -44,7 +44,7 @@ export const presetListArbitrary: Arbitrary.Arbitrary<readonly AgentDefinition[]
     ).check(Schema.isMaxLength(8)),
   ),
   (entries) =>
-    entries.map(({ name, role, tools }) => ({
+    EffectArray.map(entries, ({ name, role, tools }) => ({
       name,
       role,
       prompt: { role },

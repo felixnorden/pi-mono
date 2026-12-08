@@ -27,6 +27,7 @@ import type { Timers } from "../runtime/clock.ts";
 import { endNotice, Inspector, RUN_INDEX_ADDRESS, type InspectorReadFailed } from "./inspector.ts";
 import type { InspectorDeps } from "./inspector.ts";
 import { openTestSession, type TestSession } from "../../test-support/seams.ts";
+import { Array as EffectArray } from "effect";
 
 /** A JSON string as `unknown`: the text an assertion message carries. */
 const JsonText = Schema.fromJsonString(Schema.Unknown);
@@ -201,10 +202,10 @@ it.effect("the end interrupts the repaint, then the consumer, then detaches, the
     const consumerAt = events.indexOf("consumer-interrupted");
     const detachAt = events.indexOf("observations-detached");
     const endAt = events.indexOf("end");
-    assert.ok(repaintAt >= 0, events.join(","));
-    assert.ok(consumerAt > repaintAt, events.join(","));
-    assert.ok(detachAt > consumerAt, events.join(","));
-    assert.ok(endAt > detachAt, events.join(","));
+    assert.ok(repaintAt >= 0, EffectArray.join(events, ","));
+    assert.ok(consumerAt > repaintAt, EffectArray.join(events, ","));
+    assert.ok(detachAt > consumerAt, EffectArray.join(events, ","));
+    assert.ok(endAt > detachAt, EffectArray.join(events, ","));
     yield* Fiber.interrupt(ends);
     yield* close(built);
   }),
@@ -315,7 +316,11 @@ it.effect("an end stops the consumer before the detaches", () =>
     });
     yield* Effect.yieldNow;
 
-    assert.strictEqual(fake.attaches.includes("run:run:late"), false, fake.attaches.join(","));
+    assert.strictEqual(
+      fake.attaches.includes("run:run:late"),
+      false,
+      EffectArray.join(fake.attaches, ","),
+    );
     assert.deepStrictEqual(fake.attached(), []);
     assert.strictEqual(new Set(fake.detaches).size, fake.detaches.length);
   }),

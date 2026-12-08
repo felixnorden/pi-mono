@@ -1,5 +1,5 @@
 import type { Context } from "@earendil-works/chord/context";
-import { String as EffectString } from "effect";
+import { Array as EffectArray, String as EffectString } from "effect";
 import { ReadOnlySession, SessionFailed } from "@earendil-works/pi-durable";
 /* oxlint-disable-next-line effecttsgo/node-builtin-import -- the run-id hash is computed on a sync path with no Effect runtime */
 import { createHash } from "node:crypto";
@@ -117,12 +117,10 @@ const makeBridge = (calls: HarnessCalls): Effect.Effect<DurableBridge["Service"]
 /** Canonical JSON: object keys sorted, arrays in order. */
 export const stableJson = (value: unknown): string => {
   const canonical = (input: unknown): unknown => {
-    if (Array.isArray(input)) return input.map(canonical);
+    if (EffectArray.isArray(input)) return EffectArray.map(input, canonical);
     if (Predicate.isObject(input)) {
       return EffectRecord.fromEntries(
-        EffectRecord.keys(input)
-          .sort()
-          .map((key) => [key, canonical(input[key])]),
+        EffectArray.map(EffectRecord.keys(input).sort(), (key) => [key, canonical(input[key])]),
       );
     }
     return input;

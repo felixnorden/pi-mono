@@ -3,7 +3,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { MemoryStorage } from "@earendil-works/pi-durable";
-import { Effect, Ref, String as EffectString } from "effect";
+import { Array as EffectArray, Effect, Ref, String as EffectString, Option } from "effect";
 import { assert, beforeEach, it } from "@effect/vitest";
 import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { makeTempDir } from "../../test-support/platform.ts";
@@ -225,7 +225,10 @@ const widgetFactory = (
 };
 
 const markerEntries = (stub: StubPi): SessionEntry[] =>
-  stub.entries.filter((entry) => entry.type === "custom" && entry.customType === ACTIVATION_ENTRY);
+  EffectArray.filter(
+    stub.entries,
+    (entry) => entry.type === "custom" && entry.customType === ACTIVATION_ENTRY,
+  );
 
 const activationMarker = (active: boolean): SessionEntry =>
   ({ type: "custom", customType: ACTIVATION_ENTRY, data: { active } }) as SessionEntry;
@@ -370,7 +373,10 @@ it("a second press deactivates everything once", async () => {
 
     assert.strictEqual(stub.widgetCalls.at(-1)?.content, undefined);
     assert.deepStrictEqual(
-      markerEntries(stub).map((entry) => (entry as { data?: { active?: boolean } }).data),
+      EffectArray.map(
+        markerEntries(stub),
+        (entry) => (entry as { data?: { active?: boolean } }).data,
+      ),
       [{ active: true }, { active: false }],
     );
     assert.strictEqual(new Set(fake.detaches).size, fake.detaches.length);
@@ -400,9 +406,15 @@ it("two presses before the first activation settles resolve one inspector and en
     assert.ok(fake.attaches.length > 0);
     assert.strictEqual(fake.detaches.length, fake.attaches.length);
     assert.deepStrictEqual(fake.attached(), []);
-    assert.strictEqual(stub.widgetCalls.filter((call) => call.content !== undefined).length, 1);
+    assert.strictEqual(
+      EffectArray.filter(stub.widgetCalls, (call) => call.content !== undefined).length,
+      1,
+    );
     assert.deepStrictEqual(
-      markerEntries(stub).map((entry) => (entry as { data?: { active?: boolean } }).data),
+      EffectArray.map(
+        markerEntries(stub),
+        (entry) => (entry as { data?: { active?: boolean } }).data,
+      ),
       [{ active: true }, { active: false }],
     );
   } finally {
@@ -447,7 +459,10 @@ it("a third press reactivates at revision 1", async () => {
     await runDelegatesCommand(deps, ctxOf(stub));
     assert.strictEqual(fake.attaches.length, firstAttaches * 2);
     assert.strictEqual(fake.detaches.length, detachesAfterOff);
-    assert.strictEqual(stub.widgetCalls.filter((call) => call.content !== undefined).length, 2);
+    assert.strictEqual(
+      EffectArray.filter(stub.widgetCalls, (call) => call.content !== undefined).length,
+      2,
+    );
 
     const component = widgetFactory(stub)(makeStubTui(), plainTheme);
     const lines = component.render(80);
@@ -573,7 +588,10 @@ it("ensureInspector activates a session with no marker, once", async () => {
   try {
     await ensureInspector(depsOf(stub, runtime, { observe: fake, view: views.read }), ctxOf(stub));
     assert.deepStrictEqual(
-      markerEntries(stub).map((entry) => (entry as { data?: { active?: boolean } }).data),
+      EffectArray.map(
+        markerEntries(stub),
+        (entry) => (entry as { data?: { active?: boolean } }).data,
+      ),
       [{ active: true }],
     );
     assert.strictEqual(stub.widgetCalls.length, 1);
@@ -752,7 +770,7 @@ it("a configured shortcut registers that key and the strip names it", async () =
     assert.strictEqual(stub.registrations.shortcuts.has(DEFAULT_INSPECT_SHORTCUT), false);
     const lines = widgetFactory(stub)(makeStubTui(), plainTheme).render(80);
     // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
-    assert.ok(lines[1]?.includes("ctrl+alt+i"), lines.join("\n"));
+    assert.ok(lines[1]?.includes("ctrl+alt+i"), EffectArray.join(lines, "\n"));
 
     fireShortcut(stub, "ctrl+alt+i");
     await waitFor(() => stub.customCalls.length === 1, "the configured shortcut mounted");
@@ -774,7 +792,7 @@ it("the overlay command refuses when the inspector is off", async () => {
     assert.strictEqual(stub.entries.length, 0);
     assert.strictEqual(stub.widgetCalls.length, 0);
     assert.deepStrictEqual(
-      stub.notices.map((notice) => [notice.message, notice.severity]),
+      EffectArray.map(stub.notices, (notice) => [notice.message, notice.severity]),
       [["inspector is off — run /delegates to turn it on", "warning"]],
     );
   } finally {
@@ -883,7 +901,9 @@ it("a publication repaints the open overlay", async () => {
       "the publication repainted the overlay",
       2_000,
     );
-    assert.ok(component.render(80).some((line) => EffectString.includes(line, "second")));
+    assert.ok(
+      EffectArray.some(component.render(80), (line) => EffectString.includes(line, "second")),
+    );
   } finally {
     await reset();
     await runtime.close();
@@ -929,7 +949,9 @@ it("the action status line survives the push that settles the row", async () => 
     component.handleInput("s");
     await waitFor(
       () =>
-        component.render(80).some((line) => EffectString.includes(line, `stopped run ${runId}`)),
+        EffectArray.some(component.render(80), (line) =>
+          EffectString.includes(line, `stopped run ${runId}`),
+        ),
       "the action line landed",
       2_000,
     );
@@ -937,17 +959,18 @@ it("the action status line survives the push that settles the row", async () => 
     fake.push(RUN_INDEX_ADDRESS);
     await waitFor(
       () =>
-        component
-          .render(80)
-          .some(
-            (line) =>
-              EffectString.includes(line, `${runId} ·`) || EffectString.includes(line, "· stopped"),
-          ),
+        EffectArray.some(
+          component.render(80),
+          (line) =>
+            EffectString.includes(line, `${runId} ·`) || EffectString.includes(line, "· stopped"),
+        ),
       "the settling push landed",
       2_000,
     );
     assert.ok(
-      component.render(80).some((line) => EffectString.includes(line, `stopped run ${runId}`)),
+      EffectArray.some(component.render(80), (line) =>
+        EffectString.includes(line, `stopped run ${runId}`),
+      ),
     );
   } finally {
     await reset();
@@ -989,7 +1012,7 @@ it("a gate on a waiting child is approved through the parent run", async () => {
     component.handleInput("\r");
     component.handleInput("\x1b[B");
     assert.strictEqual(
-      component.render(80).some((line) => EffectString.includes(line, "deployer")),
+      EffectArray.some(component.render(80), (line) => EffectString.includes(line, "deployer")),
       true,
     );
     component.handleInput("a");
@@ -1034,8 +1057,8 @@ it("a late action result writes no status line after the overlay closes", async 
     await waitFor(() => stub.customCalls.length === 2, "the overlay reopened");
     const lines = mountOverlay(stub).component.render(80);
     assert.ok(
-      !lines.some((line) => EffectString.includes(line, "stopped run run:a")),
-      lines.join("\n"),
+      !EffectArray.some(lines, (line) => EffectString.includes(line, "stopped run run:a")),
+      EffectArray.join(lines, "\n"),
     );
   } finally {
     await reset();
@@ -1062,14 +1085,21 @@ it("a rejected action is logged and leaves no status line", async () => {
     component.handleInput("s");
 
     await waitFor(
-      () => log.entries.filter((entry) => entry.code === "inspector.action_failed").length > 0,
+      () =>
+        EffectArray.filter(log.entries, (entry) => entry.code === "inspector.action_failed")
+          .length > 0,
       "the rejected action was logged",
     );
-    const failures = log.entries.filter((entry) => entry.code === "inspector.action_failed");
+    const failures = EffectArray.filter(
+      log.entries,
+      (entry) => entry.code === "inspector.action_failed",
+    );
     assert.strictEqual(failures.length, 1);
     // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(String(failures[0]?.fields.detail).includes("boom"), jsonText(failures));
-    assert.ok(!component.render(80).some((line) => EffectString.includes(line, "stopped run")));
+    assert.ok(
+      !EffectArray.some(component.render(80), (line) => EffectString.includes(line, "stopped run")),
+    );
   } finally {
     await reset();
     await runtime.close();
@@ -1119,12 +1149,12 @@ it("a second verb while one is in flight is dispatched and the last result wins"
 
     const lines = component.render(80);
     assert.ok(
-      lines.some((line) => EffectString.includes(line, "approved gate smoke")),
-      lines.join("\n"),
+      EffectArray.some(lines, (line) => EffectString.includes(line, "approved gate smoke")),
+      EffectArray.join(lines, "\n"),
     );
     assert.ok(
-      !lines.some((line) => EffectString.includes(line, "approved gate deploy")),
-      lines.join("\n"),
+      !EffectArray.some(lines, (line) => EffectString.includes(line, "approved gate deploy")),
+      EffectArray.join(lines, "\n"),
     );
   } finally {
     await reset();
@@ -1143,7 +1173,10 @@ it("three toggles append three markers", async () => {
     await runDelegatesCommand(deps, ctxOf(stub));
     await runDelegatesCommand(deps, ctxOf(stub));
     assert.deepStrictEqual(
-      markerEntries(stub).map((entry) => (entry as { data?: { active?: boolean } }).data),
+      EffectArray.map(
+        markerEntries(stub),
+        (entry) => (entry as { data?: { active?: boolean } }).data,
+      ),
       [{ active: true }, { active: false }, { active: true }],
     );
   } finally {
@@ -1168,7 +1201,7 @@ it("the footer line follows the toggle", async () => {
     await runDelegatesCommand(deps, ctxOf(stub));
     assert.strictEqual(stub.statusCalls.at(-1)?.text, "delegates off · /delegates");
     assert.deepStrictEqual(
-      stub.statusCalls.map((call) => call.key),
+      EffectArray.map(stub.statusCalls, (call) => call.key),
       ["delegates", "delegates"],
     );
   } finally {
@@ -1314,7 +1347,9 @@ it("an activation reports the read failure type when the layer fails to build", 
 
     assert.deepStrictEqual(stub.entries, []);
     assert.strictEqual(stub.widgetCalls.length, 0);
-    const recorded = log.entries.find((entry) => entry.code === "inspector.read_failed");
+    const recorded = Option.getOrUndefined(
+      EffectArray.findFirst(log.entries, (entry) => entry.code === "inspector.read_failed"),
+    );
     assert.ok(recorded !== undefined, "the read failure is recorded");
     assert.strictEqual(recorded.level, "error");
     assert.strictEqual(stub.notices.length, 1);
@@ -1347,7 +1382,7 @@ it("teardown detaches a sink before it interrupts the subscription when the over
     const firstClosed = events.indexOf("scope-closed");
     assert.ok(firstDetach >= 0, `the sink detached: ${jsonText(events)}`);
     assert.ok(firstClosed > firstDetach, `the scope closed after: ${jsonText(events)}`);
-    assert.ok(events.slice(firstClosed).every((event) => event === "scope-closed"));
+    assert.ok(EffectArray.every(events.slice(firstClosed), (event) => event === "scope-closed"));
     const after = events.length;
     fake.push(RUN_INDEX_ADDRESS);
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -1406,7 +1441,7 @@ it("a second activation reads the store again instead of reusing the first snaps
     assert.strictEqual(views.reads(), 2, "the new activation read the store again");
     assert.ok(
       EffectString.includes(
-        widgetFactory(stub)(makeStubTui(), plainTheme).render(80).join("\n"),
+        EffectArray.join(widgetFactory(stub)(makeStubTui(), plainTheme).render(80), "\n"),
         "deployer",
       ),
     );

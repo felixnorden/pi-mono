@@ -6,7 +6,7 @@ import { join, makeTempDir, readText } from "../../test-support/platform.ts";
 import { stubHostSource } from "../../test-support/stub-model-source.ts";
 import { makeStubPi } from "../../test-support/stub-pi.ts";
 import { defineAgent } from "../domain/definitions.ts";
-import { Ref, String as EffectString } from "effect";
+import { Array as EffectArray, Ref, String as EffectString } from "effect";
 import { RunDoc, RunIndexDoc } from "../domain/run-records.ts";
 import { RequestDoc, RequestIndexDoc } from "../domain/orchestration/requests.ts";
 import type { SessionView } from "../domain/view.ts";
@@ -171,7 +171,7 @@ it("a refused listing on a missing store prints the message alone", async () => 
   await handler("", stub.context);
 
   assert.deepStrictEqual(
-    stub.notices.map((entry) => entry.message),
+    EffectArray.map(stub.notices, (entry) => entry.message),
     [noticeFor(refused)],
   );
 });
@@ -193,12 +193,12 @@ it("a refused listing with a failing reader prints the message and one line", as
   assert.ok(EffectString.startsWith(notice, refused.message), notice);
   assert.strictEqual(EffectString.split(notice, "\n").at(-1), "The stored runs could not be read.");
   assert.ok(EffectString.startsWith(notice, noticeFor(refused)), notice);
-  const entries = EffectString.split(
-    EffectString.trim(await readText(join(sessionDir, "delegates.log"))),
-    "\n",
-  ).map((line) => jsonValue(line) as { code: string });
+  const entries = EffectArray.map(
+    EffectString.split(EffectString.trim(await readText(join(sessionDir, "delegates.log"))), "\n"),
+    (line) => jsonValue(line) as { code: string },
+  );
   assert.deepStrictEqual(
-    entries.map((entry) => entry.code),
+    EffectArray.map(entries, (entry) => entry.code),
     ["command.viewer_failed"],
   );
 });
@@ -471,12 +471,12 @@ it("the answer command declines only when the answer dialog is cancelled", async
     // The direct form answers, and the picker's answer dialog can then decline.
     const answered = await run("run:1 12:c1 staging", []);
     assert.deepStrictEqual(
-      answered.map((notice) => notice.message),
+      EffectArray.map(answered, (notice) => notice.message),
       ["answer run:1: answered"],
     );
     const declined = await run("", ["run:1 · 12:c2 · Which environment?", undefined]);
     assert.deepStrictEqual(
-      declined.map((notice) => notice.message),
+      EffectArray.map(declined, (notice) => notice.message),
       ["decline run:1: cancelled"],
     );
     const record = await runtime.snapshot(RequestDoc, "12:c2");

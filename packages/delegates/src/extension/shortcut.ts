@@ -1,6 +1,6 @@
 /* oxlint-disable effecttsgo/node-builtin-import -- a synchronous helper or host callback, with no Effect runtime to take Path or FileSystem from */
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { Option, Predicate, Schema, String as EffectString } from "effect";
+import { Array as EffectArray, Option, Predicate, Schema, String as EffectString } from "effect";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_INSPECT_SHORTCUT } from "../presentation/shortcut.ts";
@@ -77,8 +77,8 @@ export const isValidInspectShortcut = (value: string): boolean => {
   const parts = EffectString.split(EffectString.toLowerCase(EffectString.trim(value)), "+");
   const key = parts.pop();
   if (key === undefined || key.length === 0) return false;
-  if (parts.some((modifier) => !MODIFIERS.has(modifier))) return false;
   if (new Set(parts).size !== parts.length) return false;
+  if (EffectArray.some(parts, (modifier) => !MODIFIERS.has(modifier))) return false;
   return NAMED_KEYS.has(key) || /^f(?:[1-9]|1[0-2])$/.test(key);
 };
 

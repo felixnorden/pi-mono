@@ -2,7 +2,7 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { MemoryStorage, type Harness, type Storage } from "@earendil-works/pi-durable";
-import { Effect, Schema, String as EffectString } from "effect";
+import { Array as EffectArray, Effect, Schema, String as EffectString } from "effect";
 import type { CodemodeSandboxBase } from "@earendil-works/pi-codemode/portable";
 import { assert, it } from "@effect/vitest";
 import { jsonText } from "@ftrdotdev/pi-test-kit";
@@ -80,7 +80,7 @@ it("opening a session creates one store under the session directory", async () =
     assert.strictEqual(runtime.storePath, storePathFor(identity));
     assert.ok(await existsPath(runtime.storePath));
     assert.strictEqual(runtime.state.kind, "ready");
-    const stores = (await readDir(identity.sessionDir)).filter((name) =>
+    const stores = EffectArray.filter(await readDir(identity.sessionDir), (name) =>
       EffectString.endsWith(name, ".sqlite"),
     );
     assert.deepStrictEqual(stores, ["delegates-s-1.sqlite"]);
@@ -187,7 +187,7 @@ it("a storage failure logs one entry and closes the runtime", async () => {
     await runtime.harness.closed;
 
     assert.deepStrictEqual(
-      entries.map((entry) => entry.code),
+      EffectArray.map(entries, (entry) => entry.code),
       ["report.storage_failed"],
     );
     assert.strictEqual(entries[0]?.level, "error");
@@ -305,7 +305,8 @@ it("a skill scan problem reaches the log at open", async () => {
   });
   try {
     assert.ok(
-      entries.some(
+      EffectArray.some(
+        entries,
         (entry) =>
           entry.code === "skill.warning" &&
           EffectString.includes(jsonText(entry.fields), "absent-skills"),
@@ -350,7 +351,7 @@ it("the read-only viewer satisfies the view port", async () => {
   try {
     const session = await viewSession(viewer);
     assert.deepStrictEqual(
-      session.runs.map((run) => run.runId),
+      EffectArray.map(session.runs, (run) => run.runId),
       [runId],
     );
     const doc = await viewer.snapshot(RunDoc, runId);

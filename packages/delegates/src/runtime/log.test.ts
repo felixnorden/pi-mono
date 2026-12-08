@@ -1,6 +1,6 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { assert, it } from "@effect/vitest";
-import { Record as EffectRecord, String as EffectString } from "effect";
+import { Array as EffectArray, Record as EffectRecord, String as EffectString } from "effect";
 import { jsonValue } from "@ftrdotdev/pi-test-kit";
 import { join, makeTempDir, readText, writeText } from "../../test-support/platform.ts";
 import type { Report } from "@earendil-works/pi-durable";
@@ -113,8 +113,8 @@ it("the report mapper logs every kind without task content", () => {
   for (const report of reportFixtures) logReport(sink, report);
 
   assert.deepStrictEqual(
-    entries.map((entry) => entry.code),
-    reportFixtures.map((report) => `report.${report.kind}`),
+    EffectArray.map(entries, (entry) => entry.code),
+    EffectArray.map(reportFixtures, (report) => `report.${report.kind}`),
   );
   for (const [index, entry] of entries.entries()) {
     const kind = reportFixtures[index]!.kind;

@@ -11,7 +11,7 @@ import {
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
 import { obj, str } from "@earendil-works/pi-schema";
-import { Schema, String as EffectString } from "effect";
+import { Array as EffectArray, Schema, String as EffectString, Option } from "effect";
 import type { SessionRuntime } from "../../runtime/session.ts";
 import { errorFields, type LogSink } from "../../runtime/log.ts";
 import type { ViewPort } from "../view.ts";
@@ -159,7 +159,7 @@ const recordOf = (doc: RequestRecord & JsonObject): RequestRecord => ({
   requestId: doc.requestId,
   conversationId: doc.conversationId,
   prompt: doc.prompt,
-  options: doc.options.map((option) => ({
+  options: EffectArray.map(doc.options, (option) => ({
     label: option.label,
     description: option.description,
     recommended: option.recommended,
@@ -188,7 +188,10 @@ const upsertRow = (
     deadline: record.deadline,
     status: record.status,
   };
-  const at = index.rows.findIndex((candidate) => candidate.key === key);
+  const at = Option.getOrElse(
+    EffectArray.findFirstIndex(index.rows, (candidate) => candidate.key === key),
+    () => -1,
+  );
   if (at === -1) index.rows.push(row);
   else index.rows[at] = row;
 };
@@ -353,7 +356,7 @@ export const requestQuestion = async (
       doc.requestId = request.key;
       doc.conversationId = request.conversationId;
       doc.prompt = question.prompt;
-      doc.options = question.options.map((option) => ({
+      doc.options = EffectArray.map(question.options, (option) => ({
         label: option.label,
         description: option.description,
         recommended: option.recommended,
@@ -484,7 +487,10 @@ export const requestRecords = async (
   runId?: string,
 ): Promise<readonly RequestRecord[]> => {
   const index = await runtime.snapshot(RequestIndexDoc);
-  const rows = (index?.rows ?? []).filter((row) => runId === undefined || row.runId === runId);
+  const rows = EffectArray.filter(
+    index?.rows ?? [],
+    (row) => runId === undefined || row.runId === runId,
+  );
   const records: RequestRecord[] = [];
   for (const row of rows) {
     const record = await runtime.snapshot(RequestDoc, row.key);
@@ -499,7 +505,8 @@ export const pendingRequests = async (
   runId?: string,
 ): Promise<readonly RequestRecord[]> => {
   const now = clockOf(runtime);
-  return (await requestRecords(runtime, runId)).filter(
+  return EffectArray.filter(
+    await requestRecords(runtime, runId),
     (record) => requestState(record, now) === "pending",
   );
 };
@@ -529,9 +536,17 @@ export const normalizeAnswer = (record: RequestRecord, raw: string): string => {
   // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   const candidate = EffectString.trim(trimmed.replace(NUMBERED, ""));
   const folded = EffectString.toLowerCase(candidate);
-  const match = record.options.find((option) => EffectString.toLowerCase(option.label) === folded);
+  const match = Option.getOrUndefined(
+    EffectArray.findFirst(
+      record.options,
+      (option) => EffectString.toLowerCase(option.label) === folded,
+    ),
+  );
   if (match !== undefined) return match.label;
-  const labels = record.options.map((option) => option.label).join(", ");
+  const labels = EffectArray.join(
+    EffectArray.map(record.options, (option) => option.label),
+    ", ",
+  );
   if (NUMBER.test(candidate)) {
     const option = record.options[Number(candidate) - 1];
     if (option !== undefined) return option.label;
@@ -708,9 +723,13 @@ export const PRUNE_AFTER_MS = 7 * DAY_MS;
 export const cancelRequests = async (runId: string, runtime: SessionRuntime): Promise<void> => {
   const index = await runtime.snapshot(RequestIndexDoc);
   const now = runtime.now();
-  const keys = (index?.rows ?? [])
-    .filter((row) => row.runId === runId && requestState(row, now) === "pending")
-    .map((row) => row.key);
+  const keys = EffectArray.map(
+    EffectArray.filter(
+      index?.rows ?? [],
+      (row) => row.runId === runId && requestState(row, now) === "pending",
+    ),
+    (row) => row.key,
+  );
   if (keys.length === 0) return;
   const committed = await runtime.run((context) =>
     runtime.harness.commit(async (tx) => {
@@ -762,7 +781,7 @@ export const pruneRequests = async (runtime: SessionRuntime): Promise<number> =>
   return runtime.run((context) =>
     runtime.harness.commit(async (tx) => {
       const next = await tx.doc(RequestIndexDoc);
-      next.rows = next.rows.filter((row) => !drop.has(row.key));
+      next.rows = EffectArray.filter(next.rows, (row) => !drop.has(row.key));
       for (const key of stale) await tx.retireDoc(RequestDoc, key);
       return stale.length;
     }, context),

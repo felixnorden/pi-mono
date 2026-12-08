@@ -3,7 +3,7 @@
 import { assert, it } from "@effect/vitest";
 import { makeTempDir } from "../../test-support/platform.ts";
 import { MemoryStorage } from "@earendil-works/pi-durable";
-import { Context, Effect, Exit, Fiber, Layer, Scope, Stream } from "effect";
+import { Array as EffectArray, Context, Effect, Exit, Fiber, Layer, Scope, Stream } from "effect";
 import { countingRuntime } from "../../test-support/counting-runtime.ts";
 import { fakeObservations } from "../../test-support/fake-observations.ts";
 import { stubHostSource } from "../../test-support/stub-model-source.ts";
@@ -248,7 +248,7 @@ it.effect("one push folds once and publishes one revision", () => {
       fake.push(RUN_INDEX_ADDRESS);
       yield* until(() => seen.length >= 2, "the pushed change published");
       assert.deepStrictEqual(
-        seen.map((snapshot) => snapshot.revision),
+        EffectArray.map(seen, (snapshot) => snapshot.revision),
         [1, 2],
       );
       assert.notStrictEqual(seen[1], first);
@@ -392,7 +392,7 @@ it.effect("a request index commit publishes the pending request", () => {
       yield* until(() => views.reads() >= 2, "the request index fold");
       const snapshot = yield* built.inspector.snapshot;
       assert.deepStrictEqual(
-        snapshot.requests.map((row) => row.requestId),
+        EffectArray.map(snapshot.requests, (row) => row.requestId),
         ["12:c1"],
       );
       assert.strictEqual(snapshot.counts.requests, 1);
@@ -455,7 +455,7 @@ it.effect("a committed request reaches the inspector without a restart", () =>
       let requests: readonly string[] = [];
       for (let attempt = 0; attempt < 2_000 && requests.length === 0; attempt += 1) {
         const snapshot = yield* built.inspector.snapshot;
-        requests = snapshot.requests.map((row) => row.requestId);
+        requests = EffectArray.map(snapshot.requests, (row) => row.requestId);
         if (requests.length === 0) {
           // oxlint-disable-next-line effecttsgo/global-timers -- the poll must let a real host double run
           yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 1)));
@@ -502,7 +502,7 @@ it.effect("a row that turns terminal loses its run address and keeps its row", (
       fake.push(RUN_INDEX_ADDRESS);
       yield* until(() => views.reads() >= 2, "the first fold read");
       const afterFirst = yield* built.inspector.snapshot;
-      assert.deepStrictEqual(afterFirst.rows.map((row) => row.id).sort(), [
+      assert.deepStrictEqual(EffectArray.map(afterFirst.rows, (row) => row.id).sort(), [
         "run:run:a",
         "run:run:b",
       ]);
@@ -514,7 +514,7 @@ it.effect("a row that turns terminal loses its run address and keeps its row", (
       yield* until(() => views.reads() >= 3, "the second fold read");
       const afterSecond = yield* built.inspector.snapshot;
       assert.deepStrictEqual(
-        afterSecond.rows.map((row) => row.id),
+        EffectArray.map(afterSecond.rows, (row) => row.id),
         ["run:run:b"],
       );
       assert.ok(!fake.detaches.includes(TASK_GRAPH_ADDRESS));
@@ -535,7 +535,10 @@ it.effect("an observation end is one more push", () => {
         fake.end(runAddress("run:a"), "ended");
         yield* until(() => views.reads() > readsBefore, "the end pushed a read");
         assert.ok(fake.detaches.includes(runAddress("run:a")));
-        const ends = log.entries.filter((entry) => entry.code === "inspector.observe_ended");
+        const ends = EffectArray.filter(
+          log.entries,
+          (entry) => entry.code === "inspector.observe_ended",
+        );
         assert.strictEqual(ends.length, 1);
         assert.strictEqual(ends[0]?.fields.address, runAddress("run:a"));
         // The consumer still runs: another push folds.
@@ -588,7 +591,8 @@ it.effect("a failed attach does not fail the layer", () => {
         assert.strictEqual(fake.failures.length, 1);
         assert.ok(fake.attached().includes(RUN_INDEX_ADDRESS));
         assert.ok(fake.attached().includes(TASK_GRAPH_ADDRESS));
-        const entries = log.entries.filter(
+        const entries = EffectArray.filter(
+          log.entries,
           (entry) =>
             entry.code === "inspector.observe_failed" &&
             entry.fields.address === "gate:run:one:deploy",
