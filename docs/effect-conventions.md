@@ -251,7 +251,6 @@ message, or one wiring.
 | User-facing words                                        | `packages/tracker/src/presentation/vocabulary.test.ts`                                |
 | Code, docs and evals still pass                          | `bun run check`: format, package and root typecheck, lint, root lint, test, evals     |
 | No lint warning remains                                  | `bun run lint` and `bun run lint:root`, both with `--deny-warnings`                   |
-| A `Promise` only at a host or a released port            | `effecttsgo/async-function`; the `overrides` in `oxlint.config.ts` name each path     |
 
 Add a rule to `oxlint-plugins/effect-conventions.ts` in the same change as the
 practice it protects. A structural practice with no rule drifts on the next

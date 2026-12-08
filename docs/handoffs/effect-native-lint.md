@@ -24,10 +24,14 @@ report on this tree and need work. 10 report nothing:
   entry: done. `prefer-effect-array` closed at all 1315 sites.
 - Slice 16 — `async-function` at 353 measured sites, not 356: done in five
   commits. 13 sites were converted; 17 were already the pi entry points; 128 are
-  the delegates port boundary; 169 are test files that drive a Promise-shaped
-  double. Each exemption is one override entry or one file header, with a reason.
-- Slice 17 — the last `"off"` entry, the policy section and this table: done.
-  `bunx oxlint --type-aware packages` reports 0 diagnostics.
+  the delegates source sites on the port boundary; 26 are delegates test sites
+  under the same paths; 169 are test files elsewhere that drive a
+  Promise-shaped double. Each exemption is one override entry or one file header,
+  with a reason.
+- Slice 17 — the policy section and this table: done.
+  `bunx oxlint --type-aware packages` reports 0 diagnostics. The last `"off"`
+  entry went in slice 16b, with the override that replaced it, so slice 17
+  carries docs only.
 
 ## Measured baseline
 
@@ -58,22 +62,22 @@ Two measurements drive the decisions below:
 
 ## Decisions
 
-| Decision                  | Answer                                                                                                        |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Exemption shape           | Per rule, not per directory: only the Promise-shaped rules stop at the host boundary                          |
-| Effect-free modules       | Exempt, written as one file-header disable per file                                                           |
-| `async-function` scope    | Off at the pi host, the delegates port boundary and Promise-driven test files; convert the rest               |
-| Promise-driven test files | File-header disable; the trigger is an import from `test-support` of `stub-*`, `wait`, `platform` or `fake-*` |
-| `lint:root` surface       | File-header disable in `oxlint-plugins/effect-conventions.ts`                                                 |
-| Stale-header drift        | A test fails when a file with a `imports no Effect module` header imports `effect`                            |
-| Severity                  | Keep the presets' `warn`; every lint script passes `--deny-warnings`, which is the gate                       |
-| Count reporting           | No committed script; the two commands below are the per-slice proof                                           |
-| Disable comments          | `-- <reason>` plus a reviewer; no numeric cap. A file that collects them becomes an override                  |
-| Dependency bump           | Commit 0 on this branch: the bump, the 4 void fixes and the effect pin                                        |
-| Commit granularity        | One commit per rule; the three heavy rules split per package                                                  |
-| `Array.join`              | Convert with an explicit `","` separator                                                                      |
-| Docs                      | One policy section in `docs/effect-conventions.md`, no per-rule table rows                                    |
-| Changeset                 | Two entries in slice 1: `pi-delegates`+`pi-qrspi`, and the fixed group                                        |
+| Decision                  | Answer                                                                                                                                                                 |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Exemption shape           | Per rule, not per directory: only the Promise-shaped rules stop at the host boundary                                                                                   |
+| Effect-free modules       | Exempt, written as one file-header disable per file                                                                                                                    |
+| `async-function` scope    | Off at the pi host, the delegates port boundary and Promise-driven test files; convert the rest                                                                        |
+| Promise-driven test files | File-header disable; the trigger is an import from `test-support` of `stub-*`, `wait`, `platform` or `fake-*`                                                          |
+| `lint:root` surface       | File-header disable in `oxlint-plugins/effect-conventions.ts`                                                                                                          |
+| Stale-header drift        | A test fails when a file with a `imports no Effect module` header imports `effect`                                                                                     |
+| Severity                  | Keep the presets' `warn`; every lint script passes `--deny-warnings`, which is the gate                                                                                |
+| Count reporting           | No committed script; the two commands below are the per-slice proof                                                                                                    |
+| Disable comments          | `-- <reason>` plus a reviewer; no numeric cap. A file that collects them becomes an override                                                                           |
+| Dependency bump           | Commit 0 on this branch: the bump, the 4 void fixes and the effect pin                                                                                                 |
+| Commit granularity        | One commit per rule; the three heavy rules split per package                                                                                                           |
+| `Array.join`              | Convert with an explicit `","` separator                                                                                                                               |
+| Docs                      | One policy section in `docs/effect-conventions.md`, no per-rule table rows                                                                                             |
+| Changeset                 | Two entries in slice 1: `pi-delegates`+`pi-qrspi`, and the fixed group. A private package needs none: `privatePackages.version` is `false` in `.changeset/config.json` |
 
 ## Exemptions
 
@@ -87,13 +91,19 @@ header in the file itself. Nothing else is exempt.
 | Files that import no `effect` module                                | 1162  | Header disable in 89 files     |
 | `async-function` and `new-promise` in `packages/*/src/extension/**` | 281   | Override in `oxlint.config.ts` |
 | `async-function` in 29 Promise-driven test files                    | 494   | Header disable in 29 files     |
-| `async-function` under `packages/delegates/src/{domain,runtime}`    | 128   | Override in `oxlint.config.ts` |
+| `async-function` under the delegates port boundary                  | 154   | Override in `oxlint.config.ts` |
 
-That is 118 header-disabled files in `packages/` plus
+At slice 1 that was 118 header-disabled files in `packages/` plus
 `oxlint-plugins/effect-conventions.ts`, 119 in total. 91 files import no `effect`
 module, but 2 of them sit in `src/extension/` and broke only the two rules the
 override already covers, so 89 carry a header. Of the 91, 43 are source and 48
 are test, evals and test-support; 35 are in `packages/tracker/evals`.
+
+Later slices added headers, so the tree now measures 170 files with a file-level
+`oxlint-disable effecttsgo/…` header: 58 name `async-function`, 90 name
+`imports no Effect module`, and a file can be in both counts because one header
+may name several rules. `rg -l 'oxlint-disable effecttsgo' packages oxlint-plugins
+| wc -l` prints 170.
 
 A header names only the rules that file breaks, and a file with a `#!` line
 carries it on line 2:
@@ -228,7 +238,7 @@ before the first package commit.
 | ---------------------------- | ------ | ---- | ----- | ----------------------------------------------------------------- |
 | `prefer-effect-array`        | 459    | 856  | 1315  | 248 of them are `join`; 2 use a 3-parameter callback              |
 | `prefer-effect-string`       | 113    | 815  | 928   | `repeat` with a negative count stops throwing                     |
-| `async-function`             | 145    | 208  | 353   | 252 sites name a Promise port; 101 are converted                  |
+| `async-function`             | 145    | 208  | 353   | 13 converted; 340 name a Promise boundary                         |
 | `global-json`                | 11     | 129  | 140   | most are assertions on a fixture                                  |
 | `instance-of-schema`         | 10     | 57   | 67    | a class instance is not a decoded value                           |
 | `prefer-effect-record`       | 11     | 50   | 61    | `Record.keys` types the key union, not `string[]`                 |
@@ -256,9 +266,13 @@ before the first package commit.
    The first command is what a plain-text count cannot tell you: a rule that is
    still `"off"` prints no diagnostics, exactly like a converted rule.
 
-2. Delete the rule's `"off"` line from `rules` in `oxlint.config.ts`.
-3. Convert every site. Rerun step 1 until the third command prints nothing.
+2. Convert every site. Rerun step 1 until the third command prints nothing.
+3. Delete the rule's `"off"` line from `rules` in `oxlint.config.ts`.
 4. Run `bun run check` from the repository root. Commit.
+
+The line goes in the last commit of the slice, not the first: the first commit
+that converts a site would otherwise fail `--deny-warnings` until the slice ends.
+That is the ordering slices 14-16 used.
 
 A site that must stay native gets `// oxlint-disable-next-line <rule> -- <reason>`
 on the line above it. A file that collects several needs a header and a written
@@ -283,11 +297,12 @@ reason instead, as with the 119 exempt files.
   the test fiber, which changes what the test proves about timing.
   The slice found most flagged test bodies to be methods of a Promise-shaped
   double or a `await makeHarness(…)` helper, which is the header case, not a
-  conversion. Converted were the 21 sites that boot a Vitest instance: they call
-  `withVitest` from `@ftrdotdev/pi-test-kit`.
-  The 128 delegates source sites cannot convert: every port they call resolves a
-  promise in a released package, so the rule stops at that boundary and
-  `docs/handoffs/effect-port-services.md` records the service-per-port follow-up.
+  conversion. Converted were the 13 sites that boot a Vitest instance: they call
+  `withVitest` from `@ftrdotdev/pi-test-kit/node`.
+  The 128 delegates source sites and the 26 test sites under the same paths
+  cannot convert: every port they call resolves a promise in a released package,
+  so the rule stops at that boundary and `docs/handoffs/effect-port-services.md`
+  records the service-per-port follow-up.
 - **`global-json` (140).** A production site that persists state uses the schema
   the repo already declares. A test that asserts on a fixture reads the raw string
   with one `Schema.decodeUnknownSync` at the top.

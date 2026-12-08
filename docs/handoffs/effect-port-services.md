@@ -15,7 +15,7 @@ calls resolves a promise, and the ports are released third-party interfaces:
 | `Tx`                       | `@earendil-works/pi-durable`                | `createConversation`, `doc`, `getTask`, … return `Promise`              |
 | `Harness`                  | `@earendil-works/pi-durable`                | `snapshot`, `entry`, `entries`, `waitForTask`, … return `Promise`       |
 | `ToolRegistration.execute` | `@earendil-works/pi-durable`                | `execute(args, api, context): Promise<ToolExecutionResult \| ToolPark>` |
-| `Models`                   | `@earendil-works/pi-durable`                | `getAvailableOfType`, `refresh`, … return `Promise`                     |
+| `Models`                   | `@earendil-works/pi-ai/models`              | `getAvailableOfType`, `refresh`, … return `Promise`                     |
 | `ViewPort`                 | `packages/delegates/src/domain/view.ts`     | mirrors `Harness` on purpose                                            |
 | `SessionRuntime`           | `packages/delegates/src/runtime/session.ts` | `run(operation): Promise<A>`, built on `Effect.runPromise`              |
 
@@ -70,14 +70,16 @@ same edge `src/extension/**` uses.
    `gates.test.ts`, which read through it.
 5. The six `domain/orchestration` modules, one commit each, largest first:
    `requests.ts` 22, `workflow.ts` 20, `control.ts` 15, `launch.ts` 11,
-   `gates.ts` 9, `fanout.ts` 8. Delete a module's path from the
-   `async-function` override in the commit that converts it.
+   `gates.ts` 9, `fanout.ts` 8. The override names the directory as one glob
+   (`packages/delegates/src/domain/**`), so step 4's commit replaces that glob
+   with the seven module paths; each commit here drops one of them.
 6. `domain/run-records.ts` 18, then `domain/{settlement,toolkit}.ts` 2.
 7. `test-support/**` and `runtime/{mcp,session,extensions}.ts`, then delete the
    override block and the note's premise with it.
 
-Each step ends with `bun run check` at exit 0, and the override list shorter by
-the paths that step converted.
+Steps 4-7 end with `bun run check` at exit 0 and the override list shorter by the
+paths that step converted. Steps 1-3 add a service and leave the override as it
+is: nothing converts until a domain file takes the service.
 
 ## Cost
 
