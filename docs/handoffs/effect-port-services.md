@@ -1,8 +1,9 @@
 # Wrap the delegates ports in services
 
-Slice 16 of [`effect-native-lint.md`](effect-native-lint.md) left `async-function`
-switched off for `packages/delegates/src/{domain,runtime}/**`,
-`src/layers.ts` and `test-support/**`. This note records why, and what closes it.
+The `effectNative` migration left `async-function` switched off for
+`packages/delegates/src/{domain,runtime}/**`, `src/layers.ts` and
+`test-support/**`. `oxlint.config.ts` holds the override. This note records why,
+and what closes it.
 
 ## Why the rule stops there
 
