@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { String as EffectString } from "effect";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import type { Component } from "@earendil-works/pi-tui";
 import { makeBorderedBox } from "./bordered-box.ts";
@@ -35,15 +36,15 @@ it("renders top and bottom borders with the content rail-wrapped between them", 
 
 it("embeds the label in the top border when there is room", () => {
   const out = makeBorderedBox(lines(["hi"]), plainTheme, { label: "hello" }).render(40);
-  assert.strictEqual(out[0]!.includes("─── hello ─────"), true);
-  assert.strictEqual(out[0]!.startsWith("╭"), true);
-  assert.strictEqual(out[0]!.endsWith("╮"), true);
+  assert.strictEqual(EffectString.includes(out[0]!, "─── hello ─────"), true);
+  assert.strictEqual(EffectString.startsWith(out[0]!, "╭"), true);
+  assert.strictEqual(EffectString.endsWith(out[0]!, "╮"), true);
 });
 
 it("omits the label when the box is too narrow", () => {
   const out = makeBorderedBox(lines(["hi"]), plainTheme, { label: "hello" }).render(7);
   assert.strictEqual(out[0], "╭─────╮");
-  assert.strictEqual(out[0]!.includes("hello"), false);
+  assert.strictEqual(EffectString.includes(out[0]!, "hello"), false);
 });
 
 it("truncates long body lines to the content width", () => {
@@ -56,15 +57,15 @@ it("applies the background token to every rendered line", () => {
   const out = makeBorderedBox(lines(["hi"]), markerTheme, { bg: "customMessageBg" }).render(12);
   assert.strictEqual(out.length, 3);
   for (const line of out) {
-    assert.strictEqual(line.startsWith("[customMessageBg]"), true);
-    assert.strictEqual(line.endsWith("[/customMessageBg]"), true);
+    assert.strictEqual(EffectString.startsWith(line, "[customMessageBg]"), true);
+    assert.strictEqual(EffectString.endsWith(line, "[/customMessageBg]"), true);
   }
 });
 
 it("paints the border with the configured color token", () => {
   const out = makeBorderedBox(lines(["hi"]), markerTheme, { color: "warning" }).render(12);
-  assert.strictEqual(out[0]!.includes("<warning>╭"), true);
-  assert.strictEqual(out[0]!.includes("<accent>"), false);
+  assert.strictEqual(EffectString.includes(out[0]!, "<warning>╭"), true);
+  assert.strictEqual(EffectString.includes(out[0]!, "<accent>"), false);
 });
 
 it("pads the content by the configured padding", () => {

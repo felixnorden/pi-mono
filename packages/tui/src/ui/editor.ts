@@ -8,7 +8,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { Color, EditorTheme, TUI } from "@earendil-works/pi-tui";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { Result } from "effect";
+import { Option, Result, String as EffectString } from "effect";
 import {
   inspectAutocompleteInternals,
   type AutocompleteInternals,
@@ -110,7 +110,14 @@ function roundedBorder(
   status?: BorderStatus,
 ): string {
   const scrollLabel =
-    sourceLine === undefined ? undefined : stripAnsi(sourceLine).match(/([↑↓]\s+\d+\s+more)/)?.[1];
+    sourceLine === undefined
+      ? undefined
+      : Option.getOrUndefined(
+          Option.map(
+            EffectString.match(stripAnsi(sourceLine), /([↑↓]\s+\d+\s+more)/),
+            (matches) => matches[1],
+          ),
+        );
   const statusText =
     status === undefined ? undefined : resolveBorderStatus(status, width, modeGlyph);
   const state: BorderState = {
@@ -129,7 +136,7 @@ function roundedBorder(
   if (kind === "top" && hasStatus && visibleWidth(label) > 0) {
     const dashes = inner - 2 - visibleWidth(label) - 1;
     if (dashes >= 0) {
-      return paint("╭─ ") + label + paint(` ${"─".repeat(dashes)}`) + paint("╮");
+      return paint("╭─ ") + label + paint(` ${EffectString.repeat("─", dashes)}`) + paint("╮");
     }
   }
   const frame = buildBoxFrame(width, {
@@ -333,21 +340,21 @@ export class TuiEditor extends CustomEditor {
     const flat = this.getText();
     const startIdx = this.absoluteIndex(range.start);
     const endIdx = this.absoluteIndex(range.end);
-    this.setText(flat.slice(0, startIdx) + flat.slice(endIdx));
+    this.setText(EffectString.slice(flat, 0, startIdx) + EffectString.slice(flat, endIdx));
     // setText resets the cursor to the end; restore it to the range start.
     this.moveCursorTo(range.start);
   }
 
   yankRange(range: Range): string {
     const flat = this.getText();
-    return flat.slice(this.absoluteIndex(range.start), this.absoluteIndex(range.end));
+    return EffectString.slice(flat, this.absoluteIndex(range.start), this.absoluteIndex(range.end));
   }
 
   replaceRange(range: Range, text: string): void {
     const flat = this.getText();
     const startIdx = this.absoluteIndex(range.start);
     const endIdx = this.absoluteIndex(range.end);
-    this.setText(flat.slice(0, startIdx) + text + flat.slice(endIdx));
+    this.setText(EffectString.slice(flat, 0, startIdx) + text + EffectString.slice(flat, endIdx));
     this.moveCursorTo(range.start);
   }
 

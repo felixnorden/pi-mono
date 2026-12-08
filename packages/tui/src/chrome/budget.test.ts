@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
-import { Arbitrary, Schema, Record as EffectRecord } from "effect";
+import { Arbitrary, Schema, Record as EffectRecord, String as EffectString } from "effect";
 import { segmentPlanArbitrary } from "../../test-support/generators.ts";
 import { composeLine, fitSurface, type Decision } from "./budget.ts";
 import type { SegmentDeclaration, Degradation } from "./declarations.ts";
@@ -102,7 +102,7 @@ it("truncates a truncate segment to its grant and never below minWidth", () => {
   assert.strictEqual(decisions.length, 1);
   assert.strictEqual(decisions[0]!.action, "truncate");
   assert.strictEqual(width(decisions[0]!.text), 8);
-  assert.ok(decisions[0]!.text.endsWith("..."));
+  assert.ok(EffectString.endsWith(decisions[0]!.text, "..."));
 });
 
 it("a drop segment is never truncated; a truncate segment drops only below its floor", () => {
@@ -199,8 +199,8 @@ it("keeps the right-aligned group on the right and counts its separator once", (
   );
   const composed = composeLine(decisions, 10);
   assert.strictEqual(width(composed), 10);
-  assert.ok(composed.startsWith("abcd"));
-  assert.ok(composed.endsWith("xx yy"));
+  assert.ok(EffectString.startsWith(composed, "abcd"));
+  assert.ok(EffectString.endsWith(composed, "xx yy"));
 
   // Act/Assert: one column less drops the lowest-priority right segment and
   // the composed line still fits (padded between the groups).

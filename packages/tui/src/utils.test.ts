@@ -1,6 +1,7 @@
 /* oxlint-disable effecttsgo/node-builtin-import -- the test reads the tree outside the runtime graph */
 /* oxlint-disable effecttsgo/process-env -- these tests pin the home the runner started with, so they read the live environment */
 import { afterEach, assert, it, vi } from "@effect/vitest";
+import { String as EffectString } from "effect";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -65,7 +66,7 @@ it("truncatePath keeps the first and trailing segments", () => {
 it("truncatePath measures wide characters in columns", () => {
   const result = truncatePath("~/界/界界界/界界", 10);
   assert.isAtMost(visibleWidth(result), 10);
-  assert.ok(result.includes("..."));
+  assert.ok(EffectString.includes(result, "..."));
 });
 
 it("fmtTokens uses plain digits below 1k and scales above", () => {
@@ -143,7 +144,7 @@ it.prop(
   { path: pathArbitrary },
   ({ path }) => {
     for (const character of truncatePath(path.path, path.maxLen)) {
-      assert(character === "." || path.path.includes(character));
+      assert(character === "." || EffectString.includes(path.path, character));
     }
   },
   { arbitrary: { runs: PROPERTY_RUNS } },

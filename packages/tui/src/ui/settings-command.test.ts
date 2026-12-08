@@ -3,7 +3,7 @@
 /* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it } from "@effect/vitest";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
-import { Effect, Schema, Record as EffectRecord } from "effect";
+import { Effect, Schema, Record as EffectRecord, String as EffectString } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 /* oxlint-disable-next-line effecttsgo/node-builtin-import -- the test joins a path outside the runtime graph */
@@ -75,13 +75,13 @@ const makeUi = (
 const rendered = (ui: SettingsUiHandle): readonly string[] => ui.render(RENDER_WIDTH);
 
 const selectedShows = (ui: SettingsUiHandle, label: string): boolean =>
-  rendered(ui).some((line) => line.includes(`→ ${label}`));
+  rendered(ui).some((line) => EffectString.includes(line, `→ ${label}`));
 
 const activeTab = (ui: SettingsUiHandle): string | undefined => {
-  const line = rendered(ui).find((l) => l.includes("["));
+  const line = rendered(ui).find((l) => EffectString.includes(l, "["));
   if (line === undefined || line === "") return undefined;
   for (const tab of ["General", "Compaction", "Icons", "Footer", "Telemetry"] as const) {
-    if (line.includes(`[${tab}]`)) return tab;
+    if (EffectString.includes(line, `[${tab}]`)) return tab;
   }
   return undefined;
 };
@@ -101,7 +101,9 @@ it("renders the Vim mode item on the features tab showing Off by default", () =>
   const { ui } = makeUi();
   const lines = rendered(ui);
   assert.strictEqual(
-    lines.some((line) => line.includes("Vim mode") && line.includes("Off")),
+    lines.some(
+      (line) => EffectString.includes(line, "Vim mode") && EffectString.includes(line, "Off"),
+    ),
     true,
   );
 });
@@ -114,7 +116,9 @@ it("Space toggles vim on and reports the change", () => {
   assert.strictEqual(changes[0]!.vim, true);
   assert.strictEqual(changes[0]!.enabled, true); // other fields untouched
   assert.strictEqual(
-    rendered(ui).some((line) => line.includes("Vim mode") && line.includes("On")),
+    rendered(ui).some(
+      (line) => EffectString.includes(line, "Vim mode") && EffectString.includes(line, "On"),
+    ),
     true,
   );
 });
@@ -362,7 +366,7 @@ it("the Compaction tab is hidden when the tracker extension is not loaded", () =
   ui.handleInput("l");
   assert.strictEqual(activeTab(ui), "Icons");
   assert.strictEqual(
-    rendered(ui).some((line) => line.includes("Smart compaction")),
+    rendered(ui).some((line) => EffectString.includes(line, "Smart compaction")),
     false,
   );
 });
@@ -383,7 +387,7 @@ it("the Compaction tab shows nine rows with the vocabulary labels", () => {
     "Max items judged",
   ]) {
     assert.strictEqual(
-      lines.some((line) => line.includes(label)),
+      lines.some((line) => EffectString.includes(line, label)),
       true,
     );
   }
@@ -435,7 +439,10 @@ it("the classifier row shows the label of the chosen model", () => {
   selectCompactionRow(ui, "classifier");
   const lines = rendered(ui);
   assert.strictEqual(
-    lines.some((line) => line.includes("Compaction classifier") && line.includes("Safe")),
+    lines.some(
+      (line) =>
+        EffectString.includes(line, "Compaction classifier") && EffectString.includes(line, "Safe"),
+    ),
     true,
   );
 });
@@ -455,7 +462,9 @@ it("the needs-context probability row shows the current value with two decimals"
   goToCompaction(ui);
   assert.strictEqual(
     rendered(ui).some(
-      (line) => line.includes("Needs-context probability") && line.includes("0.70"),
+      (line) =>
+        EffectString.includes(line, "Needs-context probability") &&
+        EffectString.includes(line, "0.70"),
     ),
     true,
   );
@@ -491,7 +500,9 @@ it("the minimum answer confidence row shows the current value with two decimals"
   goToCompaction(ui);
   assert.strictEqual(
     rendered(ui).some(
-      (line) => line.includes("Minimum answer confidence") && line.includes("0.70"),
+      (line) =>
+        EffectString.includes(line, "Minimum answer confidence") &&
+        EffectString.includes(line, "0.70"),
     ),
     true,
   );
@@ -526,7 +537,9 @@ it("the max items judged row shows the integer value", () => {
   });
   goToCompaction(ui);
   assert.strictEqual(
-    rendered(ui).some((line) => line.includes("Max items judged") && line.includes("3")),
+    rendered(ui).some(
+      (line) => EffectString.includes(line, "Max items judged") && EffectString.includes(line, "3"),
+    ),
     true,
   );
 });
@@ -566,7 +579,7 @@ it("the four threshold rows show their configured values", () => {
   goToCompaction(ui);
   const lines = rendered(ui);
   const shows = (label: string, value: string): boolean =>
-    lines.some((line) => line.includes(label) && line.includes(value));
+    lines.some((line) => EffectString.includes(line, label) && EffectString.includes(line, value));
   assert.strictEqual(shows("Compaction minimum (tokens)", "120000"), true);
   assert.strictEqual(shows("Compaction minimum (window fraction)", "0.25"), true);
   assert.strictEqual(shows("Context warning (tokens)", "500000"), true);

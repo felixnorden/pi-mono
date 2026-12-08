@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Match, Schema } from "effect";
+import { Context, Effect, Layer, Match, Option, Schema, String as EffectString } from "effect";
 import {
   GitExecutionService,
   type CommandResult,
@@ -79,8 +79,8 @@ const BEHIND_PATTERN = /\bbehind (\d+)/;
  * without an `...upstream` reference), and ahead/behind divergence counts.
  */
 export function parseBranchLine(line: string): ParsedBranch {
-  const branchPart = line.startsWith("## ") ? line.slice(3) : line;
-  if (branchPart.startsWith("HEAD (no branch)")) {
+  const branchPart = EffectString.startsWith(line, "## ") ? EffectString.slice(line, 3) : line;
+  if (EffectString.startsWith(branchPart, "HEAD (no branch)")) {
     return ParsedBranch.make({ detached: true, name: undefined, ahead: 0, behind: 0 });
   }
   const nameMatch = BRANCH_NAME_PATTERN.exec(branchPart);
@@ -170,9 +170,9 @@ export const withStatus = (status: GitStatus, change: StatusChange): GitStatus =
 export function parseFileLines(lines: ReadonlyArray<string>): FileCounts {
   const counts = FileCounts.empty();
   for (const line of lines) {
-    if (line.length < 3 || line.startsWith("#")) continue; // skip empty and header lines
-    const x = line.charAt(0);
-    const y = line.charAt(1);
+    if (line.length < 3 || EffectString.startsWith(line, "#")) continue; // skip empty and header lines
+    const x = Option.getOrElse(EffectString.charAt(line, 0), () => "");
+    const y = Option.getOrElse(EffectString.charAt(line, 1), () => "");
     if (x === "U" || y === "U" || (x === "C" && y === "C")) counts.conflicted++;
     else if (x === "?" && y === "?") counts.untracked++;
     else if (x === "R") counts.renamed++;
@@ -190,8 +190,8 @@ export function parseFileLines(lines: ReadonlyArray<string>): FileCounts {
  * (no stashes) yields 0. The count contract only — subjects are not parsed.
  */
 export function parseStashCount(output: string): number {
-  if (output.trim() === "") return 0;
-  return output.split("\n").filter((line) => line.trim() !== "").length;
+  if (EffectString.trim(output) === "") return 0;
+  return EffectString.split(output, "\n").filter((line) => EffectString.trim(line) !== "").length;
 }
 
 // ---------------------------------------------------------------------------
@@ -277,7 +277,7 @@ export class GitStatusService extends Context.Service<
         cwd: string,
       ): Effect.fn.Return<PrimaryOutcome, GitStatusError> {
         if (primary.exitCode !== 0) {
-          if (primary.stdout.trim() === "") {
+          if (EffectString.trim(primary.stdout) === "") {
             // Not a repository / no output: silent empty status.
             return TerminalOutcome.make({ status: GitStatus.empty() });
           }
@@ -290,8 +290,8 @@ export class GitStatusService extends Context.Service<
         }
 
         let status = GitStatus.empty();
-        const lines = primary.stdout.split("\n");
-        const branchLine = lines.find((line) => line.startsWith("## "));
+        const lines = EffectString.split(primary.stdout, "\n");
+        const branchLine = lines.find((line) => EffectString.startsWith(line, "## "));
         if (isNonEmptyString(branchLine)) {
           const parsed = parseBranchLine(branchLine);
           if (parsed.detached) {
@@ -331,14 +331,14 @@ export class GitStatusService extends Context.Service<
         const result = yield* git(["rev-parse", "HEAD"], cwd).pipe(
           Effect.orElseSucceed(() => ({ stdout: "", exitCode: 0 })),
         );
-        return result.stdout.trim() || null;
+        return EffectString.trim(result.stdout) || null;
       });
 
       const readCommitTag = Effect.fn("GitStatusService.readCommitTag")(function* (cwd: string) {
         const result = yield* git(["describe", "--tags", "--exact-match", "HEAD"], cwd).pipe(
           Effect.orElseSucceed(() => ({ stdout: "", exitCode: 0 })),
         );
-        return result.stdout.trim() || null;
+        return EffectString.trim(result.stdout) || null;
       });
 
       const read = Effect.fn("GitStatusService.read")(function* (

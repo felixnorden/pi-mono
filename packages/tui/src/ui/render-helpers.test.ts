@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { String as EffectString } from "effect";
 import { PROPERTY_RUNS, themeDouble } from "@ftrdotdev/pi-test-kit";
 import { barArbitrary, barPairArbitrary } from "../../test-support/generators.ts";
 import type { IconMode } from "../config.ts";
@@ -54,7 +55,7 @@ it("renders context occupancy as tokens over window", () => {
 });
 
 /** The cells between the dim brackets; the identity theme leaves them plain. */
-const barBody = (rendered: string): string => rendered.slice(1, -1);
+const barBody = (rendered: string): string => EffectString.slice(rendered, 1, -1);
 
 /** Cells of `rendered` that equal the glyph the bar fills with at 100 %. */
 const filledCells = (rendered: string, barWidth: number, mode: IconMode): number => {
@@ -73,7 +74,8 @@ it.prop(
     const filled = Array.from(body).filter((cell) => cell === filledGlyph).length;
     assert.strictEqual(
       body,
-      filledGlyph!.repeat(filled) + emptyGlyph!.repeat(bar.barWidth - filled),
+      EffectString.repeat(filledGlyph!, filled) +
+        EffectString.repeat(emptyGlyph!, bar.barWidth - filled),
     );
   },
   { arbitrary: { runs: PROPERTY_RUNS } },

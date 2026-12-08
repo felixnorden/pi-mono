@@ -1,7 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
-import { Effect } from "effect";
+import { Effect, String as EffectString } from "effect";
 import { VimRouter } from "../vim/vim-router.ts";
 import { makeRowList, SELECTION_MARKER, type SelectableRow } from "./row-list.ts";
 
@@ -43,7 +43,9 @@ it("renders one line per row in order with the house cursor on the selected row"
   const list = makeRowList({ rows: () => rows(["r1", "r2", "r3"]), theme });
   const lines = list.render(40);
   assert.deepStrictEqual(lines, ["→ r1", "  r2", "  r3"]);
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(lines[0]?.startsWith(SELECTION_MARKER));
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(!(lines[1]?.startsWith(SELECTION_MARKER) ?? false));
   assert.ok(calls.some((call) => call.options?.bg === "selectedBg"));
 });
@@ -120,7 +122,12 @@ it("selection survives a replaced row set and falls back to the nearest survivor
   const lines = list.render(40);
   assert.strictEqual(list.selectedId(), "r3");
   assert.strictEqual(changes.filter((id) => id === "r3").length, 1);
-  assert.ok(lines.some((line) => line.startsWith(SELECTION_MARKER) && line.includes("r3")));
+  assert.ok(
+    lines.some(
+      (line) =>
+        EffectString.startsWith(line, SELECTION_MARKER) && EffectString.includes(line, "r3"),
+    ),
+  );
 });
 
 it("an empty row list renders nothing and ignores input", () => {
@@ -187,9 +194,11 @@ it("a content change under stable identities renders fresh without invalidate", 
     rows: () => [{ id: "r1", lines: [content] }],
     theme: plainTheme,
   });
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(list.render(40)[0]?.includes("first"));
   content = "second";
   const lines = list.render(40);
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(lines[0]?.includes("second"), lines[0]);
 });
 
@@ -208,15 +217,15 @@ it("a group span keeps its children inside the window when the parent sits at th
   const lines = list.render(40);
   assert.strictEqual(lines.length, 4);
   assert.ok(
-    lines.some((line) => line.includes("→ parent")),
+    lines.some((line) => EffectString.includes(line, "→ parent")),
     lines.join("\n"),
   );
   assert.ok(
-    lines.some((line) => line.includes("child 0")),
+    lines.some((line) => EffectString.includes(line, "child 0")),
     lines.join("\n"),
   );
   assert.ok(
-    lines.some((line) => line.includes("child 1")),
+    lines.some((line) => EffectString.includes(line, "child 1")),
     lines.join("\n"),
   );
 });
@@ -230,7 +239,13 @@ it("the cursor stays inside maxLines and the list scrolls", () => {
   list.select("row 11");
   const lines = list.render(40);
   assert.strictEqual(lines.length, 5);
-  assert.ok(lines.some((line) => line.startsWith(SELECTION_MARKER) && line.includes("row 11")));
+  assert.ok(
+    lines.some(
+      (line) =>
+        EffectString.startsWith(line, SELECTION_MARKER) && EffectString.includes(line, "row 11"),
+    ),
+  );
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(!(lines[0]?.includes("row 0") ?? false), lines.join("\n"));
 });
 
@@ -244,8 +259,8 @@ it("the window keeps an expanded row's detail span visible", () => {
   list.select("r7");
   const lines = list.render(40);
   assert.strictEqual(lines.length, 4);
-  assert.ok(lines.some((line) => line.includes("→ r7")));
-  assert.ok(lines.some((line) => line.includes("detail three")));
+  assert.ok(lines.some((line) => EffectString.includes(line, "→ r7")));
+  assert.ok(lines.some((line) => EffectString.includes(line, "detail three")));
 });
 
 it("a distant parent does not push the selected child out of the window", () => {
@@ -263,7 +278,7 @@ it("a distant parent does not push the selected child out of the window", () => 
   const lines = list.render(40);
   assert.strictEqual(lines.length, 5);
   assert.ok(
-    lines.some((line) => line.includes("→   child 19")),
+    lines.some((line) => EffectString.includes(line, "→   child 19")),
     lines.join("\n"),
   );
 });

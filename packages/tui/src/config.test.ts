@@ -3,7 +3,15 @@
 /* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it } from "@effect/vitest";
 import { jsonText, jsonValue, PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
-import { Effect, PlatformError, Result, Schema, Record as EffectRecord } from "effect";
+import {
+  Effect,
+  Option,
+  PlatformError,
+  Result,
+  Schema,
+  Record as EffectRecord,
+  String as EffectString,
+} from "effect";
 import * as FileSystem from "effect/FileSystem";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 /* oxlint-disable-next-line effecttsgo/node-builtin-import -- the test joins a path outside the runtime graph */
@@ -92,10 +100,13 @@ it("every registry key exists in the schema and every schema flag maps to a fact
 
   // Assert: every registry key resolves in the decoded config.
   for (const key of registryKeys) {
-    const container = key.startsWith("footerSegments.")
+    const container = EffectString.startsWith(key, "footerSegments.")
       ? decoded.footerSegments
       : decoded.telemetry;
-    const flag = key.slice(key.indexOf(".") + 1);
+    const flag = EffectString.slice(
+      key,
+      Option.getOrElse(EffectString.indexOf(key, "."), () => -1) + 1,
+    );
     assert.strictEqual(typeof (container as Record<string, unknown>)[flag], "boolean", key);
   }
 
@@ -150,8 +161,8 @@ function makeMemFs(init: Record<string, string> = {}, dirs: ReadonlyArray<string
           let current = path;
           while (current !== "/" && current !== ".") {
             dirSet.add(current);
-            const idx = current.lastIndexOf("/");
-            current = idx <= 0 ? "/" : current.slice(0, idx);
+            const idx = Option.getOrElse(EffectString.lastIndexOf(current, "/"), () => -1);
+            current = idx <= 0 ? "/" : EffectString.slice(current, 0, idx);
           }
           dirSet.add(current);
         } else {
@@ -458,7 +469,7 @@ it.effect("save round-trips the vim field", () =>
     );
     assert.strictEqual(cfg.vim, true);
     const encoded = mem.files.get(TEST_PATH)!;
-    assert.strictEqual(encoded.includes('"vim": true'), true);
+    assert.strictEqual(EffectString.includes(encoded, '"vim": true'), true);
   }),
 );
 

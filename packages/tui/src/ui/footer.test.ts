@@ -4,7 +4,7 @@
 import { afterEach, assert, beforeEach, it, vi } from "@effect/vitest";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import { footerCtxDouble, stubChromePort } from "../../test-support/doubles.ts";
-import { Effect } from "effect";
+import { Effect, String as EffectString } from "effect";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { GitStatus } from "../commands/git-status.ts";
 import type { TuiConfig } from "../config.ts";
@@ -423,10 +423,10 @@ it.effect("the footer never renders work-state words", () => {
     const line1 = (yield* svc.render(80))[0]!;
 
     // Assert: work state is pi's editor indicator, not a footer word.
-    assert.ok(!line1.includes("working"));
-    assert.ok(!line1.includes("waiting"));
-    assert.ok(!line1.includes("done"));
-    assert.ok(line1.includes("2s"));
+    assert.ok(!EffectString.includes(line1, "working"));
+    assert.ok(!EffectString.includes(line1, "waiting"));
+    assert.ok(!EffectString.includes(line1, "done"));
+    assert.ok(EffectString.includes(line1, "2s"));
   }).pipe(Effect.provide(FooterRenderService.layer(portFor({ state: () => liveState }))));
 });
 
@@ -475,7 +475,9 @@ it("keeps the context ratio at 30 columns before any tokens are counted", () => 
     // Assert: the highest-priority fact is kept, not dropped by its floor.
     assert.ok(context, `${tokens}: missing context decision`);
     assert.notStrictEqual(context.action, "drop", `${tokens}: context dropped`);
-    assert.ok(composeLine([context], 30).includes(tokens === null ? "—/200k" : "0/200k"));
+    assert.ok(
+      EffectString.includes(composeLine([context], 30), tokens === null ? "—/200k" : "0/200k"),
+    );
   }
 });
 
@@ -496,7 +498,7 @@ it("keeps every non-off thinking level, including low and max", () => {
     // Assert: the label is present, not dropped below its floor.
     assert.ok(thinking, `${effort}: missing thinking decision`);
     assert.notStrictEqual(thinking.action, "drop", `${effort}: dropped`);
-    assert.ok(thinking.text.includes(effort), `${effort}: missing label`);
+    assert.ok(EffectString.includes(thinking.text, effort), `${effort}: missing label`);
   }
 });
 
@@ -518,7 +520,7 @@ it.effect("styles the line-2 separators with the theme's dim token", () => {
 
     // Assert: the stats pipe and both dots (model identity and the thinking
     // separator) are painted dim by the service wiring.
-    assert.ok(line.includes("↑"));
+    assert.ok(EffectString.includes(line, "↑"));
     assert.ok(dims.includes(" | "));
     assert.ok(dims.filter((text) => text === " · ").length >= 2);
   }).pipe(Effect.provide(FooterRenderService.layer(themedPort(spyTheme))));
@@ -552,15 +554,15 @@ it.effect("FooterRenderService.render re-invokes the live getters on every run",
     const svc = yield* FooterRenderService;
 
     const withContext = yield* svc.render(80);
-    assert.ok(withContext[0]!.includes("100k/200k"));
+    assert.ok(EffectString.includes(withContext[0]!, "100k/200k"));
 
     liveConfig = {
       ...config,
       footerSegments: { ...config.footerSegments, context: false },
     };
     const withoutContext = yield* svc.render(80);
-    assert.ok(!withoutContext[0]!.includes("100k/200k"));
-    assert.ok(withoutContext[0]!.includes("feature/refactor"));
+    assert.ok(!EffectString.includes(withoutContext[0]!, "100k/200k"));
+    assert.ok(EffectString.includes(withoutContext[0]!, "feature/refactor"));
   }).pipe(Effect.provide(footerLayer(() => liveConfig)));
 });
 
@@ -711,13 +713,13 @@ it.effect("the split yields before the total on narrow widths", () => {
     const wide = (yield* packSvc.render(40))[0]!;
 
     // Narrow: the split (priority 6) drops, the total (priority 12) survives.
-    assert.ok(narrow.includes("▶"));
-    assert.ok(!narrow.includes("✻"));
-    assert.ok(!narrow.includes("⚙"));
+    assert.ok(EffectString.includes(narrow, "▶"));
+    assert.ok(!EffectString.includes(narrow, "✻"));
+    assert.ok(!EffectString.includes(narrow, "⚙"));
     // Wide: both parts render.
-    assert.ok(wide.includes("▶"));
-    assert.ok(wide.includes("✻"));
-    assert.ok(wide.includes("⚙"));
+    assert.ok(EffectString.includes(wide, "▶"));
+    assert.ok(EffectString.includes(wide, "✻"));
+    assert.ok(EffectString.includes(wide, "⚙"));
     // The renderer must read the faked system Date and leave it alone; the
     // `Clock` service would read the real time this test never fakes.
     // oxlint-disable-next-line effecttsgo/global-date-in-effect -- the test fakes `Date` and asserts the render leaves it alone
