@@ -145,7 +145,14 @@ export default defineConfig({
       // "Retry on the `Clock`"). Only the two Promise-shaped rules stop here:
       // the data-helper rules still apply, because nothing about the host makes
       // `String.includes` unavoidable.
-      files: ["packages/*/src/extension/**"],
+      // The two extension entry points and the tool implementation sit outside
+      // `src/extension/`, but they are the same `pi.on` and `execute` callbacks.
+      files: [
+        "packages/*/src/extension/**",
+        "packages/tracker/src/index.ts",
+        "packages/tui/src/index.ts",
+        "packages/tui/src/ui/preview.ts",
+      ],
       rules: {
         "effecttsgo/async-function": "off",
         "effecttsgo/new-promise": "off",
