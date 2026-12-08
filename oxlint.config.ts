@@ -103,9 +103,6 @@ export default defineConfig({
     // call as data-last, so call sites such as `readDelegatesConfig(dir)` would
     // return a function at runtime. The rule also has no allow-list option.
     "effecttsgo/missing-pipeable-signature": "off",
-    // Migration work list. Delete an entry in the slice that converts its sites;
-    // `docs/handoffs/effect-native-lint.md` holds the slice table.
-    "effecttsgo/async-function": "off", // 356 sites, slice 16
   },
   overrides: [
     {
@@ -157,6 +154,30 @@ export default defineConfig({
         "effecttsgo/async-function": "off",
         "effecttsgo/new-promise": "off",
       },
+    },
+    {
+      // The whole delegates domain is the Promise side of one port boundary.
+      // Its ports are released third-party interfaces that resolve promises:
+      // `Harness.commit(change: (tx: Tx) => T | Promise<T>)`, `Tx`'s methods,
+      // and `ToolRegistration.execute()` in `@earendil-works/pi-durable`.
+      // `runtime/session.ts` mirrors them on purpose and bridges with
+      // `Effect.runPromise`, so the Effects live inside the port and the domain
+      // drives them with `await`, as the extension does.
+      //
+      // An `Effect.fn` here would wrap every port call in `Effect.tryPromise`
+      // without gaining an error channel or an interruption the released APIs
+      // accept. The proper boundary is a service per port, noted in
+      // `docs/handoffs/effect-port-services.md`.
+      //
+      // Only `async-function` stops at these paths. `new-promise` still applies:
+      // a hand-built promise is a choice, a port's promise is not.
+      files: [
+        "packages/delegates/src/domain/**",
+        "packages/delegates/src/runtime/**",
+        "packages/delegates/src/layers.ts",
+        "packages/delegates/test-support/**",
+      ],
+      rules: { "effecttsgo/async-function": "off" },
     },
   ],
 });
