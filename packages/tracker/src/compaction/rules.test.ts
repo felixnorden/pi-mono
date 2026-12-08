@@ -1,4 +1,6 @@
 import { assert, it } from "@effect/vitest";
+import { Array as EffectArray, Record as EffectRecord } from "effect";
+import { jsonText } from "@ftrdotdev/pi-test-kit";
 import type { CompactionCandidate } from "./candidate.ts";
 import {
   containsSymbol,
@@ -95,7 +97,7 @@ it("the legacy rows reproduce the frozen table on all sixteen fact combinations"
           const facts = { writes, reads, dependent, planDocument };
           const frozen = frozenRoute(facts);
           const renamed = { verdict: frozen.verdict, rule: RENAMED[frozen.rule] ?? frozen.rule };
-          assert.deepStrictEqual(route(legacyInput(facts)), renamed, JSON.stringify(facts));
+          assert.deepStrictEqual(route(legacyInput(facts)), renamed, jsonText(facts));
         }
       }
     }
@@ -196,9 +198,10 @@ const candidateOf = (overrides: Partial<CompactionCandidate>): CompactionCandida
 const probeOf = (files: Readonly<Record<string, string>>): FileProbe => ({
   read: (path) => files[path],
   findSymbol: (symbol) =>
-    Object.entries(files)
-      .filter(([, text]) => containsSymbol(text, symbol))
-      .map(([path]) => path),
+    EffectArray.map(
+      EffectArray.filter(EffectRecord.toEntries(files), ([, text]) => containsSymbol(text, symbol)),
+      ([path]) => path,
+    ),
 });
 
 const footprintWith = (overrides: Partial<BatchFootprint>): BatchFootprint => ({

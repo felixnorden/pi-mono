@@ -1,4 +1,6 @@
+/* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { assert, it } from "@effect/vitest";
+import { Array as EffectArray, String as EffectString } from "effect";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodePath from "@effect/platform-node/NodePath";
 import { MemoryStorage } from "@earendil-works/pi-durable";
@@ -316,8 +318,11 @@ suite((it) => {
           yield* clock.fire;
           const snapshot = yield* built.inspector.snapshot;
           assert.strictEqual(snapshot.revision, 1);
-          const failures = log.entries.filter(
-            (entry) => entry.code.startsWith("inspector.") && entry.code.endsWith("_failed"),
+          const failures = EffectArray.filter(
+            log.entries,
+            (entry) =>
+              EffectString.startsWith(entry.code, "inspector.") &&
+              EffectString.endsWith(entry.code, "_failed"),
           );
           assert.deepStrictEqual(failures, []);
           yield* close(built);
@@ -351,7 +356,10 @@ suite((it) => {
           assert.strictEqual(after.revision, before.revision);
           // The name is free to change: unwrapping at the log site or giving the
           // error a message both keep the detail, and the detail is the subject.
-          const failures = log.entries.filter((entry) => entry.code === "inspector.refresh_failed");
+          const failures = EffectArray.filter(
+            log.entries,
+            (entry) => entry.code === "inspector.refresh_failed",
+          );
           assert.strictEqual(failures.length, 1);
           assert.strictEqual(failures[0]?.level, "warn");
           assert.strictEqual(failures[0]?.fields.detail, "boom");

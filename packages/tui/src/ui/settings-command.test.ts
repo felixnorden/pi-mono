@@ -1,11 +1,20 @@
 // The round-trip test is its own entry point: it builds one config layer for one
 // scenario and provides it there, which is the pattern the rule allows.
 /* oxlint-disable effecttsgo/strict-effect-provide */
+/* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { assert, it } from "@effect/vitest";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
-import { Effect } from "effect";
+import {
+  Array as EffectArray,
+  Effect,
+  Schema,
+  Record as EffectRecord,
+  String as EffectString,
+  Option,
+} from "effect";
 import * as FileSystem from "effect/FileSystem";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+/* oxlint-disable-next-line effecttsgo/node-builtin-import -- the test joins a path outside the runtime graph */
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_CONFIG, TuiConfigService, type TuiConfig } from "../config.ts";
@@ -23,6 +32,9 @@ import {
 // Pass-through theme: selections and the active tab are detected via
 // plain-text markers ("→ " prefix, "[Tab]" brackets) in the render output.
 const theme = themeDouble();
+
+/** A JSON string as `unknown`: the saved file and the contract fixture it is pinned against. */
+const JsonText = Schema.fromJsonString(Schema.Unknown);
 
 const RENDER_WIDTH = 120;
 
@@ -71,13 +83,15 @@ const makeUi = (
 const rendered = (ui: SettingsUiHandle): readonly string[] => ui.render(RENDER_WIDTH);
 
 const selectedShows = (ui: SettingsUiHandle, label: string): boolean =>
-  rendered(ui).some((line) => line.includes(`→ ${label}`));
+  EffectArray.some(rendered(ui), (line) => EffectString.includes(line, `→ ${label}`));
 
 const activeTab = (ui: SettingsUiHandle): string | undefined => {
-  const line = rendered(ui).find((l) => l.includes("["));
+  const line = Option.getOrUndefined(
+    EffectArray.findFirst(rendered(ui), (l) => EffectString.includes(l, "[")),
+  );
   if (line === undefined || line === "") return undefined;
   for (const tab of ["General", "Compaction", "Icons", "Footer", "Telemetry"] as const) {
-    if (line.includes(`[${tab}]`)) return tab;
+    if (EffectString.includes(line, `[${tab}]`)) return tab;
   }
   return undefined;
 };
@@ -97,7 +111,10 @@ it("renders the Vim mode item on the features tab showing Off by default", () =>
   const { ui } = makeUi();
   const lines = rendered(ui);
   assert.strictEqual(
-    lines.some((line) => line.includes("Vim mode") && line.includes("Off")),
+    EffectArray.some(
+      lines,
+      (line) => EffectString.includes(line, "Vim mode") && EffectString.includes(line, "Off"),
+    ),
     true,
   );
 });
@@ -110,7 +127,10 @@ it("Space toggles vim on and reports the change", () => {
   assert.strictEqual(changes[0]!.vim, true);
   assert.strictEqual(changes[0]!.enabled, true); // other fields untouched
   assert.strictEqual(
-    rendered(ui).some((line) => line.includes("Vim mode") && line.includes("On")),
+    EffectArray.some(
+      rendered(ui),
+      (line) => EffectString.includes(line, "Vim mode") && EffectString.includes(line, "On"),
+    ),
     true,
   );
 });
@@ -256,7 +276,7 @@ const goToTab = (ui: SettingsUiHandle, times: number): void => {
 
 /** Walk the current tab's rows and assert the labels appear in this order. */
 const assertLabelOrder = (ui: SettingsUiHandle, labels: readonly string[]): void => {
-  labels.forEach((label, index) => {
+  EffectArray.forEach(labels, (label, index) => {
     if (index > 0) ui.handleInput("j");
     assert.strictEqual(selectedShows(ui, label), true, `${label} at position ${index}`);
   });
@@ -358,7 +378,7 @@ it("the Compaction tab is hidden when the tracker extension is not loaded", () =
   ui.handleInput("l");
   assert.strictEqual(activeTab(ui), "Icons");
   assert.strictEqual(
-    rendered(ui).some((line) => line.includes("Smart compaction")),
+    EffectArray.some(rendered(ui), (line) => EffectString.includes(line, "Smart compaction")),
     false,
   );
 });
@@ -379,7 +399,7 @@ it("the Compaction tab shows nine rows with the vocabulary labels", () => {
     "Max items judged",
   ]) {
     assert.strictEqual(
-      lines.some((line) => line.includes(label)),
+      EffectArray.some(lines, (line) => EffectString.includes(line, label)),
       true,
     );
   }
@@ -395,7 +415,7 @@ it("pressing enter toggles smart compaction On -> Off -> On", () => {
   ui.handleInput("\r");
   assert.strictEqual(changes.at(-1)?.smartCompaction.enabled, true);
   assert.deepStrictEqual(
-    changes.map((config) => config.smartCompaction.enabled),
+    EffectArray.map(changes, (config) => config.smartCompaction.enabled),
     [false, true],
   );
 });
@@ -431,7 +451,11 @@ it("the classifier row shows the label of the chosen model", () => {
   selectCompactionRow(ui, "classifier");
   const lines = rendered(ui);
   assert.strictEqual(
-    lines.some((line) => line.includes("Compaction classifier") && line.includes("Safe")),
+    EffectArray.some(
+      lines,
+      (line) =>
+        EffectString.includes(line, "Compaction classifier") && EffectString.includes(line, "Safe"),
+    ),
     true,
   );
 });
@@ -450,8 +474,11 @@ it("the needs-context probability row shows the current value with two decimals"
   });
   goToCompaction(ui);
   assert.strictEqual(
-    rendered(ui).some(
-      (line) => line.includes("Needs-context probability") && line.includes("0.70"),
+    EffectArray.some(
+      rendered(ui),
+      (line) =>
+        EffectString.includes(line, "Needs-context probability") &&
+        EffectString.includes(line, "0.70"),
     ),
     true,
   );
@@ -486,8 +513,11 @@ it("the minimum answer confidence row shows the current value with two decimals"
   });
   goToCompaction(ui);
   assert.strictEqual(
-    rendered(ui).some(
-      (line) => line.includes("Minimum answer confidence") && line.includes("0.70"),
+    EffectArray.some(
+      rendered(ui),
+      (line) =>
+        EffectString.includes(line, "Minimum answer confidence") &&
+        EffectString.includes(line, "0.70"),
     ),
     true,
   );
@@ -522,7 +552,10 @@ it("the max items judged row shows the integer value", () => {
   });
   goToCompaction(ui);
   assert.strictEqual(
-    rendered(ui).some((line) => line.includes("Max items judged") && line.includes("3")),
+    EffectArray.some(
+      rendered(ui),
+      (line) => EffectString.includes(line, "Max items judged") && EffectString.includes(line, "3"),
+    ),
     true,
   );
 });
@@ -562,7 +595,10 @@ it("the four threshold rows show their configured values", () => {
   goToCompaction(ui);
   const lines = rendered(ui);
   const shows = (label: string, value: string): boolean =>
-    lines.some((line) => line.includes(label) && line.includes(value));
+    EffectArray.some(
+      lines,
+      (line) => EffectString.includes(line, label) && EffectString.includes(line, value),
+    );
   assert.strictEqual(shows("Compaction minimum (tokens)", "120000"), true);
   assert.strictEqual(shows("Compaction minimum (window fraction)", "0.25"), true);
   assert.strictEqual(shows("Context warning (tokens)", "500000"), true);
@@ -638,16 +674,20 @@ it.effect(
       // The written file carries the same smart-compaction keys as the shared
       // contract fixture the tracker reader is pinned against.
       const savedText = yield* fs.readFileString(path);
-      const saved = JSON.parse(savedText) as { smartCompaction?: Record<string, unknown> };
+      const saved = (yield* Schema.decodeEffect(JsonText)(savedText)) as {
+        smartCompaction?: Record<string, unknown>;
+      };
       const fixtureText = yield* fs.readFileString(
         fileURLToPath(
           new URL("../../../tracker/test-fixtures/tui-config.contract.json", import.meta.url),
         ),
       );
-      const fixture = JSON.parse(fixtureText) as { smartCompaction?: Record<string, unknown> };
+      const fixture = (yield* Schema.decodeEffect(JsonText)(fixtureText)) as {
+        smartCompaction?: Record<string, unknown>;
+      };
       assert.deepStrictEqual(
-        Object.keys(saved.smartCompaction ?? {}).sort(),
-        Object.keys(fixture.smartCompaction ?? {}).sort(),
+        EffectRecord.keys(saved.smartCompaction ?? {}).sort(),
+        EffectRecord.keys(fixture.smartCompaction ?? {}).sort(),
       );
       assert.strictEqual(saved.smartCompaction?.["nudgeContextTokens"], 460_000);
       assert.strictEqual(saved.smartCompaction?.["nudgeContextFraction"], 0.75);
@@ -665,7 +705,7 @@ const probe = (
   getAllTools: () => readonly { name: string }[];
   getCommands: () => readonly { name: string; source: string }[];
 } => ({
-  getAllTools: () => tools.map((name) => ({ name })),
+  getAllTools: () => EffectArray.map(tools, (name) => ({ name })),
   getCommands: () => commands,
 });
 
@@ -719,7 +759,7 @@ const source = (available: readonly ClassifierDescriptor[]): ClassifierSource =>
 it("loadClassifierChoices prefers credential-available classifiers", async () => {
   const choices = await loadClassifierChoices(source([catalogModels[0]!, catalogModels[1]!]));
   assert.deepStrictEqual(
-    choices.map((choice) => choice.value),
+    EffectArray.map(choices, (choice) => choice.value),
     [null, "cloudflare-workers-ai/@cf/cloudflare/clef-flash", "typesafe/jev-latest"],
   );
   assert.strictEqual(choices[0]!.label, "Automatic (prefer Clef Flash, then Jev)");
@@ -729,7 +769,7 @@ it("loadClassifierChoices falls back to the full catalog when none are available
   const choices = await loadClassifierChoices(source([]));
   assert.strictEqual(choices.length, catalogModels.length + 1);
   assert.deepStrictEqual(
-    choices.map((choice) => choice.value),
+    EffectArray.map(choices, (choice) => choice.value),
     [
       null,
       "cloudflare-workers-ai/@cf/cloudflare/clef-flash",

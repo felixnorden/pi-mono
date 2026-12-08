@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/node-builtin-import -- a synchronous helper or host callback, with no Effect runtime to take Path or FileSystem from */
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -41,7 +42,7 @@ export const readVersionSignals = (
     if (path === undefined) return undefined;
     try {
       return Option.getOrUndefined(
-        Schema.decodeUnknownOption(ManifestSchema)(JSON.parse(readFileSync(path, "utf8"))),
+        Schema.decodeOption(Schema.fromJsonString(ManifestSchema))(readFileSync(path, "utf8")),
       );
     } catch {
       return undefined;

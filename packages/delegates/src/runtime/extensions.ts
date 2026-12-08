@@ -40,6 +40,7 @@ import type { SessionHandle } from "../runtime/handle.ts";
 import { nullLogSink, type LogSink } from "./log.ts";
 import type { SettleSignal } from "../domain/settlement.ts";
 import { systemTimers, type Timers } from "./clock.ts";
+import { Array as EffectArray } from "effect";
 import { mcpTool, type McpHost, type McpPresence } from "./mcp.ts";
 
 export interface RegistryDeps {
@@ -119,7 +120,7 @@ export const createDelegatesRegistry = (deps: RegistryDeps): DelegatesInstallati
           name: connection.namespace,
           description: `MCP server ${connection.server}`,
         },
-        tools: connection.tools.map((tool) =>
+        tools: EffectArray.map(connection.tools, (tool) =>
           mcpTool(connection, tool, {
             log: deps.log ?? nullLogSink,
             timers: deps.timers ?? systemTimers,
@@ -134,7 +135,7 @@ export const createDelegatesRegistry = (deps: RegistryDeps): DelegatesInstallati
   registry.install(
     defineExtension({
       name: GATE_GUARD_EXTENSION,
-      tools: (CodingTools.tools ?? []).map((tool) => gatedTool(tool)),
+      tools: EffectArray.map(CodingTools.tools ?? [], (tool) => gatedTool(tool)),
     }),
   );
   registry.install(

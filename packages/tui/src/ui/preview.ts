@@ -21,7 +21,17 @@
  * through the effect context captured there.
  */
 
-import { Context, Effect, Layer, Schema, Path, FileSystem, PlatformError } from "effect";
+import {
+  Context,
+  Effect,
+  Layer,
+  Schema,
+  Path,
+  FileSystem,
+  PlatformError,
+  Record as EffectRecord,
+  String as EffectString,
+} from "effect";
 import type { Component } from "@earendil-works/pi-tui";
 import type { ExtensionAPI, Theme } from "@earendil-works/pi-coding-agent";
 import {
@@ -41,6 +51,7 @@ import {
 import { makeBorderedBox } from "../components/bordered-box.ts";
 import { isNonEmptyString } from "../utils.ts";
 import { obj, str, type Static } from "@earendil-works/pi-schema";
+import { Array as EffectArray } from "effect";
 
 export const MAX_BYTES = 50 * 1024; // 50KB, matching the built-in read limits
 export const MAX_LINES = 2000;
@@ -72,9 +83,9 @@ const IMAGE_MIME_BY_EXT: Readonly<Record<string, string>> = {
  * case-insensitive.
  */
 export function mimeFromPath(path: string): string | undefined {
-  const lower = path.toLowerCase();
-  for (const [ext, mime] of Object.entries(IMAGE_MIME_BY_EXT)) {
-    if (lower.endsWith(ext)) return mime;
+  const lower = EffectString.toLowerCase(path);
+  for (const [ext, mime] of EffectRecord.toEntries(IMAGE_MIME_BY_EXT)) {
+    if (EffectString.endsWith(lower, ext)) return mime;
   }
   return undefined;
 }
@@ -196,9 +207,9 @@ export function capContent(
   const buf = new TextEncoder().encode(raw);
   const truncatedBytes = buf.length > maxBytes;
   let content = truncatedBytes ? new TextDecoder().decode(sliceUtf8(buf, maxBytes)) : raw;
-  const lines = content.split("\n");
+  const lines = EffectString.split(content, "\n");
   const truncatedLines = lines.length > maxLines;
-  if (truncatedLines) content = lines.slice(0, maxLines).join("\n");
+  if (truncatedLines) content = EffectArray.join(lines.slice(0, maxLines), "\n");
   return { content, truncated: truncatedBytes || truncatedLines };
 }
 
@@ -284,18 +295,19 @@ export class PreviewService extends Context.Service<
           raw: string,
           cwd: string,
         ): Effect.fn.Return<string, PlatformError.BadArgument> {
-          let ref = raw.trim();
-          if (ref.startsWith("@")) ref = ref.slice(1);
+          let ref = EffectString.trim(raw);
+          if (EffectString.startsWith(ref, "@")) ref = EffectString.slice(ref, 1);
           if (
             ref.length >= 2 &&
-            ((ref.startsWith('"') && ref.endsWith('"')) ||
-              (ref.startsWith("'") && ref.endsWith("'")))
+            ((EffectString.startsWith(ref, '"') && EffectString.endsWith(ref, '"')) ||
+              (EffectString.startsWith(ref, "'") && EffectString.endsWith(ref, "'")))
           ) {
-            ref = ref.slice(1, -1);
+            ref = EffectString.slice(ref, 1, -1);
           }
           if (ref === "~") return homedir();
-          if (ref.startsWith("~/")) return path.join(homedir(), ref.slice(2));
-          if (ref.startsWith("file://")) {
+          if (EffectString.startsWith(ref, "~/"))
+            return path.join(homedir(), EffectString.slice(ref, 2));
+          if (EffectString.startsWith(ref, "file://")) {
             const url = yield* Effect.try({
               try: () => new URL(ref),
               catch: () =>
@@ -409,8 +421,8 @@ export function renderBodyComponent(
   if (isMarkdown) {
     const content = expanded
       ? data.content
-      : data.content.split("\n").slice(0, collapsedLines).join("\n");
-    const lines = data.content.split("\n");
+      : EffectArray.join(EffectString.split(data.content, "\n").slice(0, collapsedLines), "\n");
+    const lines = EffectString.split(data.content, "\n");
     const note =
       expanded && data.truncated
         ? "\n... (truncated preview)"
@@ -422,13 +434,13 @@ export function renderBodyComponent(
 
   const lines = isNonEmptyString(data.lang)
     ? highlightCode(data.content, data.lang)
-    : data.content.split("\n");
+    : EffectString.split(data.content, "\n");
   const max = expanded ? lines.length : Math.min(collapsedLines, lines.length);
   const out = lines.slice(0, max);
   if (max < lines.length || data.truncated) {
     out.push(theme.fg("muted", `... (${lines.length - max} lines shown, expand to view all)`));
   }
-  return new Text(`\n${out.join("\n")}`, 0, 0);
+  return new Text(`\n${EffectArray.join(out, "\n")}`, 0, 0);
 }
 
 /**
@@ -624,7 +636,7 @@ export function registerPreview(
     description:
       "Display a file in the chat for the user to read (TUI only, not sent to the model).",
     handler: async (args, ctx) => {
-      const path = args.trim();
+      const path = EffectString.trim(args);
       if (path === "") {
         ctx.ui.notify("usage: /preview <path>", "warning");
         return;

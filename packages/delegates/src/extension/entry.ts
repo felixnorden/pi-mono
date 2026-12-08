@@ -1,9 +1,10 @@
+/* oxlint-disable effecttsgo/node-builtin-import -- a synchronous helper or host callback, with no Effect runtime to take Path or FileSystem from */
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { createCatalogue, type AgentDefinition } from "../domain/definitions.ts";
-import { Ref } from "effect";
+import { Array as EffectArray, Ref } from "effect";
 import { viewSession, type SessionView } from "../domain/view.ts";
 import { fileLogSink, errorFields, nullLogSink, type LogSink } from "../runtime/log.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
@@ -299,8 +300,10 @@ export const createDelegatesExtension =
       const failures = handle.runtime.mcp.failures;
       if (failures.length > 0) {
         ctx.ui.notify(
-          `MCP servers are not connected: ${failures.map((failure) => failure.server).join(", ")}. ` +
-            "The log has the reason; a definition that selects their tools fails at launch.",
+          `MCP servers are not connected: ${EffectArray.join(
+            EffectArray.map(failures, (failure) => failure.server),
+            ", ",
+          )}. ` + "The log has the reason; a definition that selects their tools fails at launch.",
           "warning",
         );
       }

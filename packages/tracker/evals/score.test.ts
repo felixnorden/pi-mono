@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/async-function, effecttsgo/global-json, effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-string -- imports no Effect module, so the Effect-native form is unavailable */
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import type { StoredAnswer, StoredCase } from "./case-file.ts";

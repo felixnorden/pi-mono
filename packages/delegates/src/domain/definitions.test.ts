@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import { createCatalogue, presets, type AgentDefinition } from "./definitions.ts";
 import { CODING_EXTENSION } from "./names.ts";
+import { Array as EffectArray } from "effect";
 
 const registered = (name: string): AgentDefinition => ({
   name,
@@ -12,7 +13,7 @@ const registered = (name: string): AgentDefinition => ({
 });
 
 const namesOf = (definitions: readonly AgentDefinition[]): readonly string[] =>
-  definitions.map((definition) => definition.name);
+  EffectArray.map(definitions, (definition) => definition.name);
 
 it("an empty catalogue is the presets and finds each by name", () => {
   const catalogue = createCatalogue();

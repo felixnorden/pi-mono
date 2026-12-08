@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Match, Option, Schema } from "effect";
+import { Array as EffectArray, Context, Effect, Layer, Match, Option, Schema } from "effect";
 import { formatItemRef } from "../core/deps.ts";
 import { buildView, type TrackerView } from "../core/view.ts";
 import { firstBoundaryOutcome, type BoundaryOutcome } from "./boundary.ts";
@@ -79,12 +79,14 @@ const openRefsOf = (view: TrackerView, listName: string): readonly string[] => {
   if (active === null) return [];
   // An item without a stored id cannot be named, so it is left out rather than
   // rendered as a placeholder the user could mistake for a real item.
-  const refs = active.remaining.flatMap((item) =>
+  const refs = EffectArray.flatMap(active.remaining, (item) =>
     item.id === undefined ? [] : [formatItemRef(listName, item.id)],
   );
   if (marker === null) return refs;
   const markerRef = marker.ref;
-  return refs.includes(markerRef) ? [markerRef, ...refs.filter((ref) => ref !== markerRef)] : refs;
+  return refs.includes(markerRef)
+    ? [markerRef, ...EffectArray.filter(refs, (ref) => ref !== markerRef)]
+    : refs;
 };
 
 /**
@@ -208,7 +210,7 @@ export class SettleDecider extends Context.Service<
             const batchTexts =
               head === undefined
                 ? []
-                : head.completed.flatMap((item) =>
+                : EffectArray.flatMap(head.completed, (item) =>
                     item.description === undefined ? [item.text] : [item.text, item.description],
                   );
             // The record names the raw row when the rule table ran, and the

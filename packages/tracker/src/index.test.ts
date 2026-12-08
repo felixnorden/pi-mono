@@ -1,3 +1,5 @@
+/* oxlint-disable effecttsgo/global-timers -- these waits run on real timers because they wait on a Promise-shaped host double, never on the test Clock */
+/* oxlint-disable effecttsgo/async-function -- these tests drive the promise-shaped bridge harness, so they keep the async form */
 /**
  * Bridge tests for `src/index.ts`. The store and the planner have their own
  * suites; these tests pin the thin wiring between them, including the result
@@ -5,6 +7,7 @@
  * contract broke once: the scalar form returned one `TodoItem`, the renderer
  * called `.map` on it, and the tool failed with `items.map is not a function`.
  */
+/* oxlint-disable effecttsgo/new-promise -- these doubles hold a Promise-shaped host API, so the promise is the double's contract */
 import {
   type AgentBeforeSettleEvent,
   type AgentToolResult,
@@ -22,10 +25,18 @@ import type {
   JsonObject,
 } from "@earendil-works/pi-ai";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
-import { Effect, Layer } from "effect";
+import {
+  Effect,
+  Layer,
+  Option,
+  Schema,
+  Record as EffectRecord,
+  String as EffectString,
+} from "effect";
 import * as FileSystem from "effect/FileSystem";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import { trackerApiDouble, trackerCtxDouble } from "../test-support/doubles.ts";
+/* oxlint-disable-next-line effecttsgo/node-builtin-import -- the test joins a path outside the runtime graph */
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -36,6 +47,7 @@ import {
 import tracker from "./index.ts";
 import { SettleDecider, type SettleDecision } from "./compaction/settle.ts";
 import type { TrackerToolDetails, TrackerToolParams } from "./presentation/tool-metadata.ts";
+import { Array as EffectArray } from "effect";
 
 /**
  * The variable `getAgentDir()` reads. Pi 1.0.2 does not re-export the
@@ -44,6 +56,7 @@ import type { TrackerToolDetails, TrackerToolParams } from "./presentation/tool-
 const AGENT_DIR_ENV = "PI_CODING_AGENT_DIR";
 
 /** The agent directory the runner started with; a stub must not outlive its test. */
+// oxlint-disable-next-line effecttsgo/process-env -- the module-load snapshot is the control the test compares against
 const AGENT_DIR_AT_MODULE_LOAD = process.env[AGENT_DIR_ENV];
 
 /** The console functions the runner started with; a capture must not outlive its test. */
@@ -112,7 +125,7 @@ const choiceResult = (
   confidence = 1,
 ): ClassifierResult => {
   const answers: Record<string, ClassifierChoiceAnswer> = {};
-  for (const key of Object.keys(context.questions)) {
+  for (const key of EffectRecord.keys(context.questions)) {
     answers[key] = {
       type: "choice",
       choice: needsMass >= 0.5 ? NEEDS_CONTEXT_LABEL : NEEDS_NONE_LABEL,
@@ -130,6 +143,9 @@ const choiceResult = (
   };
 };
 
+/** A JSON string as `unknown`: the text a temporary `tui.json` holds. */
+const JsonText = Schema.fromJsonString(Schema.Unknown);
+
 /** Create a temp agent directory (and optional `tui.json`) via the FileSystem service. */
 const prepareAgentDir = (config: unknown): Promise<string> =>
   Effect.runPromise(
@@ -137,7 +153,8 @@ const prepareAgentDir = (config: unknown): Promise<string> =>
       const fs = yield* FileSystem.FileSystem;
       const directory = yield* fs.makeTempDirectory({ prefix: "tracker-smart-compaction-" });
       if (config !== undefined) {
-        yield* fs.writeFileString(join(directory, "tui.json"), JSON.stringify(config));
+        const text = yield* Schema.encodeEffect(JsonText)(config);
+        yield* fs.writeFileString(join(directory, "tui.json"), text);
       }
       return directory;
     }).pipe(Effect.provide(NodeFileSystem.layer)),
@@ -308,10 +325,14 @@ const identityTheme = themeDouble();
 
 /** Render a tool call through the registered `renderCall`. */
 const renderCallText = (harness: Harness, args: unknown): string =>
-  harness.tool.renderCall!(args as never, identityTheme, harness.ctx as never)
-    .render(400)
-    .join("\n")
-    .replace(/\s+/g, " ");
+  EffectString.replace(
+    EffectArray.join(
+      harness.tool.renderCall!(args as never, identityTheme, harness.ctx as never).render(400),
+      "\n",
+    ),
+    /\s+/g,
+    " ",
+  );
 
 /** Render a tool result through the registered `renderResult`. */
 const renderList = (
@@ -319,15 +340,19 @@ const renderList = (
   result: AgentToolResult<TrackerToolDetails>,
   expanded: boolean,
 ): string =>
-  harness.tool.renderResult!(
-    result,
-    { expanded, isPartial: false },
-    identityTheme,
-    harness.ctx as never,
-  )
-    .render(400)
-    .join("\n")
-    .replace(/\s+/g, " ");
+  EffectString.replace(
+    EffectArray.join(
+      harness.tool.renderResult!(
+        result,
+        { expanded, isPartial: false },
+        identityTheme,
+        harness.ctx as never,
+      ).render(400),
+      "\n",
+    ),
+    /\s+/g,
+    " ",
+  );
 
 /**
  * Capture everything the tracker's Effect logger writes while `body` runs.
@@ -337,7 +362,7 @@ const renderList = (
 const captureConsole = async (body: () => Promise<unknown>): Promise<string[]> => {
   const lines: string[] = [];
   const record = (...args: unknown[]) => {
-    lines.push(args.map(String).join(" "));
+    lines.push(EffectArray.join(EffectArray.map(args, String), " "));
   };
   vi.spyOn(console, "log").mockImplementation(record);
   vi.spyOn(console, "error").mockImplementation(record);
@@ -363,6 +388,7 @@ describe("tracker tool bridge", () => {
   });
 
   it("the agent-directory override does not leak into the next test", () => {
+    // oxlint-disable-next-line effecttsgo/process-env -- the test asserts the real process environment
     expect(process.env[AGENT_DIR_ENV]).toBe(AGENT_DIR_AT_MODULE_LOAD);
   });
 
@@ -515,7 +541,7 @@ describe("tracker tool bridge", () => {
     overlay.handleInput("m");
     await harness.settled();
 
-    expect(overlay.render(120).join("\n")).toContain("outside the active group");
+    expect(EffectArray.join(overlay.render(120), "\n")).toContain("outside the active group");
   });
 
   it("prints bare item ids in the list rows, the ready line and the next line", async () => {
@@ -577,7 +603,7 @@ describe("tracker tool bridge", () => {
 
   it("shows the full description in the expanded list view", async () => {
     const harness = await makeHarness();
-    const description = "detail ".repeat(30).trim();
+    const description = EffectString.trim(EffectString.repeat("detail ", 30));
     await run(harness, { action: "create_list", name: "Work" });
     await run(harness, {
       action: "add_items",
@@ -851,6 +877,7 @@ describe("tracker tool bridge", () => {
     const last = harness.appends.at(-1) as {
       lists: Array<{ items: Array<{ done: boolean }> }>;
     };
+    // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
     expect(last.lists[0]?.items.map((item) => item.done)).toEqual([true, true]);
 
     const text = textOf(await run(harness, { action: "list" }));
@@ -870,7 +897,9 @@ describe("tracker tool bridge", () => {
 
     // "write plan" is the dependency, so it is listed before "ship" even
     // though "ship" was created first.
-    expect(text.indexOf("write plan")).toBeLessThan(text.indexOf("ship"));
+    expect(Option.getOrThrow(EffectString.indexOf(text, "write plan"))).toBeLessThan(
+      Option.getOrThrow(EffectString.indexOf(text, "ship")),
+    );
     expect(text).toContain("#2: write plan");
   });
   it("reports the effective marker and its origin", async () => {
@@ -1124,8 +1153,8 @@ describe("tracker smart-compaction bridge", () => {
           questions = context.questions;
           const answers: Record<string, ClassifierChoiceAnswer> = {};
           // Work:2 (dependent) says no; Work:3 (independent) says yes.
-          for (const key of Object.keys(context.questions)) {
-            const needsMass = key.includes("Work_3") ? 0.9 : 0.1;
+          for (const key of EffectRecord.keys(context.questions)) {
+            const needsMass = EffectString.includes(key, "Work_3") ? 0.9 : 0.1;
             answers[key] = {
               type: "choice",
               choice: needsMass >= 0.5 ? NEEDS_CONTEXT_LABEL : NEEDS_NONE_LABEL,
@@ -1160,7 +1189,7 @@ describe("tracker smart-compaction bridge", () => {
 
     await harness.settle();
 
-    expect(Object.keys(questions).length).toBe(2);
+    expect(EffectRecord.keys(questions).length).toBe(2);
     expect(harness.compacts).toHaveLength(0);
   });
 
@@ -1333,13 +1362,16 @@ describe("tracker smart-compaction bridge", () => {
     });
 
     const result = await run(harness, { action: "update_items", item_id: "Work:1", done: true });
-    const appendsBefore = harness.appendTypes.filter((type) => type === "tracker/state").length;
+    const appendsBefore = EffectArray.filter(
+      harness.appendTypes,
+      (type) => type === "tracker/state",
+    ).length;
 
     await harness.settle();
 
-    expect(harness.appendTypes.filter((type) => type === "tracker/state")).toHaveLength(
-      appendsBefore,
-    );
+    expect(
+      EffectArray.filter(harness.appendTypes, (type) => type === "tracker/state"),
+    ).toHaveLength(appendsBefore);
     expect(textOf(result)).toBe("Updated 1 item: #1 (completed)");
   });
 

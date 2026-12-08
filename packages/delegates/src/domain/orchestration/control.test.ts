@@ -1,7 +1,11 @@
+/* oxlint-disable effecttsgo/new-promise -- these doubles hold a Promise-shaped host API, so the promise is the double's contract */
+/* oxlint-disable effecttsgo/global-timers -- these waits run on real timers because they wait on a Promise-shaped host double, never on the test Clock */
+/* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { AgentDoc } from "@earendil-works/pi-durable";
 import { assert, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { jsonText } from "@ftrdotdev/pi-test-kit";
+import { Array as EffectArray, DateTime, Effect, Schema, String as EffectString } from "effect";
 import {
   join,
   makeDir,
@@ -63,20 +67,23 @@ const deferred = (): { readonly promise: Promise<void>; readonly release: () => 
   return { promise, release };
 };
 
+/** The wall clock in epoch millis: these waits need a real deadline. */
+const nowMillis = (): number => DateTime.toEpochMillis(DateTime.nowUnsafe());
+
 const waitForStatus = async (
   runtime: SessionRuntime,
   runId: string,
   status: RunStatus,
   timeoutMs = 10_000,
 ): Promise<void> => {
-  const started = Date.now();
-  while (Date.now() - started < timeoutMs) {
+  const started = nowMillis();
+  while (nowMillis() - started < timeoutMs) {
     const view = await viewRun(runId, runtime);
     if (view.status === status) return;
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
   const last = await viewRun(runId, runtime);
-  throw new Error(`run ${runId} did not reach ${status}: ${JSON.stringify(last)}`);
+  throw new Error(`run ${runId} did not reach ${status}: ${jsonText(last)}`);
 };
 
 const deps = (runtime: SessionRuntime) => ({ runtime, catalogue: createCatalogue(), host });
@@ -109,16 +116,19 @@ it("steering a running child delivers the message", async () => {
       BACKGROUND_CONTEXT,
     );
     const context = await conversation!.context(BACKGROUND_CONTEXT);
-    const contents = context.messages.map((message) =>
+    const contents = EffectArray.map(context.messages, (message) =>
       message.role === "user"
         ? typeof message.content === "string"
           ? message.content
-          : message.content.map((part) => (part.type === "text" ? part.text : "")).join("")
+          : EffectArray.join(
+              EffectArray.map(message.content, (part) => (part.type === "text" ? part.text : "")),
+              "",
+            )
         : "",
     );
     assert.ok(
-      contents.some((text) => text.includes("use pnpm")),
-      contents.join("\n"),
+      EffectArray.some(contents, (text) => EffectString.includes(text, "use pnpm")),
+      EffectArray.join(contents, "\n"),
     );
   } finally {
     await runtime.close();
@@ -141,9 +151,9 @@ it("a steer without a message is refused and the session still reads", async () 
         wait: { policy: "settle", waitMs: 1_000 },
       }),
       (error: unknown) =>
-        error instanceof InvalidControlRequest &&
-        error.message.includes("steer") &&
-        error.message.includes("message"),
+        Schema.is(InvalidControlRequest)(error) &&
+        EffectString.includes(error.message, "steer") &&
+        EffectString.includes(error.message, "message"),
     );
     const view = await viewRun(result.view.runId, runtime);
     assert.strictEqual(view.status, "answered");
@@ -183,7 +193,7 @@ it("stopping ends the run as stopped and keeps its record", async () => {
           wait: { policy: "settle", waitMs: 1_000 },
         },
       ),
-      (error: unknown) => error instanceof Error && error.message.includes("stopped"),
+      (error: unknown) => error instanceof Error && EffectString.includes(error.message, "stopped"),
     );
   } finally {
     await runtime.close();
@@ -253,7 +263,7 @@ it("resume restarts a stopped fanout and signals every child", async () => {
     assert.strictEqual(resumed.view!.status, "answered");
     assert.strictEqual(resumed.view!.children.length, 2);
     assert.deepStrictEqual(
-      resumed.view!.children.map((child) => child.status),
+      EffectArray.map(resumed.view!.children, (child) => child.status),
       ["answered", "answered"],
     );
   } finally {
@@ -287,7 +297,8 @@ it("resume keeps answered fanout children and restarts the rest", async () => {
     );
     for (let i = 0; i < 400; i += 1) {
       const view = await viewRun(result.view.runId, runtime);
-      if (view.children.filter((child) => child.status === "answered").length >= 2) break;
+      if (EffectArray.filter(view.children, (child) => child.status === "answered").length >= 2)
+        break;
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
     await control(
@@ -303,11 +314,11 @@ it("resume keeps answered fanout children and restarts the rest", async () => {
     );
     assert.strictEqual(source.calls.length, callsBefore + 1);
     assert.deepStrictEqual(
-      resumed.view!.children.map((child) => child.status),
+      EffectArray.map(resumed.view!.children, (child) => child.status),
       ["answered", "answered", "answered"],
     );
     assert.deepStrictEqual(
-      resumed.view!.children.map((child) => child.answer),
+      EffectArray.map(resumed.view!.children, (child) => child.answer),
       ["one", "two", "again"],
     );
   } finally {
@@ -347,6 +358,7 @@ it("resume restarts a stopped review and rebuilds its dispositions", async () =>
     assert.strictEqual(resumed.view!.answer, "accepted");
     const record = await runtime.snapshot(ReviewDoc, result.view.runId);
     assert.deepStrictEqual(
+      // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
       record?.reviewers.map((reviewer) => reviewer.disposition),
       ["accepted", "accepted"],
     );
@@ -364,7 +376,7 @@ it("a stored resume input that no longer matches its shape is refused", () => {
     { runId: "r", definition: { name: 1 } },
   ];
   for (const input of bad) {
-    const refused = (error: unknown): boolean => error instanceof RunNotResumable;
+    const refused = (error: unknown): boolean => Schema.is(RunNotResumable)(error);
     throws(() => decodeStoredInput(RunInputSchema, input, "r"), refused);
     throws(() => decodeStoredInput(FanoutInputSchema, input, "r"), refused);
   }
@@ -451,10 +463,11 @@ it("resume refuses a live run without waiting", async () => {
         { action: "resume", run: result.view.runId },
         { runtime, wait: { policy: "settle", waitMs: 10_000 } },
       ),
-      (error: unknown) => error instanceof RunNotResumable && error.message.includes("running"),
+      (error: unknown) =>
+        Schema.is(RunNotResumable)(error) && EffectString.includes(error.message, "running"),
     );
     assert.deepStrictEqual(
-      entries.filter((entry) => entry.code.startsWith("wait.")),
+      EffectArray.filter(entries, (entry) => EffectString.startsWith(entry.code, "wait.")),
       [],
     );
     const view = await viewRun(result.view.runId, runtime);
@@ -480,7 +493,8 @@ it("resume refuses a finished run naming its status", async () => {
         { action: "resume", run: result.view.runId },
         { runtime, wait: { policy: "settle", waitMs: 1_000 } },
       ),
-      (error: unknown) => error instanceof Error && error.message.includes("answered"),
+      (error: unknown) =>
+        error instanceof Error && EffectString.includes(error.message, "answered"),
     );
   } finally {
     await runtime.close();
@@ -523,13 +537,21 @@ it("steering one fanout child uses its child run id", async () => {
     );
     const context = await conversation!.context(BACKGROUND_CONTEXT);
     assert.ok(
-      context.messages.some(
+      EffectArray.some(
+        context.messages,
         (message) =>
           message.role === "user" &&
-          (typeof message.content === "string"
-            ? message.content
-            : message.content.map((part) => (part.type === "text" ? part.text : "")).join("")
-          ).includes("use pnpm"),
+          EffectString.includes(
+            typeof message.content === "string"
+              ? message.content
+              : EffectArray.join(
+                  EffectArray.map(message.content, (part) =>
+                    part.type === "text" ? part.text : "",
+                  ),
+                  "",
+                ),
+            "use pnpm",
+          ),
       ),
     );
   } finally {
@@ -559,8 +581,8 @@ it("steering a run with a missing toolkit name names the alternatives", async ()
       ),
       (error: unknown) =>
         error instanceof Error &&
-        error.message.includes("gone-extension") &&
-        error.message.includes("coding-tools"),
+        EffectString.includes(error.message, "gone-extension") &&
+        EffectString.includes(error.message, "coding-tools"),
     );
   } finally {
     await runtime.close();
@@ -601,7 +623,8 @@ it("a refused resume records the names that no longer resolve", async () => {
           { action: "resume", run: result.view.runId },
           { runtime, wait: { policy: "settle", waitMs: 1_000 } },
         ),
-        (error: unknown) => error instanceof RunNotResumable && error.message.includes("gone-tool"),
+        (error: unknown) =>
+          Schema.is(RunNotResumable)(error) && EffectString.includes(error.message, "gone-tool"),
       );
     await refuse();
     await refuse();
@@ -609,7 +632,7 @@ it("a refused resume records the names that no longer resolve", async () => {
     const stored = await runtime.snapshot(RunDoc, result.view.runId);
     assert.deepStrictEqual(stored?.diagnostics, ["gone-tool"]);
 
-    const warnings = entries.filter((entry) => entry.code === "control.missing_names");
+    const warnings = EffectArray.filter(entries, (entry) => entry.code === "control.missing_names");
     assert.strictEqual(warnings.length, 2);
     assert.strictEqual(warnings[0]?.level, "warn");
     assert.strictEqual(warnings[0]?.fields.runId, result.view.runId);
@@ -656,13 +679,21 @@ it("control missing check reads no child runs", async () => {
     );
     const context = await conversation!.context(BACKGROUND_CONTEXT);
     assert.ok(
-      context.messages.some(
+      EffectArray.some(
+        context.messages,
         (message) =>
           message.role === "user" &&
-          (typeof message.content === "string"
-            ? message.content
-            : message.content.map((part) => (part.type === "text" ? part.text : "")).join("")
-          ).includes("focus"),
+          EffectString.includes(
+            typeof message.content === "string"
+              ? message.content
+              : EffectArray.join(
+                  EffectArray.map(message.content, (part) =>
+                    part.type === "text" ? part.text : "",
+                  ),
+                  "",
+                ),
+            "focus",
+          ),
       ),
     );
   } finally {
@@ -692,7 +723,7 @@ it("a control wait timeout is logged and a settled wait is not", async () => {
       { runtime, wait: { policy: "settle", waitMs: 10_000 } },
     );
     assert.deepStrictEqual(
-      entries.filter((entry) => entry.code.startsWith("wait.")),
+      EffectArray.filter(entries, (entry) => EffectString.startsWith(entry.code, "wait.")),
       [],
     );
 
@@ -702,9 +733,10 @@ it("a control wait timeout is logged and a settled wait is not", async () => {
     );
     assert.strictEqual(resumed.view!.status, "running");
     assert.deepStrictEqual(
-      entries
-        .filter((entry) => entry.code.startsWith("wait."))
-        .map((entry) => [entry.code, entry.fields.runId]),
+      EffectArray.map(
+        EffectArray.filter(entries, (entry) => EffectString.startsWith(entry.code, "wait.")),
+        (entry) => [entry.code, entry.fields.runId],
+      ),
       [["wait.timeout", runId]],
     );
   } finally {
@@ -748,7 +780,8 @@ it("a steer refuses a run whose declared skill was deleted", async () => {
         { action: "steer", run: result.view.runId, message: "again" },
         { runtime, wait: { policy: "settle", waitMs: 1_000 } },
       ),
-      (error: unknown) => error instanceof RunNotRunning && error.message.includes("alpha"),
+      (error: unknown) =>
+        Schema.is(RunNotRunning)(error) && EffectString.includes(error.message, "alpha"),
     );
   } finally {
     await runtime.close();
@@ -781,7 +814,7 @@ const openAsker = async (
 
 const askOnce = {
   respond: ({ messages }: { readonly messages: readonly { readonly role: string }[] }) =>
-    messages.some((message) => message.role === "toolResult")
+    EffectArray.some(messages, (message) => message.role === "toolResult")
       ? { text: "done" }
       : {
           toolCall: {
@@ -796,7 +829,7 @@ const askOnce = {
 
 const askTwice = {
   respond: ({ messages }: { readonly messages: readonly { readonly role: string }[] }) => {
-    const results = messages.filter((message) => message.role === "toolResult").length;
+    const results = EffectArray.filter(messages, (message) => message.role === "toolResult").length;
     if (results === 0) {
       return {
         toolCall: {
@@ -824,7 +857,7 @@ it("answer commits the answer and wakes the parked call", async () => {
     );
     assert.strictEqual(launched.view.status, "waiting");
     const request = launched.view.requests[0];
-    assert.ok(request !== undefined, JSON.stringify(launched.view));
+    assert.ok(request !== undefined, jsonText(launched.view));
 
     const result = await control(
       { action: "answer", run: launched.view.runId, request, answer: "staging" },
@@ -857,7 +890,7 @@ it("stop cancels the parked request and logs it once", async () => {
     );
     assert.strictEqual(launched.view.status, "waiting");
     const request = launched.view.requests[0];
-    assert.ok(request !== undefined, JSON.stringify(launched.view));
+    assert.ok(request !== undefined, jsonText(launched.view));
 
     await control(
       { action: "stop", run: launched.view.runId },
@@ -868,7 +901,7 @@ it("stop cancels the parked request and logs it once", async () => {
     assert.strictEqual(record?.status, "cancelled");
     assert.strictEqual(record?.reason, "stopped");
     assert.deepStrictEqual(
-      entries.filter((entry) => entry.code === "request.cancelled"),
+      EffectArray.filter(entries, (entry) => entry.code === "request.cancelled"),
       [
         {
           level: "info",
@@ -898,7 +931,7 @@ it("the answer returns the child's next request", async () => {
     );
 
     const next = result.view?.requests[0];
-    assert.ok(next !== undefined, JSON.stringify(result.view));
+    assert.ok(next !== undefined, jsonText(result.view));
     assert.notStrictEqual(next, first);
     assert.strictEqual(result.text, `answer ${launched.view.runId}: waits for request ${next}`);
   } finally {
@@ -915,8 +948,8 @@ it("the answer addressed by a child run id returns at its next request", async (
     );
     const childRunId = launched.view.children[0]?.runId;
     const first = launched.view.requests[0];
-    assert.ok(childRunId !== undefined, JSON.stringify(launched.view));
-    assert.ok(first !== undefined, JSON.stringify(launched.view));
+    assert.ok(childRunId !== undefined, jsonText(launched.view));
+    assert.ok(first !== undefined, jsonText(launched.view));
 
     const result = await control(
       { action: "answer", run: childRunId, request: first, answer: "staging" },
@@ -924,7 +957,7 @@ it("the answer addressed by a child run id returns at its next request", async (
     );
 
     const next = result.view?.requests[0];
-    assert.ok(next !== undefined, JSON.stringify(result.view));
+    assert.ok(next !== undefined, jsonText(result.view));
     assert.notStrictEqual(next, first);
     assert.strictEqual(result.text, `answer ${childRunId}: waits for request ${next}`);
   } finally {
@@ -957,7 +990,7 @@ it("a second answer is refused", async () => {
         { run: launched.view.runId, request, answer: "production", sessionId: runtime.sessionId },
         runtime,
       ),
-      (error) => error instanceof RequestAlreadyAnswered,
+      (error) => Schema.is(RequestAlreadyAnswered)(error),
     );
     const record = await runtime.snapshot(RequestDoc, request);
     assert.strictEqual(record?.answer, "staging");
@@ -994,6 +1027,7 @@ it("decline cancels the request without waiting", async () => {
     }
     assert.strictEqual(view.status, "denied");
     assert.strictEqual(view.answer, null);
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(view.diagnostic?.includes(request), view.diagnostic ?? "");
     assert.deepStrictEqual(laneViews([view]), [
       { name: view.lane, running: 0, queued: 0, answered: 0 },
@@ -1011,7 +1045,7 @@ it("an unknown request is refused", async () => {
         { run: "run:9", request: "99:x", answer: "a", sessionId: runtime.sessionId },
         runtime,
       ),
-      (error) => error instanceof RequestNotFound,
+      (error) => Schema.is(RequestNotFound)(error),
     );
   } finally {
     await runtime.close();
@@ -1087,7 +1121,7 @@ it("a run id or a child run id is accepted", async () => {
         { run: "run:9", request: "12:parent", answer: "staging", sessionId: runtime.sessionId },
         runtime,
       ),
-      (error) => error instanceof RequestNotFound,
+      (error) => Schema.is(RequestNotFound)(error),
     );
   } finally {
     await runtime.close();
@@ -1107,7 +1141,7 @@ it("a pending record past its deadline is refused and recorded expired", async (
         { run: "run:1", request: "12:late", answer: "staging", sessionId: runtime.sessionId },
         runtime,
       ),
-      (error) => error instanceof RequestAlreadyDecided,
+      (error) => Schema.is(RequestAlreadyDecided)(error),
     );
     const record = await runtime.snapshot(RequestDoc, "12:late");
     assert.strictEqual(record?.status, "expired");
@@ -1137,7 +1171,8 @@ it("a declined request refuses the answer", async () => {
         runtime,
       ),
       (error) =>
-        error instanceof RequestAlreadyDecided && error.message.includes("cancelled: declined"),
+        Schema.is(RequestAlreadyDecided)(error) &&
+        EffectString.includes(error.message, "cancelled: declined"),
     );
   } finally {
     await runtime.close();
@@ -1147,7 +1182,7 @@ it("a declined request refuses the answer", async () => {
 it("an answer outside the options leaves the request pending", async () => {
   const strict = {
     respond: ({ messages }: { readonly messages: readonly { readonly role: string }[] }) =>
-      messages.some((message) => message.role === "toolResult")
+      EffectArray.some(messages, (message) => message.role === "toolResult")
         ? { text: "done" }
         : {
             toolCall: {
@@ -1167,7 +1202,7 @@ it("an answer outside the options leaves the request pending", async () => {
       { runtime, catalogue: askCatalogue, host, waitMs: 5_000 },
     );
     const request = launched.view.requests[0];
-    assert.ok(request !== undefined, JSON.stringify(launched.view));
+    assert.ok(request !== undefined, jsonText(launched.view));
 
     await rejects(
       answerRequest(
@@ -1175,7 +1210,8 @@ it("an answer outside the options leaves the request pending", async () => {
         runtime,
       ),
       (error) =>
-        error instanceof InvalidRequestAnswer && error.message.includes("staging, production"),
+        Schema.is(InvalidRequestAnswer)(error) &&
+        EffectString.includes(error.message, "staging, production"),
     );
 
     const record = await runtime.snapshot(RequestDoc, request);
@@ -1213,13 +1249,16 @@ it("the answer is normalized to the canonical label", () => {
   throws(
     () => normalizeAnswer(record, "qa"),
     (error) => {
-      assert.ok(error instanceof InvalidRequestAnswer, String(error));
-      assert.ok(error.message.includes("staging, production"), error.message);
+      assert.ok(Schema.is(InvalidRequestAnswer)(error), String(error));
+      assert.ok(EffectString.includes(error.message, "staging, production"), error.message);
       return true;
     },
   );
   throws(() => normalizeAnswer(record, "7"), /numbered 1-2/);
-  throws(() => normalizeAnswer({ ...record, allowOther: true }, "x".repeat(4_097)), /4096/);
+  throws(
+    () => normalizeAnswer({ ...record, allowOther: true }, EffectString.repeat("x", 4_097)),
+    /4096/,
+  );
   throws(() => normalizeAnswer(record, "  "), /required/);
 });
 
@@ -1263,7 +1302,7 @@ it("an expired request renders no waiting text", async () => {
       { runtime, catalogue: askCatalogue, host, waitMs: 5_000 },
     );
     const request = launched.view.requests[0];
-    assert.ok(request !== undefined, JSON.stringify(launched.view));
+    assert.ok(request !== undefined, jsonText(launched.view));
     const record = await runtime.snapshot(RequestDoc, request);
     assert.ok(record !== undefined);
     now = record.deadline + 1;
@@ -1271,8 +1310,8 @@ it("an expired request renders no waiting text", async () => {
     const run = await viewRun(launched.view.runId, runtime);
     const text = renderStatusText({ runs: [run], lanes: [], gates: [], requests: [], reviews: [] });
 
-    assert.ok(!text.includes("waiting on request"), text);
-    assert.ok(run.requests.length === 0, JSON.stringify(run));
+    assert.ok(!EffectString.includes(text, "waiting on request"), text);
+    assert.ok(run.requests.length === 0, jsonText(run));
   } finally {
     await runtime.close();
   }
@@ -1295,7 +1334,7 @@ it("status names the waiting request", async () => {
       reviews: [],
     });
 
-    assert.ok(text.includes(`waiting on request ${request}`), text);
+    assert.ok(EffectString.includes(text, `waiting on request ${request}`), text);
   } finally {
     await runtime.close();
   }
@@ -1310,7 +1349,7 @@ it("control names the action's own missing field before run when both are absent
     await rejects(
       control({ action: "answer" }, { runtime, wait: { policy: "commit" } }),
       (error: unknown) =>
-        error instanceof InvalidControlRequest &&
+        Schema.is(InvalidControlRequest)(error) &&
         error.message === 'Control action "answer" is invalid: request is required.',
     );
   } finally {
@@ -1327,7 +1366,8 @@ it("control names run last when the action is complete but the run is absent", a
     await rejects(
       control({ action: "approve", gate: "deploy" }, { runtime, wait: { policy: "commit" } }),
       (error: unknown) =>
-        error instanceof InvalidControlRequest && error.message.endsWith("run is required."),
+        Schema.is(InvalidControlRequest)(error) &&
+        EffectString.endsWith(error.message, "run is required."),
     );
   } finally {
     await runtime.close();
@@ -1359,7 +1399,7 @@ it("resume refuses a budget that does not raise the recorded budget", async () =
         { runtime, wait: { policy: "settle", waitMs: 10_000 } },
       ),
       (error: unknown) =>
-        error instanceof RunNotResumable &&
+        Schema.is(RunNotResumable)(error) &&
         error.message ===
           `Run ${result.view.runId} ran with maxTurns 1; resume needs a larger maxTurns.`,
     );
@@ -1405,7 +1445,7 @@ it("resume refuses a group that carries a budget", async () => {
         { runtime, wait: { policy: "settle", waitMs: 10_000 } },
       ),
       (error: unknown) =>
-        error instanceof RunNotResumable &&
+        Schema.is(RunNotResumable)(error) &&
         error.message ===
           `Run ${result.view.runId} is a group; resume with a larger maxTurns is not supported yet.`,
     );
@@ -1447,7 +1487,7 @@ it("a resume that cannot add rounds is refused naming the ceiling", async () => 
           { action: "resume", run: result.view.runId, maxTurns: budget },
           { runtime, wait: { policy: "settle", waitMs: 10_000 } },
         ),
-        (error: unknown) => error instanceof RunNotResumable && error.message === refusal,
+        (error: unknown) => Schema.is(RunNotResumable)(error) && error.message === refusal,
       );
     }
 
@@ -1523,7 +1563,7 @@ it("a resume falls back to the stored input when the run document recorded no bu
         { runtime, wait: { policy: "settle", waitMs: 10_000 } },
       ),
       (error: unknown) =>
-        error instanceof RunNotResumable &&
+        Schema.is(RunNotResumable)(error) &&
         error.message === `Run ${runId} ran with maxTurns 1; resume needs a larger maxTurns.`,
     );
 
@@ -1612,7 +1652,7 @@ it("a chained resume takes its baseline from the budget the previous resume wrot
         { runtime, wait: { policy: "settle", waitMs: 10_000 } },
       ),
       (error: unknown) =>
-        error instanceof RunNotResumable &&
+        Schema.is(RunNotResumable)(error) &&
         error.message === `Run ${runId} ran with maxTurns 5; resume needs a larger maxTurns.`,
     );
 

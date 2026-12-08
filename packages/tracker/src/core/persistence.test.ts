@@ -1,5 +1,6 @@
+/* oxlint-disable effecttsgo/instance-of-schema -- this file asserts class identity, which a structural check cannot prove */
 import { assert, layer } from "@effect/vitest";
-import { Effect, Option, Result } from "effect";
+import { Effect, Option, Result, Schema } from "effect";
 import { TodoItem, TodoList, TrackerState, emptyState, encodeState } from "./domain.ts";
 import { TrackerPersistence } from "./persistence.ts";
 
@@ -8,6 +9,9 @@ import { TrackerPersistence } from "./persistence.ts";
  * writes into this module-level capture. Every test resets the capture first.
  */
 const capture: { latest: unknown; snapshots: unknown[] } = { latest: undefined, snapshots: [] };
+/** A JSON string as `unknown`: the shape a saved snapshot round-trips through. */
+const JsonText = Schema.fromJsonString(Schema.Unknown);
+
 const resetCapture = () => {
   capture.latest = undefined;
   capture.snapshots = [];
@@ -45,7 +49,13 @@ layer(
   const decodeFailureOf = Effect.fnUntraced(function* (snapshot: unknown) {
     const persistence = yield* TrackerPersistence;
     const result = yield* Effect.result(persistence.restore(snapshot));
-    if (!Result.isFailure(result)) assert.fail(`expected ${JSON.stringify(snapshot)} to fail`);
+    if (!Result.isFailure(result)) {
+      // Not every garbage value is JSON-serializable, so the label falls back.
+      const shown = yield* Schema.encodeEffect(JsonText)(snapshot).pipe(
+        Effect.orElseSucceed(() => String(snapshot)),
+      );
+      assert.fail(`expected ${shown} to fail`);
+    }
     const failure = Result.getFailure(result).pipe(Option.getOrThrow);
     assert.strictEqual(failure._tag, "SchemaError");
     return failure.message;
@@ -95,7 +105,8 @@ layer(
       const persistence = yield* TrackerPersistence;
       yield* persistence.save(sampleState());
 
-      const roundTripped = JSON.parse(JSON.stringify(capture.latest)) as unknown;
+      const text = yield* Schema.encodeEffect(JsonText)(capture.latest);
+      const roundTripped = yield* Schema.decodeEffect(JsonText)(text);
       assert.deepStrictEqual(roundTripped, capture.latest);
     }),
   );
@@ -202,10 +213,12 @@ layer(
       const restored = yield* persistence.restore(legacy);
 
       assert.deepStrictEqual(
+        // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
         restored.lists[0]?.items.map((i) => i.id),
         [1, 2],
       );
       assert.deepStrictEqual(
+        // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
         restored.lists[0]?.items.map((i) => i.deps),
         [[], []],
       );
@@ -238,6 +251,7 @@ layer(
       const restored = yield* persistence.restore(snapshot);
 
       assert.deepStrictEqual(
+        // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
         restored.lists[0]?.items.map((i) => i.id),
         [1, 7],
       );
@@ -261,6 +275,7 @@ layer(
       const restored = yield* persistence.restore(legacy);
 
       assert.deepStrictEqual(
+        // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
         restored.lists[0]?.items.map((i) => [i.id, i.title]),
         [[1, "a"]],
       );

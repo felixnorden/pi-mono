@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/async-function, effecttsgo/global-json, effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-string -- imports no Effect module, so the Effect-native form is unavailable */
 /**
  * Pins the tool registration contract: name, discovery content, the
  * parameter schema (single-sourced from the core), and the legacy

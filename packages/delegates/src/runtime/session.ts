@@ -12,7 +12,8 @@ import {
   type SetTimer,
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
+/* oxlint-disable-next-line effecttsgo/node-builtin-import -- a session path is joined on a sync path with no Effect runtime */
 import { join } from "node:path";
 import { DurableBridge, type HarnessCalls } from "./bridge.ts";
 import { type DelegatesConfig } from "./config.ts";
@@ -174,7 +175,7 @@ export const buildSessionRuntime = async (
   const retry = <A>(operation: () => Promise<A>, policy: RetryPolicy): Promise<A> =>
     Effect.runPromise(retryPromise(operation, policy)).catch((error: unknown): never => {
       // A promise boundary keeps the operation's own error, as `run` does.
-      throw error instanceof RetryAttemptFailed ? error.cause : error;
+      throw Schema.is(RetryAttemptFailed)(error) ? error.cause : error;
     });
 
   core.setState({ kind: "ready" });

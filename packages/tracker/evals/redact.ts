@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/prefer-effect-record, effecttsgo/prefer-effect-string -- imports no Effect module, so the Effect-native form is unavailable */
 /**
  * Redaction for harvested session text.
  *

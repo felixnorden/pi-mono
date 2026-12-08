@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Array as EffectArray, Effect } from "effect";
 import { throws } from "../../test-support/assertions.ts";
 import type { AdmissionHost } from "../domain/orchestration/admission.ts";
 import type { SkillsCatalogue } from "../domain/skills.ts";
@@ -34,10 +34,10 @@ const admission: AdmissionHost = {
 const install = () => createDelegatesRegistry({ admission, skills, sandbox: refusingSandbox() });
 
 it("the registry installs the eight extensions in contract order", () => {
-  const installed = install()
-    .registry.snapshot()
-    .installed()
-    .map((extension) => extension.name);
+  const installed = EffectArray.map(
+    install().registry.snapshot().installed(),
+    (extension) => extension.name,
+  );
 
   assert.deepStrictEqual(installed, [
     CODING_EXTENSION,
@@ -52,10 +52,10 @@ it("the registry installs the eight extensions in contract order", () => {
 });
 
 it("code mode is installed before the run tools that script it", () => {
-  const installed = install()
-    .registry.snapshot()
-    .installed()
-    .map((extension) => extension.name);
+  const installed = EffectArray.map(
+    install().registry.snapshot().installed(),
+    (extension) => extension.name,
+  );
 
   assert.ok(installed.indexOf(CODEMODE_EXTENSION) < installed.indexOf(RUNS_EXTENSION));
 });
@@ -69,10 +69,10 @@ it("the registry registers the run and fanout tasks themselves", () => {
 });
 
 it("the registry carries the skills and workflow sections", () => {
-  const keys = install()
-    .registry.snapshot()
-    .sections()
-    .map((entry) => entry.section.key);
+  const keys = EffectArray.map(
+    install().registry.snapshot().sections(),
+    (entry) => entry.section.key,
+  );
 
   assert.ok(keys.includes(SKILLS_EXTENSION));
   assert.ok(keys.includes(WORKFLOW_SECTION_KEY));

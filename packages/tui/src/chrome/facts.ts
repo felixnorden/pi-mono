@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-record, effecttsgo/prefer-effect-string -- imports no Effect module, so the Effect-native form is unavailable */
 // The chrome fact registry: every fact the chrome may show, with its
 // user-visible quantity, its single owning surface, its fact-scoped config key
 // and its default eligibility. This is the one identity domain every other

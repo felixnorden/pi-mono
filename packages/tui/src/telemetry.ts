@@ -9,7 +9,7 @@ import type {
   TurnStartEvent,
   Theme,
 } from "@earendil-works/pi-coding-agent";
-import { Context, Layer } from "effect";
+import { Array as EffectArray, Context, Layer } from "effect";
 import type { IconMode, TelemetryConfig } from "./config.ts";
 import type { IconGlyphs } from "./icons.ts";
 import { resolveGlyphs } from "./icons.ts";
@@ -211,7 +211,7 @@ export class TurnTelemetryTracker {
       totalTokens += message.usage.totalTokens;
       costUsd += message.usage.cost.total;
     }
-    if (![inputTokens, outputTokens, totalTokens, costUsd].every(Number.isFinite)) {
+    if (!EffectArray.every([inputTokens, outputTokens, totalTokens, costUsd], Number.isFinite)) {
       throw new Error("Invalid assistant usage in turn telemetry");
     }
 
@@ -243,13 +243,13 @@ export class TurnTelemetryTracker {
     this.agentTurns = [];
     if (startMs === null || turns.length === 0) return;
 
-    const outputTokens = turns.reduce((sum, turn) => sum + turn.outputTokens, 0);
-    const inputTokens = turns.reduce((sum, turn) => sum + turn.inputTokens, 0);
-    const totalTokens = turns.reduce((sum, turn) => sum + turn.totalTokens, 0);
-    const costUsd = turns.reduce((sum, turn) => sum + turn.costUsd, 0);
-    const stallMs = turns.reduce((sum, turn) => sum + turn.stallMs, 0);
-    const stallCount = turns.reduce((sum, turn) => sum + turn.stallCount, 0);
-    const generationMs = turns.reduce((sum, turn) => sum + turn.generationMs, 0);
+    const outputTokens = EffectArray.reduce(turns, 0, (sum, turn) => sum + turn.outputTokens);
+    const inputTokens = EffectArray.reduce(turns, 0, (sum, turn) => sum + turn.inputTokens);
+    const totalTokens = EffectArray.reduce(turns, 0, (sum, turn) => sum + turn.totalTokens);
+    const costUsd = EffectArray.reduce(turns, 0, (sum, turn) => sum + turn.costUsd);
+    const stallMs = EffectArray.reduce(turns, 0, (sum, turn) => sum + turn.stallMs);
+    const stallCount = EffectArray.reduce(turns, 0, (sum, turn) => sum + turn.stallCount);
+    const generationMs = EffectArray.reduce(turns, 0, (sum, turn) => sum + turn.generationMs);
     const measurementMs = outputTokens > 0 && generationMs > 0 ? generationMs : null;
     const tps = measurementMs === null ? null : round(outputTokens / (measurementMs / 1000), 1);
     const validRate = costUsd > 0 && totalTokens > 0;
@@ -352,7 +352,9 @@ export function planNotify(
 ): readonly Decision[] {
   const cap = narrowCap(width);
   return fitSurface(
-    DECLARATIONS.notify.filter((declaration) => notifyFactEnabled(declaration.fact, config)),
+    EffectArray.filter(DECLARATIONS.notify, (declaration) =>
+      notifyFactEnabled(declaration.fact, config),
+    ),
     notifyParts(telemetry, theme, config, glyphs),
     width,
     {

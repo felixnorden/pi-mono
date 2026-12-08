@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/global-json, effecttsgo/prefer-effect-array -- imports no Effect module, so the Effect-native form is unavailable */
 import type { JsonObject } from "@earendil-works/pi-ai";
 import type { CandidateClass, CompactionCandidate, Subject } from "../src/compaction/candidate.ts";
 import { buildDigests, compactQuestions } from "../src/compaction/digest.ts";

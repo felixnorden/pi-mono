@@ -1,8 +1,20 @@
+/* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { assert, it } from "@effect/vitest";
 import { makeTempDir } from "../../test-support/platform.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { MemoryStorage, type Storage } from "@earendil-works/pi-durable";
-import { Context, Deferred, Effect, Exit, Fiber, Layer, Scope, Stream } from "effect";
+import {
+  Context,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Schema,
+  Scope,
+  Stream,
+  String as EffectString,
+} from "effect";
 import { failingStorage } from "../../test-support/failing-storage.ts";
 import { fakeObservations } from "../../test-support/fake-observations.ts";
 import { inspectorClock } from "../../test-support/inspector-clock.ts";
@@ -15,6 +27,10 @@ import type { Timers } from "../runtime/clock.ts";
 import { endNotice, Inspector, RUN_INDEX_ADDRESS, type InspectorReadFailed } from "./inspector.ts";
 import type { InspectorDeps } from "./inspector.ts";
 import { openTestSession, type TestSession } from "../../test-support/seams.ts";
+import { Array as EffectArray } from "effect";
+
+/** A JSON string as `unknown`: the text an assertion message carries. */
+const JsonText = Schema.fromJsonString(Schema.Unknown);
 
 const runView = (input: Partial<RunView> & { readonly runId: string }): RunView => ({
   definition: "scout",
@@ -98,7 +114,7 @@ const until = Effect.fn("until")(function* (
 ): Effect.fn.Return<void> {
   for (let attempt = 0; attempt < 2_000; attempt += 1) {
     if (predicate()) return;
-    yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 1)));
+    yield* Effect.yieldNow;
   }
   return yield* Effect.die(new Error(`condition not reached: ${label}`));
 });
@@ -143,13 +159,14 @@ it.effect("failing then closed still completes one end event", () =>
     );
     yield* Effect.promise(() => runtime.harness.closed);
     const collected = yield* Fiber.join(ends);
+    const shown = yield* Schema.encodeEffect(JsonText)(collected);
     assert.strictEqual(collected.length, 1);
     assert.strictEqual(collected[0]?.kind, "runtime-ended");
     assert.ok(
       collected[0]?.kind === "runtime-ended" &&
         collected[0].reason !== undefined &&
-        collected[0].reason.includes("storage failed"),
-      JSON.stringify(collected),
+        EffectString.includes(collected[0].reason, "storage failed"),
+      shown,
     );
     yield* close(built);
   }),
@@ -185,10 +202,10 @@ it.effect("the end interrupts the repaint, then the consumer, then detaches, the
     const consumerAt = events.indexOf("consumer-interrupted");
     const detachAt = events.indexOf("observations-detached");
     const endAt = events.indexOf("end");
-    assert.ok(repaintAt >= 0, events.join(","));
-    assert.ok(consumerAt > repaintAt, events.join(","));
-    assert.ok(detachAt > consumerAt, events.join(","));
-    assert.ok(endAt > detachAt, events.join(","));
+    assert.ok(repaintAt >= 0, EffectArray.join(events, ","));
+    assert.ok(consumerAt > repaintAt, EffectArray.join(events, ","));
+    assert.ok(detachAt > consumerAt, EffectArray.join(events, ","));
+    assert.ok(endAt > detachAt, EffectArray.join(events, ","));
     yield* Fiber.interrupt(ends);
     yield* close(built);
   }),
@@ -265,6 +282,7 @@ it.effect("an end stops the consumer before the detaches", () =>
         reads += 1;
         if (reads === 1) return Promise.resolve(oneRunningView());
         Deferred.doneUnsafe(readStarted, Exit.void);
+        // oxlint-disable-next-line effecttsgo/new-promise -- the view seam returns a Promise the test settles by hand
         return new Promise<SessionView>((resolve) => {
           resolveRead = resolve;
         });
@@ -298,7 +316,11 @@ it.effect("an end stops the consumer before the detaches", () =>
     });
     yield* Effect.yieldNow;
 
-    assert.strictEqual(fake.attaches.includes("run:run:late"), false, fake.attaches.join(","));
+    assert.strictEqual(
+      fake.attaches.includes("run:run:late"),
+      false,
+      EffectArray.join(fake.attaches, ","),
+    );
     assert.deepStrictEqual(fake.attached(), []);
     assert.strictEqual(new Set(fake.detaches).size, fake.detaches.length);
   }),
@@ -344,8 +366,8 @@ it.effect("a user shutdown completes the end event as stopped and writes no noti
 it("a forced close carries one notice line naming the reason", () => {
   const line = endNotice({ kind: "runtime-ended", reason: "storage failed" });
   assert.ok(line !== undefined);
-  assert.ok(line.includes("storage failed"));
-  assert.ok(!line.includes("\n"));
+  assert.ok(EffectString.includes(line, "storage failed"));
+  assert.ok(!EffectString.includes(line, "\n"));
 });
 
 it("a failed activation writes the same notice shape as a runtime ending", () => {
@@ -354,6 +376,7 @@ it("a failed activation writes the same notice shape as a runtime ending", () =>
     endNotice({ kind: "runtime-ended", reason: "failed to start: boom" }),
   );
   assert.ok(
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     endNotice({ kind: "runtime-ended", reason: "failed to start: boom" })?.includes("boom"),
   );
 });

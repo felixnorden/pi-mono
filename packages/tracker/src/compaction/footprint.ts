@@ -1,7 +1,16 @@
+/* oxlint-disable effecttsgo/node-builtin-import -- a synchronous helper or host callback, with no Effect runtime to take Path or FileSystem from */
 import { execFileSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
-import { Context, Effect, Layer, Queue, Ref } from "effect";
+import {
+  Array as EffectArray,
+  Context,
+  Effect,
+  Layer,
+  Queue,
+  Ref,
+  String as EffectString,
+} from "effect";
 import {
   emptyFootprint,
   fingerprintOf,
@@ -82,7 +91,7 @@ const textOf = (value: unknown): string => (typeof value === "string" ? value : 
 export const newSideSpans = (details: unknown): readonly string[] => {
   const patch = textOf((details as { readonly patch?: unknown } | undefined)?.patch);
   const spans: string[] = [];
-  for (const line of patch.split("\n")) {
+  for (const line of EffectString.split(patch, "\n")) {
     const match = HUNK.exec(line);
     if (match === null) continue;
     const start = Number(match[1]);
@@ -152,7 +161,7 @@ const footprintOf = (facts: Facts): BatchFootprint => ({
  */
 const fingerprintOfWrite = (text: string, spans: readonly string[]): string | undefined => {
   if (spans.length === 0) return fingerprintOf(text);
-  const region = spanTextOf(text, spans.join(","));
+  const region = spanTextOf(text, EffectArray.join(spans, ","));
   return region === undefined ? undefined : fingerprintOf(region);
 };
 
@@ -214,7 +223,7 @@ export const makeFootprintRecorder = (probe: FileProbe): Effect.Effect<Footprint
             Ref.update(facts, (current) => ({
               wrote: new Map([
                 ...current.wrote,
-                ...derived.map((entry) => [entry.path, entry] as const),
+                ...EffectArray.map(derived, (entry) => [entry.path, entry] as const),
               ]),
               read: new Set([...current.read, ...batch.reads]),
               commands: new Set([...current.commands, ...batch.commands]),
@@ -223,12 +232,14 @@ export const makeFootprintRecorder = (probe: FileProbe): Effect.Effect<Footprint
                 derived.length === 0
                   ? Effect.void
                   : Effect.logDebug(
-                      `tracker: footprint derived ${derived
-                        .map(
+                      `tracker: footprint derived ${EffectArray.join(
+                        EffectArray.map(
+                          derived,
                           (entry) =>
-                            `${entry.path} [${entry.spans.join(",") || "all"}] ${entry.fingerprint ?? "no-fingerprint"}`,
-                        )
-                        .join(", ")}`,
+                            `${entry.path} [${EffectArray.join(entry.spans, ",") || "all"}] ${entry.fingerprint ?? "no-fingerprint"}`,
+                        ),
+                        ", ",
+                      )}`,
                     ),
               ),
             ),
@@ -350,7 +361,7 @@ export const productionProbe = (options: ProductionProbeOptions = {}): FileProbe
       }
     },
     findSymbol: (symbol) => {
-      if (symbol.trim().length === 0) return [];
+      if (EffectString.trim(symbol).length === 0) return [];
       try {
         const output = execFileSync(
           "rg",
@@ -371,12 +382,13 @@ export const productionProbe = (options: ProductionProbeOptions = {}): FileProbe
             stdio: ["ignore", "pipe", "ignore"],
           },
         );
-        return output
-          .split("\n")
-          .map((line) => line.trim())
-          .filter((line) => line.length > 0)
-          .map((line) => line.replace(/^\.\//, ""))
-          .slice(0, findSymbolMaxPaths);
+        return EffectArray.map(
+          EffectArray.filter(
+            EffectArray.map(EffectString.split(output, "\n"), (line) => EffectString.trim(line)),
+            (line) => line.length > 0,
+          ),
+          (line) => EffectString.replace(line, /^\.\//, ""),
+        ).slice(0, findSymbolMaxPaths);
       } catch {
         return [];
       }

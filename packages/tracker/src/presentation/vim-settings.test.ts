@@ -2,11 +2,15 @@
 // runs its effects inside it, so providing there is the pattern the rule allows.
 /* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it } from "@effect/vitest";
-import { Effect, PlatformError } from "effect";
+import { Effect, PlatformError, Result, Schema, Record as EffectRecord } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import { readVimEnabled, VimSettingsService } from "./vim-settings.ts";
 
 const TEST_PATH = "/tmp/tracker-vim-test/tui.json";
+
+/** A fixture file's text: arbitrary JSON, because one fixture stores a wrong type. */
+const jsonText = (value: unknown): string =>
+  Result.getOrThrow(Schema.encodeResult(Schema.fromJsonString(Schema.Unknown))(value));
 
 interface MemFs {
   readonly fs: Partial<FileSystem.FileSystem>;
@@ -14,7 +18,7 @@ interface MemFs {
 }
 
 function makeMemFs(init: Record<string, string> = {}): MemFs {
-  const files = new Map<string, string>(Object.entries(init));
+  const files = new Map<string, string>(EffectRecord.toEntries(init));
   const fs: Partial<FileSystem.FileSystem> = {
     readFileString: (path) =>
       files.has(path)
@@ -53,7 +57,7 @@ it.effect("load returns off when the file is missing", () =>
 
 it.effect("load returns on when the file stores vim true", () =>
   Effect.gen(function* () {
-    const mem = makeMemFs({ [TEST_PATH]: JSON.stringify({ vim: true }) });
+    const mem = makeMemFs({ [TEST_PATH]: jsonText({ vim: true }) });
     const enabled = yield* runWithMem(mem, load());
     assert.strictEqual(enabled, true);
   }),
@@ -61,7 +65,7 @@ it.effect("load returns on when the file stores vim true", () =>
 
 it.effect("load returns off when the file stores vim false", () =>
   Effect.gen(function* () {
-    const mem = makeMemFs({ [TEST_PATH]: JSON.stringify({ vim: false }) });
+    const mem = makeMemFs({ [TEST_PATH]: jsonText({ vim: false }) });
     const enabled = yield* runWithMem(mem, load());
     assert.strictEqual(enabled, false);
   }),
@@ -69,7 +73,7 @@ it.effect("load returns off when the file stores vim false", () =>
 
 it.effect("load returns off when vim is not a boolean", () =>
   Effect.gen(function* () {
-    const mem = makeMemFs({ [TEST_PATH]: JSON.stringify({ vim: "yes" }) });
+    const mem = makeMemFs({ [TEST_PATH]: jsonText({ vim: "yes" }) });
     const enabled = yield* runWithMem(mem, load());
     assert.strictEqual(enabled, false);
   }),
@@ -85,7 +89,7 @@ it.effect("load returns off when the file is not valid JSON", () =>
 
 it.effect("load returns off when the file is not an object", () =>
   Effect.gen(function* () {
-    const mem = makeMemFs({ [TEST_PATH]: JSON.stringify([true]) });
+    const mem = makeMemFs({ [TEST_PATH]: jsonText([true]) });
     const enabled = yield* runWithMem(mem, load());
     assert.strictEqual(enabled, false);
   }),

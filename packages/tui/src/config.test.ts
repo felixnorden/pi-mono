@@ -2,10 +2,20 @@
 // runs its effects inside it, so providing there is the pattern the rule allows.
 /* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it } from "@effect/vitest";
-import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
-import { Effect, PlatformError, Schema } from "effect";
+import { jsonText, jsonValue, PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
+import {
+  Array as EffectArray,
+  Effect,
+  Option,
+  PlatformError,
+  Result,
+  Schema,
+  Record as EffectRecord,
+  String as EffectString,
+} from "effect";
 import * as FileSystem from "effect/FileSystem";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+/* oxlint-disable-next-line effecttsgo/node-builtin-import -- the test joins a path outside the runtime graph */
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
@@ -85,31 +95,36 @@ it("the defaults are the registry's defaults", () => {
 
 it("every registry key exists in the schema and every schema flag maps to a fact", () => {
   // Arrange: the decoded config and the registry's keyed facts.
-  const decoded = Schema.decodeSync(TuiConfig)(DEFAULT_CONFIG);
-  const facts: readonly FactRecord[] = Object.values(FACTS);
-  const registryKeys = facts.flatMap((fact) => (fact.key === undefined ? [] : [fact.key]));
+  const decoded = Result.getOrThrow(Schema.decodeResult(TuiConfig)(DEFAULT_CONFIG));
+  const facts: readonly FactRecord[] = EffectRecord.values(FACTS);
+  const registryKeys = EffectArray.flatMap(facts, (fact) =>
+    fact.key === undefined ? [] : [fact.key],
+  );
 
   // Assert: every registry key resolves in the decoded config.
   for (const key of registryKeys) {
-    const container = key.startsWith("footerSegments.")
+    const container = EffectString.startsWith(key, "footerSegments.")
       ? decoded.footerSegments
       : decoded.telemetry;
-    const flag = key.slice(key.indexOf(".") + 1);
+    const flag = EffectString.slice(
+      key,
+      Option.getOrElse(EffectString.indexOf(key, "."), () => -1) + 1,
+    );
     assert.strictEqual(typeof (container as Record<string, unknown>)[flag], "boolean", key);
   }
 
   // Assert: every section flag (except the surface switch) has exactly one fact.
   const sections = [
-    { name: "footerSegments", flags: Object.keys(decoded.footerSegments) },
+    { name: "footerSegments", flags: EffectRecord.keys(decoded.footerSegments) },
     {
       name: "telemetry",
-      flags: Object.keys(decoded.telemetry).filter((flag) => flag !== "enabled"),
+      flags: EffectArray.filter(EffectRecord.keys(decoded.telemetry), (flag) => flag !== "enabled"),
     },
   ] as const;
   for (const section of sections) {
     for (const flag of section.flags) {
       const key = `${section.name}.${flag}`;
-      const owners = registryKeys.filter((candidate) => candidate === key);
+      const owners = EffectArray.filter(registryKeys, (candidate) => candidate === key);
       assert.strictEqual(owners.length, 1, `${key}: expected one fact owner, got ${owners.length}`);
     }
   }
@@ -122,7 +137,7 @@ interface MemFs {
 }
 
 function makeMemFs(init: Record<string, string> = {}, dirs: ReadonlyArray<string> = []): MemFs {
-  const files = new Map<string, string>(Object.entries(init));
+  const files = new Map<string, string>(EffectRecord.toEntries(init));
   const dirSet = new Set<string>(dirs);
 
   const fs: Partial<FileSystem.FileSystem> = {
@@ -149,8 +164,8 @@ function makeMemFs(init: Record<string, string> = {}, dirs: ReadonlyArray<string
           let current = path;
           while (current !== "/" && current !== ".") {
             dirSet.add(current);
-            const idx = current.lastIndexOf("/");
-            current = idx <= 0 ? "/" : current.slice(0, idx);
+            const idx = Option.getOrElse(EffectString.lastIndexOf(current, "/"), () => -1);
+            current = idx <= 0 ? "/" : EffectString.slice(current, 0, idx);
           }
           dirSet.add(current);
         } else {
@@ -203,7 +218,7 @@ it.effect("load twice returns the same defaults", () =>
 
 it.effect("load applies a top-level partial override", () =>
   Effect.gen(function* () {
-    const mem = makeMemFs({ [TEST_PATH]: JSON.stringify({ enabled: false }) });
+    const mem = makeMemFs({ [TEST_PATH]: jsonText({ enabled: false }) });
     const cfg = yield* runWithMem(
       mem,
       Effect.gen(function* () {
@@ -221,7 +236,7 @@ it.effect("load applies a top-level partial override", () =>
 
 it.effect("load returns vim on when the file stores it", () =>
   Effect.gen(function* () {
-    const mem = makeMemFs({ [TEST_PATH]: JSON.stringify({ vim: true }) });
+    const mem = makeMemFs({ [TEST_PATH]: jsonText({ vim: true }) });
     const cfg = yield* runWithMem(
       mem,
       Effect.gen(function* () {
@@ -240,7 +255,7 @@ it.effect("load returns vim on when the file stores it", () =>
 
 it.effect("load defaults vim to off when the file omits it", () =>
   Effect.gen(function* () {
-    const mem = makeMemFs({ [TEST_PATH]: JSON.stringify({ enabled: true }) });
+    const mem = makeMemFs({ [TEST_PATH]: jsonText({ enabled: true }) });
     const cfg = yield* runWithMem(
       mem,
       Effect.gen(function* () {
@@ -254,7 +269,7 @@ it.effect("load defaults vim to off when the file omits it", () =>
 
 it.effect("load applies a nested partial override", () =>
   Effect.gen(function* () {
-    const mem = makeMemFs({ [TEST_PATH]: JSON.stringify({ icons: { mode: "nerd" } }) });
+    const mem = makeMemFs({ [TEST_PATH]: jsonText({ icons: { mode: "nerd" } }) });
     const cfg = yield* runWithMem(
       mem,
       Effect.gen(function* () {
@@ -271,7 +286,7 @@ it.effect("load applies a nested partial override", () =>
 it.effect("load applies a partial footer override", () =>
   Effect.gen(function* () {
     const mem = makeMemFs({
-      [TEST_PATH]: JSON.stringify({ footerSegments: { cwd: false, gitCommit: true } }),
+      [TEST_PATH]: jsonText({ footerSegments: { cwd: false, gitCommit: true } }),
     });
     const cfg = yield* runWithMem(
       mem,
@@ -289,7 +304,7 @@ it.effect("load applies a partial footer override", () =>
 
 it.effect("load accepts an explicit valid settingsLanguage", () =>
   Effect.gen(function* () {
-    const mem = makeMemFs({ [TEST_PATH]: JSON.stringify({ settingsLanguage: "en" }) });
+    const mem = makeMemFs({ [TEST_PATH]: jsonText({ settingsLanguage: "en" }) });
     const cfg = yield* runWithMem(
       mem,
       Effect.gen(function* () {
@@ -304,7 +319,7 @@ it.effect("load accepts an explicit valid settingsLanguage", () =>
 
 it.effect("load fails with ConfigParseError for an invalid icon mode", () =>
   Effect.gen(function* () {
-    const mem = makeMemFs({ [TEST_PATH]: JSON.stringify({ icons: { mode: "bogus" } }) });
+    const mem = makeMemFs({ [TEST_PATH]: jsonText({ icons: { mode: "bogus" } }) });
     const tag = yield* runWithMem(
       mem,
       Effect.gen(function* () {
@@ -342,7 +357,7 @@ it.effect("load fails with ConfigParseError for invalid JSON", () =>
 
 it.effect("load fails with ConfigParseError for a wrong-typed field", () =>
   Effect.gen(function* () {
-    const mem = makeMemFs({ [TEST_PATH]: JSON.stringify({ enabled: "yes" }) });
+    const mem = makeMemFs({ [TEST_PATH]: jsonText({ enabled: "yes" }) });
     const tag = yield* runWithMem(
       mem,
       Effect.gen(function* () {
@@ -361,7 +376,7 @@ it.effect("load fails with ConfigParseError for a wrong-typed field", () =>
 
 it.effect("load ignores unknown keys", () =>
   Effect.gen(function* () {
-    const mem = makeMemFs({ [TEST_PATH]: JSON.stringify({ enabled: true, futureKey: 1 }) });
+    const mem = makeMemFs({ [TEST_PATH]: jsonText({ enabled: true, futureKey: 1 }) });
     const cfg = yield* runWithMem(
       mem,
       Effect.gen(function* () {
@@ -411,7 +426,7 @@ it.effect("load fails with ConfigWriteError when creating the default file fails
 
 it.effect("load fails with ConfigParseError for an unsupported settingsLanguage", () =>
   Effect.gen(function* () {
-    const mem = makeMemFs({ [TEST_PATH]: JSON.stringify({ settingsLanguage: "zh" }) });
+    const mem = makeMemFs({ [TEST_PATH]: jsonText({ settingsLanguage: "zh" }) });
     const tag = yield* runWithMem(
       mem,
       Effect.gen(function* () {
@@ -440,7 +455,7 @@ it.effect("save writes the config and load reads it back", () =>
       }),
     );
     assert.deepStrictEqual(cfg, DEFAULT_CONFIG);
-    assert.strictEqual(mem.files.get(TEST_PATH), JSON.stringify(DEFAULT_CONFIG, null, 2) + "\n");
+    assert.strictEqual(mem.files.get(TEST_PATH), encodeConfig(DEFAULT_CONFIG) + "\n");
   }),
 );
 
@@ -457,7 +472,7 @@ it.effect("save round-trips the vim field", () =>
     );
     assert.strictEqual(cfg.vim, true);
     const encoded = mem.files.get(TEST_PATH)!;
-    assert.strictEqual(encoded.includes('"vim": true'), true);
+    assert.strictEqual(EffectString.includes(encoded, '"vim": true'), true);
   }),
 );
 
@@ -531,7 +546,7 @@ it("getConfigPath returns tui.json inside the agent directory", () => {
 });
 
 it("DEFAULT_CONFIG decodes cleanly through the TuiConfig schema", () => {
-  const decoded = Schema.decodeSync(TuiConfig)(DEFAULT_CONFIG);
+  const decoded = Result.getOrThrow(Schema.decodeResult(TuiConfig)(DEFAULT_CONFIG));
   assert.deepStrictEqual({ ...decoded }, DEFAULT_CONFIG);
 });
 
@@ -610,7 +625,7 @@ it("a config file without the smart-compaction section applies the smart-compact
 });
 
 it("an encoded default config carries all smart-compaction keys", () => {
-  const encoded = JSON.parse(encodeConfig(DEFAULT_CONFIG)) as {
+  const encoded = jsonValue(encodeConfig(DEFAULT_CONFIG)) as {
     smartCompaction: unknown;
   };
   assert.deepStrictEqual(encoded.smartCompaction, {
@@ -655,7 +670,7 @@ it("a non-positive token threshold falls back to the default", () => {
 });
 
 it("an encoded default config omits the legacy probability aliases", () => {
-  const encoded = JSON.parse(encodeConfig(DEFAULT_CONFIG)) as {
+  const encoded = jsonValue(encodeConfig(DEFAULT_CONFIG)) as {
     smartCompaction: Record<string, unknown>;
   };
   assert.strictEqual("keepContextThreshold" in encoded.smartCompaction, false);
@@ -691,7 +706,7 @@ it("an out-of-range min answer confidence falls back to the default", () => {
 it("a config file with only the legacy probability keys decodes and resolves", () => {
   const config = applyDefaults(
     decodeConfig(
-      JSON.stringify({
+      jsonText({
         smartCompaction: { keepContextThreshold: 0.72, keepContextMinConfidence: 0.31 },
       }),
     ),
@@ -777,8 +792,8 @@ it.prop(
   ({ config }) => {
     const once = encodeConfig(config);
     assert.deepStrictEqual(
-      JSON.parse(JSON.stringify(encodeConfig(decodeConfig(once)))),
-      JSON.parse(JSON.stringify(once)),
+      jsonValue(jsonText(encodeConfig(decodeConfig(once)))),
+      jsonValue(jsonText(once)),
     );
   },
   { arbitrary: { runs: PROPERTY_RUNS } },

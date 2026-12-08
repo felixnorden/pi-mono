@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/async-function, effecttsgo/new-promise, effecttsgo/prefer-effect-array -- imports no Effect module, so the Effect-native form is unavailable */
 import type { ExtensionAPI, ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 
 export interface StubToolInfo {

@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Array as EffectArray, Schema, Option } from "effect";
 import type { GateRecord } from "../domain/orchestration/gates.ts";
 import { requestState, type RequestRecord } from "../domain/orchestration/requests.ts";
 import {
@@ -156,13 +156,17 @@ const rowOf = (input: {
 
 /** A group run is the only kind whose `children` are real child runs, not the single-run alias. */
 const isGroupRun = (run: SessionView["runs"][number]): boolean =>
-  run.children.some((child) => child.runId !== run.runId);
+  EffectArray.some(run.children, (child) => child.runId !== run.runId);
 
 /** Gate names whose record names this child, directly or through `childRunIds`. */
 const gatesForChild = (gates: readonly GateRecord[], childRunId: string): string[] =>
-  gates
-    .filter((gate) => gate.runId === childRunId || gate.childRunIds.includes(childRunId))
-    .map((gate) => gate.gate);
+  EffectArray.map(
+    EffectArray.filter(
+      gates,
+      (gate) => gate.runId === childRunId || gate.childRunIds.includes(childRunId),
+    ),
+    (gate) => gate.gate,
+  );
 
 /** Pending request ids whose record names this child run, directly or as the owner. */
 const requestsForChild = (
@@ -170,13 +174,15 @@ const requestsForChild = (
   childRunId: string,
   now: number,
 ): string[] =>
-  requests
-    .filter(
+  EffectArray.map(
+    EffectArray.filter(
+      requests,
       (record) =>
         (record.runId === childRunId || record.childRunId === childRunId) &&
         requestState(record, now) === "pending",
-    )
-    .map((record) => record.requestId);
+    ),
+    (record) => record.requestId,
+  );
 
 /** One row per run, then its child rows newest first; a single run is its own row. */
 const rowsOf = (
@@ -233,10 +239,14 @@ const rowsOf = (
 };
 
 const laneOf = (gate: GateRecord, rows: readonly InspectorRow[]): string => {
-  const direct = rows.find((row) => row.runId === gate.runId);
+  const direct = Option.getOrUndefined(
+    EffectArray.findFirst(rows, (row) => row.runId === gate.runId),
+  );
   if (direct !== undefined) return direct.lane;
   for (const childRunId of gate.childRunIds) {
-    const row = rows.find((candidate) => candidate.runId === childRunId);
+    const row = Option.getOrUndefined(
+      EffectArray.findFirst(rows, (candidate) => candidate.runId === childRunId),
+    );
     if (row !== undefined) return row.lane;
   }
   return "unknown";
@@ -244,9 +254,9 @@ const laneOf = (gate: GateRecord, rows: readonly InspectorRow[]): string => {
 
 /** Pending gates, oldest first: the oldest gate blocks the most. */
 const gatesOf = (view: SessionView, rows: readonly InspectorRow[], now: number): GateRow[] =>
-  [...view.gates]
-    .sort((left, right) => left.requestedAt - right.requestedAt)
-    .map((gate) => ({
+  EffectArray.map(
+    [...view.gates].sort((left, right) => left.requestedAt - right.requestedAt),
+    (gate) => ({
       id: `gate:${gate.runId}:${gate.gate}`,
       runId: gate.runId,
       gate: gate.gate,
@@ -254,7 +264,8 @@ const gatesOf = (view: SessionView, rows: readonly InspectorRow[], now: number):
       tool: gate.tool,
       childRunIds: [...gate.childRunIds],
       idleMs: now - gate.requestedAt,
-    }));
+    }),
+  );
 
 const countsOf = (
   rows: readonly InspectorRow[],
@@ -274,17 +285,20 @@ const countsOf = (
 
 /** Pending requests, oldest first: the oldest blocks the most. */
 const requestsOf = (view: SessionView, now: number): RequestRow[] =>
-  [...view.requests]
-    .filter((record) => requestState(record, now) === "pending")
-    .sort((left, right) => left.requestedAt - right.requestedAt)
-    .map((record) => ({
+  EffectArray.map(
+    EffectArray.filter(
+      [...view.requests],
+      (record) => requestState(record, now) === "pending",
+    ).sort((left, right) => left.requestedAt - right.requestedAt),
+    (record) => ({
       id: `request:${record.runId}:${record.requestId}`,
       runId: record.runId,
       requestId: record.requestId,
       prompt: record.prompt,
-      options: record.options.map((option) => option.label),
+      options: EffectArray.map(record.options, (option) => option.label),
       deadline: record.deadline,
-    }));
+    }),
+  );
 
 export const projectSnapshot = (input: {
   readonly view: SessionView;

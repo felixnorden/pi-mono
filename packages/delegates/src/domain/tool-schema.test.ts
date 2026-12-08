@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
-import { Arbitrary, Schema } from "effect";
+import { Arbitrary, Record as EffectRecord, Result, Schema } from "effect";
 import { throws } from "../../test-support/assertions.ts";
 import { decode, declared } from "./tool-schema.ts";
 
@@ -21,7 +21,7 @@ it.prop(
   "decode reads back the type that encode wrote as its encoded side",
   { value: countedArbitrary },
   ({ value }) => {
-    const encoded = Schema.encodeSync(Counted)(value);
+    const encoded = Result.getOrThrow(Schema.encodeResult(Counted)(value));
     assert.strictEqual(typeof encoded.count, "string");
     assert.deepStrictEqual(decode(Counted, encoded), value);
   },
@@ -35,7 +35,7 @@ it("the declared document is the object schema the model sees", () => {
   };
 
   assert.strictEqual(document.type, "object");
-  assert.deepStrictEqual(Object.keys(document.properties ?? {}).sort(), ["count", "label"]);
+  assert.deepStrictEqual(EffectRecord.keys(document.properties ?? {}).sort(), ["count", "label"]);
 });
 
 it("decode refuses arguments the schema does not accept", () => {

@@ -1,5 +1,5 @@
 import { defineDocFamily, type JsonObject } from "@earendil-works/pi-durable";
-import { Option, Schema } from "effect";
+import { Array as EffectArray, Option, Schema, String as EffectString } from "effect";
 
 export const Disposition = Schema.Literals([
   "accepted",
@@ -58,16 +58,10 @@ export interface ReviewOutcome {
   readonly note: string | null;
 }
 
-const decode = Schema.decodeUnknownOption(DispositionAnswer);
+const decode = Schema.decodeUnknownOption(Schema.fromJsonString(DispositionAnswer));
 
 const parseObject = (text: string): ReviewOutcome | undefined => {
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-  const result = decode(value);
+  const result = decode(text);
   if (Option.isSome(result)) {
     return {
       disposition: result.value.disposition,
@@ -96,7 +90,7 @@ const objects = (text: string): readonly string[] => {
       else if (character === "}") {
         depth -= 1;
         if (depth === 0) {
-          found.push(text.slice(start, end + 1));
+          found.push(EffectString.slice(text, start, end + 1));
           start = end;
           break;
         }
@@ -108,9 +102,9 @@ const objects = (text: string): readonly string[] => {
 
 /** The last object in the text that decodes as a disposition answer and ends the text. */
 const lastObject = (text: string): ReviewOutcome | undefined => {
-  const trimmed = text.trimEnd();
+  const trimmed = EffectString.trimEnd(text);
   for (const candidate of [...objects(trimmed)].reverse()) {
-    if (!trimmed.endsWith(candidate)) continue;
+    if (!EffectString.endsWith(trimmed, candidate)) continue;
     const parsed = parseObject(candidate);
     if (parsed !== undefined) return parsed;
   }
@@ -122,7 +116,7 @@ const lastObject = (text: string): ReviewOutcome | undefined => {
  * at the end of a prose answer. Any other text yields `undefined`; never throws.
  */
 export const parseDisposition = (answer: string): ReviewOutcome | undefined =>
-  parseObject(answer.trim()) ?? lastObject(answer);
+  parseObject(EffectString.trim(answer)) ?? lastObject(answer);
 
 export const REVIEW_INSTRUCTION =
   'End your answer with one JSON object: {"disposition":"accepted"|"changes_requested"|"rejected"|"inconclusive","note":"..."}';
@@ -164,5 +158,5 @@ export const reviewRow = (input: {
 export const reviewRecord = (runId: string, rows: readonly ReviewEntry[]): ReviewRecord => ({
   runId,
   reviewers: [...rows],
-  aggregate: aggregate(rows.map((row) => row.disposition)),
+  aggregate: aggregate(EffectArray.map(rows, (row) => row.disposition)),
 });

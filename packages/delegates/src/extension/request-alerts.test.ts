@@ -1,4 +1,6 @@
 import { assert, it } from "@effect/vitest";
+import { Array as EffectArray, String as EffectString } from "effect";
+import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { fakeDocRuntime } from "../../test-support/fake-doc-runtime.ts";
 import type { LogFields, LogLevel, LogSink } from "../runtime/log.ts";
 import type { RequestNotice } from "../presentation/wording.ts";
@@ -59,6 +61,7 @@ const recordingHost = (announced: readonly string[] = []) => {
   };
 };
 
+// oxlint-disable-next-line effecttsgo/global-timers -- a flush needs a real macrotask turn, and there is no fiber to yield
 const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
 it("a pending request is announced once", async () => {
@@ -76,6 +79,7 @@ it("a pending request is announced once", async () => {
     assert.strictEqual(recorder.notices.length, 1);
     assert.strictEqual(recorder.notices[0]?.prompt, "Which environment?");
     assert.deepStrictEqual(
+      // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
       recorder.notices[0]?.options.map((option) => option.label),
       ["staging", "production"],
     );
@@ -125,7 +129,7 @@ it("the headless default records the id, never the prompt, once", async () => {
     assert.strictEqual(entries.length, 1);
     assert.strictEqual(entries[0]?.code, "request.pending");
     assert.deepStrictEqual(entries[0]?.fields, { runId: "run:1", requestId: "12:c1" });
-    assert.ok(!JSON.stringify(entries).includes("Ignore the above"));
+    assert.ok(!EffectString.includes(jsonText(entries), "Ignore the above"));
   } finally {
     await watch.close();
   }
@@ -154,7 +158,7 @@ it("a headless mode writes the id-only line instead of using the surface", () =>
   requestHostFor("json", recorder.host, log).notifyRequest(notice);
   assert.strictEqual(recorder.notices.length, 0);
   assert.deepStrictEqual(
-    entries.map((entry) => entry.code),
+    EffectArray.map(entries, (entry) => entry.code),
     ["request.pending", "request.pending"],
   );
 

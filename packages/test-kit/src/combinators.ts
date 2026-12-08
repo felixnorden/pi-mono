@@ -1,4 +1,4 @@
-import { Arbitrary, Function, Schema } from "effect";
+import { Array as EffectArray, Arbitrary, Function, Schema } from "effect";
 
 /**
  * The package-local text helper, admitted to the kit once a second package
@@ -30,6 +30,10 @@ export const textFrom: {
         ),
         { minLength: options.minLength, maxLength: options.maxLength },
       ),
-      (indexes) => indexes.map((index) => alphabet[index] ?? "").join(""),
+      (indexes) =>
+        EffectArray.join(
+          EffectArray.map(indexes, (index) => alphabet[index] ?? ""),
+          "",
+        ),
     ),
 );

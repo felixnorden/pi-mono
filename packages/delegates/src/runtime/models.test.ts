@@ -1,7 +1,9 @@
+/* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { createRegistry, Harness, MemoryStorage } from "@earendil-works/pi-durable";
 import { assert, it } from "@effect/vitest";
+import { Array as EffectArray, Schema, String as EffectString, Option } from "effect";
 import {
   stubHostSource,
   stubModel,
@@ -18,10 +20,13 @@ const answerText = async (harness: Harness, conversationId: number): Promise<str
   const conversation = await harness.conversation(conversationId as never, BACKGROUND_CONTEXT);
   assert.ok(conversation);
   const view = await conversation.context(BACKGROUND_CONTEXT);
-  const last = [...view.messages].reverse().find((message) => message.role === "assistant") as
-    | AssistantMessage
-    | undefined;
-  return (last?.content ?? []).map((part) => (part.type === "text" ? part.text : "")).join("");
+  const last = Option.getOrUndefined(
+    EffectArray.findFirst([...view.messages].reverse(), (message) => message.role === "assistant"),
+  ) as AssistantMessage | undefined;
+  return EffectArray.join(
+    EffectArray.map(last?.content ?? [], (part) => (part.type === "text" ? part.text : "")),
+    "",
+  );
 };
 
 it("a durable run is answered by the host registry's model", async () => {
@@ -78,14 +83,14 @@ it("each unsupported capability names itself", async () => {
     } catch (error) {
       caught = error;
     }
-    assert.ok(caught instanceof UnsupportedModelCapability, capability);
+    assert.ok(Schema.is(UnsupportedModelCapability)(caught), capability);
     assert.strictEqual(caught.capability, capability);
-    assert.ok(caught.message.includes(capability), caught.message);
+    assert.ok(EffectString.includes(caught.message, capability), caught.message);
     const namesProvider =
       capability === "providerSignOut" ||
       capability === "deferredFetch" ||
       capability === "deferredCancel";
-    if (namesProvider) assert.ok(caught.message.includes("stub"), caught.message);
+    if (namesProvider) assert.ok(EffectString.includes(caught.message, "stub"), caught.message);
   }
   assert.deepStrictEqual(host.calls, []);
 });

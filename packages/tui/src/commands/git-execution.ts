@@ -1,5 +1,15 @@
 // @effect-diagnostics unstableApiUsage:off
-import { Context, Duration, Effect, Layer, Schema, Stream, PlatformError } from "effect";
+import {
+  Array as EffectArray,
+  Context,
+  Duration,
+  Effect,
+  Layer,
+  Schema,
+  Stream,
+  PlatformError,
+  Option,
+} from "effect";
 import * as CP from "effect/process";
 
 /** Fixed per-invocation time cap applied to every git command (2 seconds). */
@@ -166,11 +176,14 @@ export const makeStubLayer = (
     GitExecutionService,
     Effect.sync(() => {
       const lookup = (command: string, args: ReadonlyArray<string>): StubEntry | undefined =>
-        entries.find(
-          (entry) =>
-            entry.command === command &&
-            entry.args.length === args.length &&
-            entry.args.every((arg, i) => arg === args[i]),
+        Option.getOrUndefined(
+          EffectArray.findFirst(
+            entries,
+            (entry) =>
+              entry.command === command &&
+              entry.args.length === args.length &&
+              EffectArray.every(entry.args, (arg, i) => arg === args[i]),
+          ),
         );
       const run = Effect.fn("GitExecutionService.stubRun")(function* (
         command: string,
@@ -181,7 +194,7 @@ export const makeStubLayer = (
         if (entry === undefined) {
           return yield* GitSpawnError.make({
             command,
-            message: `no stub response for ${command} ${args.join(" ")}`,
+            message: `no stub response for ${command} ${EffectArray.join(args, " ")}`,
           });
         }
         if ("neverCompletes" in entry) {

@@ -1,5 +1,5 @@
 import { textFrom } from "@ftrdotdev/pi-test-kit";
-import { Arbitrary, Schema } from "effect";
+import { Array as EffectArray, Arbitrary, Schema } from "effect";
 import { TuiConfig } from "../src/config.ts";
 
 /**
@@ -58,7 +58,7 @@ export const segmentPlanArbitrary = Arbitrary.map(
     { minLength: 0, maxLength: 8 },
   ),
   // Unique priorities are a total order, whichever way the row array is ordered.
-  (rows) => rows.map((row, i) => ({ ...row, priority: i + 1 })),
+  (rows) => EffectArray.map(rows, (row, i) => ({ ...row, priority: i + 1 })),
 );
 
 /** Two percentages already ordered, for the monotonicity clause. */
@@ -86,7 +86,7 @@ export const pathArbitrary = Arbitrary.map(
     }),
     maxLen: Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 60 }))),
   }),
-  ({ pathSegments, maxLen }) => ({ path: pathSegments.join("/"), maxLen }),
+  ({ pathSegments, maxLen }) => ({ path: EffectArray.join(pathSegments, "/"), maxLen }),
 );
 
 /** Two ASCII blocks and the width they share. */

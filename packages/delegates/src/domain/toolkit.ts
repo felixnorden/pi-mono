@@ -11,7 +11,14 @@ import {
   type ToolRegistration,
   type Tx,
 } from "@earendil-works/pi-durable";
-import { Effect, Result, Schema } from "effect";
+import {
+  Array as EffectArray,
+  Effect,
+  Result,
+  Schema,
+  String as EffectString,
+  Option,
+} from "effect";
 import { CODEMODE_TOOL_NAME } from "@earendil-works/pi-durable/codemode";
 import type { Skill } from "@earendil-works/pi-coding-agent";
 import {
@@ -144,17 +151,20 @@ const GATE_GUARD = GATE_GUARD_EXTENSION;
 
 /** One sentence of a refusal message; an empty unresolved list is omitted. */
 const sentence = (label: string, names: readonly string[]): string =>
-  names.length === 0 ? "" : `${label}: ${names.join(", ")}.`;
+  names.length === 0 ? "" : `${label}: ${EffectArray.join(names, ", ")}.`;
 
 /** One sentence of a refusal message; an empty available list still says `(none)`. */
 const available = (label: string, names: readonly string[]): string =>
-  `${label}: ${names.join(", ") || "(none)"}.`;
+  `${label}: ${EffectArray.join(names, ", ") || "(none)"}.`;
 
 /** A pattern must name its server: `mcp__<server>__*` or `mcp__<server>__<prefix>*`. */
 const MCP_PATTERN = /^mcp__[A-Za-z0-9_]+__[A-Za-z0-9_]*\*$/;
 
 const namespacesOf = (resolver: ToolkitResolver): string =>
-  resolver.mcpServers.map((server) => server.namespace).join(", ") || "(none)";
+  EffectArray.join(
+    EffectArray.map(resolver.mcpServers, (server) => server.namespace),
+    ", ",
+  ) || "(none)";
 
 /** A pattern outside the grammar is refused before anything is resolved. */
 const grammarFailure = (pattern: string, resolver: ToolkitResolver): ToolkitUnresolved =>
@@ -166,7 +176,11 @@ const grammarFailure = (pattern: string, resolver: ToolkitResolver): ToolkitUnre
 
 /** A pattern that matches nothing names what this runtime has, and what is configured but down. */
 const patternMessage = (pattern: string, resolver: ToolkitResolver): string => {
-  const server = resolver.mcpServers.find((entry) => pattern.startsWith(`${entry.namespace}__`));
+  const server = Option.getOrUndefined(
+    EffectArray.findFirst(resolver.mcpServers, (entry) =>
+      EffectString.startsWith(pattern, `${entry.namespace}__`),
+    ),
+  );
   const parts = [
     server === undefined
       ? `No MCP server matches ${pattern}.`
@@ -174,13 +188,15 @@ const patternMessage = (pattern: string, resolver: ToolkitResolver): string => {
     `Available namespaces: ${namespacesOf(resolver)}.`,
     ...(server === undefined
       ? []
-      : [`The ${server.namespace} server offers: ${server.tools.join(", ") || "(none)"}.`]),
+      : [
+          `The ${server.namespace} server offers: ${EffectArray.join(server.tools, ", ") || "(none)"}.`,
+        ]),
   ];
   const unconnected = resolver.unconnected ?? [];
   if (unconnected.length > 0) {
-    parts.push(`Configured but not connected: ${unconnected.join(", ")}.`);
+    parts.push(`Configured but not connected: ${EffectArray.join(unconnected, ", ")}.`);
   }
-  return parts.join(" ");
+  return EffectArray.join(parts, " ");
 };
 
 /** Expands the declared names: a plain name stays exact, a pattern must be an MCP pattern. */
@@ -190,7 +206,7 @@ export const expandToolNames = (
 ): Result.Result<readonly string[], ToolkitUnresolved> => {
   const expanded: string[] = [];
   for (const name of declared) {
-    if (!name.includes("*")) {
+    if (!EffectString.includes(name, "*")) {
       expanded.push(name);
       continue;
     }
@@ -217,7 +233,8 @@ export const bindToolkit = (
 ): Effect.Effect<BoundToolkit, ToolkitUnresolved> => {
   const skills = definition.skills ?? [];
   const codemode = definition.codemode === "runs";
-  const reserved = definition.extensions.filter(
+  const reserved = EffectArray.filter(
+    definition.extensions,
     (name) => name === CODEMODE_EXTENSION || name === RUNS_EXTENSION,
   );
   if (reserved.length > 0) {
@@ -231,11 +248,17 @@ export const bindToolkit = (
   if (Result.isFailure(expansion)) return Effect.fail(expansion.failure);
   const expanded = expansion.success;
   // A codemode-exposed tool needs the codemode extension; a deferred one needs `tool_search`.
-  const needsCodemode = expanded.some((name) => resolver.codemodeTools.includes(name));
-  const needsToolSearch = expanded.some((name) => resolver.tool(name)?.deferred ?? false);
-  const mcpExtensions = resolver.mcpServers
-    .filter((server) => server.tools.some((tool) => expanded.includes(tool)))
-    .map((server) => server.extension);
+  const needsCodemode = EffectArray.some(expanded, (name) => resolver.codemodeTools.includes(name));
+  const needsToolSearch = EffectArray.some(
+    expanded,
+    (name) => resolver.tool(name)?.deferred ?? false,
+  );
+  const mcpExtensions = EffectArray.map(
+    EffectArray.filter(resolver.mcpServers, (server) =>
+      EffectArray.some(server.tools, (tool) => EffectArray.contains(expanded, tool)),
+    ),
+    (server) => server.extension,
+  );
   const extensionNames = [
     ...new Set([
       ...definition.extensions,
@@ -264,20 +287,24 @@ export const bindToolkit = (
     if (tool === undefined) missingTools.push(name);
     else tools.push(tool);
   }
-  const missingSkills = skills.filter((name) => resolver.skill(name) === undefined);
+  const missingSkills = EffectArray.filter(skills, (name) => resolver.skill(name) === undefined);
   if (missingExtensions.length > 0 || missingTools.length > 0 || missingSkills.length > 0) {
     return Effect.fail(
       ToolkitUnresolved.make({
-        message: [
-          sentence("Unresolved extensions", missingExtensions),
-          sentence("Unresolved tools", missingTools),
-          sentence("Unresolved skills", missingSkills),
-          available("Available extensions", resolver.availableExtensions),
-          available("Available tools", resolver.availableTools),
-          available("Available skills", resolver.availableSkills),
-        ]
-          .filter((part) => part.length > 0)
-          .join(" "),
+        message: EffectArray.join(
+          EffectArray.filter(
+            [
+              sentence("Unresolved extensions", missingExtensions),
+              sentence("Unresolved tools", missingTools),
+              sentence("Unresolved skills", missingSkills),
+              available("Available extensions", resolver.availableExtensions),
+              available("Available tools", resolver.availableTools),
+              available("Available skills", resolver.availableSkills),
+            ],
+            (part) => part.length > 0,
+          ),
+          " ",
+        ),
       }),
     );
   }
@@ -299,9 +326,13 @@ export const bindToolkit = (
 };
 
 export const instructionsFor = (definition: AgentDefinition): string =>
-  [definition.prompt.shared, definition.prompt.role]
-    .filter((part): part is string => part !== undefined && part.length > 0)
-    .join("\n\n");
+  EffectArray.join(
+    EffectArray.filter(
+      [definition.prompt.shared, definition.prompt.role],
+      (part): part is string => part !== undefined && part.length > 0,
+    ),
+    "\n\n",
+  );
 
 /** Both records in the commit that creates the conversation. */
 export const createBoundChild = async (
@@ -321,7 +352,7 @@ export const createBoundChild = async (
   doc.runTaskId = taskId;
   doc.childRunId = childRunId;
   doc.approval = {
-    gates: bound.approval.gates.map((rule) => ({
+    gates: EffectArray.map(bound.approval.gates, (rule) => ({
       name: rule.name,
       tools: [...rule.tools],
       ...(rule.match === undefined ? {} : { match: rule.match }),
@@ -346,15 +377,15 @@ export const resolveStoredToolkit = (
   const missing: string[] = [];
   // A read-only runtime connects to nothing, so it cannot verify an MCP name.
   const verifyMcp = resolver.unconnected !== undefined;
-  if (Array.isArray(state?.extensions)) {
+  if (EffectArray.isArray(state?.extensions)) {
     for (const name of state.extensions) {
-      if (!verifyMcp && name.startsWith("mcp:")) continue;
+      if (!verifyMcp && EffectString.startsWith(name, "mcp:")) continue;
       if (resolver.extension(name) === undefined) missing.push(name);
     }
   }
-  if (Array.isArray(state?.tools)) {
+  if (EffectArray.isArray(state?.tools)) {
     for (const name of state.tools) {
-      if (!verifyMcp && name.startsWith("mcp__")) continue;
+      if (!verifyMcp && EffectString.startsWith(name, "mcp__")) continue;
       if (resolver.tool(name) === undefined) missing.push(name);
     }
   }

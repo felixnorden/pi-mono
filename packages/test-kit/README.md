@@ -30,6 +30,12 @@ be identical in all six packages. A package config spreads it and adds only
 what it could not express without knowing its own directory: its name and its
 test-bearing roots.
 
+A test that must boot a real runner uses `src/vitest-node.ts`, exported as
+`@ftrdotdev/pi-test-kit/node`. Its subpath keeps the runner out of the root
+import, so a test that only wants `jsonText` does not load `vitest/node`.
+`withVitest(options, (vitest) => effect)` closes the instance when the body
+settles, on the failure path too, and defaults `watch` to `false`.
+
 - The fragment owns the shared policy: `pool`, `isolate`, `restoreMocks`,
   `unstubEnvs`, `unstubGlobals` and the `exclude` set. The reason is the same as
   for the run budget: a setting that differs between packages is a setting

@@ -1,6 +1,11 @@
+/* oxlint-disable effecttsgo/new-promise -- these doubles hold a Promise-shaped host API, so the promise is the double's contract */
+/* oxlint-disable effecttsgo/global-timers -- these waits run on real timers because they wait on a Promise-shaped host double, never on the test Clock */
+/* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { MemoryStorage, type TaskGraph } from "@earendil-works/pi-durable";
+import { Array as EffectArray, String as EffectString } from "effect";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { assert, it } from "@effect/vitest";
+import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { makeTempDir } from "../../test-support/platform.ts";
 import { stubHostSource } from "../../test-support/stub-model-source.ts";
 import { waitFor } from "../../test-support/wait.ts";
@@ -102,15 +107,15 @@ it("activity arrives when the call resumes", async () => {
     await watchActivity(run.runtime, run.childId, (activity) => activities.push(activity));
     await approve(run);
     await waitFor(
-      () => activities.some((activity) => activity.slot === "done"),
+      () => EffectArray.some(activities, (activity) => activity.slot === "done"),
       "the resumed call reported done",
     );
-    const slots = activities
-      .filter((activity) => activity.tool === "bash")
-      .map((activity) => activity.slot)
-      // The live document advances more than once per transition (output, then
-      // status); consecutive repeats are one visible change.
-      .filter((slot, index, all) => index === 0 || slot !== all[index - 1]);
+    const slots = EffectArray.dedupeAdjacent(
+      EffectArray.map(
+        EffectArray.filter(activities, (activity) => activity.tool === "bash"),
+        (activity) => activity.slot,
+      ),
+    );
     assert.deepStrictEqual(slots, ["sleeping", "running", "done"]);
     assert.strictEqual(slots.at(-1), "done");
   } finally {
@@ -129,9 +134,9 @@ it("activity never carries transcript text", async () => {
         assert.ok(!(key in activity), `activity owns ${key}`);
       }
     }
-    const serialized = JSON.stringify(activities);
-    assert.ok(!serialized.includes("echo deploy"), serialized);
-    assert.ok(!serialized.includes("deployed"), serialized);
+    const serialized = jsonText(activities);
+    assert.ok(!EffectString.includes(serialized, "echo deploy"), serialized);
+    assert.ok(!EffectString.includes(serialized, "deployed"), serialized);
   } finally {
     await run.runtime.close();
   }
@@ -377,9 +382,9 @@ it("an observation carries no transcript text", async () => {
       end: () => {},
     });
     await approve(run);
-    const serialized = JSON.stringify({ activities, values });
-    assert.ok(!serialized.includes("echo deploy"), serialized);
-    assert.ok(!serialized.includes("deployed"), serialized);
+    const serialized = jsonText({ activities, values });
+    assert.ok(!EffectString.includes(serialized, "echo deploy"), serialized);
+    assert.ok(!EffectString.includes(serialized, "deployed"), serialized);
   } finally {
     await run.runtime.close();
   }

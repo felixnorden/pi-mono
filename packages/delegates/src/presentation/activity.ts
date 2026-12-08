@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/async-function -- imports no Effect module, so the Effect-native form is unavailable */
 import { LiveDoc, type LiveState, type ToolSlot, type WatchEnd } from "@earendil-works/pi-durable";
 import type { DocEndKind } from "../runtime/observe.ts";
 import { endOf } from "../runtime/observe.ts";

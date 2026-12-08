@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/prefer-effect-array -- imports no Effect module, so the Effect-native form is unavailable */
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import type { Component } from "@earendil-works/pi-tui";
 import { defineComponent, makeBorderedBox } from "@ftrdotdev/pi-tui";

@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Context, Effect, Layer, PlatformError, Scope } from "effect";
+import { Context, Effect, Layer, PlatformError, Scope, String as EffectString } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { layerKit } from "./layer-kit.ts";
@@ -32,7 +32,7 @@ const scenario = (
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const directory = yield* fs.makeTempDirectoryScoped({ prefix: "delegates-kit-" });
-    assert.strictEqual(path.join(directory, "a.txt").endsWith("a.txt"), true);
+    assert.strictEqual(EffectString.endsWith(path.join(directory, "a.txt"), "a.txt"), true);
     store.rows.push(label);
   });
 

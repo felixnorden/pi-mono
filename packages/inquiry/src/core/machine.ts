@@ -14,7 +14,7 @@
  * program (and its tests) drive it with keyboard events.
  */
 
-import { Match } from "effect";
+import { Array as EffectArray, Match, String as EffectString, Option } from "effect";
 import type { KeyEvent } from "./keyboard.ts";
 import {
   editorBackspace,
@@ -65,7 +65,7 @@ export const multiEntries = (state: MachineState): readonly MultiEntry[] => {
   const question = state.questions[state.currentTab];
   if (question === undefined || question.multiple !== true) return [];
   const answers = state.answers.get(question.id) ?? [];
-  const entries: MultiEntry[] = question.options.map((o, i) => ({
+  const entries: MultiEntry[] = EffectArray.map(question.options, (o, i) => ({
     kind: "option",
     index: i,
     label: o.label,
@@ -147,7 +147,7 @@ export const optionsForTab = (
 ): readonly OptionChoice[] => {
   const question = questions[tab];
   if (question === undefined) return [];
-  const options: OptionChoice[] = question.options.map((o) => ({
+  const options: OptionChoice[] = EffectArray.map(question.options, (o) => ({
     label: o.label,
     ...(o.description === undefined ? {} : { description: o.description }),
     recommended: o.recommended,
@@ -160,7 +160,7 @@ export const optionsForTab = (
 };
 
 export const isAllAnswered = (state: MachineState): boolean =>
-  state.questions.every((q) => state.answers.has(q.id));
+  EffectArray.every(state.questions, (q) => state.answers.has(q.id));
 
 export const step = (state: MachineState, event: KeyEvent): StepResult =>
   state.inputMode ? stepInEditor(state, event) : stepInOptions(state, event);
@@ -176,7 +176,7 @@ const ignore = (state: MachineState): StepResult => ({ state, action: { type: "n
  */
 export const textBeforeCursor = (editor: EditorState): string => {
   const chars = Array.from(editor.text);
-  return chars.slice(0, editor.cursor).join("");
+  return EffectArray.join(chars.slice(0, editor.cursor), "");
 };
 
 /** Whether the text before the cursor should open the `@` file popup. */
@@ -208,9 +208,15 @@ const edit = (state: MachineState, editor: EditorState): StepResult => ({
  * prefix, else the first item.
  */
 const bestSuggestionIndex = (items: readonly SuggestionItem[], prefix: string): number => {
-  const exact = items.findIndex((item) => item.value === prefix);
+  const exact = Option.getOrElse(
+    EffectArray.findFirstIndex(items, (item) => item.value === prefix),
+    () => -1,
+  );
   if (exact !== -1) return exact;
-  const starting = items.findIndex((item) => item.value.startsWith(prefix));
+  const starting = Option.getOrElse(
+    EffectArray.findFirstIndex(items, (item) => EffectString.startsWith(item.value, prefix)),
+    () => -1,
+  );
   return starting === -1 ? 0 : starting;
 };
 
@@ -450,7 +456,7 @@ const exitEditor = (state: MachineState): StepResult => ({
 const submitEditor = (state: MachineState): StepResult => {
   const question = state.questions[state.currentTab];
   if (question === undefined) return ignore(state);
-  const label = state.editor.text.trim() || "(no response)";
+  const label = EffectString.trim(state.editor.text) || "(no response)";
   const closed = { inputMode: false, editor: emptyEditor(), suggestions: null } as const;
   if (question.multiple) {
     // Multi-select: each typed answer becomes one added alternative and the
@@ -465,7 +471,7 @@ const answersFor = (state: MachineState, question: Question): readonly Answer[] 
   state.answers.get(question.id) ?? [];
 
 const isOptionSelected = (answers: readonly Answer[], index: number): boolean =>
-  answers.some((a) => !a.wasCustom && a.index === index + 1);
+  EffectArray.some(answers, (a) => !a.wasCustom && a.index === index + 1);
 
 /** Toggle a checkbox option on/off in the question's answer array. */
 const toggleOption = (
@@ -477,7 +483,10 @@ const toggleOption = (
   const current = answersFor(state, question);
   const answers = new Map(state.answers);
   if (isOptionSelected(current, optionIndex)) {
-    const next = current.filter((a) => !(a.wasCustom === false && a.index === optionIndex + 1));
+    const next = EffectArray.filter(
+      current,
+      (a) => !(a.wasCustom === false && a.index === optionIndex + 1),
+    );
     if (next.length === 0) answers.delete(question.id);
     else answers.set(question.id, next);
   } else {
@@ -495,7 +504,10 @@ const toggleOption = (
 /** Remove a custom answer chip by label. */
 const removeCustom = (state: MachineState, question: Question, label: string): MachineState => {
   const answers = new Map(state.answers);
-  const next = answersFor(state, question).filter((a) => !(a.wasCustom && a.label === label));
+  const next = EffectArray.filter(
+    answersFor(state, question),
+    (a) => !(a.wasCustom && a.label === label),
+  );
   if (next.length === 0) answers.delete(question.id);
   else answers.set(question.id, next);
   return { ...state, answers };
@@ -539,7 +551,7 @@ const complete = (state: MachineState, cancelled: boolean): StepResult => ({
     type: "complete",
     result: QuestionResult.make({
       questions: [...state.questions],
-      answers: [...state.answers.values()].flatMap((group) => group),
+      answers: EffectArray.flatMap([...state.answers.values()], (group) => group),
       cancelled,
     }),
   },

@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { activeStatus, isIdle, offStatus, STATUS_KEY } from "./status.ts";
 
 const counts = (
@@ -47,7 +48,7 @@ it("isIdle is true only when every counter is zero", () => {
     { gates: 1 },
     { requests: 1 },
   ]) {
-    assert.strictEqual(isIdle(counts(input)), false, JSON.stringify(input));
+    assert.strictEqual(isIdle(counts(input)), false, jsonText(input));
   }
 });
 

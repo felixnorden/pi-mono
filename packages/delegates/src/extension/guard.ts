@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-string -- imports no Effect module, so the Effect-native form is unavailable */
 export type HostInstallSignals = {
   readonly tools: readonly { readonly name: string; readonly source: string }[];
   readonly commands: readonly { readonly name: string; readonly source: string }[];

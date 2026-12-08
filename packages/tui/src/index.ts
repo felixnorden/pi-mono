@@ -22,10 +22,13 @@ import { getModelMeta } from "./state.ts";
 import { UsageTotalsService } from "./usage-totals-service.ts";
 import { createTuiSessionHost, makeTuiServices, type TuiSessionHost } from "./layers.ts";
 
-import { Effect } from "effect";
+import { Clock, DateTime, Effect } from "effect";
 
 import { VimRouter } from "./vim/vim-router.ts";
 import { EditorTintService } from "./ui/editor-tint.ts";
+
+/** The wall clock in epoch millis, as the host callbacks stamp activity spans. */
+const nowMillis = (): number => DateTime.toEpochMillis(DateTime.nowUnsafe());
 
 function isTuiContext(ctx: ExtensionContext): boolean {
   try {
@@ -167,6 +170,7 @@ const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI, host: TuiSession
     // The footer timer renders whole seconds (`formatDuration`), so a 1s
     // cadence keeps the display exact and avoids 3 wasted full-layout
     // re-renders per second.
+    // oxlint-disable-next-line effecttsgo/global-timers -- the footer spinner is a host interval that is `unref`'d, and a fiber would need a scope this entry does not hold
     workingTimer = setInterval(tick, 1000);
     workingTimer.unref?.();
   };
@@ -183,7 +187,7 @@ const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI, host: TuiSession
       Effect.gen(function* () {
         lifecycle.start();
         host.ctx = ctx;
-        host.state.sessionStartEpoch = Date.now();
+        host.state.sessionStartEpoch = yield* Clock.currentTimeMillis;
         host.state.lastDoneIn = undefined;
         activity.reset();
         telemetry.reset();
@@ -215,7 +219,7 @@ const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI, host: TuiSession
   pi.on("agent_start", (event, _ctx) => {
     telemetry.handle(event);
     if (!lifecycle.isCurrent()) return;
-    activity.handle({ type: "run_start", now: Date.now() });
+    activity.handle({ type: "run_start", now: nowMillis() });
     host.state.lastDoneIn = undefined;
     startWorkingTimer();
   });
@@ -228,7 +232,7 @@ const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI, host: TuiSession
     // breakdown never includes user-decision time. lastDoneIn keeps its
     // active-work semantics: total minus waits.
     const wasOpen = activity.tracker().isRunOpen();
-    const frozen = activity.tracker().closeRun(Date.now());
+    const frozen = activity.tracker().closeRun(nowMillis());
     if (wasOpen) host.state.lastDoneIn = frozen.total - frozen.wait;
     requestFooterRender?.();
   });
@@ -239,13 +243,13 @@ const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI, host: TuiSession
   // by pi; the tracker ignores a wait_start that is already open defensively.
   pi.on("ui_prompt_start", (_event, _ctx) => {
     if (!lifecycle.isCurrent()) return;
-    activity.handle({ type: "wait_start", now: Date.now() });
+    activity.handle({ type: "wait_start", now: nowMillis() });
     if (activity.tracker().isRunOpen()) requestFooterRender?.();
   });
 
   pi.on("ui_prompt_end", (_event, _ctx) => {
     if (!lifecycle.isCurrent()) return;
-    activity.handle({ type: "wait_end", now: Date.now() });
+    activity.handle({ type: "wait_end", now: nowMillis() });
     requestFooterRender?.();
   });
 
@@ -265,7 +269,7 @@ const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI, host: TuiSession
 
   pi.on("message_start", (event) => {
     telemetry.handle(event);
-    track({ kind: "message_start", role: event.message.role, now: Date.now() });
+    track({ kind: "message_start", role: event.message.role, now: nowMillis() });
   });
 
   pi.on("message_update", (event) => {
@@ -274,7 +278,7 @@ const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI, host: TuiSession
 
   pi.on("tool_execution_start", (event) => {
     telemetry.handle(event);
-    track({ kind: "tool_execution_start", toolCallId: event.toolCallId, now: Date.now() });
+    track({ kind: "tool_execution_start", toolCallId: event.toolCallId, now: nowMillis() });
   });
 
   pi.on("turn_end", (event) => {
@@ -310,14 +314,14 @@ const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI, host: TuiSession
 
   pi.on("message_end", (event, ctx) => {
     telemetry.handle(event);
-    track({ kind: "message_end", role: event.message.role, now: Date.now() });
+    track({ kind: "message_end", role: event.message.role, now: nowMillis() });
     if (!lifecycle.isCurrent()) return;
     usage.invalidate();
     refreshInteractiveState(ctx);
   });
 
   pi.on("tool_execution_end", (event, ctx) => {
-    track({ kind: "tool_execution_end", toolCallId: event.toolCallId, now: Date.now() });
+    track({ kind: "tool_execution_end", toolCallId: event.toolCallId, now: nowMillis() });
     refreshInteractiveState(ctx);
   });
 
@@ -376,6 +380,7 @@ export default function (pi: ExtensionAPI) {
   const host = createTuiSessionHost();
   // The entry point injects the two primitives no Effect service covers (D19);
   // `getEnv` stays live because `process.env` changes.
+  // oxlint-disable-next-line effecttsgo/process-env -- the live-env seam is injected here on purpose; a `Config` snapshot would go stale
   const platform = { homeDir: homedir(), getEnv: (name: string) => process.env[name] };
   Effect.runSync(main(pi, host).pipe(Effect.provide(makeTuiServices(host, platform))));
 }

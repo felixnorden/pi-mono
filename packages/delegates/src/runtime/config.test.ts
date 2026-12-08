@@ -1,4 +1,7 @@
+/* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { assert, it } from "@effect/vitest";
+import { Array as EffectArray, String as EffectString } from "effect";
+import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { join, makeTempDir, writeText } from "../../test-support/platform.ts";
 import { DEFAULTS, readDelegatesConfig } from "./config.ts";
 
@@ -6,7 +9,7 @@ it("delegates.json overrides the caps and default turn limit", async () => {
   const agentDir = await makeTempDir("delegates-config-");
   await writeText(
     join(agentDir, "delegates.json"),
-    JSON.stringify({
+    jsonText({
       caps: { laneCap: 2, sessionCeiling: 3 },
       defaults: { maxTurns: 7, launchWaitMs: 1000 },
     }),
@@ -39,6 +42,7 @@ it("a malformed file yields the defaults plus one diagnostic naming the path", a
   assert.strictEqual(config.launchWaitMs, DEFAULTS.launchWaitMs);
   assert.strictEqual(config.diagnostics.length, 1);
   assert.strictEqual(config.diagnostics[0]?.code, "config.invalid_json");
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(config.diagnostics[0]?.detail.includes(path), String(config.diagnostics[0]?.detail));
 });
 
@@ -51,13 +55,19 @@ it("the default budget is 120 and the ceiling 400", () => {
 
 it("an unusable caps value falls back with one diagnostic", () => {
   const config = readDelegatesConfig("/agent", () =>
-    JSON.stringify({ caps: { maxTurns: 0 }, defaults: { maxTurns: "many" } }),
+    jsonText({ caps: { maxTurns: 0 }, defaults: { maxTurns: "many" } }),
   );
   assert.strictEqual(config.maxTurnsCeiling, DEFAULTS.maxTurnsCeiling);
   assert.strictEqual(config.maxTurns, DEFAULTS.maxTurns);
-  const invalid = config.diagnostics.filter((entry) => entry.code === "config.invalid_value");
+  const invalid = EffectArray.filter(
+    config.diagnostics,
+    (entry) => entry.code === "config.invalid_value",
+  );
   assert.strictEqual(invalid.length, 2);
-  const details = invalid.map((entry) => entry.detail).join("\n");
-  assert.ok(details.includes("caps.maxTurns"), details);
-  assert.ok(details.includes("defaults.maxTurns"), details);
+  const details = EffectArray.join(
+    EffectArray.map(invalid, (entry) => entry.detail),
+    "\n",
+  );
+  assert.ok(EffectString.includes(details, "caps.maxTurns"), details);
+  assert.ok(EffectString.includes(details, "defaults.maxTurns"), details);
 });

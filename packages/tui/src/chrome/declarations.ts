@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/prefer-effect-array -- imports no Effect module, so the Effect-native form is unavailable */
 // Surface declarations: what each surface may show, in the order it gives
 // things up. The declaration list is the single statement of a surface's
 // fields, their legible floors and their degradation rules.

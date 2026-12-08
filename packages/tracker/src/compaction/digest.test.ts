@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
-import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
+import { Array as EffectArray, Record as EffectRecord, String as EffectString } from "effect";
+import { jsonText, PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { pendingCompletionArbitrary } from "../../test-support/generators.ts";
 import { digestOf } from "../../test-support/doubles.ts";
 import { NEEDS_CONTEXT_LABEL, NEEDS_NONE_LABEL } from "./classifier.ts";
@@ -42,7 +43,7 @@ const subject: Subject = {
 
 it("buildDigests carries only the candidates, the completed batch, and the survival instruction", () => {
   const digest = buildDigests([dependent], noFacts, subject);
-  assert.deepStrictEqual(Object.keys(digest).sort(), [
+  assert.deepStrictEqual(EffectRecord.keys(digest).sort(), [
     "candidates",
     "chunk",
     "completed",
@@ -83,14 +84,17 @@ it("buildDigests carries the completed batch once as prior work", () => {
 // ---------------------------------------------------------------------------
 
 it("buildDigests carries a long description as its first paragraph with a named cut", () => {
-  const first = "a".repeat(DESCRIPTION_LIMIT + 50);
+  const first = EffectString.repeat("a", DESCRIPTION_LIMIT + 50);
   const candidate: CompactionCandidate = {
     ...readyQueue,
     description: `${first}\n\nsecond paragraph`,
   };
   const digest = digestOf([candidate], noFacts, subject);
   const description = digest.candidates[0]!.description!;
-  assert.strictEqual(description, `${"a".repeat(DESCRIPTION_LIMIT)}… [50 more characters]`);
+  assert.strictEqual(
+    description,
+    `${EffectString.repeat("a", DESCRIPTION_LIMIT)}… [50 more characters]`,
+  );
   assert.notInclude(description, "second paragraph");
 });
 
@@ -106,11 +110,14 @@ it("buildDigests caps references at eight and products at four with a marker", (
     path: `src/f${index}.ts`,
   }));
   const produces = Array.from({ length: 6 }, (_value, index) => ({ path: `src/p${index}.ts` }));
-  const references: ResolvedReference[] = refs.map((reference) => ({
+  const references: ResolvedReference[] = EffectArray.map(refs, (reference) => ({
     reference,
     state: "readable",
   }));
-  const products: ResolvedProduct[] = produces.map((product) => ({ product, state: "exists" }));
+  const products: ResolvedProduct[] = EffectArray.map(produces, (product) => ({
+    product,
+    state: "exists",
+  }));
   const digest = digestOf([{ ...readyQueue, refs, produces }], [{ references, products }], subject);
   const candidate = digest.candidates[0]!;
   assert.strictEqual(candidate.references.length, REFERENCE_CAP);
@@ -129,21 +136,21 @@ it("buildDigests carries a declared decision as a fact and never asserts it is a
   assert.deepStrictEqual(digest.candidates[0]!.references, [
     { kind: "decision", topic: "storage shape", state: "unresolved" },
   ]);
-  assert.notInclude(JSON.stringify(digest), "archived");
+  assert.notInclude(jsonText(digest), "archived");
 });
 
 it("buildDigests carries the survival instruction and no transcript text", () => {
   const digest = digestOf([dependent], noFacts, subject);
   assert.include(digest.survival, "transcript");
   assert.include(digest.survival, "description");
-  assert.notInclude(JSON.stringify(digest), "assistant said");
-  assert.notInclude(JSON.stringify(digest), "tool-call");
+  assert.notInclude(jsonText(digest), "assistant said");
+  assert.notInclude(jsonText(digest), "tool-call");
 });
 
 it("compactQuestions keys each question by its candidate reference and index", () => {
   const questions = compactQuestions([dependent, readyQueue], subject);
   assert.deepStrictEqual(
-    questions.map((entry) => entry.key),
+    EffectArray.map(questions, (entry) => entry.key),
     [questionKey("Work:2", 0), questionKey("Work:3", 1)],
   );
   assert.strictEqual(questions[0]!.key, `${QUESTION_KEY_PREFIX}.Work_2.0`);
@@ -157,7 +164,7 @@ it("compactQuestions asks one two-label choice question per candidate", () => {
     if (question.type !== "choice") continue;
     assert.isAtLeast(question.instructions.length, 1);
     assert.deepStrictEqual(
-      Object.keys(question.criteria).sort(),
+      EffectRecord.keys(question.criteria).sort(),
       [NEEDS_CONTEXT_LABEL, NEEDS_NONE_LABEL].sort(),
     );
     assert.isAtLeast(question.criteria[NEEDS_CONTEXT_LABEL]!.length, 1);
@@ -190,7 +197,7 @@ const candidatesOfPending = (pending: {
     readonly items: readonly { readonly id: number; readonly title: string }[];
   };
 }): readonly CompactionCandidate[] =>
-  pending.list.items.map((item) => ({
+  EffectArray.map(pending.list.items, (item) => ({
     class: "ready-queue",
     listName: pending.list.name,
     id: item.id,
@@ -210,7 +217,7 @@ const subjectOfPending = (pending: {
   return {
     chunk: {
       name: pending.list.name,
-      members: candidates.map(refOf),
+      members: EffectArray.map(candidates, refOf),
       remaining: candidates.length,
       ordinal: 1,
     },
@@ -235,7 +242,8 @@ it.prop(
   "question keys are unique within one candidate list",
   { pending: pendingCompletionArbitrary },
   ({ pending }) => {
-    const keys = compactQuestions(candidatesOfPending(pending), subjectOfPending(pending)).map(
+    const keys = EffectArray.map(
+      compactQuestions(candidatesOfPending(pending), subjectOfPending(pending)),
       (entry) => entry.key,
     );
     assert.strictEqual(new Set(keys).size, keys.length);
@@ -262,13 +270,13 @@ it("there is one two-label question per judged member and none for done members"
   const questions = compactQuestions([dependent, readyQueue], subject);
   assert.strictEqual(questions.length, 2);
   assert.deepStrictEqual(
-    questions.map((question) => question.key),
+    EffectArray.map(questions, (question) => question.key),
     [questionKey("Work:2", 0), questionKey("Work:3", 1)],
   );
   for (const question of questions) {
     assert.strictEqual(question.question.type, "choice");
     assert.deepStrictEqual(
-      Object.keys(question.question.criteria).sort(),
+      EffectRecord.keys(question.question.criteria as Readonly<Record<string, string>>).sort(),
       [NEEDS_CONTEXT_LABEL, NEEDS_NONE_LABEL].sort(),
     );
   }
@@ -289,9 +297,9 @@ it("relationship is chunk-relative", () => {
 
 it("the digest is descriptive and carries no threshold, band or magnitude", () => {
   const digest = buildDigests([dependent], noFacts, subject);
-  const keys = Object.keys(digest).sort();
+  const keys = EffectRecord.keys(digest).sort();
   assert.deepStrictEqual(keys, ["candidates", "chunk", "completed", "marker", "survival"]);
-  const serialized = JSON.stringify(digest);
+  const serialized = jsonText(digest);
   for (const word of ["threshold", "band", "percent", "floor", "magnitude"]) {
     assert.notInclude(serialized, word);
   }
@@ -309,7 +317,7 @@ it("the chunk digest keeps the caps", () => {
     [many],
     [
       {
-        references: (many.refs ?? []).map((reference) => ({
+        references: EffectArray.map(many.refs ?? [], (reference) => ({
           reference,
           state: "readable" as const,
         })),

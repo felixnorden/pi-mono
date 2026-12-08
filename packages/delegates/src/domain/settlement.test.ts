@@ -1,4 +1,6 @@
+/* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { assert, it } from "@effect/vitest";
+import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { makeTempDir } from "../../test-support/platform.ts";
 import { stubHostSource, type StubHostOptions } from "../../test-support/stub-model-source.ts";
@@ -11,6 +13,7 @@ import { launch, type HostDefaults } from "./orchestration/launch.ts";
 import { RunDoc } from "./run-records.ts";
 import { FAILURE_REASONS, remedyOf } from "./settlement.ts";
 import { startRetryObserver } from "../extension/retry-observer.ts";
+import { Array as EffectArray } from "effect";
 
 const host: HostDefaults = {
   model: { provider: "stub", modelId: "stub-1" },
@@ -51,10 +54,10 @@ const launchScout = (runtime: TestSession, waitMs = 10_000) =>
 
 it("every failure reason has a remedy and the set is closed", () => {
   assert.strictEqual(FAILURE_REASONS.length, 11);
-  const remedies = FAILURE_REASONS.map(remedyOf);
+  const remedies = EffectArray.map(FAILURE_REASONS, remedyOf);
   assert.ok(
-    remedies.every((remedy) => remedy !== undefined),
-    JSON.stringify(remedies),
+    EffectArray.every(remedies, (remedy) => remedy !== undefined),
+    jsonText(remedies),
   );
   assert.deepStrictEqual(remedies, [
     "relaunch",
@@ -101,7 +104,7 @@ it("retryable comes from the observed count, not from the text", async () => {
     const result = await launchScout(runtime, 20_000);
     const doc = await runtime.snapshot(RunDoc, result.view.runId);
     assert.ok((doc?.retryCount ?? 0) >= 1, String(doc?.retryCount));
-    const failures = recorder.entries.filter((entry) => entry.code === "run.failed");
+    const failures = EffectArray.filter(recorder.entries, (entry) => entry.code === "run.failed");
     assert.strictEqual(failures.length, 1);
     const failure = failures[0];
     assert.strictEqual(failure?.level, "error");
@@ -126,7 +129,7 @@ it("a turn-limit run records the budget text as its detail", async () => {
     const doc = await runtime.snapshot(RunDoc, result.view.runId);
     assert.strictEqual(doc?.failure?.reason, "turn_limit");
     assert.strictEqual(doc?.failure?.detail, "1 turn");
-    const failures = recorder.entries.filter((entry) => entry.code === "run.failed");
+    const failures = EffectArray.filter(recorder.entries, (entry) => entry.code === "run.failed");
     assert.strictEqual(failures.length, 1);
     assert.strictEqual(failures[0]?.fields.retryable, false);
     assert.strictEqual(failures[0]?.fields.remedy, "narrow");
@@ -137,6 +140,7 @@ it("a turn-limit run records the budget text as its detail", async () => {
 
 it("a package-native failure keeps its diagnostic text under reason internal", async () => {
   let release = (): void => {};
+  // oxlint-disable-next-line effecttsgo/new-promise -- the host double's whole contract is a promise the test releases by hand
   const held = new Promise<void>((resolve) => {
     release = resolve;
   });

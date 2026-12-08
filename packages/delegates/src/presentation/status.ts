@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/prefer-effect-array -- imports no Effect module, so the Effect-native form is unavailable */
 import { DEFAULT_INSPECT_SHORTCUT } from "./shortcut.ts";
 import type { InspectorSnapshot } from "./snapshot.ts";
 import { counterParts } from "./wording.ts";

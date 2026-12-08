@@ -10,13 +10,14 @@
  * editor box and the tui/tracker/preview boxes diverge visually.
  */
 import { assert, it } from "@effect/vitest";
-import { themeDouble } from "@ftrdotdev/pi-test-kit";
+import { jsonText, themeDouble } from "@ftrdotdev/pi-test-kit";
 import type { Component } from "@earendil-works/pi-tui";
 import { makeBorderedBox } from "@ftrdotdev/pi-tui";
 import { buildBoxFrame } from "@ftrdotdev/pi-tui/box-frame";
 import type { EditorState } from "../core/editor.ts";
 import { buildEditorBox, buildEditorRows } from "../core/scene.ts";
 import { paintScene } from "./painter.ts";
+import { String as EffectString } from "effect";
 
 const identityTheme = themeDouble({ inverse: (text) => text });
 
@@ -26,7 +27,7 @@ const THEMED = [
   { text: "hello world", cursor: 5 },
   { text: "a\nb", cursor: 1 },
   { text: "one\ntwo", cursor: 7 },
-  { text: "x".repeat(20), cursor: 20 },
+  { text: EffectString.repeat("x", 20), cursor: 20 },
 ] as const satisfies readonly EditorState[];
 
 it("painted core editor box is byte-identical to BorderedBox for representative editors", () => {
@@ -44,7 +45,7 @@ it("painted core editor box is byte-identical to BorderedBox for representative 
       };
       const boxed = makeBorderedBox(body, identityTheme, { color: "border" }).render(boxWidth);
 
-      assert.deepStrictEqual(painted, boxed, `editor ${JSON.stringify(editor)} at width ${width}`);
+      assert.deepStrictEqual(painted, boxed, `editor ${jsonText(editor)} at width ${width}`);
     }
   }
 });
@@ -65,7 +66,7 @@ it("painted editor box matches BorderedBox output even when a label would fit", 
   // does not fit renders the same plain frame as the core.
   const boxed = makeBorderedBox(body, identityTheme, {
     color: "border",
-    label: "x".repeat(100),
+    label: EffectString.repeat("x", 100),
   }).render(width);
 
   assert.deepStrictEqual(painted, boxed);

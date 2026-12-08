@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-string -- imports no Effect module, so the Effect-native form is unavailable */
 // The budget engine: one total, deterministic function that fits a surface's
 // declarations against a width. It measures text through a required injected
 // measurer, so it knows nothing of pi, themes or `visibleWidth`.

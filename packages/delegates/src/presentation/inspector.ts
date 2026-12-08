@@ -87,7 +87,7 @@ export class InspectorAttachFailed extends Schema.TaggedError<
 const describeFailure = (cause: Cause.Cause<unknown>): LogFields => {
   const failure = Cause.squash(cause);
   return errorFields(
-    failure instanceof InspectorReadFailed || failure instanceof InspectorAttachFailed
+    Schema.is(InspectorReadFailed)(failure) || Schema.is(InspectorAttachFailed)(failure)
       ? failure.cause
       : failure,
   );

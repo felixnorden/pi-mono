@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/async-function, effecttsgo/prefer-effect-array -- imports no Effect module, so the Effect-native form is unavailable */
 import type { CodemodeSandboxBase } from "@earendil-works/pi-codemode/portable";
 import { section, type PromptSection } from "@earendil-works/pi-durable";
 

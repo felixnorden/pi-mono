@@ -1,4 +1,6 @@
+/* oxlint-disable effecttsgo/node-builtin-import -- a synchronous helper or host callback, with no Effect runtime to take Path or FileSystem from */
 import type { Context } from "@earendil-works/chord/context";
+import { Array as EffectArray, String as EffectString } from "effect";
 import type { McpExposure, McpServerConfig, McpServerEntry } from "@earendil-works/pi-coding-agent";
 import type { ToolExecutionResult, ToolRegistration } from "@earendil-works/pi-durable";
 import {
@@ -20,7 +22,15 @@ import {
 import { mkdir, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Context as EffectContext, Effect, Layer, Predicate } from "effect";
+import {
+  Context as EffectContext,
+  Effect,
+  Layer,
+  Predicate,
+  Result,
+  Schema,
+  Record as EffectRecord,
+} from "effect";
 import { reasonOf, LogSinkService, type LogSink } from "./log.ts";
 import { TimersService, type Timers } from "./clock.ts";
 import type { DefinitionCatalogue } from "../domain/definitions.ts";
@@ -64,9 +74,14 @@ const EXPOSURE_LIST = "codemode, deferred, direct or hidden";
 
 /** A configured value as a diagnostic shows it; never a secret, only a name. */
 const shown = (value: unknown): string =>
-  typeof value === "string" ? value : (JSON.stringify(value) ?? String(value));
+  typeof value === "string"
+    ? value
+    : Result.getOrElse(Schema.encodeResult(Schema.fromJsonString(Schema.Unknown))(value), () =>
+        String(value),
+      );
 
-const stripBom = (text: string): string => (text.startsWith("\uFEFF") ? text.slice(1) : text);
+const stripBom = (text: string): string =>
+  EffectString.startsWith(text, "\uFEFF") ? EffectString.slice(text, 1) : text;
 
 /** One `mcp.json`, parsed far enough to read its entries; every problem is a diagnostic. */
 const readConfigFile = (
@@ -80,16 +95,15 @@ const readConfigFile = (
     // A missing file is configuration, not degradation.
     return {};
   }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(stripBom(text));
-  } catch (error) {
+  const decoded = Schema.decodeResult(Schema.fromJsonString(Schema.Unknown))(stripBom(text));
+  if (Result.isFailure(decoded)) {
     diagnostics.push({
       code: "mcp.config_invalid",
-      detail: `${path} is not valid JSON: ${String(error)}`,
+      detail: `${path} is not valid JSON: ${decoded.failure.message}`,
     });
     return {};
   }
+  const parsed = decoded.success;
   if (!Predicate.isObject(parsed)) {
     diagnostics.push({
       code: "mcp.config_invalid",
@@ -142,7 +156,7 @@ const resolvedExposures = (
       });
     } else {
       toolExposure = {};
-      for (const [tool, value] of Object.entries(raw.toolExposure)) {
+      for (const [tool, value] of EffectRecord.toEntries(raw.toolExposure)) {
         const normalized = normalizeExposure(value);
         if (normalized.kind === "ok") toolExposure[tool] = normalized.exposure;
         else {
@@ -240,18 +254,19 @@ export const readMcpConfig = (sources: McpConfigSources): McpConfigResult => {
   const servers = new Map<string, McpServerEntry>();
 
   const globalPath = join(sources.agentDir, "mcp.json");
-  for (const [name, raw] of Object.entries(readConfigFile(globalPath, diagnostics))) {
+  for (const [name, raw] of EffectRecord.toEntries(readConfigFile(globalPath, diagnostics))) {
     const entry = validatedEntry(name, raw, { path: globalPath, scope: "global" }, diagnostics);
     if (entry !== undefined) servers.set(name, entry);
   }
 
   if (sources.projectTrusted) {
     const projectPath = join(sources.cwd, ".pi", "mcp.json");
-    for (const [name, raw] of Object.entries(readConfigFile(projectPath, diagnostics))) {
+    for (const [name, raw] of EffectRecord.toEntries(readConfigFile(projectPath, diagnostics))) {
       if (Predicate.isObject(raw) && isMcpServerOverride(raw)) {
         const base = servers.get(name);
-        const extra = Object.keys(raw).filter(
-          (key) => !OVERRIDE_KEYS.some((allowed) => allowed === key),
+        const extra = EffectArray.filter(
+          EffectRecord.keys(raw),
+          (key) => !EffectArray.some(OVERRIDE_KEYS, (allowed) => allowed === key),
         );
         if (base === undefined) {
           diagnostics.push({
@@ -267,7 +282,7 @@ export const readMcpConfig = (sources: McpConfigSources): McpConfigResult => {
             code: "mcp.server_invalid",
             detail:
               `${projectPath}: server "${name}": an override can only set ` +
-              `${OVERRIDE_KEYS.join(", ")}.`,
+              `${EffectArray.join(OVERRIDE_KEYS, ", ")}.`,
           });
           continue;
         }
@@ -473,20 +488,24 @@ export const referencedServers = (
   for (const entry of entries) {
     const prefix = `${mcpNamespace(entry.name)}__`;
     const extension = `mcp:${entry.name}`;
-    const named = definitions.some(
+    const named = EffectArray.some(
+      definitions,
       (definition) =>
         definition.extensions.includes(extension) ||
-        definition.tools.some((name) => name.startsWith(prefix)),
+        EffectArray.some(definition.tools, (name) => EffectString.startsWith(name, prefix)),
     );
     if (named) referenced.add(entry.name);
   }
   return referenced;
 };
 
-const escapePattern = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const escapePattern = (text: string): string =>
+  EffectString.replace(text, /[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const patternMatches = (pattern: string, name: string): boolean =>
-  new RegExp(`^${pattern.split("*").map(escapePattern).join(".*")}$`).test(name);
+  new RegExp(
+    `^${EffectArray.join(EffectArray.map(EffectString.split(pattern, "*"), escapePattern), ".*")}$`,
+  ).test(name);
 
 /** An exact `toolExposure` name wins, then the first matching `*` pattern, then the server exposure. */
 export const toolExposureFor = (config: McpServerConfig, serverToolName: string): McpExposure => {
@@ -494,8 +513,9 @@ export const toolExposureFor = (config: McpServerConfig, serverToolName: string)
   if (overrides !== undefined) {
     const exact = overrides[serverToolName];
     if (exact !== undefined) return exact;
-    for (const [pattern, exposure] of Object.entries(overrides)) {
-      if (pattern.includes("*") && patternMatches(pattern, serverToolName)) return exposure;
+    for (const [pattern, exposure] of EffectRecord.toEntries(overrides)) {
+      if (EffectString.includes(pattern, "*") && patternMatches(pattern, serverToolName))
+        return exposure;
     }
   }
   return config.exposure ?? "codemode";
@@ -528,38 +548,42 @@ type CallOutcome =
  * Bounds one server call by the server's timeout and the run's cancellation. The losing promise
  * is abandoned: a call that never answers no longer holds the child.
  */
-const boundedCall = async (
+const boundedCall = (
   call: Promise<CallToolResult>,
   signal: AbortSignal | undefined,
   timers: Timers,
   timeoutMs: number,
-): Promise<CallOutcome> => {
-  let handle: unknown;
-  let onAbort: (() => void) | undefined;
-  const races: Promise<CallOutcome>[] = [
-    call.then(
-      (result) => ({ kind: "result" as const, result }),
-      (error: unknown) => ({ kind: "error" as const, error }),
-    ),
-    new Promise<CallOutcome>((resolve) => {
-      handle = timers.setTimeout(() => resolve({ kind: "timeout" }), timeoutMs);
-    }),
-  ];
-  if (signal !== undefined) {
-    races.push(
-      new Promise<CallOutcome>((resolve) => {
-        onAbort = () => resolve({ kind: "aborted" });
-        signal.addEventListener("abort", onAbort, { once: true });
+): Promise<CallOutcome> =>
+  Effect.runPromise(
+    Effect.raceAll([
+      // The call's rejection is a value, not an error-channel entry, so the race
+      // keeps one shape whether the server answered, failed, timed out or aborted.
+      Effect.promise(() =>
+        call.then(
+          (result) => ({ kind: "result" as const, result }),
+          (error: unknown) => ({ kind: "error" as const, error }),
+        ),
+      ),
+      // The timer and the abort are waits, so they become effects whose
+      // interruption clears the handle and the listener the race leaves behind.
+      Effect.callback<CallOutcome>((resume) => {
+        const handle = timers.setTimeout(
+          () => resume(Effect.succeed({ kind: "timeout" })),
+          timeoutMs,
+        );
+        return Effect.sync(() => timers.clearTimeout(handle));
       }),
-    );
-  }
-  try {
-    return await Promise.race(races);
-  } finally {
-    timers.clearTimeout(handle);
-    if (onAbort !== undefined) signal?.removeEventListener("abort", onAbort);
-  }
-};
+      ...(signal === undefined
+        ? []
+        : [
+            Effect.callback<CallOutcome>((resume) => {
+              const onAbort = () => resume(Effect.succeed({ kind: "aborted" as const }));
+              signal.addEventListener("abort", onAbort, { once: true });
+              return Effect.sync(() => signal.removeEventListener("abort", onAbort));
+            }),
+          ]),
+    ]),
+  );
 
 /**
  * One durable tool over one server tool. `replay: "unsafe"`: a call has external effects, so an
@@ -688,8 +712,11 @@ export const expandEnv = (
   readonly missing: readonly string[];
   readonly unsupported: boolean;
 } => {
-  if (value.startsWith("!")) return { value, missing: [], unsupported: true };
+  if (EffectString.startsWith(value, "!")) return { value, missing: [], unsupported: true };
   const missing: string[] = [];
+  // `String.replace` takes no replacer callback, so the expansion keeps the
+  // native call.
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- `effect/String.replace` takes no replacer callback
   const expanded = value.replace(ENV_REFERENCE, (match, name: string) => {
     const found = env[name];
     if (found === undefined) {
@@ -716,7 +743,7 @@ const expandEntry = (
   if (values === undefined) return entry;
   const expanded: Record<string, string> = {};
   let refused = false;
-  for (const [key, value] of Object.entries(values)) {
+  for (const [key, value] of EffectRecord.toEntries(values)) {
     // A value that is not a string never reaches `expandEnv`, which would assume one.
     if (typeof value !== "string") {
       diagnostics.push({
@@ -822,26 +849,29 @@ const watchLiveness = (
   return liveness;
 };
 
-const raceConnect = async (
+const raceConnect = (
   work: Promise<McpClientPort>,
   timers: Timers,
 ): Promise<
   { kind: "value"; value: McpClientPort } | { kind: "error"; error: unknown } | { kind: "timeout" }
-> => {
-  let handle: unknown;
-  const settled = work.then(
-    (value) => ({ kind: "value" as const, value }),
-    (error: unknown) => ({ kind: "error" as const, error }),
+> =>
+  Effect.runPromise(
+    Effect.raceAll([
+      Effect.promise(() =>
+        work.then(
+          (value) => ({ kind: "value" as const, value }),
+          (error: unknown) => ({ kind: "error" as const, error }),
+        ),
+      ),
+      Effect.callback<{ kind: "timeout" }>((resume) => {
+        const handle = timers.setTimeout(
+          () => resume(Effect.succeed({ kind: "timeout" as const })),
+          CONNECT_TIMEOUT_MS,
+        );
+        return Effect.sync(() => timers.clearTimeout(handle));
+      }),
+    ]),
   );
-  const deadline = new Promise<{ kind: "timeout" }>((resolve) => {
-    handle = timers.setTimeout(() => resolve({ kind: "timeout" }), CONNECT_TIMEOUT_MS);
-  });
-  try {
-    return await Promise.race([settled, deadline]);
-  } finally {
-    timers.clearTimeout(handle);
-  }
-};
 
 /** Connects one entry, lists its visible tools and degrades it on any failure. */
 const connectOne = async (
@@ -935,7 +965,9 @@ export const connectServers = async (
     if (expanded !== undefined) attempted.push(expanded);
   }
   const outcomes = await Promise.all(
-    attempted.map((entry) => connectOne(entry, factory, options.timers, log, options.onLost)),
+    EffectArray.map(attempted, (entry) =>
+      connectOne(entry, factory, options.timers, log, options.onLost),
+    ),
   );
 
   const failures: McpFailure[] = [];
@@ -952,7 +984,7 @@ export const connectServers = async (
     }
     const { entry, client, liveness } = outcome;
     livenessOf.set(entry.name, liveness);
-    const tools: McpTool[] = outcome.tools.map((listed) => {
+    const tools: McpTool[] = EffectArray.map(outcome.tools, (listed) => {
       const name = createMcpToolName(entry.name, listed.serverName, (candidate) =>
         taken.has(candidate),
       );
@@ -977,7 +1009,7 @@ export const connectServers = async (
     });
   }
 
-  const connected = new Set(connections.map((connection) => connection.server));
+  const connected = new Set(EffectArray.map(connections, (connection) => connection.server));
   let closing: Promise<void> | undefined;
   return {
     connections,
@@ -986,18 +1018,19 @@ export const connectServers = async (
     presence: {
       // Read at access: a server whose connection dropped is no longer live.
       get unconnected(): readonly string[] {
-        return entries
-          .filter((entry) => {
+        return EffectArray.map(
+          EffectArray.filter(entries, (entry) => {
             if (!connected.has(entry.name)) return true;
             return livenessOf.get(entry.name)?.lost ?? false;
-          })
-          .map((entry) => entry.name);
+          }),
+          (entry) => entry.name,
+        );
       },
     },
     close: () => {
       // Idempotent: a second close is a no-op, and one failing client never blocks the rest.
       closing ??= Promise.all(
-        connections.map((connection) => connection.close().catch(() => undefined)),
+        EffectArray.map(connections, (connection) => connection.close().catch(() => undefined)),
       ).then(() => undefined);
       return closing;
     },

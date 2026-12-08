@@ -4,7 +4,12 @@
 import { assert, it, vi } from "@effect/vitest";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import { headerCtxDouble, stubChromePort } from "../../test-support/doubles.ts";
-import { Effect } from "effect";
+import {
+  Array as EffectArray,
+  Effect,
+  Record as EffectRecord,
+  String as EffectString,
+} from "effect";
 import { VERSION, type Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import type { ChromePort } from "../chrome/port.ts";
@@ -116,13 +121,13 @@ const EXPECTED: Record<string, string[]> = {
 // dependency bump does not break pixel parity. A version of a different length
 // changes the top-border padding, so restore each boxed row to its frozen width
 // by adding or removing trailing dashes before the closing corner.
-for (const [width, lines] of Object.entries(EXPECTED)) {
-  EXPECTED[width] = lines.map((line) => {
-    if (!line.includes(FROZEN_VERSION)) return line;
-    let next = line.replaceAll(FROZEN_VERSION, `v${VERSION}`);
-    if (!next.endsWith("\u256e")) return next;
-    while (next.length < line.length) next = `${next.slice(0, -1)}\u2500\u256e`;
-    while (next.length > line.length) next = `${next.slice(0, -2)}\u256e`;
+for (const [width, lines] of EffectRecord.toEntries(EXPECTED)) {
+  EXPECTED[width] = EffectArray.map(lines, (line) => {
+    if (!EffectString.includes(line, FROZEN_VERSION)) return line;
+    let next = EffectString.replaceAll(line, FROZEN_VERSION, `v${VERSION}`);
+    if (!EffectString.endsWith(next, "\u256e")) return next;
+    while (next.length < line.length) next = `${EffectString.slice(next, 0, -1)}\u2500\u256e`;
+    while (next.length > line.length) next = `${EffectString.slice(next, 0, -2)}\u256e`;
     return next;
   });
 }
@@ -144,15 +149,15 @@ it.effect("the header renders no fact other than its version", () =>
 
     // Act: render at 80.
     const lines = yield* svc.render(80);
-    const joined = lines.join("\n");
+    const joined = EffectArray.join(lines, "\n");
 
     // Assert: none of the footer's facts appear, and the version does.
-    assert.ok(!joined.includes("anthropic"));
-    assert.ok(!joined.includes("claude-sonnet-4"));
-    assert.ok(!joined.includes("/projects/pi-mono"));
-    assert.ok(!joined.includes("thinking"));
-    assert.ok(!joined.includes("/scoped-models"));
-    assert.ok(joined.includes(`Pi v${VERSION}`));
+    assert.ok(!EffectString.includes(joined, "anthropic"));
+    assert.ok(!EffectString.includes(joined, "claude-sonnet-4"));
+    assert.ok(!EffectString.includes(joined, "/projects/pi-mono"));
+    assert.ok(!EffectString.includes(joined, "thinking"));
+    assert.ok(!EffectString.includes(joined, "/scoped-models"));
+    assert.ok(EffectString.includes(joined, `Pi v${VERSION}`));
   }).pipe(Effect.provide(HeaderRenderService.layer(headerPort(plainTheme)))),
 );
 
@@ -171,9 +176,9 @@ it.effect("the header renders from the port's theme", () => {
 
     // Assert: the title carries the port theme's bold marker; the footer's
     // model fact stays absent.
-    assert.ok(lines[8]!.includes("*Let's make some Pi(e)*"));
-    assert.ok(lines[0]!.includes("accent:"));
-    assert.ok(!lines.join("\n").includes("anthropic"));
+    assert.ok(EffectString.includes(lines[8]!, "*Let's make some Pi(e)*"));
+    assert.ok(EffectString.includes(lines[0]!, "accent:"));
+    assert.ok(!EffectString.includes(EffectArray.join(lines, "\n"), "anthropic"));
   }).pipe(Effect.provide(HeaderRenderService.layer(headerPort(markerTheme))));
 });
 
@@ -185,9 +190,15 @@ it.effect("the header box is 10 rows at every width at or above 24", () =>
       if (width < 24) continue;
       const lines = yield* svc.render(width);
       assert.strictEqual(lines.length, 10, `width ${width}: row count`);
-      assert.ok(lines[0]!.startsWith("╭─"), `width ${width}: top border`);
-      assert.ok(lines[0]!.includes(`Pi v${VERSION}`), `width ${width}: version label`);
-      assert.ok(lines[lines.length - 1]!.startsWith("\u2570"), `width ${width}: bottom border`);
+      assert.ok(EffectString.startsWith(lines[0]!, "╭─"), `width ${width}: top border`);
+      assert.ok(
+        EffectString.includes(lines[0]!, `Pi v${VERSION}`),
+        `width ${width}: version label`,
+      );
+      assert.ok(
+        EffectString.startsWith(lines[lines.length - 1]!, "\u2570"),
+        `width ${width}: bottom border`,
+      );
       for (const line of lines) {
         assert.strictEqual(visibleWidth(line), width, `width ${width}: line width`);
       }

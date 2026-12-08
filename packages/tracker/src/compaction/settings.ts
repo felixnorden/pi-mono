@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Option, Predicate, Schema } from "effect";
+import { Context, Effect, Layer, Option, Predicate, Schema, String as EffectString } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import {
   DEFAULT_MIN_ANSWER_CONFIDENCE,
@@ -86,9 +86,12 @@ export const defaultSmartCompactionSettings = (): SmartCompactionSettings => ({
  * stays whole. A value without both parts is not an identity.
  */
 export const parseClassifierIdentity = (value: string): Option.Option<ClassifierIdentity> => {
-  const slash = value.indexOf("/");
+  const slash = Option.getOrElse(EffectString.indexOf(value, "/"), () => -1);
   if (slash <= 0 || slash === value.length - 1) return Option.none();
-  return Option.some({ provider: value.slice(0, slash), modelId: value.slice(slash + 1) });
+  return Option.some({
+    provider: EffectString.slice(value, 0, slash),
+    modelId: EffectString.slice(value, slash + 1),
+  });
 };
 
 /** The `smartCompaction` object, when the parsed file has one of that shape. */

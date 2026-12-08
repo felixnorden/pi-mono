@@ -1,8 +1,12 @@
+/* oxlint-disable effecttsgo/new-promise -- these doubles hold a Promise-shaped host API, so the promise is the double's contract */
+/* oxlint-disable effecttsgo/global-timers -- these waits run on real timers because they wait on a Promise-shaped host double, never on the test Clock */
+/* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { assert, it } from "@effect/vitest";
+import { jsonText, PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
+import { Array as EffectArray, DateTime, Schema, String as EffectString, Option } from "effect";
 import { makeTempDir } from "../../../test-support/platform.ts";
 import { rejects } from "../../../test-support/assertions.ts";
-import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { ruleCallArbitrary, ruleListArbitrary } from "../../../test-support/arbitraries.ts";
 import { stubHostSource } from "../../../test-support/stub-model-source.ts";
 import { createCatalogue, defineAgent } from "../definitions.ts";
@@ -66,19 +70,22 @@ const deferred = (): { readonly promise: Promise<void>; readonly release: () => 
   return { promise, release };
 };
 
+/** The wall clock in epoch millis: these waits need a real deadline. */
+const nowMillis = (): number => DateTime.toEpochMillis(DateTime.nowUnsafe());
+
 const waitForGateTasks = async (
   runtime: Awaited<ReturnType<typeof openTestSession>>,
   key: string,
   count: number,
 ): Promise<GateRecord> => {
-  const started = Date.now();
-  while (Date.now() - started < 10_000) {
+  const started = nowMillis();
+  while (nowMillis() - started < 10_000) {
     const record = await runtime.snapshot(GateDoc, key);
     if (record !== undefined && record.taskIds.length >= count) return record;
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   const record = await runtime.snapshot(GateDoc, key);
-  throw new Error(`gate ${key} did not park ${count} tasks: ${JSON.stringify(record)}`);
+  throw new Error(`gate ${key} did not park ${count} tasks: ${jsonText(record)}`);
 };
 
 const openRuntime = async (
@@ -124,12 +131,20 @@ it("a gated call parks and commits a pending gate", async () => {
       BACKGROUND_CONTEXT,
     );
     const context = await conversation!.context(BACKGROUND_CONTEXT);
-    const parkedResult = context.messages.find((message) => message.role === "toolResult");
-    const parkedText = (parkedResult?.content ?? [])
-      .map((part) => (part.type === "text" ? part.text : ""))
-      .join("");
-    assert.ok(!parkedText.includes("deploy\n"), parkedText);
-    assert.ok(parkedText.includes("unavailable") || parkedText.length === 0, parkedText);
+    const parkedResult = Option.getOrUndefined(
+      EffectArray.findFirst(context.messages, (message) => message.role === "toolResult"),
+    );
+    const parkedText = EffectArray.join(
+      EffectArray.map(parkedResult?.content ?? [], (part) =>
+        part.type === "text" ? part.text : "",
+      ),
+      "",
+    );
+    assert.ok(!EffectString.includes(parkedText, "deploy\n"), parkedText);
+    assert.ok(
+      EffectString.includes(parkedText, "unavailable") || parkedText.length === 0,
+      parkedText,
+    );
   } finally {
     await runtime.close();
   }
@@ -158,7 +173,8 @@ it("an approval commits once and the call runs", async () => {
         { action: "approve", run: view.runId, gate: "deploy" },
         { runtime, wait: { policy: "settle", waitMs: 1_000 } },
       ),
-      (error: unknown) => error instanceof Error && error.message.includes("approved"),
+      (error: unknown) =>
+        error instanceof Error && EffectString.includes(error.message, "approved"),
     );
   } finally {
     await runtime.close();
@@ -179,12 +195,12 @@ it("two concurrent approvals commit one decision", async () => {
         { runtime, wait: { policy: "settle", waitMs: 10_000 } },
       ),
     ]);
-    const fulfilled = outcomes.filter((outcome) => outcome.status === "fulfilled");
-    const rejected = outcomes.filter((outcome) => outcome.status === "rejected");
+    const fulfilled = EffectArray.filter(outcomes, (outcome) => outcome.status === "fulfilled");
+    const rejected = EffectArray.filter(outcomes, (outcome) => outcome.status === "rejected");
     assert.strictEqual(fulfilled.length, 1);
     assert.strictEqual(rejected.length, 1);
     const loser = rejected[0];
-    assert.ok(loser?.status === "rejected" && loser.reason instanceof GateAlreadyDecided);
+    assert.ok(loser?.status === "rejected" && Schema.is(GateAlreadyDecided)(loser.reason));
 
     const record = await runtime.snapshot(GateDoc, gateKey(view.runId, "deploy"));
     assert.strictEqual(record?.status, "approved");
@@ -207,12 +223,12 @@ it("a concurrent approval and denial keep exactly one decision", async () => {
         { runtime, wait: { policy: "settle", waitMs: 10_000 } },
       ),
     ]);
-    const fulfilled = outcomes.filter((outcome) => outcome.status === "fulfilled");
-    const rejected = outcomes.filter((outcome) => outcome.status === "rejected");
+    const fulfilled = EffectArray.filter(outcomes, (outcome) => outcome.status === "fulfilled");
+    const rejected = EffectArray.filter(outcomes, (outcome) => outcome.status === "rejected");
     assert.strictEqual(fulfilled.length, 1);
     assert.strictEqual(rejected.length, 1);
     const loser = rejected[0];
-    assert.ok(loser?.status === "rejected" && loser.reason instanceof GateAlreadyDecided);
+    assert.ok(loser?.status === "rejected" && Schema.is(GateAlreadyDecided)(loser.reason));
 
     const record = await runtime.snapshot(GateDoc, gateKey(view.runId, "deploy"));
     assert.ok(
@@ -246,11 +262,14 @@ it("a denial ends the call blocked and does not run the tool", async () => {
       BACKGROUND_CONTEXT,
     );
     const context = await conversation!.context(BACKGROUND_CONTEXT);
-    const toolResult = context.messages.find((message) => message.role === "toolResult");
-    const text = (toolResult?.content ?? [])
-      .map((part) => (part.type === "text" ? part.text : ""))
-      .join("");
-    assert.ok(text.includes("denied"), text);
+    const toolResult = Option.getOrUndefined(
+      EffectArray.findFirst(context.messages, (message) => message.role === "toolResult"),
+    );
+    const text = EffectArray.join(
+      EffectArray.map(toolResult?.content ?? [], (part) => (part.type === "text" ? part.text : "")),
+      "",
+    );
+    assert.ok(EffectString.includes(text, "denied"), text);
   } finally {
     await runtime.close();
   }
@@ -324,10 +343,14 @@ it.prop(
   { rules: ruleListArbitrary, call: ruleCallArbitrary },
   ({ rules, call }) => {
     const matched = matchRule(rules, call.tool, { command: call.command });
-    const expected = rules.find(
-      (rule) =>
-        rule.tools.includes(call.tool) &&
-        (rule.match === undefined || (call.tool === "bash" && call.command.includes(rule.match))),
+    const expected = Option.getOrUndefined(
+      EffectArray.findFirst(
+        rules,
+        (rule) =>
+          rule.tools.includes(call.tool) &&
+          (rule.match === undefined ||
+            (call.tool === "bash" && EffectString.includes(call.command, rule.match))),
+      ),
     );
     assert.deepStrictEqual(matched, expected);
   },
@@ -378,6 +401,7 @@ it("expiry ends the call blocked", async () => {
       context: unknown,
     ) => Promise<{ readonly output: readonly { readonly text?: string }[] }>
   )({ command: "echo deploy" }, api, BACKGROUND_CONTEXT);
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(result.output[0]?.text?.includes("expired"), result.output[0]?.text ?? "");
   assert.strictEqual(committed[0]?.status, "expired");
 });
@@ -428,7 +452,7 @@ it("only the child at a gate is reported waiting", async () => {
 
     const viewed = await viewRun(result.view.runId, runtime);
     assert.deepStrictEqual(
-      viewed.children.map((child) => child.status),
+      EffectArray.map(viewed.children, (child) => child.status),
       ["waiting", "running"],
     );
 
@@ -480,7 +504,7 @@ it("every task parked on one gate is signaled", async () => {
     );
     assert.strictEqual(approved.view!.status, "answered");
     assert.deepStrictEqual(
-      approved.view!.children.map((child) => child.status),
+      EffectArray.map(approved.view!.children, (child) => child.status),
       ["answered", "answered"],
     );
   } finally {
@@ -489,7 +513,7 @@ it("every task parked on one gate is signaled", async () => {
 }, 20_000);
 
 it("the gate deadline reads the injected clock", async () => {
-  const start = Date.now() + 60 * 60 * 1000;
+  const start = nowMillis() + 60 * 60 * 1000;
   let clock = start;
   const runtime = await openRuntime(true, () => clock);
   try {
@@ -505,7 +529,7 @@ it("the gate deadline reads the injected clock", async () => {
         { action: "approve", run: view.runId, gate: "deploy" },
         { runtime, wait: { policy: "settle", waitMs: 1_000 } },
       ),
-      (error: unknown) => error instanceof Error && error.message.includes("expired"),
+      (error: unknown) => error instanceof Error && EffectString.includes(error.message, "expired"),
     );
     const expired = await runtime.snapshot(GateDoc, key);
     assert.strictEqual(expired?.status, "expired");
@@ -522,7 +546,7 @@ it("a decision after the gate deadline is refused", async () => {
     const key = gateKey(view.runId, "deploy");
     await runtime.harness.commit(async (tx) => {
       const doc = await tx.doc(GateDoc, key, { runId: view.runId, gate: "deploy" });
-      doc.deadline = Date.now() - 1;
+      doc.deadline = nowMillis() - 1;
     }, BACKGROUND_CONTEXT);
 
     await rejects(
@@ -530,7 +554,7 @@ it("a decision after the gate deadline is refused", async () => {
         { action: "approve", run: view.runId, gate: "deploy" },
         { runtime, wait: { policy: "settle", waitMs: 1_000 } },
       ),
-      (error: unknown) => error instanceof Error && error.message.includes("expired"),
+      (error: unknown) => error instanceof Error && EffectString.includes(error.message, "expired"),
     );
     const record = await runtime.snapshot(GateDoc, key);
     assert.strictEqual(record?.status, "expired");
@@ -626,9 +650,9 @@ it("each fanout child settles on its own gate", async () => {
 
     const earlierChild = earlierName === "deploy" ? 0 : 1;
     const laterChild = laterName === "deploy" ? 0 : 1;
-    const statuses = approved.view!.children.map((child) => child.status);
-    assert.strictEqual(statuses[earlierChild], "failed", JSON.stringify(statuses));
-    assert.strictEqual(statuses[laterChild], "denied", JSON.stringify(statuses));
+    const statuses = EffectArray.map(approved.view!.children, (child) => child.status);
+    assert.strictEqual(statuses[earlierChild], "failed", jsonText(statuses));
+    assert.strictEqual(statuses[laterChild], "denied", jsonText(statuses));
   } finally {
     hold.release();
     await runtime.close();
@@ -680,7 +704,7 @@ it("a gate query ignores other runs' keys", async () => {
     const counted = countingRuntime(runtime);
     const records = await gateRecords(counted.runtime, "run:a");
     assert.deepStrictEqual(
-      records.map((record) => record.gate),
+      EffectArray.map(records, (record) => record.gate),
       ["approve-deploy"],
     );
     assert.strictEqual(counted.count("delegates.gate", seeds[1]!.key), 0);

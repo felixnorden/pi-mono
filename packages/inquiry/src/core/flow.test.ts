@@ -1,6 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
-import { Effect } from "effect";
-import { Option, Question, type Question as QuestionType, type QuestionResult } from "./domain.ts";
+import { Array as EffectArray, Effect, Option, String as EffectString } from "effect";
+import {
+  Option as DomainOption,
+  Question,
+  type Question as QuestionType,
+  type QuestionResult,
+} from "./domain.ts";
 import { FileSuggestions, Keyboard, Renderer, type SuggestionItem } from "./services.ts";
 import { runQuestionnaire } from "./flow.ts";
 import { KeyEvent } from "./keyboard.ts";
@@ -11,7 +16,7 @@ const question = (over: Partial<QuestionType> = {}): QuestionType =>
     id: "q1",
     label: "Q1",
     prompt: "Pick one?",
-    options: [Option.make({ label: "Yes" }), Option.make({ label: "No" })],
+    options: [DomainOption.make({ label: "Yes" }), DomainOption.make({ label: "No" })],
     allowOther: true,
     multiple: false,
     ...over,
@@ -54,9 +59,9 @@ const scriptedFileSuggestions = (
       Effect.sync(() => {
         const chars = Array.from(text);
         const at = Math.min(cursor, chars.length);
-        const before = chars.slice(0, at - prefix.length).join("");
-        const after = chars.slice(at).join("");
-        const suffix = item.label.endsWith("/") ? "" : " ";
+        const before = EffectArray.join(chars.slice(0, at - prefix.length), "");
+        const after = EffectArray.join(chars.slice(at), "");
+        const suffix = EffectString.endsWith(item.label, "/") ? "" : " ";
         const next = before + item.value + suffix + after;
         return { text: next, cursor: Array.from(before + item.value + suffix).length };
       }),
@@ -125,8 +130,8 @@ describe("runQuestionnaire", () => {
         [
           question({
             options: [
-              Option.make({ label: "Yes", recommended: true }),
-              Option.make({ label: "No" }),
+              DomainOption.make({ label: "Yes", recommended: true }),
+              DomainOption.make({ label: "No" }),
             ],
           }),
         ],
@@ -154,6 +159,7 @@ describe("runQuestionnaire", () => {
         ],
       );
       expect(harness.completed?.cancelled).toBe(false);
+      // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
       expect(harness.completed?.answers.map((a) => [a.label, a.wasCustom])).toEqual([
         ["Yes", false],
         ["My", true],
@@ -173,7 +179,9 @@ describe("runQuestionnaire", () => {
         ],
       );
       expect(harness.completed?.cancelled).toBe(false);
+      // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
       const q1 = harness.completed?.answers.find((a) => a.id === "q1");
+      // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
       const q2 = harness.completed?.answers.find((a) => a.id === "q2");
       expect(q1).toMatchObject({ label: "Yes", index: 1, wasCustom: false });
       expect(q2).toMatchObject({ label: "Yes", index: 1, wasCustom: false });
@@ -219,6 +227,7 @@ describe("runQuestionnaire", () => {
         KeyEvent.enter, // confirm
       ]);
       expect(harness.completed?.cancelled).toBe(false);
+      // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
       expect(harness.completed?.answers.map((a) => a.id)).toEqual(["q1", "q2"]);
     }),
   );
@@ -227,7 +236,7 @@ describe("runQuestionnaire", () => {
     Effect.gen(function* () {
       const harness = yield* run([question()], [KeyEvent.down, KeyEvent.down, KeyEvent.enter]);
       // initial, down, down, editor open, then the scripted fallback (escape) closes the editor
-      expect(harness.states.map((s) => s.optionIndex)).toEqual([0, 1, 2, 2, 2]);
+      expect(EffectArray.map(harness.states, (s) => s.optionIndex)).toEqual([0, 1, 2, 2, 2]);
       expect(harness.states[3]?.inputMode).toBe(true);
       expect(harness.completed?.cancelled).toBe(true);
     }),
@@ -250,7 +259,9 @@ describe("runQuestionnaire", () => {
         KeyEvent.enter, // answer q2 "Yes", advance to submit
         KeyEvent.enter, // confirm
       ]);
+      // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
       expect(harness.completed?.answers.find((a) => a.id === "q1")?.label).toBe("hi!");
+      // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
       expect(harness.completed?.answers.find((a) => a.id === "q1")?.wasCustom).toBe(true);
     }),
   );
@@ -267,7 +278,9 @@ describe("runQuestionnaire", () => {
         KeyEvent.enter, // answer q2 "Yes", advance to submit
         KeyEvent.enter, // confirm
       ]);
+      // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
       expect(harness.completed?.answers.find((a) => a.id === "q1")?.label).toBe("Yes");
+      // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
       expect(harness.completed?.answers.find((a) => a.id === "q1")?.index).toBe(1);
     }),
   );
@@ -288,21 +301,31 @@ describe("runQuestionnaire", () => {
         ],
         suggestions,
       );
-      const last = [...harness.states].reverse().find((s) => s.inputMode && s.suggestions !== null);
+      const last = Option.getOrUndefined(
+        EffectArray.findFirst(
+          [...harness.states].reverse(),
+          (s) => s.inputMode && s.suggestions !== null,
+        ),
+      );
       expect(last?.suggestions).toEqual({
         prefix: "@src",
         items: fileItems,
         selectedIndex: 0, // no exact or prefix match on value -> first item
       });
       // Queries follow every edit in the @ context
-      expect(suggestions.queries.map((q) => q.text)).toEqual(["@", "@s", "@sr", "@src"]);
+      expect(EffectArray.map(suggestions.queries, (q) => q.text)).toEqual([
+        "@",
+        "@s",
+        "@sr",
+        "@src",
+      ]);
     }),
   );
 
   it.effect("preselects the exact-match item", () =>
     Effect.gen(function* () {
       const suggestions = scriptedFileSuggestions((text) =>
-        text.startsWith("@")
+        EffectString.startsWith(text, "@")
           ? {
               prefix: "@src/main",
               items: [
@@ -328,7 +351,12 @@ describe("runQuestionnaire", () => {
         ],
         suggestions,
       );
-      const last = [...harness.states].reverse().find((s) => s.inputMode && s.suggestions !== null);
+      const last = Option.getOrUndefined(
+        EffectArray.findFirst(
+          [...harness.states].reverse(),
+          (s) => s.inputMode && s.suggestions !== null,
+        ),
+      );
       expect(last?.suggestions?.selectedIndex).toBe(1); // value "@src/main" === prefix
     }),
   );
@@ -348,7 +376,7 @@ describe("runQuestionnaire", () => {
   it.effect("closes the popup when an edit breaks the @ context", () =>
     Effect.gen(function* () {
       const suggestions = scriptedFileSuggestions((text) =>
-        text.endsWith("@") ? { prefix: "@", items: fileItems } : null,
+        EffectString.endsWith(text, "@") ? { prefix: "@", items: fileItems } : null,
       );
       const harness = yield* run(
         [question()],
@@ -356,9 +384,13 @@ describe("runQuestionnaire", () => {
         suggestions,
       );
       const states = harness.states;
-      const popupOpen = [...states].reverse().find((s) => s.suggestions !== null);
+      const popupOpen = Option.getOrUndefined(
+        EffectArray.findFirst([...states].reverse(), (s) => s.suggestions !== null),
+      );
       expect(popupOpen?.editor.text).toBe("@");
-      const lastEditor = [...states].reverse().find((s) => s.inputMode);
+      const lastEditor = Option.getOrUndefined(
+        EffectArray.findFirst([...states].reverse(), (s) => s.inputMode),
+      );
       expect(lastEditor?.suggestions).toBeNull();
     }),
   );
@@ -366,14 +398,19 @@ describe("runQuestionnaire", () => {
   it.effect("navigates the popup with up and down, wrapping", () =>
     Effect.gen(function* () {
       const suggestions = scriptedFileSuggestions((text) =>
-        text.startsWith("@") ? { prefix: "@", items: fileItems } : null,
+        EffectString.startsWith(text, "@") ? { prefix: "@", items: fileItems } : null,
       );
       const harness = yield* run(
         [question()],
         [...openEditor, KeyEvent.char("@"), KeyEvent.down, KeyEvent.down, KeyEvent.up],
         suggestions,
       );
-      const last = [...harness.states].reverse().find((s) => s.inputMode && s.suggestions !== null);
+      const last = Option.getOrUndefined(
+        EffectArray.findFirst(
+          [...harness.states].reverse(),
+          (s) => s.inputMode && s.suggestions !== null,
+        ),
+      );
       expect(last?.suggestions?.selectedIndex).toBe(1); // 0 -> 1 -> 0 (wrap) -> 1
     }),
   );
@@ -381,7 +418,7 @@ describe("runQuestionnaire", () => {
   it.effect("escape closes the popup without touching the text", () =>
     Effect.gen(function* () {
       const suggestions = scriptedFileSuggestions((text) =>
-        text.startsWith("@") ? { prefix: "@", items: fileItems } : null,
+        EffectString.startsWith(text, "@") ? { prefix: "@", items: fileItems } : null,
       );
       const harness = yield* run(
         [question()],
@@ -389,14 +426,20 @@ describe("runQuestionnaire", () => {
         suggestions,
       );
       const states = harness.states;
-      const afterEscape = [...states]
-        .reverse()
-        .find((s) => s.inputMode && s.suggestions === null && s.editor.text === "@");
+      const afterEscape = Option.getOrUndefined(
+        EffectArray.findFirst(
+          [...states].reverse(),
+          (s) => s.inputMode && s.suggestions === null && s.editor.text === "@",
+        ),
+      );
       expect(afterEscape).toBeDefined();
       // Typing after Esc reopens the popup in an @ context, like the pi editor
-      const reopened = [...states]
-        .reverse()
-        .find((s) => s.inputMode && s.editor.text === "@x" && s.suggestions !== null);
+      const reopened = Option.getOrUndefined(
+        EffectArray.findFirst(
+          [...states].reverse(),
+          (s) => s.inputMode && s.editor.text === "@x" && s.suggestions !== null,
+        ),
+      );
       expect(reopened).toBeDefined();
     }),
   );
@@ -404,7 +447,7 @@ describe("runQuestionnaire", () => {
   it.effect("tab applies the selected completion and closes the popup", () =>
     Effect.gen(function* () {
       const suggestions = scriptedFileSuggestions((text) =>
-        text.startsWith("@") ? { prefix: "@", items: fileItems } : null,
+        EffectString.startsWith(text, "@") ? { prefix: "@", items: fileItems } : null,
       );
       const harness = yield* run(
         [question()],
@@ -419,7 +462,7 @@ describe("runQuestionnaire", () => {
   it.effect("enter applies the completion instead of submitting while the popup is open", () =>
     Effect.gen(function* () {
       const suggestions = scriptedFileSuggestions((text) =>
-        text.startsWith("@") ? { prefix: "@", items: fileItems } : null,
+        EffectString.startsWith(text, "@") ? { prefix: "@", items: fileItems } : null,
       );
       const harness = yield* run(
         [question()],
@@ -468,7 +511,7 @@ describe("runQuestionnaire", () => {
       const answer = harness.completed?.answers[0];
       expect(answer?.label).toBe("src/utils/helpers.ts");
       expect(answer?.wasCustom).toBe(true);
-      expect(suggestions.queries.map((q) => q.force)).toEqual([false, true]);
+      expect(EffectArray.map(suggestions.queries, (q) => q.force)).toEqual([false, true]);
     }),
   );
 
@@ -500,7 +543,7 @@ describe("runQuestionnaire", () => {
       );
       expect(harness.completed?.answers[0]?.label).toBe("src/utils/");
       // Plain typing never queried; only the forced Tab did
-      expect(suggestions.queries.map((q) => q.text)).toEqual(["src/ut"]);
+      expect(EffectArray.map(suggestions.queries, (q) => q.text)).toEqual(["src/ut"]);
       expect(suggestions.queries[0]?.force).toBe(true);
     }),
   );

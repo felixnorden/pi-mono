@@ -1,4 +1,6 @@
 import { assert, it } from "@effect/vitest";
+import { String as EffectString } from "effect";
+import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { join, makeDir, makeTempDir, writeText } from "../../test-support/platform.ts";
 import { readVersionSignals, resolveFromPackage, versionVerdict } from "./version.ts";
 
@@ -7,7 +9,7 @@ it("a version mismatch is refused and names both versions", () => {
   assert.strictEqual(verdict.kind, "refused");
   if (verdict.kind !== "refused") return;
   for (const part of ["1.5.0", "1.6.0", "pi-durable", "pi update"]) {
-    assert.ok(verdict.message.includes(part), verdict.message);
+    assert.ok(EffectString.includes(verdict.message, part), verdict.message);
   }
 });
 
@@ -34,19 +36,19 @@ it("reads durable's pin and the host's installed pi-ai", async () => {
   const piAi = join(piAiDir, "package.json");
   await writeText(
     durable,
-    JSON.stringify({ version: "1.6.1", dependencies: { "@earendil-works/pi-ai": "1.6.0" } }),
+    jsonText({ version: "1.6.1", dependencies: { "@earendil-works/pi-ai": "1.6.0" } }),
   );
   await writeText(
     host,
-    JSON.stringify({ version: "1.6.0", dependencies: { "@earendil-works/pi-ai": "1.6.0" } }),
+    jsonText({ version: "1.6.0", dependencies: { "@earendil-works/pi-ai": "1.6.0" } }),
   );
-  await writeText(piAi, JSON.stringify({ version: "1.5.0" }));
+  await writeText(piAi, jsonText({ version: "1.5.0" }));
   const signals = readVersionSignals((specifier) =>
-    specifier.includes("pi-durable")
+    EffectString.includes(specifier, "pi-durable")
       ? durable
-      : specifier.includes("pi-coding-agent")
+      : EffectString.includes(specifier, "pi-coding-agent")
         ? host
-        : specifier.includes("pi-ai")
+        : EffectString.includes(specifier, "pi-ai")
           ? piAi
           : undefined,
   );
@@ -68,14 +70,14 @@ it("reads pi-ai from the host copy, not the extension's nested copy", async () =
   const hostAi = join(hostAiDir, "package.json");
   await writeText(
     durable,
-    JSON.stringify({ version: "1.6.1", dependencies: { "@earendil-works/pi-ai": "1.6.0" } }),
+    jsonText({ version: "1.6.1", dependencies: { "@earendil-works/pi-ai": "1.6.0" } }),
   );
   await writeText(
     host,
-    JSON.stringify({ version: "1.6.0", dependencies: { "@earendil-works/pi-ai": "1.5.0" } }),
+    jsonText({ version: "1.6.0", dependencies: { "@earendil-works/pi-ai": "1.5.0" } }),
   );
-  await writeText(nested, JSON.stringify({ version: "1.6.0" }));
-  await writeText(hostAi, JSON.stringify({ version: "1.5.0" }));
+  await writeText(nested, jsonText({ version: "1.6.0" }));
+  await writeText(hostAi, jsonText({ version: "1.5.0" }));
   const signals = readVersionSignals((specifier, parent) => {
     if (specifier === "@earendil-works/pi-durable") return durable;
     if (specifier === "@earendil-works/pi-coding-agent") return host;
@@ -95,8 +97,8 @@ it("a malformed manifest reads as unverified", async () => {
   const durable = join(durableDir, "package.json");
   const host = join(hostDir, "package.json");
   // A version that is not a string and a dependency map that is not a map.
-  await writeText(durable, JSON.stringify({ version: 5 }));
-  await writeText(host, JSON.stringify({ dependencies: "x" }));
+  await writeText(durable, jsonText({ version: 5 }));
+  await writeText(host, jsonText({ dependencies: "x" }));
   const signals = readVersionSignals((specifier) => {
     if (specifier === "@earendil-works/pi-durable") return durable;
     if (specifier === "@earendil-works/pi-coding-agent") return host;

@@ -26,7 +26,7 @@ import type {
   Provider,
 } from "@earendil-works/pi-ai";
 import type { Models } from "@earendil-works/pi-ai/models";
-import { Schema } from "effect";
+import { Array as EffectArray, Schema } from "effect";
 
 /**
  * The facade subset this adapter may read. A `Pick`, so `tsc` fails when the
@@ -111,7 +111,9 @@ export class HostModelAdapter implements Models {
 
   getModels(provider?: string): readonly Model<Api>[] {
     const models = this.host.getAll();
-    return provider === undefined ? models : models.filter((model) => model.provider === provider);
+    return provider === undefined
+      ? models
+      : EffectArray.filter(models, (model) => model.provider === provider);
   }
 
   getModel(provider: string, id: string): Model<Api> | undefined {
@@ -134,7 +136,7 @@ export class HostModelAdapter implements Models {
   }
 
   getAllModels(provider?: string): readonly AnyModel[] {
-    return MODEL_TYPES.flatMap((type) => this.host.getModelsOfType(type, provider));
+    return EffectArray.flatMap(MODEL_TYPES, (type) => this.host.getModelsOfType(type, provider));
   }
 
   refresh(options?: ModelsRefreshOptions): Promise<ModelsRefreshResult> {
@@ -157,9 +159,12 @@ export class HostModelAdapter implements Models {
     options?: AuthOperationOptions,
   ): Promise<readonly Model<Api>[]> {
     const available = await Promise.all(
-      MODEL_TYPES.map((type) => this.host.getAvailableOfType(type, providerId, options)),
+      EffectArray.map(MODEL_TYPES, (type) =>
+        this.host.getAvailableOfType(type, providerId, options),
+      ),
     );
-    return (available.flat() as readonly Model<Api>[]).filter(
+    return EffectArray.filter(
+      available.flat() as readonly Model<Api>[],
       (model) => providerId === undefined || model.provider === providerId,
     );
   }

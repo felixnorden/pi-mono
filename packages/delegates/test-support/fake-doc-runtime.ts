@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/async-function, effecttsgo/new-promise, effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-record -- imports no Effect module, so the Effect-native form is unavailable */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { JsonObject, Observer, WatchCall } from "@earendil-works/pi-durable";
 import type { SessionRuntime } from "../src/runtime/session.ts";

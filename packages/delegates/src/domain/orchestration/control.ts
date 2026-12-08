@@ -1,4 +1,4 @@
-import { Match, Option, Predicate, Result, Schema } from "effect";
+import { Array as EffectArray, Match, Option, Predicate, Result, Schema } from "effect";
 import type { SessionRuntime } from "../../runtime/session.ts";
 import {
   announceOrLog,
@@ -172,7 +172,7 @@ export const answerText = (
 ): string =>
   requests.length === 0
     ? `answer ${run}: ${status}`
-    : `answer ${run}: waits for request ${requests.join(", ")}`;
+    : `answer ${run}: waits for request ${EffectArray.join(requests, ", ")}`;
 
 /** The settle policy's view; the commit policy performs no post-write read. */
 const resultOf = async (
@@ -229,8 +229,8 @@ const missingFor = async (
   return {
     missing: resolved.missing,
     available:
-      `extensions: ${resolved.available.extensions.join(", ") || "(none)"}; ` +
-      `tools: ${resolved.available.tools.join(", ") || "(none)"}`,
+      `extensions: ${EffectArray.join(resolved.available.extensions, ", ") || "(none)"}; ` +
+      `tools: ${EffectArray.join(resolved.available.tools, ", ") || "(none)"}`,
   };
 };
 
@@ -251,7 +251,10 @@ const recordMissing = async (
       }
     }, context),
   );
-  runtime.log.write("warn", "control.missing_names", { runId, missing: missing.join(", ") });
+  runtime.log.write("warn", "control.missing_names", {
+    runId,
+    missing: EffectArray.join(missing, ", "),
+  });
 };
 
 /** Three user verbs over durable primitives. */
@@ -288,7 +291,7 @@ export const control = async (input: unknown, deps: ControlDeps): Promise<Contro
     if (missing.missing.length > 0) {
       await recordMissing(request.run, doc, missing.missing, runtime);
       throw RunNotRunning.make({
-        message: `Run ${request.run} is missing ${missing.missing.join(", ")}; ${missing.available}.`,
+        message: `Run ${request.run} is missing ${EffectArray.join(missing.missing, ", ")}; ${missing.available}.`,
       });
     }
     if (status !== "running" && status !== "waiting") {
@@ -408,7 +411,7 @@ export const control = async (input: unknown, deps: ControlDeps): Promise<Contro
     if (missing.missing.length > 0) {
       await recordMissing(request.run, doc, missing.missing, runtime);
       throw RunNotResumable.make({
-        message: `Run ${request.run} is missing ${missing.missing.join(", ")}; ${missing.available}.`,
+        message: `Run ${request.run} is missing ${EffectArray.join(missing.missing, ", ")}; ${missing.available}.`,
       });
     }
     const previousTask = task;

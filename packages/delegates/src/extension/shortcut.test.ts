@@ -1,4 +1,5 @@
 import { assert, it, vi } from "@effect/vitest";
+import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { join, makeTempDir, writeText } from "../../test-support/platform.ts";
 import { DEFAULT_INSPECT_SHORTCUT } from "../presentation/shortcut.ts";
 import {
@@ -25,38 +26,26 @@ it("defaults to ctrl+space", async () => {
 
 it("reads inspectorShortcut from delegates.json", async () => {
   const dir = await agentDir();
-  await writeText(
-    join(dir, INSPECT_SHORTCUT_FILE),
-    JSON.stringify({ inspectorShortcut: "ctrl+alt+i" }),
-  );
+  await writeText(join(dir, INSPECT_SHORTCUT_FILE), jsonText({ inspectorShortcut: "ctrl+alt+i" }));
   assert.strictEqual(resolveInspectShortcut(undefined, dir), "ctrl+alt+i");
 });
 
 it("an explicit option beats the environment and the file", async () => {
   const dir = await agentDir();
-  await writeText(
-    join(dir, INSPECT_SHORTCUT_FILE),
-    JSON.stringify({ inspectorShortcut: "ctrl+alt+i" }),
-  );
+  await writeText(join(dir, INSPECT_SHORTCUT_FILE), jsonText({ inspectorShortcut: "ctrl+alt+i" }));
   vi.stubEnv(INSPECT_SHORTCUT_ENV, "f2");
   assert.strictEqual(resolveInspectShortcut("ctrl+shift+i", dir), "ctrl+shift+i");
 });
 
 it("the environment beats the file", async () => {
   const dir = await agentDir();
-  await writeText(
-    join(dir, INSPECT_SHORTCUT_FILE),
-    JSON.stringify({ inspectorShortcut: "ctrl+alt+i" }),
-  );
+  await writeText(join(dir, INSPECT_SHORTCUT_FILE), jsonText({ inspectorShortcut: "ctrl+alt+i" }));
   vi.stubEnv(INSPECT_SHORTCUT_ENV, "f2");
   assert.strictEqual(resolveInspectShortcut(undefined, dir), "f2");
 });
 
 it("an invalid file value falls back to the default", async () => {
   const dir = await agentDir();
-  await writeText(
-    join(dir, INSPECT_SHORTCUT_FILE),
-    JSON.stringify({ inspectorShortcut: "ctrl+nope" }),
-  );
+  await writeText(join(dir, INSPECT_SHORTCUT_FILE), jsonText({ inspectorShortcut: "ctrl+nope" }));
   assert.strictEqual(resolveInspectShortcut(undefined, dir), DEFAULT_INSPECT_SHORTCUT);
 });

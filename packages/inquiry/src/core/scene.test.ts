@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-string -- imports no Effect module, so the Effect-native form is unavailable */
 import { describe, expect, it } from "vitest";
 import { Option, Question, type Question as QuestionType } from "./domain.ts";
 import { decodeParams, normalizeQuestions } from "./domain.ts";

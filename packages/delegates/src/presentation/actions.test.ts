@@ -1,4 +1,6 @@
+/* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { MemoryStorage } from "@earendil-works/pi-durable";
+import { Array as EffectArray, String as EffectString } from "effect";
 import { assert, it } from "@effect/vitest";
 import { makeTempDir } from "../../test-support/platform.ts";
 import { stubHostSource } from "../../test-support/stub-model-source.ts";
@@ -44,6 +46,7 @@ const recordingTimers = (): Recorder => {
     timers: {
       setTimeout: (callback, ms) => {
         delays.push(ms);
+        // oxlint-disable-next-line effecttsgo/global-timers -- the double records the delay, then arms the real timer
         return setTimeout(callback, ms);
       },
       clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
@@ -100,7 +103,10 @@ it("the commit policy arms no settlement wait and returns no view", async () => 
       { runtime, wait: { policy: "commit" } },
     );
     assert.ok(!("view" in result));
-    assert.ok(!clock.delays.includes(4_321), clock.delays.join(","));
+    assert.ok(
+      !clock.delays.includes(4_321),
+      EffectArray.join(EffectArray.map(clock.delays, String), ","),
+    );
   } finally {
     await runtime.close();
   }
@@ -115,7 +121,10 @@ it("the settle policy still arms one wait and returns a view", async () => {
       { action: "stop", run: runId },
       { runtime, wait: { policy: "settle", waitMs: 4_321 } },
     );
-    assert.ok(clock.delays.includes(4_321), clock.delays.join(","));
+    assert.ok(
+      clock.delays.includes(4_321),
+      EffectArray.join(EffectArray.map(clock.delays, String), ","),
+    );
     assert.ok(result.view !== undefined);
   } finally {
     await runtime.close();
@@ -165,9 +174,15 @@ it("an already-decided gate renders the pinned refusal naming gate and run", asy
       },
     });
     assert.strictEqual(result.ok, false);
-    assert.ok(result.message.startsWith(`gate deploy on run ${runId}: `), result.message);
+    assert.ok(
+      EffectString.startsWith(result.message, `gate deploy on run ${runId}: `),
+      result.message,
+    );
     assert.strictEqual(refreshed, 0);
-    const failures = log.entries.filter((entry) => entry.code === "inspector.action_failed");
+    const failures = EffectArray.filter(
+      log.entries,
+      (entry) => entry.code === "inspector.action_failed",
+    );
     assert.strictEqual(failures.length, 1);
     assert.strictEqual(failures[0]?.fields.target, `gate deploy on run ${runId}`);
   } finally {
@@ -213,7 +228,7 @@ it("a refused write names the target and writes no notification", async () => {
       },
     });
     assert.strictEqual(result.ok, false);
-    assert.ok(result.message.startsWith("run run-absent: "), result.message);
+    assert.ok(EffectString.startsWith(result.message, "run run-absent: "), result.message);
     assert.deepStrictEqual(notices, []);
   } finally {
     await runtime.close();

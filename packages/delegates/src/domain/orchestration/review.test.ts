@@ -1,7 +1,9 @@
+/* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { MemoryStorage } from "@earendil-works/pi-durable";
+import { Array as EffectArray, String as EffectString } from "effect";
 import { assert, it } from "@effect/vitest";
+import { jsonText, PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { makeTempDir } from "../../../test-support/platform.ts";
-import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import {
   dispositionArbitrary,
   dispositionsArbitrary,
@@ -58,6 +60,7 @@ it("each reviewer gets a disposition row", async () => {
     );
     const record = await runtime.snapshot(ReviewDoc, result.view.runId);
     assert.strictEqual(record?.reviewers.length, 3);
+    // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
     assert.deepStrictEqual(record?.reviewers.map((row) => row.disposition).sort(), [
       "accepted",
       "accepted",
@@ -121,6 +124,7 @@ it("a malformed answer is inconclusive and keeps the raw text", async () => {
     );
     const record = await runtime.snapshot(ReviewDoc, result.view.runId);
     assert.deepStrictEqual(
+      // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
       record?.reviewers.map((row) => row.disposition),
       ["inconclusive", "inconclusive"],
     );
@@ -135,7 +139,7 @@ it.prop(
   "only a well-formed answer parses",
   { disposition: dispositionArbitrary, note: noteArbitrary },
   ({ disposition, note }) => {
-    const json = JSON.stringify({ disposition, note });
+    const json = jsonText({ disposition, note });
     assert.deepStrictEqual(parseDisposition(json), { disposition, note });
     assert.deepStrictEqual(parseDisposition(`Here is my review.\n${json}`), {
       disposition,
@@ -168,7 +172,7 @@ it.prop(
   "text without a disposition object never parses",
   { text: freeTextArbitrary },
   ({ text }) => {
-    if (text.includes("{")) return;
+    if (EffectString.includes(text, "{")) return;
     assert.strictEqual(parseDisposition(text), undefined);
   },
   { arbitrary: { runs: PROPERTY_RUNS } },
@@ -216,6 +220,7 @@ it("chooses the last valid object after prose with two objects", () => {
 
 const deferred = (): { readonly promise: Promise<void>; readonly release: () => void } => {
   let release: () => void = () => {};
+  // oxlint-disable-next-line effecttsgo/new-promise -- the host double's whole contract is a promise the test releases by hand
   const promise = new Promise<void>((resolve) => {
     release = resolve;
   });
@@ -283,7 +288,7 @@ it("a review honours a reviewer's own budget", async () => {
       docs.push(await runtime.snapshot(RunDoc, runId));
     }
     assert.deepStrictEqual(
-      docs.map((doc) => doc?.maxTurns),
+      EffectArray.map(docs, (doc) => doc?.maxTurns),
       [40, 120],
     );
   } finally {

@@ -1,7 +1,8 @@
+/* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { assert, it } from "@effect/vitest";
 import { makeTempDir } from "../../../test-support/platform.ts";
-import { Effect } from "effect";
+import { Array as EffectArray, Effect, String as EffectString, Option } from "effect";
 import { stubHostSource } from "../../../test-support/stub-model-source.ts";
 import { HostModelAdapter } from "../../runtime/models.ts";
 import { openReadOnlyRuntime, storePathFor, type SessionIdentity } from "../../runtime/session.ts";
@@ -181,6 +182,7 @@ it("the ask tool commits a pending request and parks", async () => {
   assert.strictEqual(record?.status, "pending");
   assert.strictEqual(record?.prompt, "Which environment?");
   assert.deepStrictEqual(
+    // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
     record?.options.map((option) => option.label),
     ["staging", "production"],
   );
@@ -226,8 +228,8 @@ it("a pending request past its deadline expires instead of parking", async () =>
 
   assert.strictEqual(result.isError, true);
   const text = result.output?.[0]?.text ?? "";
-  assert.ok(text.includes("12:c1"), text);
-  assert.ok(text.includes("999"), text);
+  assert.ok(EffectString.includes(text, "12:c1"), text);
+  assert.ok(EffectString.includes(text, "999"), text);
   assert.strictEqual(session.record()?.status, "expired");
   assert.strictEqual(session.record()?.reason, "deadline");
 });
@@ -248,6 +250,7 @@ it("a request outside a child conversation is refused and writes nothing", async
   const result = await runAsk(session.api, { prompt: "Which environment?" });
 
   assert.strictEqual(result.isError, true);
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok((result.output?.[0]?.text ?? "").includes("a child conversation"));
   assert.strictEqual(session.rows().length, 0);
   assert.strictEqual(session.record(), undefined);
@@ -284,6 +287,7 @@ it("an invalid option list writes nothing", async () => {
       options: entry.options,
     });
     assert.strictEqual(result.isError, true, entry.names);
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok((result.output?.[0]?.text ?? "").includes(entry.names), entry.names);
     assert.strictEqual(session.record(), undefined, entry.names);
     assert.strictEqual(session.rows().length, 0, entry.names);
@@ -297,6 +301,7 @@ it("a free-text request cannot forbid other answers", async () => {
     allowOther: false,
   });
   assert.strictEqual(result.isError, true);
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok((result.output?.[0]?.text ?? "").includes("free text"));
   assert.strictEqual(session.record(), undefined);
   assert.strictEqual(session.rows().length, 0);
@@ -304,18 +309,21 @@ it("a free-text request cannot forbid other answers", async () => {
 
 it("a field over its bound is refused", async () => {
   const cases: readonly { readonly args: unknown; readonly names: string }[] = [
-    { args: { prompt: "x".repeat(4_097) }, names: "4096" },
+    { args: { prompt: EffectString.repeat("x", 4_097) }, names: "4096" },
     {
       args: {
         prompt: "Which environment?",
-        options: [{ label: "x".repeat(129) }, { label: "production" }],
+        options: [{ label: EffectString.repeat("x", 129) }, { label: "production" }],
       },
       names: "128",
     },
     {
       args: {
         prompt: "Which environment?",
-        options: [{ label: "staging", description: "x".repeat(1_025) }, { label: "production" }],
+        options: [
+          { label: "staging", description: EffectString.repeat("x", 1_025) },
+          { label: "production" },
+        ],
       },
       names: "1024",
     },
@@ -325,6 +333,7 @@ it("a field over its bound is refused", async () => {
     const session = fakeSession();
     const result = await runAsk(session.api, entry.args);
     assert.strictEqual(result.isError, true, entry.names);
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok((result.output?.[0]?.text ?? "").includes(entry.names), entry.names);
     assert.strictEqual(session.record(), undefined, entry.names);
   }
@@ -370,6 +379,7 @@ it("the registry installs ask under the questions extension", async () => {
   const extension = snapshot.extension(QUESTIONS_EXTENSION);
   assert.ok(extension !== undefined);
   assert.deepStrictEqual(
+    // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
     extension.tools?.map((tool) => tool.name),
     ["ask"],
   );
@@ -385,11 +395,14 @@ it("the registry installs ask under the questions extension", async () => {
   });
   const bound = await Effect.runPromise(
     bindToolkit(definition, {
-      availableExtensions: snapshot.installed().map((entry) => entry.name),
-      availableTools: snapshot.tools().map((entry) => entry.tool.name),
+      availableExtensions: EffectArray.map(snapshot.installed(), (entry) => entry.name),
+      availableTools: EffectArray.map(snapshot.tools(), (entry) => entry.tool.name),
       availableSkills: [],
       extension: (name) => snapshot.extension(name),
-      tool: (name) => snapshot.tools().find((entry) => entry.tool.name === name)?.tool,
+      tool: (name) =>
+        Option.getOrUndefined(
+          EffectArray.findFirst(snapshot.tools(), (entry) => entry.tool.name === name),
+        )?.tool,
       skill: () => undefined,
       mcpServers: [],
       codemodeTools: [],
@@ -443,7 +456,7 @@ it("requestRecords filters by run and orders by request time", async () => {
     requestedAt: 1_000,
   };
   const other: RequestRecord = { ...later, runId: "run:2", requestId: "13:c1" };
-  const rows: RequestIndexRow[] = [later, earlier, other].map((record) => ({
+  const rows: RequestIndexRow[] = EffectArray.map([later, earlier, other], (record) => ({
     key: record.requestId,
     runId: record.runId,
     requestId: record.requestId,
@@ -467,7 +480,7 @@ it("requestRecords filters by run and orders by request time", async () => {
 
   const found = await requestRecords(runtime, "run:1");
   assert.deepStrictEqual(
-    found.map((record) => record.requestId),
+    EffectArray.map(found, (record) => record.requestId),
     ["12:c1", "12:c2"],
   );
 });
@@ -558,7 +571,7 @@ const seedLifecycle = async (
 
 const rowKeys = async (runtime: SessionRuntime): Promise<readonly string[]> => {
   const index = await runtime.snapshot(RequestIndexDoc);
-  return (index?.rows ?? []).map((row) => row.key);
+  return EffectArray.map(index?.rows ?? [], (row) => row.key);
 };
 
 it("the sweep retires a decided request after 7 days", async () => {

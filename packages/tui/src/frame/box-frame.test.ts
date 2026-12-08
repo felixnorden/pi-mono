@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { String as EffectString } from "effect";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { frameOptionsArbitrary } from "../../test-support/generators.ts";
 import { buildBoxFrame, composeBorderLine } from "./box-frame.ts";
@@ -13,7 +14,7 @@ it("defaults to the decorative ───── tail", () => {
   assert.strictEqual(frame.top.labelPrefix, "─── ");
   assert.strictEqual(frame.top.labelSuffix, " ─────");
   // 4 (─── ) + 2 (label) + 6 ( ─────) = 12 fixed; 18 - 12 = 6 fill dashes.
-  assert.strictEqual(compose(frame), `╭─── hi ${"─".repeat(11)}╮`);
+  assert.strictEqual(compose(frame), `╭─── hi ${EffectString.repeat("─", 11)}╮`);
 });
 
 it("honors a custom label suffix", () => {
@@ -21,14 +22,14 @@ it("honors a custom label suffix", () => {
   assert.strictEqual(frame.top.labelPrefix, "─── ");
   assert.strictEqual(frame.top.labelSuffix, " ");
   // 4 + 8 + 1 = 13 fixed; 18 - 13 = 5 fill dashes.
-  assert.strictEqual(compose(frame), `╭─── ↓ 5 more ${"─".repeat(5)}╮`);
+  assert.strictEqual(compose(frame), `╭─── ↓ 5 more ${EffectString.repeat("─", 5)}╮`);
 });
 
 it("leaves the bottom border untouched by the label options", () => {
   const frame = buildBoxFrame(20, { label: "hi", labelWidth: 2, labelSuffix: " " })!;
   assert.strictEqual(frame.bottom.left, "╰");
   assert.strictEqual(frame.bottom.right, "╯");
-  assert.strictEqual(frame.bottom.fill, "─".repeat(18));
+  assert.strictEqual(frame.bottom.fill, EffectString.repeat("─", 18));
 });
 
 it("paints the chrome but passes the label through raw", () => {

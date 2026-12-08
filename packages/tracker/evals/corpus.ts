@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/node-builtin-import -- imports no Effect module, so the Effect-native form is unavailable */
 import { join } from "node:path";
 
 /**

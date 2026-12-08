@@ -26,9 +26,22 @@ import {
   parseItemRef,
   unsatisfiedDeps,
 } from "../core/deps.ts";
-import { Result } from "effect";
+import {
+  Array as EffectArray,
+  Result,
+  Schema as EffectSchema,
+  Record as EffectRecord,
+  Option,
+} from "effect";
 import type { TodoItem, TodoList, TrackerState } from "../core/domain.ts";
 import type { EncodedState } from "../core/persistence.ts";
+
+/** A value quoted as JSON, for a refusal message the model reads. */
+const quoted = (value: unknown): string =>
+  Result.getOrElse(
+    EffectSchema.encodeResult(EffectSchema.fromJsonString(EffectSchema.Unknown))(value),
+    () => String(value),
+  );
 
 /** Tracker tool actions, in the same order as the store operations. */
 export const TOOL_ACTIONS = [
@@ -283,7 +296,7 @@ const declaredTitles = (record: Record<string, unknown>): readonly string[] => {
   const titles: string[] = [];
   const collect = (value: unknown): void => {
     if (typeof value === "string") titles.push(value);
-    else if (Array.isArray(value)) value.forEach(collect);
+    else if (EffectArray.isArray(value)) EffectArray.forEach(value, collect);
     else if (typeof value === "object" && value !== null) {
       const title = (value as Record<string, unknown>).title;
       if (typeof title === "string") titles.push(title);
@@ -291,7 +304,7 @@ const declaredTitles = (record: Record<string, unknown>): readonly string[] => {
   };
   collect(record.title);
   collect(record.initial_items);
-  if (Array.isArray(record.items)) {
+  if (EffectArray.isArray(record.items)) {
     for (const patch of record.items) {
       if (typeof patch !== "object" || patch === null) continue;
       const title = (patch as Record<string, unknown>).title;
@@ -308,14 +321,16 @@ const titleLimitError = (title: string): string =>
 
 /** The first declared title over the cap, or undefined. */
 const firstLongTitle = (record: Record<string, unknown>): string | undefined =>
-  declaredTitles(record).find((title) => title.length > TITLE_LIMIT);
+  Option.getOrUndefined(
+    EffectArray.findFirst(declaredTitles(record), (title) => title.length > TITLE_LIMIT),
+  );
 
 /** The first malformed declared reference, or null. Names the field to fix. */
 const referenceError = (refs: unknown, where = "refs"): string | null => {
   if (refs === undefined) return null;
-  if (!Array.isArray(refs)) return `${where} must be an array of declared references`;
+  if (!EffectArray.isArray(refs)) return `${where} must be an array of declared references`;
   for (const [index, ref] of refs.entries()) {
-    if (typeof ref !== "object" || ref === null || Array.isArray(ref)) {
+    if (typeof ref !== "object" || ref === null || EffectArray.isArray(ref)) {
       return `${where}[${index}] must be an object with a 'kind' of "path" or "decision"`;
     }
     const record = ref as Record<string, unknown>;
@@ -328,7 +343,7 @@ const referenceError = (refs: unknown, where = "refs"): string | null => {
         return `${where}[${index}] is a decision reference and requires a 'topic' string`;
       }
     } else {
-      return `${where}[${index}].kind must be "path" or "decision" (got ${JSON.stringify(record.kind)})`;
+      return `${where}[${index}].kind must be "path" or "decision" (got ${quoted(record.kind)})`;
     }
   }
   return null;
@@ -337,7 +352,7 @@ const referenceError = (refs: unknown, where = "refs"): string | null => {
 /** The first malformed declared product, or null. */
 const producesError = (produces: unknown, where = "produces"): string | null => {
   if (produces === undefined) return null;
-  if (!Array.isArray(produces)) return `${where} must be an array of declared products`;
+  if (!EffectArray.isArray(produces)) return `${where} must be an array of declared products`;
   for (const [index, product] of produces.entries()) {
     if (
       typeof product !== "object" ||
@@ -355,11 +370,11 @@ const firstDeclarationError = (record: Record<string, unknown>): string | null =
   const direct = referenceError(record.refs) ?? producesError(record.produces);
   if (direct !== null) return direct;
   const containers = [
-    ...(Array.isArray(record.items) ? record.items : []),
-    ...(Array.isArray(record.initial_items) ? record.initial_items : []),
+    ...(EffectArray.isArray(record.items) ? record.items : []),
+    ...(EffectArray.isArray(record.initial_items) ? record.initial_items : []),
   ];
   for (const entry of containers) {
-    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
+    if (typeof entry !== "object" || entry === null || EffectArray.isArray(entry)) continue;
     const nested = firstDeclarationError(entry as Record<string, unknown>);
     if (nested !== null) return nested;
   }
@@ -369,7 +384,7 @@ const firstDeclarationError = (record: Record<string, unknown>): string | null =
 /** The first entry that is not an item object with a title, or null. */
 const firstItemObjectError = (items: readonly unknown[], where: string): string | null => {
   for (const [index, entry] of items.entries()) {
-    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+    if (typeof entry !== "object" || entry === null || EffectArray.isArray(entry)) {
       return `${where}[${index}] must be an item object {title, description?, refs?, produces?, deps?}`;
     }
     if (typeof (entry as Record<string, unknown>).title !== "string") {
@@ -389,7 +404,7 @@ const firstAddEntryError = (items: readonly unknown[]): string | null => {
     if (
       typeof entry === "object" &&
       entry !== null &&
-      !Array.isArray(entry) &&
+      !EffectArray.isArray(entry) &&
       (entry as Record<string, unknown>).item_id !== undefined
     ) {
       return `items[${index}] carries 'item_id', which update_items uses; add_items entries are {title, ...}`;
@@ -401,7 +416,7 @@ const firstAddEntryError = (items: readonly unknown[]): string | null => {
 /** The first `update_items` entry that carries no `item_id`, or null. */
 const firstUpdateEntryError = (items: readonly unknown[]): string | null => {
   for (const [index, entry] of items.entries()) {
-    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+    if (typeof entry !== "object" || entry === null || EffectArray.isArray(entry)) {
       return `items[${index}] must be an object with an item_id and the fields to change`;
     }
     if (typeof (entry as Record<string, unknown>).item_id !== "string") {
@@ -432,26 +447,27 @@ const bareIdWithoutList = (record: Record<string, unknown>): string | null => {
  * agent, so an incorrect call self-corrects on the next attempt.
  */
 export function validateTrackerCall(args: unknown): TrackerCallValidation {
-  if (typeof args !== "object" || args === null || Array.isArray(args)) {
+  if (typeof args !== "object" || args === null || EffectArray.isArray(args)) {
     return refuse("tracker arguments must be an object with an 'action' field");
   }
   const record = args as Record<string, unknown>;
   const action = record.action;
   if (typeof action !== "string" || !(TOOL_ACTIONS as readonly string[]).includes(action)) {
     return refuse(
-      `Unknown tracker action ${JSON.stringify(action)}; expected one of: ${TOOL_ACTIONS.join(", ")}`,
+      `Unknown tracker action ${quoted(action)}; expected one of: ${EffectArray.join(TOOL_ACTIONS, ", ")}`,
     );
   }
   const typed = action as TrackerToolAction;
   const allowed = ACTION_PARAMS[typed];
-  const unexpected = Object.keys(record).filter(
+  const unexpected = EffectArray.filter(
+    EffectRecord.keys(record),
     (key) => key !== "action" && !allowed.includes(key),
   );
   if (unexpected.length > 0) {
     return refuse(
       allowed.length === 0
-        ? `tracker ${typed} accepts no parameters; unexpected: ${unexpected.join(", ")}`
-        : `tracker ${typed} does not accept ${unexpected.join(", ")}; it accepts: ${allowed.join(", ")}`,
+        ? `tracker ${typed} accepts no parameters; unexpected: ${EffectArray.join(unexpected, ", ")}`
+        : `tracker ${typed} does not accept ${EffectArray.join(unexpected, ", ")}; it accepts: ${EffectArray.join(allowed, ", ")}`,
     );
   }
   switch (typed) {
@@ -459,7 +475,7 @@ export function validateTrackerCall(args: unknown): TrackerCallValidation {
       if (record.name === undefined) {
         return refuse("create_list requires the 'name' parameter (the new list's name).");
       }
-      if (Array.isArray(record.initial_items)) {
+      if (EffectArray.isArray(record.initial_items)) {
         const problem = firstItemObjectError(record.initial_items, "initial_items");
         if (problem !== null) return refuse(problem);
       }
@@ -473,7 +489,7 @@ export function validateTrackerCall(args: unknown): TrackerCallValidation {
       if (record.list_id === undefined) {
         return refuse("add_items requires the 'list_id' parameter.");
       }
-      if (!Array.isArray(record.items) || record.items.length === 0) {
+      if (!EffectArray.isArray(record.items) || record.items.length === 0) {
         return refuse(
           "add_items requires the 'items' parameter: one or more item objects " +
             "{title, description?, refs?, produces?, deps?}.",
@@ -486,7 +502,10 @@ export function validateTrackerCall(args: unknown): TrackerCallValidation {
     case "update_items": {
       // List-scoped fields apply to the whole list, so they require list_id and
       // are never inferred from an item id.
-      const listScoped = ["next", "strict"].filter((field) => record[field] !== undefined);
+      const listScoped = EffectArray.filter(
+        ["next", "strict"],
+        (field) => record[field] !== undefined,
+      );
       for (const field of listScoped) {
         if (record.list_id === undefined) {
           return refuse(
@@ -522,12 +541,12 @@ export function validateTrackerCall(args: unknown): TrackerCallValidation {
             "update_items with 'items' requires the 'list_id' parameter (the list whose items are being updated).",
           );
         }
-        if (Array.isArray(record.items) && record.items.length === 0) {
+        if (EffectArray.isArray(record.items) && record.items.length === 0) {
           return refuse(
             "update_items: 'items' must not be empty; omit it to change only the list ('next').",
           );
         }
-        if (Array.isArray(record.items)) {
+        if (EffectArray.isArray(record.items)) {
           const problem = firstUpdateEntryError(record.items);
           if (problem !== null) return refuse(problem);
         }
@@ -619,26 +638,36 @@ export const blockedDoneNote = (
   for (const patch of patches) {
     const parsed = parseItemRef(patch.id);
     if (parsed === null) continue;
-    const list = state.lists.find((candidate) => candidate.name === parsed.name);
+    const list = Option.getOrUndefined(
+      EffectArray.findFirst(state.lists, (candidate) => candidate.name === parsed.name),
+    );
     if (list === undefined) continue;
-    const index = list.items.findIndex((item) => item.id === parsed.id);
+    const index = Option.getOrElse(
+      EffectArray.findFirstIndex(list.items, (item) => item.id === parsed.id),
+      () => -1,
+    );
     if (index === -1) continue;
     // One key per item, in stored form, so a bare display id never collides.
     const keyOf = (id: number): string => formatItemRef(list.name, id);
     if (patch.done === false) {
-      const blocked = dependentsOf(list, index)
-        .flatMap((dependent) => {
-          const item = list.items[dependent];
-          return item === undefined ? [] : [item];
-        })
-        .filter((item) => item.done)
-        .map((item) => item.id)
-        .filter((id) => !reported.has(keyOf(id)));
+      const blocked = EffectArray.filter(
+        EffectArray.map(
+          EffectArray.filter(
+            EffectArray.flatMap(dependentsOf(list, index), (dependent) => {
+              const item = list.items[dependent];
+              return item === undefined ? [] : [item];
+            }),
+            (item) => item.done,
+          ),
+          (item) => item.id,
+        ),
+        (id) => !reported.has(keyOf(id)),
+      );
       if (blocked.length > 0) {
         for (const id of blocked) reported.add(keyOf(id));
         const one = blocked.length === 1;
         notes.push(
-          `Note: ${displayRef(patch.id)} is open again, so ${blocked.map(formatItemId).join(", ")} ` +
+          `Note: ${displayRef(patch.id)} is open again, so ${EffectArray.join(EffectArray.map(blocked, formatItemId), ", ")} ` +
             `${one ? "is" : "are"} done but blocked. Reopen or re-plan ${one ? "it" : "them"}.`,
         );
       }
@@ -648,19 +677,19 @@ export const blockedDoneNote = (
       list.items[index]?.done === true &&
       !reported.has(keyOf(parsed.id))
     ) {
-      const open = unsatisfiedDeps(list, index).map(displayRef);
+      const open = EffectArray.map(unsatisfiedDeps(list, index), displayRef);
       if (open.length > 0) {
         reported.add(keyOf(parsed.id));
         const one = open.length === 1;
         notes.push(
-          `Note: ${displayRef(patch.id)} is done but now waits on ${open.join(", ")}, ` +
+          `Note: ${displayRef(patch.id)} is done but now waits on ${EffectArray.join(open, ", ")}, ` +
             `${one ? "which is" : "which are"} still open. Reopen it or clear ` +
             `${one ? "that dependency" : "those dependencies"}.`,
         );
       }
     }
   }
-  return notes.length === 0 ? null : notes.join("\n");
+  return notes.length === 0 ? null : EffectArray.join(notes, "\n");
 };
 
 /**
@@ -681,7 +710,7 @@ export const doneMarkReminder = (
   patches: readonly { readonly done?: boolean }[],
   openRemaining?: number,
 ): string | null => {
-  const doneCount = patches.filter((patch) => patch.done ?? false).length;
+  const doneCount = EffectArray.filter(patches, (patch) => patch.done ?? false).length;
   // Only the terminal batch — two or more done marks with nothing left open —
   // is flagged. Batches that finish several items while other work remains are
   // normal mid-turn progress and stay quiet. When the post-call open count is

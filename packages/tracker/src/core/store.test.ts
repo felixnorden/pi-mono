@@ -1,8 +1,18 @@
 import { assert, layer } from "@effect/vitest";
-import { Effect, Option, Result } from "effect";
+import {
+  Array as EffectArray,
+  Effect,
+  Option,
+  Result,
+  Schema,
+  String as EffectString,
+} from "effect";
 import { parseItemRef, componentsOf } from "./deps.ts";
 import { TodoList, TrackerState, decodeStateEffect, encodeState, migrateState } from "./domain.ts";
 import { TrackerStore, type TrackerError } from "./store.ts";
+
+/** A JSON string as `unknown`: the text an assertion message carries. */
+const JsonText = Schema.fromJsonString(Schema.Unknown);
 
 /**
  * `buildPerTest` gives every case its own store (`TrackerStore.layer` builds one
@@ -129,7 +139,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       const list = yield* store.createList("Work", { initialItems: ["a", "b"] });
       assert.strictEqual(list.id, 1);
       assert.deepStrictEqual(
-        list.items.map((i) => [i.title, i.done]),
+        EffectArray.map(list.items, (i) => [i.title, i.done]),
         [
           ["a", false],
           ["b", false],
@@ -148,7 +158,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
 
       const list = yield* store.createList("Work", { initialItems: ["  a  ", "b"] });
       assert.deepStrictEqual(
-        list.items.map((i) => i.title),
+        EffectArray.map(list.items, (i) => i.title),
         ["a", "b"],
       );
     }),
@@ -161,7 +171,8 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       const before = yield* store.state;
       for (const bad of [["a", ""], ["a", "   "], [""]]) {
         const result = yield* Effect.result(store.createList("Work", { initialItems: bad }));
-        if (!Result.isFailure(result)) assert.fail(JSON.stringify(bad));
+        const shown = yield* Schema.encodeEffect(JsonText)(bad);
+        if (!Result.isFailure(result)) assert.fail(shown);
         assert.strictEqual(Result.getFailure(result).pipe(Option.getOrThrow).reason, "EmptyText");
         // No list, no items, no counter movement.
         const after = yield* store.state;
@@ -315,7 +326,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       const list = yield* store.createList("Work");
       const items = yield* store.addItems(list.id, ["a", "b", "c"]);
       assert.deepStrictEqual(
-        items.map((i) => [i.title, i.done]),
+        EffectArray.map(items, (i) => [i.title, i.done]),
         [
           ["a", false],
           ["b", false],
@@ -325,6 +336,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
 
       const state = yield* store.state;
       assert.deepStrictEqual(
+        // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
         state.lists[0]?.items.map((i) => i.title),
         ["a", "b", "c"],
       );
@@ -338,7 +350,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       const list = yield* store.createList("Work");
       const items = yield* store.addItems(list.id, ["  a  ", "b"]);
       assert.deepStrictEqual(
-        items.map((i) => i.title),
+        EffectArray.map(items, (i) => i.title),
         ["a", "b"],
       );
     }),
@@ -353,7 +365,8 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
 
       for (const bad of [["a", ""], ["a", "   "], [""]]) {
         const result = yield* Effect.result(store.addItems(list.id, bad));
-        if (!Result.isFailure(result)) assert.fail(JSON.stringify(bad));
+        const shown = yield* Schema.encodeEffect(JsonText)(bad);
+        if (!Result.isFailure(result)) assert.fail(shown);
         assert.strictEqual(Result.getFailure(result).pipe(Option.getOrThrow).reason, "EmptyText");
         const after = yield* store.state;
         assert.deepStrictEqual(after, before);
@@ -544,7 +557,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       ]);
       // Returned in patch order, with the final state of each item.
       assert.deepStrictEqual(
-        updated.map((i) => [i.title, i.done]),
+        EffectArray.map(updated, (i) => [i.title, i.done]),
         [
           ["a", true],
           ["bee", false],
@@ -552,6 +565,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
         ],
       );
       assert.deepStrictEqual(
+        // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
         (yield* store.state).lists[0]?.items.map((i) => [i.title, i.done]),
         [
           ["a", true],
@@ -629,13 +643,14 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
         { itemId: "Work:1", title: "second", done: true },
       ]);
       assert.deepStrictEqual(
-        updated.map((i) => [i.title, i.done]),
+        EffectArray.map(updated, (i) => [i.title, i.done]),
         [
           ["second", true],
           ["second", true],
         ],
       );
       assert.deepStrictEqual(
+        // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
         (yield* store.state).lists[0]?.items.map((i) => [i.title, i.done]),
         [["second", true]],
       );
@@ -695,7 +710,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       const state = yield* store.state;
       const items = state.lists[0]?.items ?? [];
       assert.deepStrictEqual(
-        items.map((i) => i.title),
+        EffectArray.map(items, (i) => i.title),
         ["a", "c"],
       );
     }),
@@ -803,7 +818,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       const list = yield* store.createList("Work", { initialItems: ["a", "b", "c"] });
 
       assert.deepStrictEqual(
-        list.items.map((i) => i.id),
+        EffectArray.map(list.items, (i) => i.id),
         [1, 2, 3],
       );
       assert.strictEqual((yield* store.state).lists[0]?.nextItemId, 4);
@@ -831,6 +846,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
 
       const list = (yield* store.state).lists[0];
       assert.deepStrictEqual(
+        // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
         list?.items.map((i) => i.id),
         [1, 3],
       );
@@ -848,6 +864,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
 
       assert.strictEqual(item.id, 4);
       assert.deepStrictEqual(
+        // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
         (yield* store.state).lists[0]?.items.map((i) => i.id),
         [1, 3, 4],
       );
@@ -865,6 +882,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
 
       assert.strictEqual(updated.title, "cee");
       assert.deepStrictEqual(
+        // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
         (yield* store.state).lists[0]?.items.map((i) => [i.id, i.title]),
         [
           [2, "b"],
@@ -897,10 +915,11 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       ]);
 
       assert.deepStrictEqual(
-        updated.map((i) => i.id),
+        EffectArray.map(updated, (i) => i.id),
         [1, 3],
       );
       assert.deepStrictEqual(
+        // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
         (yield* store.state).lists[0]?.items.map((i) => i.id),
         [1, 2, 3],
       );
@@ -921,7 +940,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       assert.strictEqual(failure.reason, "ItemNotFound");
       assert.match(failure.message, /#1/);
       assert.match(failure.message, /#3/);
-      assert.equal(failure.message.includes("#2"), false);
+      assert.equal(EffectString.includes(failure.message, "#2"), false);
       // A stale reference changes nothing.
       const after = yield* store.state;
       assert.deepStrictEqual(after, before);
@@ -950,7 +969,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       });
 
       assert.deepStrictEqual(
-        list.items.map((i) => i.deps),
+        EffectArray.map(list.items, (i) => i.deps),
         [[], ["Work:1"]],
       );
     }),
@@ -965,7 +984,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       const items = yield* store.addItems(list.id, ["b", { title: "c", deps: ["Work:2"] }]);
 
       assert.deepStrictEqual(
-        items.map((i) => i.id),
+        EffectArray.map(items, (i) => i.id),
         [2, 3],
       );
       assert.deepStrictEqual(items[1]?.deps, ["Work:2"]);
@@ -1011,8 +1030,8 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
 
       for (const bad of ["nonsense", "Work:0", ":1"]) {
         const result = yield* Effect.result(store.addItem(list.id, "a", [bad]));
-        if (!Result.isFailure(result))
-          assert.fail(`expected ${JSON.stringify(bad)} to be rejected`);
+        const shown = yield* Schema.encodeEffect(JsonText)(bad);
+        if (!Result.isFailure(result)) assert.fail(`expected ${shown} to be rejected`);
         const failure = Result.getFailure(result).pipe(Option.getOrThrow);
         assert.strictEqual(failure.reason, "DependencyNotFound");
         assert.match(failure.message, /listName:id/);
@@ -1203,6 +1222,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
 
       const items = (yield* store.state).lists[0]?.items;
       assert.deepStrictEqual(
+        // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
         items?.map((i) => i.done),
         [false, true],
       );
@@ -1238,6 +1258,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
 
       const list = (yield* store.state).lists[0];
       assert.deepStrictEqual(
+        // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
         list?.items.map((i) => i.id),
         [2, 3],
       );
@@ -1262,7 +1283,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       ]);
 
       assert.deepStrictEqual(
-        updated.map((item) => item.done),
+        EffectArray.map(updated, (item) => item.done),
         [true, true, true],
       );
     }),
@@ -1472,6 +1493,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       assert.strictEqual(updated.done, true);
       yield* store.removeItem(list.id, "#1");
       assert.deepStrictEqual(
+        // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
         (yield* store.state).lists[0]?.items.map((item) => item.id),
         [2],
       );
@@ -1518,10 +1540,11 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       const reasons: string[] = [];
       for (const bad of [["Home:1"], ["Work:9"], ["Work:1"], ["nonsense"]]) {
         const result = yield* Effect.result(store.updateItems(1, [{ itemId: "#1", groups: bad }]));
-        if (!Result.isFailure(result)) assert.fail(`expected ${bad.join(", ")} to be refused`);
+        if (!Result.isFailure(result))
+          assert.fail(`expected ${EffectArray.join(bad, ", ")} to be refused`);
         const failure = Result.getFailure(result).pipe(Option.getOrThrow);
         reasons.push(failure.reason);
-        assert.match(failure.message, /#1|nonsense/, bad.join());
+        assert.match(failure.message, /#1|nonsense/, EffectArray.join(bad, ","));
       }
       assert.deepStrictEqual(reasons, [
         "CrossListDependency",
@@ -1724,7 +1747,9 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
         const list = yield* store.createList(name, { initialItems: ["a", "b", "c"] });
         yield* store.updateItems(list.id, [], { next: "#1", strict: true });
         yield* Effect.ignore(mutate(list.id));
-        const strict = (yield* store.state).lists.find((entry) => entry.id === list.id)?.strict;
+        const strict = Option.getOrUndefined(
+          EffectArray.findFirst((yield* store.state).lists, (entry) => entry.id === list.id),
+        )?.strict;
         assert.strictEqual(strict, true, `${name} cleared strict`);
       }
     }),

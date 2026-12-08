@@ -20,6 +20,7 @@ import {
   emptyEditor,
   sanitizePaste,
 } from "./editor.ts";
+import { Array as EffectArray, Option, String as EffectString } from "effect";
 
 describe("editorFromText", () => {
   it("places the cursor at the end of the text", () => {
@@ -127,7 +128,10 @@ it.prop(
     const inserted = Array.from(input).length;
     assert.strictEqual(Array.from(next.text).length, chars.length + inserted);
     assert.strictEqual(next.cursor, at + inserted);
-    assert.strictEqual(next.text, chars.slice(0, at).join("") + input + chars.slice(at).join(""));
+    assert.strictEqual(
+      next.text,
+      EffectArray.join(chars.slice(0, at), "") + input + EffectArray.join(chars.slice(at), ""),
+    );
   },
   { arbitrary: { runs: PROPERTY_RUNS } },
 );
@@ -159,9 +163,9 @@ it.prop(
   ({ text }) => {
     const once = sanitizePaste(text);
     assert.strictEqual(sanitizePaste(once), once);
-    assert(!once.includes("\r"));
+    assert(!EffectString.includes(once, "\r"));
     for (const character of once) {
-      const codePoint = character.codePointAt(0) ?? 0;
+      const codePoint = Option.getOrElse(EffectString.codePointAt(character, 0), () => 0);
       assert(codePoint === 0x0a || codePoint >= 0x20);
     }
   },

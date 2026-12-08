@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/prefer-effect-array -- imports no Effect module, so the Effect-native form is unavailable */
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import type { StoredCase } from "./case-file.ts";

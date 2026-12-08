@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { fileURLToPath } from "node:url";
 import { productionFacts, type RecordText } from "../src/compaction/observations.ts";
 import { ACCEPTED_RULES, type RuleVerdict } from "../src/compaction/rules.ts";
@@ -26,18 +27,22 @@ import {
   type RuleEntry,
   type StoredVerdict,
 } from "./rules.ts";
+import { Array as EffectArray, String as EffectString, Option } from "effect";
 
 const DATA = fileURLToPath(new URL("data", import.meta.url));
 
 /** The labelled corpus. `data/` is gitignored, so a clean clone has none. */
 const corpus = readCorpus(DATA);
 /** A clean clone has no artifact at all; a partial artifact is a broken local state. */
-const corpusSize = [
-  `cases=${corpus.cases.length}`,
-  `evidence=${corpus.evidence.size}`,
-  `labels=${corpus.labels.size}`,
-  `verdicts=${corpus.verdicts.length}`,
-].join(", ");
+const corpusSize = EffectArray.join(
+  [
+    `cases=${corpus.cases.length}`,
+    `evidence=${corpus.evidence.size}`,
+    `labels=${corpus.labels.size}`,
+    `verdicts=${corpus.verdicts.length}`,
+  ],
+  ", ",
+);
 const hasCorpus =
   corpus.cases.length > 0 &&
   corpus.evidence.size > 0 &&
@@ -150,7 +155,7 @@ it.skipIf(!hasCorpus)("the production gate accepts exactly the measured rule set
   const measured = gateAccepted(gateOf(productionEntries(cases, evidence, labels).entries));
   assert.isTrue(
     sameRuleSet(measured, ACCEPTED_RULES),
-    `measured: ${[...measured].sort().join(", ") || "(none)"}`,
+    `measured: ${EffectArray.join([...measured].sort(), ", ") || "(none)"}`,
   );
   assert.isFalse(sameRuleSet(new Set([...measured, "injected-row"]), measured));
   assert.isTrue(sameRuleSet(new Set(), new Set()));
@@ -200,7 +205,7 @@ it("the harvest reads the decision entry into the case", () => {
   assert.deepStrictEqual(stored.decision?.references, [
     { kind: "path", path: "src/a.ts", state: "readable" },
   ]);
-  assert.notInclude(JSON.stringify(stored), "transcript");
+  assert.notInclude(jsonText(stored), "transcript");
   assert.strictEqual(evidence.get(stored.caseId)?.caseId, stored.caseId);
 });
 
@@ -213,7 +218,8 @@ it("the report counts a declared-row firing once and never as a real session", (
   assert.strictEqual(entry.verdict, "compact");
   assert.strictEqual(entry.truth, "stands");
   assert.strictEqual(entry.synthetic, true);
-  const rows = summarizeRules(production.entries).filter(
+  const rows = EffectArray.filter(
+    summarizeRules(production.entries),
     (row) => row.rule === "reference-is-readable",
   );
   assert.strictEqual(rows.length, 1);
@@ -274,7 +280,9 @@ it("takes the base rate from the controls", () => {
     ),
   ];
   const gate = gateOf(entries, [...CORPUS_PASSES]);
-  const row = gate.find((rule) => rule.rule === "reference-is-readable")!;
+  const row = Option.getOrUndefined(
+    EffectArray.findFirst(gate, (rule) => rule.rule === "reference-is-readable"),
+  )!;
   assert.strictEqual(row.passes[0]!.base, 0.5);
   assert.strictEqual(gateBase(entries), "controls");
 });
@@ -317,7 +325,12 @@ it("accepts a rule that clears both passes", () => {
     ),
   ];
   const gate = gateOf(entries, [...CORPUS_PASSES]);
-  assert.strictEqual(gate.find((rule) => rule.rule === "reference-is-readable")!.accepted, true);
+  assert.strictEqual(
+    Option.getOrUndefined(
+      EffectArray.findFirst(gate, (rule) => rule.rule === "reference-is-readable"),
+    )!.accepted,
+    true,
+  );
 });
 
 it("reports an abstain row and never promotes it", () => {
@@ -353,7 +366,7 @@ it("prints every declared row unmeasured with zero labeled passes", () => {
   ]);
   assert.match(text, /reference-is-readable/);
   assert.match(text, /unmeasured/);
-  assert.strictEqual(text.includes("ACCEPTED_RULES"), false);
+  assert.strictEqual(EffectString.includes(text, "ACCEPTED_RULES"), false);
 });
 
 it("skips a diagnostic entry in the gate but keeps its case", () => {

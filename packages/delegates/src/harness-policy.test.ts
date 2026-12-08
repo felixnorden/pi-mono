@@ -1,4 +1,6 @@
+/* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { expect, it, vi } from "@effect/vitest";
+import { Array as EffectArray, String as EffectString } from "effect";
 import { createVitest } from "vitest/node";
 import { dirEntries, join, readText, relativePath } from "../test-support/platform.ts";
 
@@ -11,7 +13,7 @@ const walkTests = async (dir: string, found: string[] = []): Promise<string[]> =
   for (const entry of await dirEntries(join(PACKAGE_ROOT, dir))) {
     const path = join(dir, entry.name);
     if (entry.directory) await walkTests(path, found);
-    else if (entry.name.endsWith(".test.ts")) found.push(path);
+    else if (EffectString.endsWith(entry.name, ".test.ts")) found.push(path);
   }
   return found;
 };
@@ -47,7 +49,9 @@ it("the package config states no shared key", async () => {
 
 it("the project collects the source tree, the scripts and the test support", async () => {
   const { specs } = await project();
-  const collected = specs.map((spec) => relativePath(PACKAGE_ROOT, spec.moduleId)).sort();
+  const collected = EffectArray.map(specs, (spec) =>
+    relativePath(PACKAGE_ROOT, spec.moduleId),
+  ).sort();
 
   expect(collected).toEqual(
     [
@@ -63,6 +67,9 @@ it("a stubbed environment variable is set for the test that stubs it", () => {
 });
 
 it("a stubbed environment variable is absent in the next test", () => {
+  // The policy under test is vitest restoring the real environment; a `Config`
+  // read would go through the provider the harness provides, not `process.env`.
+  // oxlint-disable-next-line effecttsgo/process-env -- the test asserts the real process environment
   expect(process.env[PROBE]).toBeUndefined();
 });
 

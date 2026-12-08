@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { Arbitrary, Effect } from "effect";
+import { Arbitrary, Effect, Option, String as EffectString } from "effect";
 import { textFrom } from "./combinators.ts";
 
 /** Sample the helper with a fixed seed, so a failure replays exactly. */
@@ -17,10 +17,10 @@ const sampleText = (
 /** How many times `unit` occurs in `text`. */
 const countOf = (text: string, unit: string): number => {
   let count = 0;
-  let index = text.indexOf(unit);
+  let index = Option.getOrElse(EffectString.indexOf(text, unit), () => -1);
   while (index !== -1) {
     count += 1;
-    index = text.indexOf(unit, index + unit.length);
+    index = Option.getOrElse(EffectString.indexOf(text, unit, index + unit.length), () => -1);
   }
   return count;
 };
@@ -45,7 +45,9 @@ describe("textFrom", () => {
 
     for (const sample of samples) {
       // Removing whole entries leaves nothing behind: no partial grapheme was used.
-      expect(sample.replaceAll(family, "").replaceAll("x", "")).toBe("");
+      expect(EffectString.replaceAll(EffectString.replaceAll(sample, family, ""), "x", "")).toBe(
+        "",
+      );
       const units = countOf(sample, family) + countOf(sample, "x");
       expect(units).toBeGreaterThanOrEqual(1);
       expect(units).toBeLessThanOrEqual(2);

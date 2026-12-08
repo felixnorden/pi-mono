@@ -1,7 +1,18 @@
 import type { Context } from "@earendil-works/chord/context";
+import { Array as EffectArray, String as EffectString } from "effect";
 import { ReadOnlySession, SessionFailed } from "@earendil-works/pi-durable";
+/* oxlint-disable-next-line effecttsgo/node-builtin-import -- the run-id hash is computed on a sync path with no Effect runtime */
 import { createHash } from "node:crypto";
-import { Context as EffectContext, Effect, Layer, Predicate, Ref, Schema } from "effect";
+import {
+  Context as EffectContext,
+  Effect,
+  Layer,
+  Predicate,
+  Ref,
+  Result,
+  Schema,
+  Record as EffectRecord,
+} from "effect";
 
 export type HarnessCalls = {
   readonly call: <A>(
@@ -106,17 +117,17 @@ const makeBridge = (calls: HarnessCalls): Effect.Effect<DurableBridge["Service"]
 /** Canonical JSON: object keys sorted, arrays in order. */
 export const stableJson = (value: unknown): string => {
   const canonical = (input: unknown): unknown => {
-    if (Array.isArray(input)) return input.map(canonical);
+    if (EffectArray.isArray(input)) return EffectArray.map(input, canonical);
     if (Predicate.isObject(input)) {
-      return Object.fromEntries(
-        Object.keys(input)
-          .sort()
-          .map((key) => [key, canonical(input[key])]),
+      return EffectRecord.fromEntries(
+        EffectArray.map(EffectRecord.keys(input).sort(), (key) => [key, canonical(input[key])]),
       );
     }
     return input;
   };
-  return JSON.stringify(canonical(value));
+  return Result.getOrThrow(
+    Schema.encodeResult(Schema.fromJsonString(Schema.Unknown))(canonical(value)),
+  );
 };
 
 /**
@@ -125,4 +136,4 @@ export const stableJson = (value: unknown): string => {
  * unfinished run and starts a new attempt once the run is terminal.
  */
 export const requestId = (sessionId: string, request: object): string =>
-  `run:${sessionId}:${createHash("sha256").update(stableJson(request)).digest("hex").slice(0, 16)}`;
+  `run:${sessionId}:${EffectString.slice(createHash("sha256").update(stableJson(request)).digest("hex"), 0, 16)}`;

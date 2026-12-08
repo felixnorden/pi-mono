@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/global-date, effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-string -- imports no Effect module, so the Effect-native form is unavailable */
 // Shared pure themed-string leaves for the widget render pipelines.
 //
 // Relocation, not redesign: the header leaves moved here verbatim from

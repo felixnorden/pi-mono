@@ -1,6 +1,9 @@
+/* oxlint-disable effecttsgo/new-promise -- these doubles hold a Promise-shaped host API, so the promise is the double's contract */
+/* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { AgentDoc, MemoryStorage } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { assert, it } from "@effect/vitest";
+import { Array as EffectArray, Schema, String as EffectString } from "effect";
 import { makeTempDir } from "../../../test-support/platform.ts";
 import { rejects } from "../../../test-support/assertions.ts";
 import { stubHostSource, type StubModelSource } from "../../../test-support/stub-model-source.ts";
@@ -93,16 +96,16 @@ it("a launch fails before task creation when the host model is empty", async () 
         },
       ),
       (error: unknown) =>
-        error instanceof HostModelMissing &&
-        error.message.includes("scout") &&
-        error.message.includes("model.provider") &&
-        error.message.includes("model.modelId"),
+        Schema.is(HostModelMissing)(error) &&
+        EffectString.includes(error.message, "scout") &&
+        EffectString.includes(error.message, "model.provider") &&
+        EffectString.includes(error.message, "model.modelId"),
     );
 
     const index = await runtime.snapshot(RunIndexDoc);
     assert.deepStrictEqual(index?.runIds ?? [], []);
     assert.deepStrictEqual(
-      entries.map((entry) => entry.code),
+      EffectArray.map(entries, (entry) => entry.code),
       ["launch.host_model_missing"],
     );
     assert.strictEqual(entries[0]?.level, "error");
@@ -117,9 +120,11 @@ it("a timeout and a gate are logged with the run id, and settled is not", async 
   const slow = await open(timed.sink, { hang: true });
   try {
     const result = await launch({ kind: "single", agent: "scout", task: "slow" }, deps(slow, 50));
-    const waits = timed.entries.filter((entry) => entry.code.startsWith("wait."));
+    const waits = EffectArray.filter(timed.entries, (entry) =>
+      EffectString.startsWith(entry.code, "wait."),
+    );
     assert.deepStrictEqual(
-      waits.map((entry) => [entry.code, entry.fields.runId]),
+      EffectArray.map(waits, (entry) => [entry.code, entry.fields.runId]),
       [["wait.timeout", result.view.runId]],
     );
   } finally {
@@ -137,9 +142,11 @@ it("a timeout and a gate are logged with the run id, and settled is not", async 
       deps(gatedRuntime, 10_000),
     );
     assert.strictEqual(parked.view.status, "waiting");
-    const waits = gated.entries.filter((entry) => entry.code.startsWith("wait."));
+    const waits = EffectArray.filter(gated.entries, (entry) =>
+      EffectString.startsWith(entry.code, "wait."),
+    );
     assert.deepStrictEqual(
-      waits.map((entry) => [entry.code, entry.fields.runId]),
+      EffectArray.map(waits, (entry) => [entry.code, entry.fields.runId]),
       [["wait.gate", parked.view.runId]],
     );
     await control(
@@ -155,7 +162,7 @@ it("a timeout and a gate are logged with the run id, and settled is not", async 
   try {
     await launch({ kind: "single", agent: "scout", task: "look" }, deps(done));
     assert.deepStrictEqual(
-      answered.entries.filter((entry) => entry.code.startsWith("wait.")),
+      EffectArray.filter(answered.entries, (entry) => EffectString.startsWith(entry.code, "wait.")),
       [],
     );
   } finally {
@@ -206,13 +213,16 @@ it("a cancelled launch logs aborted and ends stopped", async () => {
       { kind: "single", agent: "scout", task: "slow" },
       { ...deps(runtime), signal: controller.signal },
     );
+    // oxlint-disable-next-line effecttsgo/global-timers -- the abort fires after real time in an `async` test
     setTimeout(() => controller.abort(), 25);
     const result = await pending;
 
     assert.strictEqual(result.view.status, "stopped");
-    const waits = entries.filter((entry) => entry.code.startsWith("wait."));
+    const waits = EffectArray.filter(entries, (entry) =>
+      EffectString.startsWith(entry.code, "wait."),
+    );
     assert.deepStrictEqual(
-      waits.map((entry) => [entry.code, entry.fields.runId]),
+      EffectArray.map(waits, (entry) => [entry.code, entry.fields.runId]),
       [["wait.aborted", result.view.runId]],
     );
   } finally {
@@ -273,7 +283,10 @@ it("a detached launch arms no deadline and writes no wait line", async () => {
       "the detached run settles",
     );
     assert.deepStrictEqual(
-      entries.filter((entry) => entry.code.startsWith("wait.")).map((entry) => entry.code),
+      EffectArray.map(
+        EffectArray.filter(entries, (entry) => EffectString.startsWith(entry.code, "wait.")),
+        (entry) => entry.code,
+      ),
       [],
     );
   } finally {
@@ -305,7 +318,7 @@ it("an absent execution and execution wait share one request identity", async ()
 
     const third = await launch({ kind: "single", agent: "scout", task: "look" }, deps(runtime));
     assert.notStrictEqual(third.view.runId, absent.view.runId);
-    assert.ok(third.view.runId.endsWith("#2"), third.view.runId);
+    assert.ok(EffectString.endsWith(third.view.runId, "#2"), third.view.runId);
   } finally {
     await runtime.close();
   }
@@ -351,7 +364,7 @@ it("a detached launch refuses an unknown definition before claiming", async () =
   try {
     await rejects(
       launch({ kind: "single", agent: "nope", task: "x", execution: "detached" }, deps(runtime)),
-      (error: unknown) => error instanceof Error && error.message.includes("nope"),
+      (error: unknown) => error instanceof Error && EffectString.includes(error.message, "nope"),
     );
     assert.deepStrictEqual((await runtime.snapshot(RunIndexDoc))?.runIds ?? [], []);
   } finally {

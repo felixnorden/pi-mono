@@ -9,7 +9,16 @@ import {
   type ToolPark,
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
-import { Context as EffectContext, Effect, Layer, Ref, Result, Schema } from "effect";
+import {
+  Array as EffectArray,
+  Context as EffectContext,
+  Effect,
+  Layer,
+  Ref,
+  Result,
+  Schema,
+  Option,
+} from "effect";
 import type { SessionHandle } from "../../runtime/handle.ts";
 import { SessionRuntimeTag } from "../../runtime/session-tag.ts";
 import type { SessionRuntime } from "../../runtime/session.ts";
@@ -118,10 +127,10 @@ export type WorkflowError =
 
 /** The refusals a script sees as a value: an `isError` result that names why. */
 const isRefusal = (error: unknown): error is WorkflowError =>
-  error instanceof WorkflowRefused ||
-  error instanceof RunNotFound ||
-  error instanceof RunNotResumable ||
-  error instanceof RunNotRunning;
+  Schema.is(WorkflowRefused)(error) ||
+  Schema.is(RunNotFound)(error) ||
+  Schema.is(RunNotResumable)(error) ||
+  Schema.is(RunNotRunning)(error);
 
 const step = <A>(operation: () => Promise<A>): Effect.Effect<A, WorkflowError> =>
   Effect.tryPromise({
@@ -441,7 +450,7 @@ const launchGroup = async (
 const laneView = async (runtime: SessionRuntime, name: string) => {
   const view = await viewSession(runtime);
   return (
-    view.lanes.find((lane) => lane.name === name) ?? {
+    Option.getOrUndefined(EffectArray.findFirst(view.lanes, (lane) => lane.name === name)) ?? {
       name,
       running: 0,
       queued: 0,
@@ -534,7 +543,7 @@ const workflowMethods = (runtime: SessionRuntime): WorkflowService["Service"] =>
     // A detached group answers one opening entry per child without reading a task.
     if (args.execution === "detached") {
       return {
-        runs: started.childRunIds.map((runId) => ({
+        runs: EffectArray.map(started.childRunIds, (runId) => ({
           run: runId,
           answer: "",
           status: "queued" as const,
@@ -609,7 +618,8 @@ export const settleOutcome = async <A>(
 };
 
 /** Bounded outputs are local values, but the tool seam requires JSON: encode, never cast. */
-const jsonOf = (value: unknown): JsonValue => Schema.encodeUnknownSync(Schema.MutableJson)(value);
+const jsonOf = (value: unknown): JsonValue =>
+  Result.getOrThrow(Schema.encodeUnknownResult(Schema.MutableJson)(value));
 
 const settle = async <A>(
   effect: Effect.Effect<A, WorkflowError>,

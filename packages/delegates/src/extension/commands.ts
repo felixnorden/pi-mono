@@ -1,4 +1,5 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+/* oxlint-disable-next-line effecttsgo/node-builtin-import -- a slash-command viewer runs outside the Effect runtime */
 import { join } from "node:path";
 import type { AgentDefinition } from "../domain/definitions.ts";
 import { viewSession, type RunView, type SessionView } from "../domain/view.ts";
@@ -12,7 +13,7 @@ import {
 import { detachedPart, laneLine, runStatusLine } from "../presentation/wording.ts";
 import { errorFields, fileLogSink, type LogSink } from "../runtime/log.ts";
 import type { SessionHandle } from "../runtime/handle.ts";
-import { Effect, Ref } from "effect";
+import { Array as EffectArray, DateTime, Effect, Ref, String as EffectString } from "effect";
 import { noticeFor, type RefusedVerdict } from "./revocation.ts";
 
 export interface CommandDeps {
@@ -32,14 +33,14 @@ export interface CommandDeps {
 export const parseAnswerArgs = (
   text: string,
 ): { readonly run: string; readonly request: string; readonly answer: string } | undefined => {
-  const tokens = text
-    .trim()
-    .split(/\s+/)
-    .filter((token) => token.length > 0);
+  const tokens = EffectArray.filter(
+    EffectString.split(EffectString.trim(text), /\s+/),
+    (token) => token.length > 0,
+  );
   if (tokens.length < 3) return undefined;
   const [run, request, ...rest] = tokens;
   if (run === undefined || request === undefined) return undefined;
-  return { run, request, answer: rest.join(" ") };
+  return { run, request, answer: EffectArray.join(rest, " ") };
 };
 
 const TYPE_SOMETHING = "Type something.";
@@ -55,7 +56,7 @@ const pickAnswer = async (
   if (record.options.length === 0) {
     return ctx.ui.input(`Answer request ${record.requestId}`, "Type the answer");
   }
-  const labels = record.options.map((option) => option.label);
+  const labels = EffectArray.map(record.options, (option) => option.label);
   const chosen = await ctx.ui.select(`Answer request ${record.requestId}`, [
     ...labels,
     ...(record.allowOther ? [TYPE_SOMETHING] : []),
@@ -94,7 +95,8 @@ const answerFromCommand = async (
       ctx.ui.notify("No delegation request is waiting.", "info");
       return;
     }
-    const labels = pending.map(
+    const labels = EffectArray.map(
+      pending,
       (record) => `${record.runId} · ${record.requestId} · ${record.prompt}`,
     );
     const chosen = await ctx.ui.select("Answer which delegation request?", labels);
@@ -120,19 +122,25 @@ const answerFromCommand = async (
 
 /** The live text for one run; the refused listing prints the same lines. */
 const runLines = (runs: readonly RunView[]): string[] =>
-  runs.map(
+  EffectArray.map(
+    runs,
     (run) =>
       `${run.runId} ${runStatusLine(run)}` +
       (run.diagnostic === null ? "" : ` (${run.diagnostic})`) +
       detachedPart(run.execution),
   );
 
+/** The wall clock in epoch millis for the viewers, which run outside an Effect. */
+const nowMillis = (): number => DateTime.toEpochMillis(DateTime.nowUnsafe());
+
 /** Pending requests as list lines, oldest first; a viewer derives expiry from the deadline. */
 const requestLines = (requests: readonly RequestRecord[], now: number): string[] =>
-  requests
-    .filter((record) => requestState(record, now) === "pending")
-    .sort((left, right) => left.requestedAt - right.requestedAt)
-    .map((record) => `request ${record.requestId} pending for ${record.runId}`);
+  EffectArray.map(
+    EffectArray.filter(requests, (record) => requestState(record, now) === "pending").sort(
+      (left, right) => left.requestedAt - right.requestedAt,
+    ),
+    (record) => `request ${record.requestId} pending for ${record.runId}`,
+  );
 
 /** The refusal message, then the runs and requests committed before it; never throws. */
 const printRefusedListing = async (
@@ -145,7 +153,7 @@ const printRefusedListing = async (
     const session = await deps.reader?.(ctx);
     if (session !== undefined) {
       if (session.runs.length > 0) lines.push("", ...runLines(session.runs));
-      lines.push(...requestLines(session.requests, Date.now()));
+      lines.push(...requestLines(session.requests, nowMillis()));
     }
   } catch (error) {
     fileLogSink(join(ctx.sessionManager.getSessionDir(), "delegates.log")).write(
@@ -155,7 +163,7 @@ const printRefusedListing = async (
     );
     lines.push("The stored runs could not be read.");
   }
-  ctx.ui.notify(lines.join("\n"), "error");
+  ctx.ui.notify(EffectArray.join(lines, "\n"), "error");
 };
 
 /** The catalogue, the session's runs, lanes, pending gates and requests, in one text block. */
@@ -168,11 +176,17 @@ export const printDelegatesListing = async (
     await printRefusedListing(ctx, deps, refused);
     return;
   }
-  const lines = deps.definitions.map(
+  const lines = EffectArray.map(
+    deps.definitions,
     (definition) =>
-      `${definition.name} — ${definition.role} — tools: ${definition.tools.join(", ")}` +
-      ` — skills: ${(definition.skills ?? []).join(", ") || "none"}` +
-      ` — gates: ${definition.approval.gates.map((gate) => gate.name).join(", ") || "none"}`,
+      `${definition.name} — ${definition.role} — tools: ${EffectArray.join(definition.tools, ", ")}` +
+      ` — skills: ${EffectArray.join(definition.skills ?? [], ", ") || "none"}` +
+      ` — gates: ${
+        EffectArray.join(
+          EffectArray.map(definition.approval.gates, (gate) => gate.name),
+          ", ",
+        ) || "none"
+      }`,
   );
   const runtime = deps.session === undefined ? undefined : Ref.getUnsafe(deps.session)?.runtime;
   if (runtime !== undefined) {
@@ -192,7 +206,7 @@ export const printDelegatesListing = async (
       // A viewer never fails the command; the registry is always printed.
     }
   }
-  ctx.ui.notify(lines.join("\n"), "info");
+  ctx.ui.notify(EffectArray.join(lines, "\n"), "info");
 };
 
 /**

@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/node-builtin-import -- a synchronous helper or host callback, with no Effect runtime to take Path or FileSystem from */
 /**
  * Bridge between the pure Effect core and pi's custom UI.
  *
@@ -9,8 +10,17 @@
  * This is the thickest part of the fringe. Everything above this file in the
  * core is pi-free.
  */
+/* oxlint-disable effecttsgo/process-env -- resolveFdPath reads the live PATH and agent dirs in a host callback, where no Effect runtime exists */
 
-import { Effect, Fiber, Queue, Schema } from "effect";
+import {
+  Array as EffectArray,
+  Console,
+  Effect,
+  Fiber,
+  Queue,
+  Schema,
+  String as EffectString,
+} from "effect";
 import { existsSync } from "fs";
 import { homedir } from "os";
 import { delimiter, join } from "path";
@@ -38,9 +48,12 @@ import { paintScene } from "./painter.ts";
 export const questionClipboardText = (state: MachineState): string => {
   const question = state.questions[state.currentTab];
   if (question === undefined) return "";
-  const lines = [question.prompt, ...question.options.map((o, i) => `${i + 1}. ${o.label}`)];
+  const lines = [
+    question.prompt,
+    ...EffectArray.map(question.options, (o, i) => `${i + 1}. ${o.label}`),
+  ];
   if (question.allowOther) lines.push(`${question.options.length + 1}. Type something.`);
-  return lines.join("\n");
+  return EffectArray.join(lines, "\n");
 };
 
 /**
@@ -82,8 +95,8 @@ export const runQuestionUi = (
           Effect.provideService(Renderer, renderer),
           Effect.provideService(FileSuggestions, makeFileSuggestions(cwd)),
           Effect.catchCause((cause) =>
-            Effect.sync(() => {
-              console.error("question flow failed", cause);
+            Effect.gen(function* () {
+              yield* Console.error("question flow failed", cause);
               done(
                 QuestionResult.make({ questions: [...questions], answers: [], cancelled: true }),
               );
@@ -243,13 +256,14 @@ const makeFileSuggestions = (cwd: string): FileSuggestions["Service"] => {
 
 /** Code-point index (core editor unit) -> UTF-16 code-unit offset. */
 export const codePointToUtf16 = (text: string, cursor: number): number =>
-  Array.from(text)
-    .slice(0, Math.max(0, Math.min(cursor, Array.from(text).length)))
-    .join("").length;
+  EffectArray.join(
+    Array.from(text).slice(0, Math.max(0, Math.min(cursor, Array.from(text).length))),
+    "",
+  ).length;
 
 /** UTF-16 code-unit offset -> code-point index. */
 export const utf16ToCodePoint = (text: string, offset: number): number =>
-  Array.from(text.slice(0, Math.max(0, Math.min(offset, text.length)))).length;
+  Array.from(EffectString.slice(text, 0, Math.max(0, Math.min(offset, text.length)))).length;
 
 /**
  * Locate the `fd` binary used by the provider for fuzzy file search.
@@ -261,7 +275,7 @@ export const utf16ToCodePoint = (text: string, offset: number): number =>
  */
 const resolveFdPath = (): string | undefined => {
   for (const name of ["fd", "fdfind"]) {
-    for (const dir of (process.env.PATH ?? "").split(delimiter)) {
+    for (const dir of EffectString.split(process.env.PATH ?? "", delimiter)) {
       if (dir !== "" && existsSync(join(dir, name))) return name;
     }
   }

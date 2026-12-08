@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { Array as EffectArray, String as EffectString } from "effect";
 import { makeTempDir } from "../../test-support/platform.ts";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import type { AgentDefinition } from "../domain/definitions.ts";
@@ -45,12 +46,12 @@ it("the section lists presets with role and tools", async () => {
   const section = sections[DELEGATES_SECTION];
   assert.ok(section !== undefined);
   for (const preset of presets) {
-    assert.ok(section.includes(preset.name), preset.name);
-    assert.ok(section.includes(preset.role), preset.role);
+    assert.ok(EffectString.includes(section, preset.name), preset.name);
+    assert.ok(EffectString.includes(section, preset.role), preset.role);
   }
-  assert.ok(section.includes("read, bash, write, edit"), section);
+  assert.ok(EffectString.includes(section, "read, bash, write, edit"), section);
   assert.ok(section.length < 500, String(section.length));
-  assert.ok(!section.includes('"type"'), "no tool schema text");
+  assert.ok(!EffectString.includes(section, '"type"'), "no tool schema text");
 });
 
 it("the section is absent when the launch tool is inactive", async () => {
@@ -69,8 +70,9 @@ it("overflow degrades to names only", () => {
     approval: { gates: [] },
   }));
   const section = renderDelegatesSection(many, SECTION_BUDGET_CHARS);
-  for (const definition of many) assert.ok(section.includes(definition.name), definition.name);
-  assert.ok(!section.includes("a very long role"), section);
+  for (const definition of many)
+    assert.ok(EffectString.includes(section, definition.name), definition.name);
+  assert.ok(!EffectString.includes(section, "a very long role"), section);
   assert.ok(section.length < 500, String(section.length));
 });
 
@@ -80,7 +82,8 @@ it.prop(
   ({ definitions }) => {
     const section = renderDelegatesSection(definitions, SECTION_BUDGET_CHARS);
     assert.ok(section.length <= SECTION_BUDGET_CHARS, String(section.length));
-    for (const definition of definitions) assert.ok(section.includes(definition.name), section);
+    for (const definition of definitions)
+      assert.ok(EffectString.includes(section, definition.name), section);
   },
   { arbitrary: { runs: PROPERTY_RUNS } },
 );
@@ -98,11 +101,16 @@ it("the command lists the full registry", async () => {
   const handler = stub.registrations.commandHandlers.get("delegates");
   assert.ok(handler !== undefined);
   await handler("", stub.context);
-  const text = stub.notices.map((notice) => notice.message).join("\n");
-  assert.ok(text.includes("auditor"), text);
-  assert.ok(text.includes("scout"), text);
+  const text = EffectArray.join(
+    EffectArray.map(stub.notices, (notice) => notice.message),
+    "\n",
+  );
+  assert.ok(EffectString.includes(text, "auditor"), text);
+  assert.ok(EffectString.includes(text, "scout"), text);
 
   const sections = await sectionAfter(stub, ["delegate_launch"]);
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(sections[DELEGATES_SECTION]?.includes("scout"));
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(!(sections[DELEGATES_SECTION]?.includes("auditor") ?? false));
 });

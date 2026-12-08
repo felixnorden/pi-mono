@@ -2,6 +2,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { AgentDoc, MemoryStorage, type Harness, type Storage } from "@earendil-works/pi-durable";
 import { compile } from "@earendil-works/pi-schema";
 import { assert, it } from "@effect/vitest";
+import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { rejects } from "../../test-support/assertions.ts";
 import { makeTempDir } from "../../test-support/platform.ts";
 import { countingRuntime } from "../../test-support/counting-runtime.ts";
@@ -20,7 +21,14 @@ import { storePathFor, type SessionIdentity, type SessionRuntime } from "../runt
 import { openTestSession, type TestSession } from "../../test-support/seams.ts";
 import type { SessionHandle } from "../runtime/handle.ts";
 import { handleFor } from "../../test-support/session-handle.ts";
-import { Effect, Ref } from "effect";
+import {
+  Array as EffectArray,
+  Effect,
+  Ref,
+  Record as EffectRecord,
+  String as EffectString,
+  Option,
+} from "effect";
 
 const host: HostDefaults = {
   model: { provider: "stub", modelId: "stub-1" },
@@ -95,8 +103,8 @@ it("delegate_launch accepts a workflow request", async () => {
   });
   const source = stubHostSource({
     respond: ({ systemPrompt, messages }) => {
-      if (!systemPrompt.includes("verbatim")) return { text: "child" };
-      const answered = messages.some((message) => message.role === "toolResult");
+      if (!EffectString.includes(systemPrompt, "verbatim")) return { text: "child" };
+      const answered = EffectArray.some(messages, (message) => message.role === "toolResult");
       return answered
         ? { text: "42" }
         : { toolCall: { name: "codemode", arguments: { code: "return 6 * 7" } } };
@@ -133,7 +141,7 @@ it("delegate_launch accepts a workflow request", async () => {
 
 /** Every `maxTurns` description the schema carries, wherever a request shape nests it. */
 const maxTurnsDescriptions = (value: unknown, found: string[] = []): string[] => {
-  if (Array.isArray(value)) {
+  if (EffectArray.isArray(value)) {
     for (const item of value) maxTurnsDescriptions(item, found);
     return found;
   }
@@ -147,7 +155,7 @@ const maxTurnsDescriptions = (value: unknown, found: string[] = []): string[] =>
       if (typeof description === "string") found.push(description);
     }
   }
-  for (const child of Object.values(record)) maxTurnsDescriptions(child, found);
+  for (const child of EffectRecord.values(record)) maxTurnsDescriptions(child, found);
   return found;
 };
 
@@ -175,11 +183,11 @@ it("every tool schema carries the budget floor on every maxTurns field", async (
     );
     for (const description of descriptions) {
       assert.ok(
-        description.includes("never goes below one round"),
+        EffectString.includes(description, "never goes below one round"),
         `the budget description states the floor: ${description}`,
       );
       assert.ok(
-        description.includes("configured ceiling"),
+        EffectString.includes(description, "configured ceiling"),
         `the budget description states the ceiling: ${description}`,
       );
     }
@@ -198,18 +206,24 @@ it("the launch tool carries the sizing and notice rules as prompt guidelines", a
     };
     const guidelines = tool.promptGuidelines ?? [];
     assert.ok(guidelines.length >= 3, `the tool declares guidelines: ${guidelines.length}`);
-    const text = guidelines.join("\n");
-    assert.ok(text.includes("one round is one tool call"), "the guidelines define a round");
-    assert.ok(text.includes("120"), "the guidelines state the default budget");
-    assert.ok(text.includes("400"), "the guidelines state the ceiling");
-    assert.ok(text.includes("maxTurns"), "the guidelines name the field to raise");
-    assert.ok(text.includes("pi-delegates skill"), "the guidelines point at the skill");
+    const text = EffectArray.join(guidelines, "\n");
     assert.ok(
-      text.includes("starts a turn") && text.includes("end the turn"),
+      EffectString.includes(text, "one round is one tool call"),
+      "the guidelines define a round",
+    );
+    assert.ok(EffectString.includes(text, "120"), "the guidelines state the default budget");
+    assert.ok(EffectString.includes(text, "400"), "the guidelines state the ceiling");
+    assert.ok(EffectString.includes(text, "maxTurns"), "the guidelines name the field to raise");
+    assert.ok(
+      EffectString.includes(text, "pi-delegates skill"),
+      "the guidelines point at the skill",
+    );
+    assert.ok(
+      EffectString.includes(text, "starts a turn") && EffectString.includes(text, "end the turn"),
       "the guidelines state how to treat a settle notice",
     );
     assert.ok(
-      text.includes("Never run `sleep`"),
+      EffectString.includes(text, "Never run `sleep`"),
       "the guidelines forbid sleeping while a run works",
     );
   } finally {
@@ -255,7 +269,7 @@ it("a turn-limit run resumed through the tools raises the child budget, keeps th
   const transcripts: { readonly callNumber: number; readonly roles: readonly string[] }[] = [];
   const source = stubHostSource({
     respond: ({ callNumber, messages }) => {
-      transcripts.push({ callNumber, roles: messages.map((message) => message.role) });
+      transcripts.push({ callNumber, roles: EffectArray.map(messages, (message) => message.role) });
       return callNumber <= 3
         ? { toolCall: { name: "read", arguments: { path: `f${callNumber}` } } }
         : { text: "resumed and done" };
@@ -311,11 +325,15 @@ it("a turn-limit run resumed through the tools raises the child budget, keeps th
     // The resumed attempt continues the conversation: generation 2 receives the
     // tool result the failed attempt produced; generation 1 received none.
     assert.strictEqual(
-      transcripts.find((entry) => entry.callNumber === 1)?.roles.includes("toolResult"),
+      Option.getOrUndefined(
+        EffectArray.findFirst(transcripts, (entry) => entry.callNumber === 1),
+      )?.roles.includes("toolResult"),
       false,
     );
     assert.strictEqual(
-      transcripts.find((entry) => entry.callNumber === 2)?.roles.includes("toolResult"),
+      Option.getOrUndefined(
+        EffectArray.findFirst(transcripts, (entry) => entry.callNumber === 2),
+      )?.roles.includes("toolResult"),
       true,
     );
     assert.strictEqual(source.calls.length, 4, "four rounds ran under the raised budget");
@@ -420,6 +438,7 @@ it("a refused control returns one error row and the status still reads", async (
     };
     const status = await statusTool.execute("", {}, undefined, undefined, stub.context);
     assert.strictEqual(status.content.length, 1);
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(!(status.content[0]?.text ?? "").includes("Session failed"));
   } finally {
     await runtime.close();
@@ -451,6 +470,7 @@ it("status prints the answer of an answered single run", async () => {
       stub.context,
     );
     assert.ok(
+      // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
       (status.content[0]?.text ?? "").includes(
         `${result.view.runId} scout · answered · turns 120: done`,
       ),
@@ -495,7 +515,7 @@ it("status for a single run prints no lane line", async () => {
     );
     const text = status.content[0]?.text ?? "";
     assert.ok(!/running \d+, queued/.test(text), text);
-    assert.ok(!text.includes("review:"), text);
+    assert.ok(!EffectString.includes(text, "review:"), text);
   } finally {
     await runtime.close();
   }
@@ -520,6 +540,7 @@ it("launching a preset writes its toolkit into the child conversation", async ()
     assert.deepStrictEqual(agent?.model, host.model);
     assert.strictEqual(agent?.thinkingLevel, "low");
     assert.strictEqual(agent?.maxTurns, 120);
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(agent?.instructions?.includes("You explore"), String(agent?.instructions));
 
     const toolkit = await runtime.harness.snapshot(
@@ -543,7 +564,9 @@ it("an unknown definition name fails and lists the valid names", async () => {
       launch({ kind: "single", agent: "nope", task: "look" }, depsFor(runtime)),
       (error: unknown) =>
         error instanceof Error &&
-        ["nope", "scout", "builder", "reviewer"].every((part) => error.message.includes(part)),
+        EffectArray.every(["nope", "scout", "builder", "reviewer"], (part) =>
+          EffectString.includes(error.message, part),
+        ),
     );
     const index = await runtime.snapshot(RunIndexDoc);
     assert.deepStrictEqual(index?.runIds ?? [], []);
@@ -755,7 +778,8 @@ it("an unresolved toolkit name is refused at launch", async () => {
         { kind: "single", agent: definition.name, task: "look" },
         { ...depsFor(runtime), catalogue: createCatalogue([definition]) },
       ),
-      (error: unknown) => error instanceof Error && error.message.includes("missing-extension"),
+      (error: unknown) =>
+        error instanceof Error && EffectString.includes(error.message, "missing-extension"),
     );
     const index = await runtime.snapshot(RunIndexDoc);
     assert.deepStrictEqual(index?.runIds ?? [], []);
@@ -791,7 +815,7 @@ it("a launch past the soft deadline returns running", async () => {
       depsFor(runtime, 50),
     );
     assert.strictEqual(result.view.status, "running");
-    assert.ok(result.text.includes(result.view.runId), result.text);
+    assert.ok(EffectString.includes(result.text, result.view.runId), result.text);
     const index = await runtime.snapshot(RunIndexDoc);
     assert.strictEqual(index?.runIds.length, 1);
     const doc = await runtime.snapshot(RunDoc, result.view.runId);
@@ -820,7 +844,7 @@ it("the same launch after reopen reuses the unfinished run", async () => {
     assert.strictEqual(index?.runIds.length, 1);
     const secondDoc = await second.snapshot(RunDoc, secondResult.view.runId);
     assert.strictEqual(secondDoc?.childConversationId, firstDoc?.childConversationId);
-    assert.ok(storePathFor(identity).endsWith("delegates-s-1.sqlite"));
+    assert.ok(EffectString.endsWith(storePathFor(identity), "delegates-s-1.sqlite"));
   } finally {
     await second.close();
   }
@@ -834,10 +858,11 @@ it("cancelling the launch aborts the run", async () => {
       { kind: "single", agent: "scout", task: "look around" },
       { ...depsFor(runtime, 5_000), signal: controller.signal },
     );
+    // oxlint-disable-next-line effecttsgo/global-timers -- the abort fires after real time in an `async` test
     setTimeout(() => controller.abort(), 25);
     const result = await pending;
     assert.strictEqual(result.view.status, "stopped");
-    assert.ok(result.text.includes("is stopped"), result.text);
+    assert.ok(EffectString.includes(result.text, "is stopped"), result.text);
     const doc = await runtime.snapshot(RunDoc, result.view.runId);
     assert.ok(doc?.childConversationId !== null);
   } finally {
@@ -1000,7 +1025,12 @@ it("each delegate tool logs its name and the error", async () => {
   await execute("delegate_status", {});
 
   assert.deepStrictEqual(
-    entries.map((entry) => [entry.level, entry.code, entry.fields.tool, entry.fields.action]),
+    EffectArray.map(entries, (entry) => [
+      entry.level,
+      entry.code,
+      entry.fields.tool,
+      entry.fields.action,
+    ]),
     [
       ["error", "tool.not_ready", "delegate_launch", undefined],
       ["error", "tool.not_ready", "delegate_control", "stop"],
@@ -1045,7 +1075,7 @@ it("malformed tool arguments are refused and logged", async () => {
     assert.ok((status.content[0]?.text ?? "").length > 0);
 
     assert.deepStrictEqual(
-      entries.map((entry) => [entry.code, entry.fields.tool]),
+      EffectArray.map(entries, (entry) => [entry.code, entry.fields.tool]),
       [
         ["tool.not_ready", "delegate_launch"],
         ["tool.not_ready", "delegate_control"],
@@ -1089,7 +1119,10 @@ it("status reads only the requested run", async () => {
     const counted = countingRuntime(runtime);
     const status = await runStatus(counted.runtime, { run: target.view.runId });
     const text = status.content[0]?.text ?? "";
-    assert.ok(text.includes(`${target.view.runId} scout · answered · turns 120: done`), text);
+    assert.ok(
+      EffectString.includes(text, `${target.view.runId} scout · answered · turns 120: done`),
+      text,
+    );
     for (const other of [first.view.runId, third.view.runId]) {
       assert.strictEqual(counted.count("delegates.run", other), 0, other);
     }
@@ -1114,8 +1147,8 @@ it("status shows the run's reviews without reading other reviews", async () => {
     const counted = countingRuntime(runtime);
     const status = await runStatus(counted.runtime, { run: first.view.runId });
     const text = status.content[0]?.text ?? "";
-    assert.ok(text.includes("reviewer 0"), text);
-    assert.ok(text.includes("reviewer 1"), text);
+    assert.ok(EffectString.includes(text, "reviewer 0"), text);
+    assert.ok(EffectString.includes(text, "reviewer 1"), text);
     assert.strictEqual(counted.count("delegates.review", second.view.runId), 0);
   } finally {
     await runtime.close();
@@ -1168,7 +1201,7 @@ it("the launch card prints the run mode in both forms", async () => {
     );
     const expanded = tool.renderResult({ details: { run } }, { expanded: true }).render()[0] ?? "";
     assert.ok(
-      expanded.includes("definition composer · workflow · lane workflow · answered"),
+      EffectString.includes(expanded, "definition composer · workflow · lane workflow · answered"),
       expanded,
     );
   } finally {
@@ -1211,7 +1244,7 @@ it("a tool call registered before a swap runs in the new session", async () => {
     );
 
     const runId = result.details?.run?.runId;
-    assert.ok(runId !== undefined && runId.length > 0, JSON.stringify(result));
+    assert.ok(runId !== undefined && runId.length > 0, jsonText(result));
     assert.ok((await second.snapshot(RunDoc, runId)) !== undefined);
     assert.strictEqual(await first.snapshot(RunDoc, runId), undefined);
   } finally {
@@ -1264,8 +1297,11 @@ it("status prints the detail after the reason on the run and child lines", async
       ).test(text),
       text,
     );
-    assert.strictEqual(text.split("failed (model_error)").length - 1, 1, text);
-    assert.strictEqual(entries.filter((entry) => entry.code === "run.failed").length, 1);
+    assert.strictEqual(EffectString.split(text, "failed (model_error)").length - 1, 1, text);
+    assert.strictEqual(
+      EffectArray.filter(entries, (entry) => entry.code === "run.failed").length,
+      1,
+    );
   } finally {
     await runtime.close();
   }
@@ -1332,7 +1368,8 @@ it("status prints the resolved budget on the child line", async () => {
     const text = status.content[0]?.text ?? "";
     for (const child of [0, 1]) {
       assert.ok(
-        text.includes(
+        EffectString.includes(
+          text,
           `child ${child} ${fanout.view.runId}:child:${child} scout answered · turns 120`,
         ),
         text,
@@ -1369,7 +1406,7 @@ it("status prints a single run's budget on its run line", async () => {
     );
     const text = status.content[0]?.text ?? "";
     // A single run prints no child line, so its budget rides on the run line.
-    assert.ok(text.includes("scout · answered · turns 60: done"), text);
+    assert.ok(EffectString.includes(text, "scout · answered · turns 60: done"), text);
   } finally {
     await runtime.close();
   }

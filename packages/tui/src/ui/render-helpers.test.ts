@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { Array as EffectArray, String as EffectString } from "effect";
 import { PROPERTY_RUNS, themeDouble } from "@ftrdotdev/pi-test-kit";
 import { barArbitrary, barPairArbitrary } from "../../test-support/generators.ts";
 import type { IconMode } from "../config.ts";
@@ -54,12 +55,12 @@ it("renders context occupancy as tokens over window", () => {
 });
 
 /** The cells between the dim brackets; the identity theme leaves them plain. */
-const barBody = (rendered: string): string => rendered.slice(1, -1);
+const barBody = (rendered: string): string => EffectString.slice(rendered, 1, -1);
 
 /** Cells of `rendered` that equal the glyph the bar fills with at 100 %. */
 const filledCells = (rendered: string, barWidth: number, mode: IconMode): number => {
   const filledGlyph = Array.from(barBody(renderBar(theme, 100, barWidth, mode)))[0];
-  return Array.from(barBody(rendered)).filter((cell) => cell === filledGlyph).length;
+  return EffectArray.filter(Array.from(barBody(rendered)), (cell) => cell === filledGlyph).length;
 };
 
 it.prop(
@@ -70,10 +71,11 @@ it.prop(
     assert.strictEqual(Array.from(body).length, bar.barWidth);
     const filledGlyph = Array.from(barBody(renderBar(theme, 100, bar.barWidth, bar.mode)))[0];
     const emptyGlyph = Array.from(barBody(renderBar(theme, 0, bar.barWidth, bar.mode)))[0];
-    const filled = Array.from(body).filter((cell) => cell === filledGlyph).length;
+    const filled = EffectArray.filter(Array.from(body), (cell) => cell === filledGlyph).length;
     assert.strictEqual(
       body,
-      filledGlyph!.repeat(filled) + emptyGlyph!.repeat(bar.barWidth - filled),
+      EffectString.repeat(filledGlyph!, filled) +
+        EffectString.repeat(emptyGlyph!, bar.barWidth - filled),
     );
   },
   { arbitrary: { runs: PROPERTY_RUNS } },

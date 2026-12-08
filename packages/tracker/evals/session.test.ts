@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/global-json, effecttsgo/prefer-effect-array -- imports no Effect module, so the Effect-native form is unavailable */
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { contextAt, MARKER, parseSession } from "./session.ts";

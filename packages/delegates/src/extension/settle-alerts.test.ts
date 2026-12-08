@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/global-timers -- these waits run on real timers because they wait on a Promise-shaped host double, never on the test Clock */
 import { assert, it } from "@effect/vitest";
 import { stubHostSource } from "../../test-support/stub-model-source.ts";
 import { makeTempDir } from "../../test-support/platform.ts";
@@ -18,6 +19,7 @@ import {
   startSettleAlerts,
   type SettleAlertHost,
 } from "./settle-alerts.ts";
+import { Array as EffectArray } from "effect";
 
 const host: HostDefaults = {
   model: { provider: "stub", modelId: "stub-1" },
@@ -124,7 +126,10 @@ it("one settled detached run is announced once, after the window", async () => {
       },
     ]);
     assert.deepStrictEqual(announced.announced, [["r#1", 7]]);
-    assert.ok(fake.delays().includes(SETTLE_COALESCE_MS), fake.delays().join(","));
+    assert.ok(
+      fake.delays().includes(SETTLE_COALESCE_MS),
+      EffectArray.join(EffectArray.map(fake.delays(), String), ","),
+    );
   } finally {
     await watch.close();
   }
@@ -159,6 +164,7 @@ it("two detached runs inside one window arrive as one message", async () => {
 
     assert.strictEqual(spied.notices.length, 1);
     assert.deepStrictEqual(
+      // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
       spied.notices[0]?.rows.map((row) => row.runId),
       ["r#1", "r#2"],
     );
@@ -220,6 +226,7 @@ it("a wait run a caller still holds is noticed when it settles", async () => {
     fake.fireDelay(SETTLE_COALESCE_MS);
     await flush();
     assert.deepStrictEqual(
+      // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
       spied.notices[0]?.rows.map((row) => row.runId),
       ["r#1"],
     );
@@ -286,7 +293,7 @@ it("a notice whose marker fails is retried without a second notice", async () =>
     await flush();
     assert.strictEqual(spied.notices.length, 1);
     assert.strictEqual(attempts.length, 1);
-    assert.ok(recorder.entries.some((entry) => entry.code === "settle.notify_failed"));
+    assert.ok(EffectArray.some(recorder.entries, (entry) => entry.code === "settle.notify_failed"));
 
     fake.fireDelay(SETTLE_COALESCE_MS);
     await flush();
@@ -379,6 +386,7 @@ it("a delivery read that fails keeps the rows for the next window", async () => 
     fake.fireDelay(SETTLE_COALESCE_MS);
     await flush();
     assert.deepStrictEqual(
+      // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
       spied.notices[0]?.rows.map((row) => row.runId),
       ["r#1"],
     );
@@ -564,7 +572,9 @@ it("the start scan reaches a group child through its parent document", async () 
     await flush();
 
     assert.deepStrictEqual(
-      spied.notices.flatMap((notice) => notice.rows.map((row) => [row.runId, row.parentRunId])),
+      EffectArray.flatMap(spied.notices, (notice) =>
+        EffectArray.map(notice.rows, (row) => [row.runId, row.parentRunId]),
+      ),
       [[childRunId, "g#1"]],
     );
     assert.deepStrictEqual(announced.announced, [[childRunId, 7]]);
@@ -596,7 +606,10 @@ it("a host that refuses the message leaves the run unannounced", async () => {
     await flush();
 
     assert.strictEqual(announced.announced.length, 0);
-    const refusals = recorder.entries.filter((entry) => entry.code === "settle.notify_failed");
+    const refusals = EffectArray.filter(
+      recorder.entries,
+      (entry) => entry.code === "settle.notify_failed",
+    );
     assert.strictEqual(refusals.length, 1);
     assert.strictEqual(refusals[0]?.level, "warn");
     assert.strictEqual(refusals[0]?.fields.runs, "r#1");
@@ -629,7 +642,10 @@ it("the start scan reads the newest 200 run ids and logs once at info when it tr
   });
   try {
     await flush();
-    const truncations = recorder.entries.filter((entry) => entry.code === "settle.scan_truncated");
+    const truncations = EffectArray.filter(
+      recorder.entries,
+      (entry) => entry.code === "settle.scan_truncated",
+    );
     assert.strictEqual(truncations.length, 1);
     assert.strictEqual(truncations[0]?.level, "info");
     assert.strictEqual(truncations[0]?.fields.omitted, runIds.length - SETTLE_SCAN_LIMIT);
@@ -637,6 +653,7 @@ it("the start scan reads the newest 200 run ids and logs once at info when it tr
     fake.fireDelay(SETTLE_COALESCE_MS);
     await flush();
     assert.deepStrictEqual(
+      // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
       spied.notices[0]?.rows.map((row) => row.runId),
       [newest],
     );
@@ -741,16 +758,16 @@ it("a detached fanout is announced with its group and each child's parent", asyn
       { runtime, catalogue: createCatalogue(), host, waitMs: 5_000 },
     );
     const group = result.view.runId;
-    const children = result.view.children.map((child) => child.runId);
-    const rows = () => spied.notices.flatMap((notice) => notice.rows);
+    const children = EffectArray.map(result.view.children, (child) => child.runId);
+    const rows = () => EffectArray.flatMap(spied.notices, (notice) => notice.rows);
 
     // Children and group may land in different windows; the set is what matters.
     await waitFor(
-      () => new Set(rows().map((row) => row.runId)).size === 3,
+      () => new Set(EffectArray.map(rows(), (row) => row.runId)).size === 3,
       "the group and its children are announced",
       20_000,
     );
-    const byRun = new Map(rows().map((row) => [row.runId, row]));
+    const byRun = new Map(EffectArray.map(rows(), (row) => [row.runId, row]));
     assert.strictEqual(byRun.get(group)?.parentRunId, null);
     assert.strictEqual(byRun.get(group)?.outcome, "answered");
     for (const child of children) {
@@ -761,9 +778,12 @@ it("a detached fanout is announced with its group and each child's parent", asyn
     await waitFor(
       async () => {
         const docs = await Promise.all(
-          [group, ...children].map((runId) => runtime.snapshot(RunDoc, runId)),
+          EffectArray.map([group, ...children], (runId) => runtime.snapshot(RunDoc, runId)),
         );
-        return docs.every((doc) => doc !== undefined && doc.settledTaskId === doc.taskId);
+        return EffectArray.every(
+          docs,
+          (doc) => doc !== undefined && doc.settledTaskId === doc.taskId,
+        );
       },
       "every marker is committed",
       10_000,
@@ -797,7 +817,7 @@ it("a headless host writes one info line per batch and calls no surface", async 
     fake.runtime.settle.emit({ runId: "r#2" });
     fake.fireDelay(SETTLE_COALESCE_MS);
     await flush();
-    const lines = recorder.entries.filter((entry) => entry.code === "run.settled");
+    const lines = EffectArray.filter(recorder.entries, (entry) => entry.code === "run.settled");
     assert.strictEqual(lines.length, 1);
     assert.strictEqual(lines[0]?.level, "info");
     assert.strictEqual(lines[0]?.fields.runs, "r#1,r#2");

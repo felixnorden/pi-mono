@@ -1,8 +1,10 @@
+/* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { assert, it } from "@effect/vitest";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodePath from "@effect/platform-node/NodePath";
 import { MemoryStorage } from "@earendil-works/pi-durable";
 import {
+  Config,
   Context,
   Deferred,
   Effect,
@@ -10,6 +12,7 @@ import {
   Fiber,
   Layer,
   PlatformError,
+  Schema,
   Scope,
   Stream,
 } from "effect";
@@ -56,18 +59,26 @@ const deployer = defineAgent({
 
 const catalogue = (): ReturnType<typeof createCatalogue> => createCatalogue([deployer]);
 
+/** The recorded shape: two-space JSON, the format the checked-in files carry. */
+const GOLDEN_JSON = Schema.fromJsonString(Schema.Unknown, { space: 2 });
+
 const golden = <E>(
   name: string,
   produce: Effect.Effect<unknown, E, FileSystem.FileSystem | Path.Path>,
-): Effect.Effect<void, E | PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> =>
+): Effect.Effect<
+  void,
+  E | PlatformError.PlatformError | Schema.SchemaError | Config.ConfigError,
+  FileSystem.FileSystem | Path.Path
+> =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     // Module-relative: a bare relative path would resolve against the vitest cwd.
     const file = path.join(import.meta.dirname, "..", "test-support", "goldens", `${name}.json`);
     const value = yield* produce;
-    const actual = `${JSON.stringify(value, null, 2)}\n`;
-    if (process.env.GOLDENS === "record") {
+    const actual = `${yield* Schema.encodeEffect(GOLDEN_JSON)(value)}\n`;
+    const mode = yield* Config.String("GOLDENS").pipe(Config.withDefault(""));
+    if (mode === "record") {
       yield* fs.makeDirectory(path.dirname(file), { recursive: true });
       yield* fs.writeFileString(file, actual);
       return;

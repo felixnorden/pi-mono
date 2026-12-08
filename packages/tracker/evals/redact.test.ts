@@ -1,8 +1,10 @@
 import { assert, it } from "@effect/vitest";
 import { makeRedactionTally, redact, redactPath, redactWith } from "./redact.ts";
+import { Array as EffectArray, String as EffectString } from "effect";
 
 /** The rule names that fired, in order. */
-const rulesOf = (text: string): readonly string[] => redact(text).hits.map((hit) => hit.rule);
+const rulesOf = (text: string): readonly string[] =>
+  EffectArray.map(redact(text).hits, (hit) => hit.rule);
 
 it("redacts an encoded session directory whose project folder has a space", () => {
   const result = redact("--Users-someone-Downloads-Archer Book Project--/log.jsonl");
@@ -45,7 +47,7 @@ it("redacts the credential families by name", () => {
   assert.strictEqual(redact("github_pat_abcdefghijklmnopqrstuvwx").text, "<REDACTED>");
   assert.strictEqual(redact("xoxb-1234567890-abcdefghijkl").text, "<REDACTED>");
   assert.strictEqual(redact("AKIAIOSFODNN7EXAMPLE").text, "<REDACTED>");
-  assert.strictEqual(redact(`AIza${"a".repeat(35)}`).text, "<REDACTED>");
+  assert.strictEqual(redact(`AIza${EffectString.repeat("a", 35)}`).text, "<REDACTED>");
 });
 
 it("names the rule for each credential family", () => {

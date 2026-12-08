@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { Effect, Option } from "effect";
 import {
   DECISION_CUSTOM_TYPE,
@@ -50,7 +51,7 @@ it("a decision records the fired row and the resolved states", () => {
     references: [{ kind: "path", path: "src/a.ts", symbol: "route", state: "readable" }],
     products: [{ path: "docs/plan.md", state: "missing" }],
   });
-  assert.notInclude(JSON.stringify(record), "transcript");
+  assert.notInclude(jsonText(record), "transcript");
 });
 
 it("a decision with no declarations records no decision entry", () => {
@@ -68,7 +69,7 @@ it("a decision reference rides as a topic, not as an archived claim", () => {
   assert.deepStrictEqual(record.references, [
     { kind: "decision", topic: "storage shape", state: "unresolved" },
   ]);
-  assert.notInclude(JSON.stringify(record), "archived");
+  assert.notInclude(jsonText(record), "archived");
 });
 
 it("a record round-trips through the codec", () => {

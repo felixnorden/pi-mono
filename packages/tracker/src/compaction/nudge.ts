@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Option, Ref } from "effect";
+import { Array as EffectArray, Context, Effect, Layer, Option, Ref } from "effect";
 import { displayRef } from "../core/deps.ts";
 
 /** Custom-entry type of the agent-directed nudge message. */
@@ -27,7 +27,7 @@ export interface NudgeInput {
 
 /** The agent-directed message: what the context is, what is left, what happened. */
 export const nudgeMessage = (input: NudgeInput): string => {
-  const refs = input.openRefs.map(displayRef).join(", ");
+  const refs = EffectArray.join(EffectArray.map(input.openRefs, displayRef), ", ");
   return `The context is at ${input.percent}% and group ‹${input.groupOrdinal}› still has ${input.openRefs.length} open items: ${refs}; nothing was compacted. Finish or block them before the window fills.`;
 };
 

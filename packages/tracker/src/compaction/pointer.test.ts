@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import type { CompactionCandidate, Subject } from "./candidate.ts";
 import { resumePointer } from "./pointer.ts";
+import { String as EffectString } from "effect";
 
 const candidate: CompactionCandidate = {
   class: "dependent-successor",
@@ -26,8 +27,8 @@ it("the resume note names the item, the group tag and the count", () => {
 it("resumePointer reads as a continuation of the current work", () => {
   const pointer = resumePointer(subject);
   // A continuation, not a new request: it must not open by soliciting new work.
-  assert.isFalse(pointer.toLowerCase().includes("please"));
-  assert.isFalse(pointer.toLowerCase().includes("new task"));
+  assert.isFalse(EffectString.includes(EffectString.toLowerCase(pointer), "please"));
+  assert.isFalse(EffectString.includes(EffectString.toLowerCase(pointer), "new task"));
 });
 
 it("the resume note says one item, not one items", () => {

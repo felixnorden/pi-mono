@@ -6,6 +6,7 @@ import {
   renderEntry,
   type EvidenceEntry,
 } from "./evidence.ts";
+import { Array as EffectArray, String as EffectString } from "effect";
 
 const assistantText = (text: string) => ({
   type: "message",
@@ -73,14 +74,10 @@ it("renders a tool result and marks an error", () => {
 });
 
 it("carries the call id and the new-side line range of an edit result", () => {
-  const patch = [
-    "--- a/a.ts",
-    "+++ b/a.ts",
-    "@@ -6,3 +6,4 @@",
-    " context",
-    "+added",
-    "@@ -20,2 +21,1 @@",
-  ].join("\n");
+  const patch = EffectArray.join(
+    ["--- a/a.ts", "+++ b/a.ts", "@@ -6,3 +6,4 @@", " context", "+added", "@@ -20,2 +21,1 @@"],
+    "\n",
+  );
   assert.deepStrictEqual(renderEntry(editResult("call_1", patch)), [
     {
       kind: "tool-result",
@@ -198,26 +195,29 @@ it("ignores an entry that carries no work", () => {
 });
 
 it("cuts a long field and names what it removed", () => {
-  const [rendered] = renderEntry(assistantText("x".repeat(1000)));
+  const [rendered] = renderEntry(assistantText(EffectString.repeat("x", 1000)));
   assert.match(rendered!.text, /\[600 more characters\]$/);
 });
 
 it("keeps the newest entries when the record is too long", () => {
   const entries: readonly EvidenceEntry[] = [
-    { kind: "assistant", at: "t1", text: "a".repeat(10) },
-    { kind: "assistant", at: "t2", text: "b".repeat(10) },
-    { kind: "assistant", at: "t3", text: "c".repeat(10) },
+    { kind: "assistant", at: "t1", text: EffectString.repeat("a", 10) },
+    { kind: "assistant", at: "t2", text: EffectString.repeat("b", 10) },
+    { kind: "assistant", at: "t3", text: EffectString.repeat("c", 10) },
   ];
   const capped = capEvidence(entries, 25);
   assert.deepStrictEqual(
-    capped.entries.map((entry) => entry.at),
+    EffectArray.map(capped.entries, (entry) => entry.at),
     ["t2", "t3"],
   );
   assert.strictEqual(capped.omitted, 1);
 });
 
 it("keeps one oversized entry rather than nothing", () => {
-  const capped = capEvidence([{ kind: "assistant", at: "t1", text: "x".repeat(50) }], 10);
+  const capped = capEvidence(
+    [{ kind: "assistant", at: "t1", text: EffectString.repeat("x", 50) }],
+    10,
+  );
   assert.strictEqual(capped.entries.length, 1);
   assert.strictEqual(capped.omitted, 0);
 });
@@ -229,7 +229,7 @@ it("builds a work record from raw entries", () => {
     toolResult("edit", "ok"),
   ]);
   assert.deepStrictEqual(
-    evidence.entries.map((entry) => entry.kind),
+    EffectArray.map(evidence.entries, (entry) => entry.kind),
     ["assistant", "tool-call", "tool-result"],
   );
   assert.strictEqual(evidence.omitted, 0);

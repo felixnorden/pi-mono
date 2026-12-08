@@ -1,4 +1,4 @@
-import { Arbitrary, Schema } from "effect";
+import { Array as EffectArray, Arbitrary, Schema } from "effect";
 import type { PendingCompletion } from "../src/compaction/completion.ts";
 import type { DeclaredReference } from "../src/core/domain.ts";
 import { TodoItem, TodoList, TrackerState } from "../src/core/domain.ts";
@@ -43,7 +43,7 @@ const canonicalItem = (item: TodoItem): TodoItem =>
     id: canonical(item.id),
     title: item.title,
     description: item.description,
-    refs: item.refs.map(canonicalReference),
+    refs: EffectArray.map(item.refs, canonicalReference),
     produces: item.produces,
     done: item.done,
     deps: item.deps,
@@ -55,7 +55,7 @@ const canonicalList = (list: TodoList): TodoList =>
     id: canonical(list.id),
     name: list.name,
     nextItemId: canonical(list.nextItemId),
-    items: list.items.map(canonicalItem),
+    items: EffectArray.map(list.items, canonicalItem),
   });
 
 /** Any `TrackerState` the domain schema admits, made JSON-faithful. */
@@ -63,7 +63,7 @@ export const trackerStateArbitrary: Arbitrary.Arbitrary<TrackerState> = Arbitrar
   Arbitrary.schema(TrackerState),
   (state) =>
     TrackerState.make({
-      lists: state.lists.map(canonicalList),
+      lists: EffectArray.map(state.lists, canonicalList),
       activeListId: state.activeListId === null ? null : canonical(state.activeListId),
       nextListId: canonical(state.nextListId),
     }),
@@ -91,7 +91,7 @@ const withItemId = (item: TodoItem, id: number): TodoItem =>
  */
 const constrainList = (list: TodoList): TodoList => {
   let sentinelUsed = false;
-  const items = list.items.map((item, index) => {
+  const items = EffectArray.map(list.items, (item, index) => {
     if (item.id < 0) return withItemId(item, index + 1);
     if (item.id > 0) return item;
     if (sentinelUsed) return withItemId(item, index + 1);
@@ -111,7 +111,7 @@ export const migrationStateArbitrary: Arbitrary.Arbitrary<TrackerState> = Arbitr
   trackerStateArbitrary,
   (state) =>
     TrackerState.make({
-      lists: state.lists.map(constrainList),
+      lists: EffectArray.map(state.lists, constrainList),
       activeListId: state.activeListId === null ? null : Math.max(0, state.activeListId),
       nextListId: Math.max(0, state.nextListId),
     }),
@@ -133,7 +133,11 @@ const textOver = (alphabet: readonly string[], minLength: number, maxLength: num
       ),
       { minLength, maxLength },
     ),
-    (indexes) => indexes.map((index) => alphabet[index] ?? "").join(""),
+    (indexes) =>
+      EffectArray.join(
+        EffectArray.map(indexes, (index) => alphabet[index] ?? ""),
+        "",
+      ),
   );
 
 /** A list name: non-empty, and it may contain the reference separator. */
@@ -170,7 +174,7 @@ const makeList = (name: string, specs: readonly ItemSpec[]): TodoList =>
     id: 1,
     name,
     nextItemId: specs.length + 1,
-    items: specs.map((spec, index) =>
+    items: EffectArray.map(specs, (spec, index) =>
       TodoItem.make({
         id: index + 1,
         title: `item ${index + 1}`,
@@ -199,11 +203,12 @@ const acyclicShapeArbitrary = Arbitrary.all({
 
 /** The required order, as item indexes: the items sorted by their drawn key. */
 const requiredOrder = (keys: readonly number[], count: number): number[] =>
-  keys
-    .slice(0, count)
-    .map((key, index) => ({ key, index }))
-    .sort((left, right) => left.key - right.key || left.index - right.index)
-    .map((entry) => entry.index);
+  EffectArray.map(
+    EffectArray.map(keys.slice(0, count), (key, index) => ({ key, index })).sort(
+      (left, right) => left.key - right.key || left.index - right.index,
+    ),
+    (entry) => entry.index,
+  );
 
 const acyclicSpecs = (
   count: number,
@@ -211,13 +216,13 @@ const acyclicSpecs = (
   masks: readonly (readonly boolean[])[],
   withDeps: boolean,
 ): ItemSpec[] => {
-  const position = new Map(order.map((item, at) => [item, at]));
+  const position = new Map(EffectArray.map(order, (item, at) => [item, at]));
   const specs = Array.from({ length: count }, (_, index) => {
     const mask = masks[index];
     const at = position.get(index);
     const deps =
       withDeps && mask !== undefined && at !== undefined
-        ? mask.flatMap((wanted, other) => {
+        ? EffectArray.flatMap(mask, (wanted, other) => {
             const otherAt = position.get(other);
             return wanted && other !== index && otherAt !== undefined && otherAt < at
               ? [formatItemRef("Work", other + 1)]
@@ -226,7 +231,7 @@ const acyclicSpecs = (
         : [];
     return { deps, done: false };
   });
-  if (withDeps && specs.every((spec) => spec.deps.length === 0)) {
+  if (withDeps && EffectArray.every(specs, (spec) => spec.deps.length === 0)) {
     // Keep the law non-vacuous: the last item in the required order depends on
     // the first, which cannot close a cycle.
     const dependent = order.at(-1);
@@ -250,7 +255,7 @@ export const unlinkedListArbitrary: Arbitrary.Arbitrary<TodoList> = Arbitrary.ma
   (list) =>
     makeList(
       list.name,
-      list.items.map((item) => ({ deps: [], done: item.done })),
+      EffectArray.map(list.items, (item) => ({ deps: [], done: item.done })),
     ),
 );
 
@@ -289,7 +294,7 @@ interface GraphShape {
 
 const graphSpecs = ({ count, masks, done }: GraphShape): ItemSpec[] =>
   Array.from({ length: count }, (_, index) => ({
-    deps: (masks[index] ?? []).flatMap((wanted, other) =>
+    deps: EffectArray.flatMap(masks[index] ?? [], (wanted, other) =>
       wanted && other !== index && other < count ? [formatItemRef("Work", other + 1)] : [],
     ),
     done: done[index] ?? false,
@@ -317,12 +322,15 @@ export const pendingCompletionArbitrary: Arbitrary.Arbitrary<PendingCompletion> 
   }),
   ({ shape, picks }) => {
     const specs = graphSpecs(shape);
-    if (!specs.some((spec) => spec.done)) {
+    if (!EffectArray.some(specs, (spec) => spec.done)) {
       specs[0] = { deps: specs[0]?.deps ?? [], done: true };
     }
     const list = makeList("Work", specs);
-    const doneIds = list.items.filter((item) => item.done).map((item) => item.id);
-    const picked = doneIds.filter((_, at) => picks.at(at) ?? false);
+    const doneIds = EffectArray.map(
+      EffectArray.filter(list.items, (item) => item.done),
+      (item) => item.id,
+    );
+    const picked = EffectArray.filter(doneIds, (_, at) => picks.at(at) ?? false);
     const [firstDone] = doneIds;
     return {
       list,

@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/new-promise, effecttsgo/prefer-effect-string -- imports no Effect module, so the Effect-native form is unavailable */
 import { describe, expect, it, vi } from "vitest";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import type { ExtensionUIContext, Theme } from "@earendil-works/pi-coding-agent";

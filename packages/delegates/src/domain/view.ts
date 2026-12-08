@@ -8,7 +8,7 @@ import type {
   SessionDocToken,
 } from "@earendil-works/pi-durable";
 import { AgentDoc, type TaskRecord } from "@earendil-works/pi-durable";
-import { Match, Schema } from "effect";
+import { Array as EffectArray, Match, Schema } from "effect";
 import {
   answerText,
   resolverFor,
@@ -150,7 +150,8 @@ type TerminalOutcome = Extract<TaskState, { readonly status: "terminal" }>["outc
 /** A sleeping task's signals decide between queued, waiting and running. */
 const sleepingStatus = (signals: readonly { readonly signal: string }[]): RunStatus => {
   if (signals.length === 0) return "queued";
-  return signals.some(
+  return EffectArray.some(
+    signals,
     (signal) => signal.signal === GateDecision.name || signal.signal === RequestDecided.name,
   )
     ? "waiting"
@@ -368,7 +369,10 @@ export const viewRun = async (
     }),
   };
   const gates = sharedData.gateNamesByRun.get(gateRunId) ?? [];
-  const requests = (await pendingRequests(runtime, gateRunId)).map((record) => record.requestId);
+  const requests = EffectArray.map(
+    await pendingRequests(runtime, gateRunId),
+    (record) => record.requestId,
+  );
 
   if (doc.childRunIds.length > 0) {
     const children: ChildView[] = [];
@@ -446,7 +450,7 @@ export const laneViews = (runs: readonly RunView[]): readonly LaneView[] => {
     }
     lanes.set(run.lane, lane);
   }
-  return [...lanes].map(([name, counts]) => ({ name, ...counts }));
+  return EffectArray.map([...lanes], ([name, counts]) => ({ name, ...counts }));
 };
 
 /** A session view lists the newest runs; the count of the rest is `omitted`. */

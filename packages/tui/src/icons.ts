@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/process-env -- imports no Effect module, so the Effect-native form is unavailable */
 import { isNonEmptyString } from "./utils.ts";
 
 export type IconMode = "auto" | "nerd" | "ascii";

@@ -1,5 +1,6 @@
 import type { Report } from "@earendil-works/pi-durable";
-import { Context, Layer } from "effect";
+import { Context, DateTime, Layer, Result, Schema, String as EffectString } from "effect";
+/* oxlint-disable-next-line effecttsgo/node-builtin-import -- a log sink is synchronous by contract */
 import { appendFileSync } from "node:fs";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
@@ -33,11 +34,11 @@ export const failureDetailText = (detail: string | undefined): string | null => 
   if (detail === undefined || detail === "") return null;
   if (detail.length <= DETAIL_LIMIT) return detail;
   const tail = DETAIL_LIMIT - DETAIL_HEAD - DETAIL_ELISION.length;
-  return `${detail.slice(0, DETAIL_HEAD)}${DETAIL_ELISION}${detail.slice(-tail)}`;
+  return `${EffectString.slice(detail, 0, DETAIL_HEAD)}${DETAIL_ELISION}${EffectString.slice(detail, -tail)}`;
 };
 
 export const truncate = (text: string, max: number): string =>
-  text.length <= max ? text : text.slice(0, max);
+  text.length <= max ? text : EffectString.slice(text, 0, max);
 
 export const reasonOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
@@ -76,6 +77,17 @@ export const logReport = (sink: LogSink, report: Report): void => {
   sink.write(reportLevels[report.kind], `report.${report.kind}`, fields);
 };
 
+/** The wall clock in epoch millis: the sink is synchronous, so it reads the clock
+ * the `DateTime` module exposes for code with no Effect runtime.
+ */
+const nowMillis = (): number => DateTime.toEpochMillis(DateTime.nowUnsafe());
+
+/** One JSON line: the sink writes text, so the encoder runs here and cannot fail
+ * on the values a log line carries.
+ */
+const jsonLine = (value: unknown): string =>
+  Result.getOrThrow(Schema.encodeResult(Schema.fromJsonString(Schema.Unknown))(value));
+
 /**
  * One JSON object per line under the session directory. No rotation: a session
  * writes a few short lines. A failed write is dropped, never thrown.
@@ -83,7 +95,7 @@ export const logReport = (sink: LogSink, report: Report): void => {
 export const fileLogSink = (path: string): LogSink => ({
   write: (level, code, fields) => {
     try {
-      appendFileSync(path, `${JSON.stringify({ ts: Date.now(), level, code, ...fields })}\n`);
+      appendFileSync(path, `${jsonLine({ ts: nowMillis(), level, code, ...fields })}\n`);
     } catch {
       // A logger never throws: a dropped line is better than a failed call.
     }

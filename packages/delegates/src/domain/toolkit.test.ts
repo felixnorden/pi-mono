@@ -1,7 +1,14 @@
 import type { AgentChange, Extension, ToolRegistration } from "@earendil-works/pi-durable";
 import { assert, it } from "@effect/vitest";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
-import { Effect, Result } from "effect";
+import {
+  Array as EffectArray,
+  Effect,
+  Result,
+  Schema,
+  String as EffectString,
+  Option,
+} from "effect";
 import { definitionPairArbitrary } from "../../test-support/arbitraries.ts";
 import {
   createCatalogue,
@@ -44,9 +51,13 @@ const resolver = (
 });
 
 const toolsOf = (change: AgentChange): readonly string[] =>
-  Array.isArray(change.tools) ? change.tools.map((tool) => tool.name) : [];
+  EffectArray.isArray(change.tools)
+    ? EffectArray.map(change.tools as readonly { readonly name: string }[], (tool) => tool.name)
+    : [];
 
-const scout = presets.find((preset) => preset.name === "scout")!;
+const scout = Option.getOrUndefined(
+  EffectArray.findFirst(presets, (preset) => preset.name === "scout"),
+)!;
 
 it.effect("a definition's tools replace the inherited selection", () =>
   Effect.gen(function* () {
@@ -60,9 +71,9 @@ it.effect("a definition's tools replace the inherited selection", () =>
 it.effect("an unresolved name fails and lists the available names", () =>
   Effect.gen(function* () {
     const failure = yield* bindToolkit(scout, resolver([], ["bash"])).pipe(Effect.flip);
-    assert.ok(failure instanceof ToolkitUnresolved);
-    assert.ok(failure.message.includes(CODING_EXTENSION), failure.message);
-    assert.ok(failure.message.includes("bash"), failure.message);
+    assert.ok(Schema.is(ToolkitUnresolved)(failure));
+    assert.ok(EffectString.includes(failure.message, CODING_EXTENSION), failure.message);
+    assert.ok(EffectString.includes(failure.message, "bash"), failure.message);
   }),
 );
 
@@ -127,7 +138,7 @@ it("an unknown definition name fails and lists the presets", async () => {
     host,
   ).pipe(Effect.flip, Effect.runPromise);
   for (const part of ["nope", "scout", "builder", "reviewer"]) {
-    assert.ok(failure.message.includes(part), failure.message);
+    assert.ok(EffectString.includes(failure.message, part), failure.message);
   }
 });
 
@@ -136,7 +147,10 @@ it.prop(
   { pair: definitionPairArbitrary },
   ({ pair }) => {
     const catalogue = createCatalogue([pair.registered]);
-    const widening = pair.inline.tools.filter((name) => !pair.registered.tools.includes(name));
+    const widening = EffectArray.filter(
+      pair.inline.tools,
+      (name) => !pair.registered.tools.includes(name),
+    );
     const outcome = planLaunch(
       { kind: "single", agent: pair.registered.name, task: "look", definition: pair.inline },
       catalogue,
@@ -144,7 +158,7 @@ it.prop(
     ).pipe(Effect.result, Effect.runSync);
     if (widening.length > 0) {
       assert.ok(Result.isFailure(outcome), "an inline definition with extra tools must be refused");
-      assert.ok(outcome.failure instanceof DefinitionWidened);
+      assert.ok(Schema.is(DefinitionWidened)(outcome.failure));
       return;
     }
     assert.ok(Result.isSuccess(outcome));
@@ -173,8 +187,8 @@ it("an inline definition that adds a registered tool is refused", async () => {
     createCatalogue(),
     host,
   ).pipe(Effect.flip, Effect.runPromise);
-  assert.ok(failure instanceof DefinitionWidened);
-  assert.ok(failure.message.includes("bash"), failure.message);
+  assert.ok(Schema.is(DefinitionWidened)(failure));
+  assert.ok(EffectString.includes(failure.message, "bash"), failure.message);
 });
 
 it.effect("a definition that selects skills and declares them names the extension once", () =>
@@ -211,5 +225,6 @@ it("the tool names expand as a Result when a pattern matches no tool", () => {
     readonly failure?: ToolkitUnresolved;
   };
   assert.strictEqual(result._tag, "Failure");
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(result.failure?.message.includes("mcp__missing__*"), result.failure?.message);
 });

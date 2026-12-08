@@ -1,3 +1,6 @@
+/* oxlint-disable effecttsgo/new-promise -- these doubles hold a Promise-shaped host API, so the promise is the double's contract */
+/* oxlint-disable effecttsgo/global-timers -- these waits run on real timers because they wait on a Promise-shaped host double, never on the test Clock */
+/* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
   AgentDoc,
@@ -6,8 +9,8 @@ import {
   type HarnessInspection,
 } from "@earendil-works/pi-durable";
 import { assert, it } from "@effect/vitest";
+import { jsonText, PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { join, makeTempDir, writeText } from "../../../test-support/platform.ts";
-import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { capArbitrary } from "../../../test-support/arbitraries.ts";
 import { stubHostSource } from "../../../test-support/stub-model-source.ts";
 import { createCatalogue, presets } from "../definitions.ts";
@@ -24,6 +27,7 @@ import { RunDoc, RunIndexDoc } from "../run-records.ts";
 import { viewRun, viewSession } from "../view.ts";
 import { waitFor } from "../../../test-support/wait.ts";
 import { openTestSession } from "../../../test-support/seams.ts";
+import { Array as EffectArray } from "effect";
 
 const host: HostDefaults = {
   model: { provider: "stub", modelId: "stub-1" },
@@ -49,7 +53,8 @@ const deferred = (): { readonly promise: Promise<void>; readonly release: () => 
   return { promise, release };
 };
 
-const six = ["scout", "builder", "reviewer", "scout", "builder", "reviewer"].map(
+const six = EffectArray.map(
+  ["scout", "builder", "reviewer", "scout", "builder", "reviewer"],
   (agent, index) => ({
     agent,
     task: `task ${index}`,
@@ -70,7 +75,7 @@ it("a fanout of six runs at most four generations at once", async () => {
     assert.strictEqual(result.view.status, "answered");
     assert.strictEqual(result.view.children.length, 6);
     assert.deepStrictEqual(
-      result.view.children.map((child) => child.status),
+      EffectArray.map(result.view.children, (child) => child.status),
       Array.from({ length: 6 }, () => "answered"),
     );
     assert.ok(source.maxConcurrent <= 4, String(source.maxConcurrent));
@@ -113,10 +118,11 @@ it("fail-fast aborts the other children and reports the failing child", async ()
     );
     assert.strictEqual(result.view.status, "failed");
     assert.ok(result.view.children.length < 6, String(result.view.children.length));
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(result.view.diagnostic?.includes("child 1"), result.view.diagnostic ?? "");
     assert.ok(
-      result.view.children.some((child) => child.status === "stopped"),
-      JSON.stringify(result.view.children),
+      EffectArray.some(result.view.children, (child) => child.status === "stopped"),
+      jsonText(result.view.children),
     );
   } finally {
     await runtime.close();
@@ -127,7 +133,7 @@ it("caps come from delegates.json and survive a reopen", async () => {
   const identity = await identityFor("s-1");
   await writeText(
     join(identity.agentDir, "delegates.json"),
-    JSON.stringify({ caps: { laneCap: 2, sessionCeiling: 3 } }),
+    jsonText({ caps: { laneCap: 2, sessionCeiling: 3 } }),
   );
   const source = stubHostSource({ delayMs: 15 });
   const first = await openTestSession({
@@ -172,6 +178,7 @@ it("fail-fast admits no child after the failing one", async () => {
     assert.strictEqual(result.view.status, "failed");
     assert.strictEqual(result.view.children.length, 1);
     assert.strictEqual(result.view.children[0]?.status, "failed");
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(result.view.diagnostic?.includes("child 0"), result.view.diagnostic ?? "");
   } finally {
     await runtime.close();
@@ -385,7 +392,7 @@ it("status reports one row per child and lane counts", async () => {
     );
     const run = await viewRun(result.view.runId, runtime);
     assert.deepStrictEqual(
-      run.children.map((child) => child.status),
+      EffectArray.map(run.children, (child) => child.status),
       Array.from({ length: 6 }, () => "answered"),
     );
     const session = await viewSession(runtime);
@@ -474,7 +481,7 @@ it("a detached fanout returns one entry per child with an empty answer", async (
     const group = await runtime.snapshot(RunDoc, result.view.runId);
     assert.strictEqual(group?.resolution, "answered");
     assert.strictEqual(group?.failure, null);
-    assert.ok(settled.includes(result.view.runId), settled.join(","));
+    assert.ok(settled.includes(result.view.runId), EffectArray.join(settled, ","));
   } finally {
     await runtime.close();
   }
@@ -506,7 +513,7 @@ it("per-child budgets resolve per child inside one group", async () => {
       docs.push(await runtime.snapshot(RunDoc, runId));
     }
     assert.deepStrictEqual(
-      docs.map((doc) => doc?.maxTurns),
+      EffectArray.map(docs, (doc) => doc?.maxTurns),
       [60, 150],
     );
     for (const doc of docs) {

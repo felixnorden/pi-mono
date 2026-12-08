@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+/* oxlint-disable effecttsgo/global-json, effecttsgo/node-builtin-import, effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-string -- imports no Effect module, so the Effect-native form is unavailable */
 /**
  * Audit a sample of the replayed facts against the disk as it is now.
  *

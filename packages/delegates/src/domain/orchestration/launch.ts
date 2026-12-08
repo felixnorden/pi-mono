@@ -1,7 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { ConversationId, Task, TaskOptions, Tx } from "@earendil-works/pi-durable";
-import { Effect, Match, Schema } from "effect";
+import { Array as EffectArray, Effect, Match, Schema } from "effect";
 import type { SessionRuntime } from "../../runtime/session.ts";
 import { requestId } from "../../runtime/bridge.ts";
 import {
@@ -146,7 +146,7 @@ const planFor = async (request: SingleRequest, deps: LaunchDeps): Promise<RunPla
   try {
     return await Effect.runPromise(planLaunch(request, deps.catalogue, deps.host));
   } catch (error) {
-    if (error instanceof HostModelMissing) {
+    if (Schema.is(HostModelMissing)(error)) {
       deps.runtime.log.write("error", "launch.host_model_missing", { agent: request.agent });
     }
     throw error;
@@ -215,13 +215,13 @@ export const planLaunch = (
     );
   }
 
-  const widened = inline.tools.filter((name) => !registered.tools.includes(name));
+  const widened = EffectArray.filter(inline.tools, (name) => !registered.tools.includes(name));
   if (widened.length > 0) {
     return Effect.fail(
       DefinitionWidened.make({
         message:
           `Inline definition "${inline.name}" adds tools the registered definition ` +
-          `"${registered.name}" does not allow: ${widened.join(", ")}.`,
+          `"${registered.name}" does not allow: ${EffectArray.join(widened, ", ")}.`,
       }),
     );
   }
@@ -270,12 +270,12 @@ export const textFor = (view: RunView): string =>
     ),
     Match.when("waiting", () => {
       const parts = [
-        ...(view.gates.length > 0 ? [`gate ${view.gates.join(", ")}`] : []),
-        ...(view.requests.length > 0 ? [`request ${view.requests.join(", ")}`] : []),
+        ...(view.gates.length > 0 ? [`gate ${EffectArray.join(view.gates, ", ")}`] : []),
+        ...(view.requests.length > 0 ? [`request ${EffectArray.join(view.requests, ", ")}`] : []),
       ];
       // Waiting with nothing named is a group whose children run, not a decision.
       return parts.length > 0
-        ? `Run ${view.runId} waits for ${parts.join(" and ")}.`
+        ? `Run ${view.runId} waits for ${EffectArray.join(parts, " and ")}.`
         : `Run ${view.runId} is running.`;
     }),
     Match.when("running", () => `Run ${view.runId} is running.`),
@@ -335,21 +335,27 @@ const budgetOf = (input: {
 export const DETACHED_ADMIT_MS = 5_000;
 
 /** Waits, bounded, until the run's children are claimed: a detached group's whole wait. */
-export const awaitChildren = async (
+export const awaitChildren = (
   runtime: SessionRuntime,
   runId: string,
   count: number,
   boundMs: number = DETACHED_ADMIT_MS,
-): Promise<void> => {
-  const deadline = runtime.now() + boundMs;
-  while (runtime.now() < deadline) {
-    const doc = await runtime.snapshot(RunDoc, runId);
-    if ((doc?.childRunIds.length ?? 0) >= count) return;
-    await new Promise<void>((resolve) => {
-      runtime.timers.setTimeout(resolve, 10);
-    });
-  }
-};
+): Promise<void> =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const deadline = runtime.now() + boundMs;
+      while (runtime.now() < deadline) {
+        const doc = yield* Effect.promise(() => runtime.snapshot(RunDoc, runId));
+        if ((doc?.childRunIds.length ?? 0) >= count) return;
+        // The wait arms the injected timer, so the loop sees the same clock the
+        // rest of the domain does; interrupting the fiber clears it.
+        yield* Effect.callback<void>((resume) => {
+          const handle = runtime.timers.setTimeout(() => resume(Effect.void), 10);
+          return Effect.sync(() => runtime.timers.clearTimeout(handle));
+        });
+      }
+    }),
+  );
 
 /**
  * Wait enters the frozen wait unchanged; detached returns the opening view at

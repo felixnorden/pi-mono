@@ -1,8 +1,9 @@
 # Effect conventions
 
 These rules apply to every package that uses Effect. No linter or type checker
-enforces all of them, so read this file before you write Effect code.
-"What checks each rule" names the rules that fail the build.
+enforces all of them, so read this file before you write Effect code. The
+`effecttsgo` presets, `oxlint-plugins/effect-conventions.ts` and `bun run check`
+hold the ones a machine can see.
 
 The library guide is `node_modules/effect/AGENTS.md`. Read it first. This file
 adds the repository's own decisions. Each rule names one exemplar: copy its shape
@@ -194,6 +195,21 @@ The host's `Timers` port stays for a wait the host drives: a deadline, an abort
 racer, or a backstop that fires once. Do not put a retry delay in both places
 for one loop.
 
+## A promise stops at the periphery
+
+Work that meets an async-only interface is periphery work: a host callback, a
+released package whose methods resolve promises, or a fake that stands in for
+one. The promise stops in the module that owns the interface, and that module
+carries one header or one override that names the interface it wraps.
+
+A promise anywhere deeper is a defect. `async` inside the graph drops the typed
+error channel, the interruption and the span the caller would get from
+`Effect.fn`. When the graph needs such an interface, wrap it once in a service
+the layer provides and call the service. A hand-built promise is a choice; an
+interface's promise is not, which is why the rules treat them apart.
+
+`oxlint.config.ts` lists the exempt paths with the reason for each.
+
 ## Test a law with an `Arbitrary`
 
 Use a property test when the claim holds for every input of a pure function: a
@@ -210,25 +226,3 @@ message, or one wiring.
 - Declare a generator at module scope. The evaluation loop only draws values.
 - Put a generator in `test-support/`, not in `src/`. The package ships `src`
   wholesale, so a co-located generator would publish test-only code.
-
-## What checks each rule
-
-| Rule                                                     | Checked by                                                                            |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| No `{ ok: true } \| { ok: false }` union                 | `effect-conventions/no-ok-union`, error (`oxlint-plugins/effect-conventions.ts`)      |
-| A reusable Effect function gets a span                   | `effecttsgo/effect-fn-opportunity`, error (`oxlint.config.ts`)                        |
-| A literal union that crosses a boundary gets a schema    | `effecttsgo/type-union-to-schema-union`, warning                                      |
-| One layer name per kind of layer                         | `effect-conventions/layer-naming`, warning (a variant name such as `testLayer`)       |
-| Inline service shape, one `layers.ts` per package        | review against this file, and `bun run lint` for the Effect presets                   |
-| No deep import of `Result`, `Option`, `Effect`, `Schema` | `effect-conventions/no-deep-effect-import`, warning                                   |
-| One constructor object per exported `kind` union         | `effect-conventions/union-constructor`, warning (`packages/tracker/src`)              |
-| `Option` only where the caller branches                  | review against this file; the check needs inferred types                              |
-| A value-returning switch on a tagged union               | `effect-conventions/match-over-switch`, warning; a test file is exempt                |
-| No `!` and no redundant `as` outside a test              | `typescript/no-non-null-assertion`, `typescript/no-unnecessary-type-assertion`, error |
-| User-facing words                                        | `packages/tracker/src/presentation/vocabulary.test.ts`                                |
-| Code, docs and evals still pass                          | `bun run check`: format, package and root typecheck, lint, root lint, test, evals     |
-| No lint warning remains                                  | `bun run lint` and `bun run lint:root`, both with `--deny-warnings`                   |
-
-Add a rule to `oxlint-plugins/effect-conventions.ts` in the same change as the
-practice it protects. A structural practice with no rule drifts on the next
-author.

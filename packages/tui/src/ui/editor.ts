@@ -8,7 +8,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { Color, EditorTheme, TUI } from "@earendil-works/pi-tui";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { Result } from "effect";
+import { Array as EffectArray, Option, Result, String as EffectString } from "effect";
 import {
   inspectAutocompleteInternals,
   type AutocompleteInternals,
@@ -80,11 +80,16 @@ function resolveBorderStatus(
  */
 export function planBorder(state: BorderState, width: number): readonly Decision[] {
   const inner = Math.max(0, width - 2);
-  const resolved = [
-    isNonEmptyString(state.statusText) ? { id: "editorStatus", text: state.statusText } : undefined,
-    isNonEmptyString(state.vimGlyph) ? { id: "vimMode", text: state.vimGlyph } : undefined,
-    isNonEmptyString(state.scrollHint) ? { id: "scrollHint", text: state.scrollHint } : undefined,
-  ].filter((entry): entry is { id: string; text: string } => entry !== undefined);
+  const resolved = EffectArray.filter(
+    [
+      isNonEmptyString(state.statusText)
+        ? { id: "editorStatus", text: state.statusText }
+        : undefined,
+      isNonEmptyString(state.vimGlyph) ? { id: "vimMode", text: state.vimGlyph } : undefined,
+      isNonEmptyString(state.scrollHint) ? { id: "scrollHint", text: state.scrollHint } : undefined,
+    ],
+    (entry): entry is { id: string; text: string } => entry !== undefined,
+  );
   const cap = narrowCap(inner);
   const decisions = fitSurface(DECLARATIONS.border, resolved, inner, {
     measure: visibleWidth,
@@ -110,7 +115,14 @@ function roundedBorder(
   status?: BorderStatus,
 ): string {
   const scrollLabel =
-    sourceLine === undefined ? undefined : stripAnsi(sourceLine).match(/([↑↓]\s+\d+\s+more)/)?.[1];
+    sourceLine === undefined
+      ? undefined
+      : Option.getOrUndefined(
+          Option.map(
+            EffectString.match(stripAnsi(sourceLine), /([↑↓]\s+\d+\s+more)/),
+            (matches) => matches[1],
+          ),
+        );
   const statusText =
     status === undefined ? undefined : resolveBorderStatus(status, width, modeGlyph);
   const state: BorderState = {
@@ -121,7 +133,8 @@ function roundedBorder(
   const inner = Math.max(0, width - 2);
   const decisions = planBorder(state, width);
   const label = composeLine(decisions, inner);
-  const hasStatus = decisions.some(
+  const hasStatus = EffectArray.some(
+    decisions,
     (decision) => decision.fact === "workState" && decision.action !== "drop",
   );
   // An embedded status keeps the host editor's `╭─ <status> ─────╮` shape; the
@@ -129,7 +142,7 @@ function roundedBorder(
   if (kind === "top" && hasStatus && visibleWidth(label) > 0) {
     const dashes = inner - 2 - visibleWidth(label) - 1;
     if (dashes >= 0) {
-      return paint("╭─ ") + label + paint(` ${"─".repeat(dashes)}`) + paint("╮");
+      return paint("╭─ ") + label + paint(` ${EffectString.repeat("─", dashes)}`) + paint("╮");
     }
   }
   const frame = buildBoxFrame(width, {
@@ -333,21 +346,21 @@ export class TuiEditor extends CustomEditor {
     const flat = this.getText();
     const startIdx = this.absoluteIndex(range.start);
     const endIdx = this.absoluteIndex(range.end);
-    this.setText(flat.slice(0, startIdx) + flat.slice(endIdx));
+    this.setText(EffectString.slice(flat, 0, startIdx) + EffectString.slice(flat, endIdx));
     // setText resets the cursor to the end; restore it to the range start.
     this.moveCursorTo(range.start);
   }
 
   yankRange(range: Range): string {
     const flat = this.getText();
-    return flat.slice(this.absoluteIndex(range.start), this.absoluteIndex(range.end));
+    return EffectString.slice(flat, this.absoluteIndex(range.start), this.absoluteIndex(range.end));
   }
 
   replaceRange(range: Range, text: string): void {
     const flat = this.getText();
     const startIdx = this.absoluteIndex(range.start);
     const endIdx = this.absoluteIndex(range.end);
-    this.setText(flat.slice(0, startIdx) + text + flat.slice(endIdx));
+    this.setText(EffectString.slice(flat, 0, startIdx) + text + EffectString.slice(flat, endIdx));
     this.moveCursorTo(range.start);
   }
 
@@ -454,7 +467,7 @@ export class TuiEditor extends CustomEditor {
       result.push(...baseLines.slice(bottomIdx + 1));
     }
 
-    return result.map((line) => truncateToWidth(line, width, ""));
+    return EffectArray.map(result, (line) => truncateToWidth(line, width, ""));
   }
 }
 
@@ -485,6 +498,10 @@ export function installEditor(
           `[pi-tui] built-in autocomplete internals no longer match the expected contract ` +
           `(${detail}); suggestion framing disabled. ` +
           `This usually means the bundled pi editor changed shape — please update this extension.`;
+        // The editor calls this from its key handling, after the runtime's fiber
+        // has handed control back to the host, so no `Console` service is in scope;
+        // the line is a developer diagnostic that has to reach the terminal.
+        // oxlint-disable-next-line effecttsgo/global-console -- a host callback runs outside the Effect runtime
         console.warn(message);
         // notify may request a render; defer so we never re-enter from inside a render pass.
         queueMicrotask(() =>

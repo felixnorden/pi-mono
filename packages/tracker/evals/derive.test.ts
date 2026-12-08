@@ -1,5 +1,10 @@
 import { assert, it } from "@effect/vitest";
-import { Option } from "effect";
+import {
+  Array as EffectArray,
+  Option,
+  Record as EffectRecord,
+  String as EffectString,
+} from "effect";
 import {
   TodoItem,
   TodoList,
@@ -28,7 +33,7 @@ const listWith = (items: readonly ItemSpec[], name = "Work", id = 1): TodoList =
     id,
     name,
     nextItemId: items.length + 1,
-    items: items.map((item) =>
+    items: EffectArray.map(items, (item) =>
       TodoItem.make({
         id: item.id,
         title: item.title,
@@ -133,7 +138,7 @@ it("carries a candidate's description and declarations into the event", () => {
 });
 
 it("stores the candidate's full description, not the digest cut", () => {
-  const long = "a".repeat(450);
+  const long = EffectString.repeat("a", 450);
   const before = stateOf([listWith([{ id: 1, title: "first", done: false }])]);
   const after = stateOf([
     listWith([
@@ -192,7 +197,7 @@ it("judges the next chunk only and classes its members by reachability", () => {
 
   // The marker heads the chain; the item that leaves the seam is another chunk.
   assert.deepStrictEqual(
-    event.candidates.map((candidate) => [candidate.ref, candidate.class]),
+    EffectArray.map(event.candidates, (candidate) => [candidate.ref, candidate.class]),
     [
       ["Work:2", "dependent-successor"],
       ["Work:3", "dependent-successor"],
@@ -219,7 +224,7 @@ it("asks a dependent successor about the item it depends on", () => {
   assert.strictEqual(event.questions.length, 1);
   assert.match(event.questions[0]!.instructions, /the head of group ‹1›/);
   assert.match(event.questions[0]!.instructions, /it follows/);
-  assert.deepStrictEqual(Object.keys(event.questions[0]!.criteria), [
+  assert.deepStrictEqual(EffectRecord.keys(event.questions[0]!.criteria), [
     "needs-context",
     "stands-alone",
   ]);
@@ -245,7 +250,7 @@ it("asks a head that follows nothing about the completed batch", () => {
 
 it("caps the stored chunk members and keeps the chunk's true remaining count", () => {
   const items = (done: readonly number[]): ItemSpec[] =>
-    [1, 2, 3, 4, 5].map((id) => ({
+    EffectArray.map([1, 2, 3, 4, 5], (id) => ({
       id,
       title: `item ${id}`,
       done: done.includes(id),
@@ -259,7 +264,7 @@ it("caps the stored chunk members and keeps the chunk's true remaining count", (
   assert.strictEqual(event.candidates.length, 2);
   assert.strictEqual(event.questions.length, 2);
   assert.deepStrictEqual(
-    event.candidates.map((candidate) => candidate.ref),
+    EffectArray.map(event.candidates, (candidate) => candidate.ref),
     ["Work:2", "Work:3"],
   );
   assert.strictEqual(event.chunk?.remaining, 4);
@@ -358,7 +363,7 @@ it("numbers events in time order", () => {
     16,
   );
   assert.deepStrictEqual(
-    events.map((event) => [event.index, event.at]),
+    EffectArray.map(events, (event) => [event.index, event.at]),
     [
       [0, "t1"],
       [1, "t2"],

@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Option, Ref } from "effect";
+import { Array as EffectArray, Context, Effect, Layer, Option, Ref } from "effect";
 import type { TodoList, TrackerState } from "../core/domain.ts";
 
 /**
@@ -28,15 +28,23 @@ export const completedInActiveList = (
   after: TrackerState,
 ): readonly number[] => {
   if (after.activeListId === null) return [];
-  const activeAfter = after.lists.find((list) => list.id === after.activeListId);
-  if (activeAfter === undefined) return [];
-  const activeBefore = before.lists.find((list) => list.id === after.activeListId);
-  const doneBefore = new Set(
-    (activeBefore?.items ?? []).filter((item) => item.done).map((item) => item.id),
+  const activeAfter = Option.getOrUndefined(
+    EffectArray.findFirst(after.lists, (list) => list.id === after.activeListId),
   );
-  return activeAfter.items
-    .filter((item) => item.done && !doneBefore.has(item.id))
-    .map((item) => item.id);
+  if (activeAfter === undefined) return [];
+  const activeBefore = Option.getOrUndefined(
+    EffectArray.findFirst(before.lists, (list) => list.id === after.activeListId),
+  );
+  const doneBefore = new Set(
+    EffectArray.map(
+      EffectArray.filter(activeBefore?.items ?? [], (item) => item.done),
+      (item) => item.id,
+    ),
+  );
+  return EffectArray.map(
+    EffectArray.filter(activeAfter.items, (item) => item.done && !doneBefore.has(item.id)),
+    (item) => item.id,
+  );
 };
 
 /**
@@ -52,7 +60,9 @@ const mergeLiveBatch = (
   newlyCompleted: readonly number[],
 ): Option.Option<PendingCompletion> => {
   if (after.activeListId === null) return Option.none();
-  const list = after.lists.find((candidate) => candidate.id === after.activeListId);
+  const list = Option.getOrUndefined(
+    EffectArray.findFirst(after.lists, (candidate) => candidate.id === after.activeListId),
+  );
   if (list === undefined) return Option.none();
 
   const previousIds =
@@ -60,9 +70,10 @@ const mergeLiveBatch = (
       ? current.value.completedItemIds
       : [];
   const tracked = new Set<number>([...previousIds, ...newlyCompleted]);
-  const completedItemIds = list.items
-    .filter((item) => item.done && tracked.has(item.id))
-    .map((item) => item.id);
+  const completedItemIds = EffectArray.map(
+    EffectArray.filter(list.items, (item) => item.done && tracked.has(item.id)),
+    (item) => item.id,
+  );
   return completedItemIds.length === 0 ? Option.none() : Option.some({ list, completedItemIds });
 };
 

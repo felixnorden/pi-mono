@@ -1,3 +1,5 @@
+/* oxlint-disable effecttsgo/new-promise -- these doubles hold a Promise-shaped host API, so the promise is the double's contract */
+/* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { assert, it } from "@effect/vitest";
 import type { SessionRuntime } from "../../runtime/session.ts";
 import type { Timers } from "../../runtime/clock.ts";
@@ -8,6 +10,7 @@ import { READ_ATTEMPTS, READ_RETRY_MS } from "../../runtime/retry.ts";
 import { gateKey } from "./gates.ts";
 import type { RequestIndexRow } from "./requests.ts";
 import type { RunView } from "../view.ts";
+import { Array as EffectArray } from "effect";
 
 const fakeTimers = () => {
   const armed = new Map<number, () => void>();
@@ -51,6 +54,7 @@ const neverRuntime = (state: { aborted: boolean }): SessionRuntime =>
     harness: { waitForTask: () => new Promise(() => {}) },
   }) as unknown as SessionRuntime;
 
+// oxlint-disable-next-line effecttsgo/global-timers -- a flush needs a real macrotask turn, and there is no fiber to yield
 const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
 const requestRow = (input: Partial<RequestIndexRow> = {}): RequestIndexRow => ({
@@ -129,7 +133,10 @@ it("a waiting parent returns on the commit, not on a poll", async () => {
   fake.commitDoc("delegates.request-index", { rows: [requestRow()] });
 
   assert.strictEqual(await pending, "request");
-  assert.ok(!fake.delays().includes(50), fake.delays().join(","));
+  assert.ok(
+    !fake.delays().includes(50),
+    EffectArray.join(EffectArray.map(fake.delays(), String), ","),
+  );
   assert.strictEqual(
     textFor(waitingView({ requests: ["12:c1"] })),
     "Run run:abc waits for request 12:c1.",
@@ -185,11 +192,14 @@ it("an absent index attaches on a retry, not a read loop", async () => {
 
   assert.strictEqual(await pending, "request");
   assert.strictEqual(
-    fake.delays().filter((delay) => delay === ATTENTION_RETRY_MS).length,
+    EffectArray.filter(fake.delays(), (delay) => delay === ATTENTION_RETRY_MS).length,
     1,
-    fake.delays().join(","),
+    EffectArray.join(EffectArray.map(fake.delays(), String), ","),
   );
-  assert.ok(!fake.delays().includes(50), fake.delays().join(","));
+  assert.ok(
+    !fake.delays().includes(50),
+    EffectArray.join(EffectArray.map(fake.delays(), String), ","),
+  );
 });
 
 it("a failed check retries on its own policy before the backstop", async () => {
@@ -226,9 +236,9 @@ it("a failed check retries on its own policy before the backstop", async () => {
   assert.strictEqual(await pending, "request");
   // The backstop arms the only wall-clock timer; the retry owns its own wait.
   assert.deepStrictEqual(
-    fake.delays().filter((delay) => delay !== ATTENTION_BACKSTOP_MS),
+    EffectArray.filter(fake.delays(), (delay) => delay !== ATTENTION_BACKSTOP_MS),
     [],
-    fake.delays().join(","),
+    EffectArray.join(EffectArray.map(fake.delays(), String), ","),
   );
 });
 
@@ -268,7 +278,10 @@ it("a gate wakes the wait and stops the poll", async () => {
     "delegates.gate-index",
     "delegates.request-index",
   ]);
-  assert.ok(!fake.delays().includes(50), fake.delays().join(","));
+  assert.ok(
+    !fake.delays().includes(50),
+    EffectArray.join(EffectArray.map(fake.delays(), String), ","),
+  );
 });
 
 it("a run waiting on a gate and a request names both", async () => {

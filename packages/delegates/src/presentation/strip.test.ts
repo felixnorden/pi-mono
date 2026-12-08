@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { Array as EffectArray, String as EffectString } from "effect";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { SELECTION_MARKER } from "@ftrdotdev/pi-tui";
 import type { GateRecord } from "../domain/orchestration/gates.ts";
@@ -101,14 +102,19 @@ it("the strip renders the house frame around its content lines", () => {
   const strip = makeDelegatesStrip({ getSnapshot: () => snapshot, theme: plainTheme });
   const lines = strip.render(80);
   assert.strictEqual(lines.length, 5);
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(lines[0]?.includes("Delegates"));
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(lines[1]?.includes("running 2 · gates 1 — ctrl+space"));
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(lines[2]?.includes("deployer · bash"));
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(lines[3]?.includes("scout · 1m 12s ago"));
 });
 
 it("the counter line names a configured shortcut", () => {
   const snapshot = snapshotOf([fanoutWith([childView({ child: 0, runId: "run:a" })])]);
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(stripLines(snapshot, "ctrl+alt+i")[0]?.includes("ctrl+alt+i"));
 });
 
@@ -144,15 +150,21 @@ it("the two child lines name the oldest live rows, running before waiting", () =
     childView({ child: 3, runId: "run:wait-new", agent: "wait-new", status: "waiting" }),
   ];
   const lines = stripLines(snapshotOf([fanoutWith(children)]));
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(lines[1]?.startsWith("run-old · "), lines[1]);
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(lines[2]?.startsWith("run-new · "), lines[2]);
-  assert.ok(!lines.some((line) => line.includes("wait-old")), lines.join("\n"));
+  assert.ok(
+    !EffectArray.some(lines, (line) => EffectString.includes(line, "wait-old")),
+    EffectArray.join(lines, "\n"),
+  );
 });
 
 it("the counter line names queued work only when non-zero", () => {
   const running = snapshotOf([
     fanoutWith([childView({ child: 0, runId: "run:a", status: "running" })]),
   ]);
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(!(stripLines(running)[0]?.includes("queued") ?? false), stripLines(running)[0]);
 
   const queued = snapshotOf([
@@ -162,6 +174,7 @@ it("the counter line names queued work only when non-zero", () => {
     ]),
   ]);
   const line = stripLines(queued)[0];
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(line?.includes("queued 1"), line);
 });
 
@@ -171,7 +184,10 @@ it("elapsed ages are pinned at seconds, minutes and hours", () => {
   assert.strictEqual(formatElapsed(3_900_000), "1h 05m");
   const snapshot = snapshotOf([fanoutWith([childView({ child: 0, runId: "run:a" })])]);
   for (const line of stripLines(snapshot)) {
-    assert.ok(!line.includes("null") && !line.includes("undefined"), line);
+    assert.ok(
+      !EffectString.includes(line, "null") && !EffectString.includes(line, "undefined"),
+      line,
+    );
   }
 });
 
@@ -181,6 +197,7 @@ it("more running children than the budget renders the pinned overflow suffix", (
   );
   const lines = stripLines(snapshotOf([fanoutWith(children)]));
   assert.strictEqual(lines.length, 3);
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(lines.at(-1)?.endsWith("+3 more"), lines.at(-1));
 });
 
@@ -190,7 +207,9 @@ it("the idle content stays non-blank if it is mounted", () => {
   const strip = makeDelegatesStrip({ getSnapshot: () => snapshot, theme: plainTheme });
   const lines = strip.render(80);
   assert.strictEqual(lines.length, 3);
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(lines[0]?.includes("Delegates"));
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(lines[1]?.includes("idle — ctrl+space"));
 });
 
@@ -198,6 +217,6 @@ it("the strip never renders the selection marker", () => {
   const snapshot = snapshotOf([fanoutWith([childView({ child: 0, runId: "run:a", agent: "a" })])]);
   const strip = makeDelegatesStrip({ getSnapshot: () => snapshot, theme: plainTheme });
   for (const line of strip.render(80)) {
-    assert.ok(!line.startsWith(SELECTION_MARKER), line);
+    assert.ok(!EffectString.startsWith(line, SELECTION_MARKER), line);
   }
 });

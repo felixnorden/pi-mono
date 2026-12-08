@@ -2,7 +2,7 @@
 // runs its effects inside it, so providing there is the pattern the rule allows.
 /* oxlint-disable effecttsgo/strict-effect-provide */
 import { afterEach, assert, it, vi } from "@effect/vitest";
-import { Effect } from "effect";
+import { Array as EffectArray, Effect, String as EffectString } from "effect";
 import { CustomEditor, type ThemeColor } from "@earendil-works/pi-coding-agent";
 import {
   getKeybindings,
@@ -221,28 +221,28 @@ const topBorderOf = (editor: TuiEditor): string => editor.render(40)[0] ?? "";
 
 it("keeps pi's border color when no tint source is provided", () => {
   const editor = makeBorderEditor(undefined);
-  assert.ok(topBorderOf(editor).includes("╭"));
-  assert.ok(!topBorderOf(editor).includes("accent:"));
+  assert.ok(EffectString.includes(topBorderOf(editor), "╭"));
+  assert.ok(!EffectString.includes(topBorderOf(editor), "accent:"));
 });
 
 it("keeps pi's border color when the tint source returns undefined", () => {
   const editor = makeBorderEditor(() => undefined);
-  assert.ok(!topBorderOf(editor).includes("accent:"));
+  assert.ok(!EffectString.includes(topBorderOf(editor), "accent:"));
 });
 
 it("tints the border when a tint source returns a color", () => {
   const editor = makeBorderEditor(() => "accent");
-  assert.ok(topBorderOf(editor).includes("accent:"));
+  assert.ok(EffectString.includes(topBorderOf(editor), "accent:"));
 });
 
 it("tracks a changing tint source across renders", () => {
   let tint: ThemeColor | undefined;
   const editor = makeBorderEditor(() => tint);
-  assert.ok(!topBorderOf(editor).includes("accent:"));
+  assert.ok(!EffectString.includes(topBorderOf(editor), "accent:"));
   tint = "accent";
-  assert.ok(topBorderOf(editor).includes("accent:"));
+  assert.ok(EffectString.includes(topBorderOf(editor), "accent:"));
   tint = undefined;
-  assert.ok(!topBorderOf(editor).includes("accent:"));
+  assert.ok(!EffectString.includes(topBorderOf(editor), "accent:"));
 });
 
 // ---------------------------------------------------------------------------
@@ -271,16 +271,16 @@ it.effect("vim registers a live provider so the border tracks normal/visual/inse
   Effect.gen(function* () {
     const enabledTint = yield* EditorTintService;
     const editor = makeVimTintEditor(() => true, enabledTint);
-    assert.ok(!topBorderOf(editor).includes("syntaxOperator:")); // insert
+    assert.ok(!EffectString.includes(topBorderOf(editor), "syntaxOperator:")); // insert
     editor.handleInput("\x1b"); // → normal
-    assert.ok(topBorderOf(editor).includes("syntaxOperator:"));
+    assert.ok(EffectString.includes(topBorderOf(editor), "syntaxOperator:"));
     editor.handleInput("v"); // → visual
-    assert.ok(topBorderOf(editor).includes("syntaxNumber:"));
-    assert.ok(!topBorderOf(editor).includes("syntaxOperator:"));
+    assert.ok(EffectString.includes(topBorderOf(editor), "syntaxNumber:"));
+    assert.ok(!EffectString.includes(topBorderOf(editor), "syntaxOperator:"));
     editor.handleInput("\x1b"); // → normal
-    assert.ok(topBorderOf(editor).includes("syntaxOperator:"));
+    assert.ok(EffectString.includes(topBorderOf(editor), "syntaxOperator:"));
     editor.handleInput("i"); // → insert
-    assert.ok(!topBorderOf(editor).includes("syntaxOperator:"));
+    assert.ok(!EffectString.includes(topBorderOf(editor), "syntaxOperator:"));
   }).pipe(Effect.provide(EditorTintService.layer)),
 );
 
@@ -289,7 +289,7 @@ it.effect("vim stays untinted when the toggle is off", () =>
     const disabledTint = yield* EditorTintService;
     const editor = makeVimTintEditor(() => false, disabledTint);
     editor.handleInput("\x1b"); // even an escape cannot leave insert gated off
-    assert.ok(!topBorderOf(editor).includes("syntaxOperator:"));
+    assert.ok(!EffectString.includes(topBorderOf(editor), "syntaxOperator:"));
   }).pipe(Effect.provide(EditorTintService.layer)),
 );
 
@@ -298,13 +298,13 @@ it.effect("another extension can override vim's tint through configure", () =>
     const tint = yield* EditorTintService;
     const editor = makeVimTintEditor(() => true, tint);
     editor.handleInput("\x1b"); // normal → vim tints syntaxOperator
-    assert.ok(topBorderOf(editor).includes("syntaxOperator:"));
+    assert.ok(EffectString.includes(topBorderOf(editor), "syntaxOperator:"));
     // A later .configure from a different extension takes precedence.
     tint.configure((cur) =>
       upsertBorderTintProvider(cur, { id: "my-extension", getTint: () => "error" }),
     );
-    assert.ok(topBorderOf(editor).includes("error:"));
-    assert.ok(!topBorderOf(editor).includes("syntaxOperator:"));
+    assert.ok(EffectString.includes(topBorderOf(editor), "error:"));
+    assert.ok(!EffectString.includes(topBorderOf(editor), "syntaxOperator:"));
   }).pipe(Effect.provide(EditorTintService.layer)),
 );
 
@@ -337,7 +337,10 @@ it("the border composes work-state \u2192 vim glyph \u2192 scroll hint in declar
 
   // Assert: all three kept, in declaration order.
   assert.deepStrictEqual(
-    wide.filter((decision) => decision.action !== "drop").map((decision) => decision.id),
+    EffectArray.map(
+      EffectArray.filter(wide, (decision) => decision.action !== "drop"),
+      (decision) => decision.id,
+    ),
     ["editorStatus", "vimMode", "scrollHint"],
   );
 
@@ -350,7 +353,10 @@ it("the border composes work-state \u2192 vim glyph \u2192 scroll hint in declar
 
   // Assert: the status outranks the glyph and the hint.
   assert.deepStrictEqual(
-    narrowFrame.filter((decision) => decision.action !== "drop").map((decision) => decision.id),
+    EffectArray.map(
+      EffectArray.filter(narrowFrame, (decision) => decision.action !== "drop"),
+      (decision) => decision.id,
+    ),
     ["editorStatus"],
   );
 
@@ -363,7 +369,10 @@ it("the border composes work-state \u2192 vim glyph \u2192 scroll hint in declar
 
   // Assert: only the highest-priority fact that reaches its floor is kept.
   assert.deepStrictEqual(
-    narrow.filter((decision) => decision.action !== "drop").map((decision) => decision.id),
+    EffectArray.map(
+      EffectArray.filter(narrow, (decision) => decision.action !== "drop"),
+      (decision) => decision.id,
+    ),
     ["vimMode"],
   );
 
@@ -376,7 +385,10 @@ it("the border composes work-state \u2192 vim glyph \u2192 scroll hint in declar
 
   // Assert: the vim glyph is the only survivor at the narrowest frame.
   assert.deepStrictEqual(
-    narrowest.filter((decision) => decision.action !== "drop").map((decision) => decision.id),
+    EffectArray.map(
+      EffectArray.filter(narrowest, (decision) => decision.action !== "drop"),
+      (decision) => decision.id,
+    ),
     ["vimMode"],
   );
 });
@@ -407,36 +419,36 @@ it("installEditor passes the configured icon mode through", () => {
   const top = editor.render(40)[0] ?? "";
 
   // Assert: the top border carries the supplied insert glyph.
-  assert.ok(top.includes(stubGlyphs.vimInsert));
+  assert.ok(EffectString.includes(top, stubGlyphs.vimInsert));
 });
 
 it("keeps the border glyph-free when no indicator is injected", () => {
   const editor = makeEditor({ getVimEnabled: () => true });
-  assert.ok(!topBorderOf(editor).includes("N"));
-  assert.ok(!topBorderOf(editor).includes("I"));
-  assert.ok(!topBorderOf(editor).includes("V"));
+  assert.ok(!EffectString.includes(topBorderOf(editor), "N"));
+  assert.ok(!EffectString.includes(topBorderOf(editor), "I"));
+  assert.ok(!EffectString.includes(topBorderOf(editor), "V"));
 });
 
 it("shows the insert glyph by default and tracks mode transitions", () => {
   const editor = makeVimGlyphEditor(() => true);
-  assert.ok(topBorderOf(editor).includes("I"));
+  assert.ok(EffectString.includes(topBorderOf(editor), "I"));
   editor.handleInput("\x1b"); // → normal
-  assert.ok(topBorderOf(editor).includes("N"));
-  assert.ok(!topBorderOf(editor).includes("I"));
+  assert.ok(EffectString.includes(topBorderOf(editor), "N"));
+  assert.ok(!EffectString.includes(topBorderOf(editor), "I"));
   editor.handleInput("v"); // → visual
-  assert.ok(topBorderOf(editor).includes("V"));
-  assert.ok(!topBorderOf(editor).includes("N"));
+  assert.ok(EffectString.includes(topBorderOf(editor), "V"));
+  assert.ok(!EffectString.includes(topBorderOf(editor), "N"));
   editor.handleInput("\x1b"); // → normal
   editor.handleInput("i"); // → insert
-  assert.ok(topBorderOf(editor).includes("I"));
+  assert.ok(EffectString.includes(topBorderOf(editor), "I"));
 });
 
 it("stays glyph-free when vim is off", () => {
   const editor = makeVimGlyphEditor(() => false);
   editor.handleInput("\x1b"); // gated; cannot leave insert
-  assert.ok(!topBorderOf(editor).includes("N"));
-  assert.ok(!topBorderOf(editor).includes("V"));
-  assert.ok(!topBorderOf(editor).includes("I"));
+  assert.ok(!EffectString.includes(topBorderOf(editor), "N"));
+  assert.ok(!EffectString.includes(topBorderOf(editor), "V"));
+  assert.ok(!EffectString.includes(topBorderOf(editor), "I"));
 });
 
 // ---------------------------------------------------------------------------
@@ -454,16 +466,16 @@ const fakeStatus = (full: string, spinner: string) =>
 it("renders an embedded status indicator in the top border", () => {
   const editor = makeEditor();
   editor.setWorkingStatusIndicator(fakeStatus("⠋ Working", "⠋"));
-  assert.ok(topBorderOf(editor).includes("Working"));
+  assert.ok(EffectString.includes(topBorderOf(editor), "Working"));
 });
 
 it("drops the status spinner when it cannot reach its declared floor", () => {
   const editor = makeEditor();
   editor.setWorkingStatusIndicator(fakeStatus("⠋ Working on a long task", "⠋"));
   const top = editor.render(14)[0] ?? "";
-  assert.ok(!top.includes("long task"));
-  assert.ok(!top.includes("⠋"));
-  assert.ok(top.startsWith("╭"));
+  assert.ok(!EffectString.includes(top, "long task"));
+  assert.ok(!EffectString.includes(top, "⠋"));
+  assert.ok(EffectString.startsWith(top, "╭"));
 });
 
 it("keeps the vim glyph and a labelled frame at 8 columns", () => {
@@ -476,16 +488,16 @@ it("keeps the vim glyph and a labelled frame at 8 columns", () => {
   const top = editor.render(8)[0] ?? "";
 
   // Assert: the vim glyph survives and the frame still carries a label.
-  assert.ok(top.includes("N"));
-  assert.ok(top.startsWith("╭───"));
+  assert.ok(EffectString.includes(top, "N"));
+  assert.ok(EffectString.startsWith(top, "╭───"));
 });
 
 it("returns to the plain border after the status indicator clears", () => {
   const editor = makeEditor();
   editor.setWorkingStatusIndicator(fakeStatus("⠋ Working", "⠋"));
-  assert.ok(topBorderOf(editor).includes("Working"));
+  assert.ok(EffectString.includes(topBorderOf(editor), "Working"));
   editor.setWorkingStatusIndicator(undefined);
-  assert.ok(!topBorderOf(editor).includes("Working"));
+  assert.ok(!EffectString.includes(topBorderOf(editor), "Working"));
 });
 
 it("the super-handler spy does not outlive the test that made it", () => {

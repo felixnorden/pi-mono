@@ -1,7 +1,9 @@
+/* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { defineDoc, MemoryStorage, type JsonObject } from "@earendil-works/pi-durable";
-import { Effect } from "effect";
+import { Array as EffectArray, Effect, Schema, String as EffectString, Option } from "effect";
 import { assert, it } from "@effect/vitest";
+import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { join, makeDir, makeTempDir, removePath, writeText } from "../../test-support/platform.ts";
 import { rejects, throws } from "../../test-support/assertions.ts";
 import { stubHostSource, type StubModelSource } from "../../test-support/stub-model-source.ts";
@@ -92,16 +94,19 @@ const promptInput = (skills: readonly string[]) =>
 const host: HostDefaults = { model: { provider: "stub", modelId: "stub-1" }, thinkingLevel: "low" };
 
 const skillFile = (name: string, options: { readonly hidden?: boolean } = {}): string =>
-  [
-    "---",
-    `name: ${name}`,
-    `description: The ${name} skill`,
-    ...((options.hidden ?? false) ? ["disable-model-invocation: true"] : []),
-    "---",
-    "",
-    `${name.toUpperCase()}_BODY_MARKER`,
-    "",
-  ].join("\n");
+  EffectArray.join(
+    [
+      "---",
+      `name: ${name}`,
+      `description: The ${name} skill`,
+      ...((options.hidden ?? false) ? ["disable-model-invocation: true"] : []),
+      "---",
+      "",
+      `${EffectString.toUpperCase(name)}_BODY_MARKER`,
+      "",
+    ],
+    "\n",
+  );
 
 /** A temp root holding `<name>/SKILL.md` for each entry. */
 const skillRoot = async (
@@ -209,7 +214,7 @@ it("an inline definition cannot declare skills", () => {
         tools: ["read"],
         skills: ["alpha"],
       }),
-    (error: unknown) => error instanceof DefinitionFieldNotAllowed && error.field === "skills",
+    (error: unknown) => Schema.is(DefinitionFieldNotAllowed)(error) && error.field === "skills",
   );
 });
 
@@ -221,9 +226,9 @@ it("an unknown skill name fails before any run is claimed", async () => {
     await rejects(
       launch({ kind: "single", agent: "tester", task: "look" }, launchDeps(runtime, definition)),
       (error: unknown) =>
-        error instanceof ToolkitUnresolved &&
-        error.message.includes("gamma") &&
-        error.message.includes("alpha"),
+        Schema.is(ToolkitUnresolved)(error) &&
+        EffectString.includes(error.message, "gamma") &&
+        EffectString.includes(error.message, "alpha"),
     );
     const index = await runtime.snapshot(RunIndexDoc);
     assert.deepStrictEqual(index?.runIds ?? [], []);
@@ -255,7 +260,7 @@ it("an empty catalogue names no available skills", async () => {
   const resolver: ToolkitResolver = {
     availableExtensions: [],
     availableTools: [],
-    availableSkills: skills.all().map((skill) => skill.name),
+    availableSkills: EffectArray.map(skills.all(), (skill) => skill.name),
     extension: () => undefined,
     tool: () => undefined,
     skill: skills.find,
@@ -276,8 +281,8 @@ it("an empty catalogue names no available skills", async () => {
     }),
     resolver,
   ).pipe(Effect.flip, Effect.runPromise);
-  assert.ok(failure instanceof ToolkitUnresolved);
-  assert.ok(failure.message.endsWith("Available skills: (none)."), failure.message);
+  assert.ok(Schema.is(ToolkitUnresolved)(failure));
+  assert.ok(EffectString.endsWith(failure.message, "Available skills: (none)."), failure.message);
 });
 
 it("a child prompt lists only its declared skills", async () => {
@@ -291,10 +296,10 @@ it("a child prompt lists only its declared skills", async () => {
     );
     assert.strictEqual(result.view.status, "answered");
     const prompt = source.requests[0]?.systemPrompt ?? "";
-    assert.ok(prompt.includes("alpha"), prompt);
-    assert.ok(prompt.includes("read tool"), prompt);
-    assert.ok(!prompt.includes("beta"), prompt);
-    assert.ok(!prompt.includes("BETA_BODY_MARKER"), prompt);
+    assert.ok(EffectString.includes(prompt, "alpha"), prompt);
+    assert.ok(EffectString.includes(prompt, "read tool"), prompt);
+    assert.ok(!EffectString.includes(prompt, "beta"), prompt);
+    assert.ok(!EffectString.includes(prompt, "BETA_BODY_MARKER"), prompt);
   } finally {
     await runtime.close();
   }
@@ -311,8 +316,8 @@ it("a skill marked disable-model-invocation is omitted from the prompt", async (
     );
     assert.strictEqual(result.view.status, "answered");
     const prompt = source.requests[0]?.systemPrompt ?? "";
-    assert.ok(prompt.includes("alpha"), prompt);
-    assert.ok(!prompt.includes("gamma"), prompt);
+    assert.ok(EffectString.includes(prompt, "alpha"), prompt);
+    assert.ok(!EffectString.includes(prompt, "gamma"), prompt);
   } finally {
     await runtime.close();
   }
@@ -332,7 +337,7 @@ it("the toolkit document records the names and no bodies", async () => {
       runtime.harness.snapshot(ToolkitDoc, childId as never, context),
     );
     assert.deepStrictEqual(toolkit?.skills, ["alpha"]);
-    assert.ok(!JSON.stringify(toolkit).includes("ALPHA_BODY_MARKER"));
+    assert.ok(!EffectString.includes(jsonText(toolkit), "ALPHA_BODY_MARKER"));
   } finally {
     await runtime.close();
   }
@@ -343,10 +348,12 @@ it("the skills section renders nothing without declared skills", async () => {
     admission: quiet,
     skills: SkillsCatalogue.make(),
   }).registry;
-  const found = registry
-    .snapshot()
-    .sections()
-    .find((entry) => entry.section.key === "skills");
+  const found = Option.getOrUndefined(
+    EffectArray.findFirst(
+      registry.snapshot().sections(),
+      (entry) => entry.section.key === "skills",
+    ),
+  );
   assert.ok(found !== undefined);
   const rendered = await found.section.render(promptInput([]), BACKGROUND_CONTEXT);
   assert.strictEqual(rendered, undefined);
@@ -358,7 +365,8 @@ it("the skills reload hands back its diagnostics when one root cannot be read", 
   const skills = SkillsCatalogue.make({ cwd: root, agentDir: root, skillPaths: [root, missing] });
   const diagnostics = await Effect.runPromise(skills.reload);
   assert.strictEqual(diagnostics.length, 1);
-  assert.ok(diagnostics[0]?.detail.includes(missing), JSON.stringify(diagnostics));
+  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
+  assert.ok(diagnostics[0]?.detail.includes(missing), jsonText(diagnostics));
 });
 
 it("reload sees a skill added since the session opened", async () => {
@@ -366,7 +374,7 @@ it("reload sees a skill added since the session opened", async () => {
   const runtime = await openRuntime(await identityFor("s-1"), [root]);
   try {
     assert.deepStrictEqual(
-      runtime.skills.all().map((skill) => skill.name),
+      EffectArray.map(runtime.skills.all(), (skill) => skill.name),
       ["alpha"],
     );
     await makeDir(join(root, "delta"));
@@ -375,10 +383,10 @@ it("reload sees a skill added since the session opened", async () => {
     await Effect.runPromise(runtime.skills.reload);
 
     assert.deepStrictEqual(
-      runtime.skills.all().map((skill) => skill.name),
+      EffectArray.map(runtime.skills.all(), (skill) => skill.name),
       ["alpha", "delta"],
     );
-    assert.ok(runtime.skills.all().every((skill) => !("body" in skill)));
+    assert.ok(EffectArray.every(runtime.skills.all(), (skill) => !("body" in skill)));
   } finally {
     await runtime.close();
   }
@@ -416,7 +424,7 @@ it("a reopened session sees the new skill and keeps declared names", async () =>
       second.harness.snapshot(ToolkitDoc, childId as never, context),
     );
     assert.deepStrictEqual(toolkit?.skills, ["alpha"]);
-    assert.ok(second.skills.all().some((skill) => skill.name === "delta"));
+    assert.ok(EffectArray.some(second.skills.all(), (skill) => skill.name === "delta"));
   } finally {
     await second.close();
   }
@@ -447,8 +455,12 @@ it("a viewer resolves the skills section from its own registry", async () => {
     const conversation = await viewer.harness.conversation(childId as never, BACKGROUND_CONTEXT);
     assert.ok(conversation !== undefined);
     const agent = await conversation.agent(BACKGROUND_CONTEXT);
-    assert.ok(agent.extensions.some((extension) => extension.name === SKILLS_EXTENSION));
-    const skills = agent.sections.find((entry) => entry.key === "skills");
+    assert.ok(
+      EffectArray.some(agent.extensions, (extension) => extension.name === SKILLS_EXTENSION),
+    );
+    const skills = Option.getOrUndefined(
+      EffectArray.findFirst(agent.sections, (entry) => entry.key === "skills"),
+    );
     assert.ok(skills !== undefined);
     // The viewer scanned no roots: the section exists but resolves nothing.
     assert.strictEqual(await skills.render(promptInput(["alpha"]), BACKGROUND_CONTEXT), undefined);

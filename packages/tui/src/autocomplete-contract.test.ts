@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Result } from "effect";
+import { Array as EffectArray, Result, String as EffectString } from "effect";
 import { SelectList } from "@earendil-works/pi-tui";
 import {
   decodeAutocompleteInternals,
@@ -85,7 +85,7 @@ it("inspect reports a non-empty issue with the field path on a mismatch", () => 
   assert.strictEqual(Result.isFailure(inspection), true);
   if (Result.isFailure(inspection)) {
     assert.strictEqual(inspection.failure.length > 0, true);
-    assert.strictEqual(inspection.failure.includes("autocompleteList"), true);
+    assert.strictEqual(EffectString.includes(inspection.failure, "autocompleteList"), true);
   }
 });
 
@@ -112,7 +112,7 @@ it("accepts a real SelectList instance (prototype render) and preserves identity
     const lines = inspection.success.autocompleteList?.render(20) ?? [];
     assert.strictEqual(lines.length > 0, true);
     assert.strictEqual(
-      lines.some((line) => line.includes("A")),
+      EffectArray.some(lines, (line) => EffectString.includes(line, "A")),
       true,
     );
   }

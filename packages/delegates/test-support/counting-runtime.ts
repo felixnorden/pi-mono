@@ -1,4 +1,4 @@
-import { Effect, Layer } from "effect";
+import { Array as EffectArray, Effect, Layer } from "effect";
 import type { SessionRuntime } from "../src/runtime/session.ts";
 
 export interface SnapshotRead {
@@ -43,7 +43,10 @@ export const countingRuntime = (runtime: SessionRuntime): CountingRuntime => {
     runtime: proxy,
     reads,
     count: (kind, key) =>
-      reads.filter((read) => read.kind === kind && (key === undefined || read.key === key)).length,
+      EffectArray.filter(
+        reads,
+        (read) => read.kind === kind && (key === undefined || read.key === key),
+      ).length,
   };
 };
 
