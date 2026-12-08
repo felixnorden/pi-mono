@@ -1,6 +1,7 @@
 // The round-trip test is its own entry point: it builds one config layer for one
 // scenario and provides it there, which is the pattern the rule allows.
 /* oxlint-disable effecttsgo/strict-effect-provide */
+/* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { assert, it } from "@effect/vitest";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import {

@@ -1,6 +1,7 @@
 // Each test is its own entry point: it builds a fresh layer for one scenario and
 // runs its effects inside it, so providing there is the pattern the rule allows.
 /* oxlint-disable effecttsgo/strict-effect-provide */
+/* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { assert, it } from "@effect/vitest";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import { extensionApiDouble } from "../../test-support/doubles.ts";
