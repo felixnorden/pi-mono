@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/node-builtin-import -- the test reads the tree outside the runtime graph */
 import { expect, it } from "@effect/vitest";
 import { readdirSync } from "node:fs";
 import { join, relative } from "node:path";

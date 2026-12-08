@@ -1,4 +1,5 @@
 import { expect, it } from "@effect/vitest";
+/* oxlint-disable-next-line effecttsgo/node-builtin-import -- the test runs a child process outside the runtime graph */
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createVitest } from "vitest/node";

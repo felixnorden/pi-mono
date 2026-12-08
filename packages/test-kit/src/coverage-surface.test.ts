@@ -1,4 +1,5 @@
 import { expect, it } from "@effect/vitest";
+/* oxlint-disable-next-line effecttsgo/node-builtin-import -- the test reads the tree outside the runtime graph */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createVitest } from "vitest/node";

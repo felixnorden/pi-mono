@@ -6,6 +6,7 @@ import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { Effect, PlatformError, Result, Schema } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+/* oxlint-disable-next-line effecttsgo/node-builtin-import -- the test joins a path outside the runtime graph */
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";

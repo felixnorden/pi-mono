@@ -3,6 +3,7 @@
 /* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, beforeEach, it, vi } from "@effect/vitest";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
+/* oxlint-disable-next-line effecttsgo/node-builtin-import -- the test reads the tree outside the runtime graph */
 import { readFileSync } from "node:fs";
 import { Effect } from "effect";
 import { footerCtxDouble, stubChromePort } from "../../test-support/doubles.ts";

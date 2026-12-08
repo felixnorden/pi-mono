@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/node-builtin-import -- the test reads the tree outside the runtime graph */
 import { assert, describe, it } from "@effect/vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

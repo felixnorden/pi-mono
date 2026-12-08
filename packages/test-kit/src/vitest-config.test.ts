@@ -1,5 +1,6 @@
 import { baseTestConfig, FALLBACK_RUNS, PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit/vitest";
 import { expect, it } from "@effect/vitest";
+/* oxlint-disable-next-line effecttsgo/node-builtin-import -- the test reads the tree outside the runtime graph */
 import { readFileSync } from "node:fs";
 
 it("the policy subpath exports the run budget and the shared fragment unchanged", () => {

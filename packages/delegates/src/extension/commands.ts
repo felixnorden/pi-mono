@@ -1,4 +1,5 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+/* oxlint-disable-next-line effecttsgo/node-builtin-import -- a slash-command viewer runs outside the Effect runtime */
 import { join } from "node:path";
 import type { AgentDefinition } from "../domain/definitions.ts";
 import { viewSession, type RunView, type SessionView } from "../domain/view.ts";

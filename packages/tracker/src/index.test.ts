@@ -28,6 +28,7 @@ import { Effect, Layer, Schema } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import { trackerApiDouble, trackerCtxDouble } from "../test-support/doubles.ts";
+/* oxlint-disable-next-line effecttsgo/node-builtin-import -- the test joins a path outside the runtime graph */
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {

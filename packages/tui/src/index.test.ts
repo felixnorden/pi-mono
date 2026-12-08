@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/node-builtin-import -- the test reads the tree outside the runtime graph */
 import { afterEach, assert, it, vi } from "@effect/vitest";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import { mkdtempSync, rmSync } from "node:fs";

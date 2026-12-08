@@ -6,6 +6,7 @@ import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import { Effect, Schema } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+/* oxlint-disable-next-line effecttsgo/node-builtin-import -- the test joins a path outside the runtime graph */
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_CONFIG, TuiConfigService, type TuiConfig } from "../config.ts";

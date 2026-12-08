@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/node-builtin-import -- an eval CLI that runs outside the runtime graph */
 /**
  * Harvest the smart-compaction eval corpus from real Pi sessions.
  *

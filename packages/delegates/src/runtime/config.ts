@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/node-builtin-import -- a synchronous helper or host callback, with no Effect runtime to take Path or FileSystem from */
 import { Predicate } from "effect";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";

@@ -7,6 +7,7 @@ import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { makeBorderedBox, VimRouter } from "@ftrdotdev/pi-tui";
 import { Effect, Layer, Match, Option, Result } from "effect";
+/* oxlint-disable-next-line effecttsgo/node-builtin-import -- the tracker tool entry joins a path on a sync path */
 import { join } from "node:path";
 import { CompletionObserver } from "./compaction/completion.ts";
 import { DECISION_CUSTOM_TYPE, encodeDecisionRecord } from "./compaction/decision-record.ts";

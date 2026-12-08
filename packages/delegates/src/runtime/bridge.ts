@@ -1,5 +1,6 @@
 import type { Context } from "@earendil-works/chord/context";
 import { ReadOnlySession, SessionFailed } from "@earendil-works/pi-durable";
+/* oxlint-disable-next-line effecttsgo/node-builtin-import -- the run-id hash is computed on a sync path with no Effect runtime */
 import { createHash } from "node:crypto";
 import { Context as EffectContext, Effect, Layer, Predicate, Ref, Schema } from "effect";
 

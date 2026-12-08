@@ -1,3 +1,4 @@
+/* oxlint-disable-next-line effecttsgo/node-builtin-import -- `getConfigPath` is a pure resolver with no Effect runtime */
 import { dirname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { Context, Effect, Layer, Result, Schema } from "effect";

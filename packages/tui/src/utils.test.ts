@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/node-builtin-import -- the test reads the tree outside the runtime graph */
 /* oxlint-disable effecttsgo/process-env -- these tests pin the home the runner started with, so they read the live environment */
 import { afterEach, assert, it, vi } from "@effect/vitest";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";

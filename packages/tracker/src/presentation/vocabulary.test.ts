@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/node-builtin-import -- the test reads the tree outside the runtime graph */
 /**
  * The copy pass's guard: every string a user or the model reads uses the
  * vocabulary table's words, and no rendered string uses an internal word. The

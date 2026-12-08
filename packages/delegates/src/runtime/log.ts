@@ -1,5 +1,6 @@
 import type { Report } from "@earendil-works/pi-durable";
 import { Context, DateTime, Layer } from "effect";
+/* oxlint-disable-next-line effecttsgo/node-builtin-import -- a log sink is synchronous by contract */
 import { appendFileSync } from "node:fs";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";

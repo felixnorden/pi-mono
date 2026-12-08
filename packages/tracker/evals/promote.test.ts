@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+/* oxlint-disable-next-line effecttsgo/node-builtin-import -- the test reads the tree outside the runtime graph */
 import { readFileSync } from "node:fs";
 import { ACCEPTED_RULES } from "../src/compaction/rules.ts";
 import {

@@ -3,6 +3,7 @@
 /* oxlint-disable effecttsgo/process-env -- these tests pin what the live process environment held, so they read it directly */
 /* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it, vi } from "@effect/vitest";
+/* oxlint-disable-next-line effecttsgo/node-builtin-import -- the test joins a path outside the runtime graph */
 import { join } from "node:path";
 import { Effect, Layer, Path, PlatformError } from "effect";
 import * as FileSystem from "effect/FileSystem";
