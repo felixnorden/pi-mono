@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { Record as EffectRecord } from "effect";
+import { Array as EffectArray, Record as EffectRecord } from "effect";
 import { jsonValue } from "@ftrdotdev/pi-test-kit";
 /* oxlint-disable-next-line effecttsgo/node-builtin-import -- the test reads the tree outside the runtime graph */
 import { readFileSync } from "node:fs";
@@ -13,20 +13,23 @@ const manifests = (): readonly {
   readonly path: string;
   readonly json: Record<string, unknown>;
 }[] =>
-  [
-    "package.json",
-    "packages/test-kit/package.json",
-    "packages/tui/package.json",
-    "packages/inquiry/package.json",
-    "packages/tracker/package.json",
-    "packages/qrspi/package.json",
-  ].map((path) => ({
-    path,
-    json: jsonValue(readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8")) as Record<
-      string,
-      unknown
-    >,
-  }));
+  EffectArray.map(
+    [
+      "package.json",
+      "packages/test-kit/package.json",
+      "packages/tui/package.json",
+      "packages/inquiry/package.json",
+      "packages/tracker/package.json",
+      "packages/qrspi/package.json",
+    ],
+    (path) => ({
+      path,
+      json: jsonValue(readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8")) as Record<
+        string,
+        unknown
+      >,
+    }),
+  );
 
 it("the coverage surface is one root provider over the package source trees", async () => {
   const vitest = await createVitest({ root: REPOSITORY_ROOT, watch: false });

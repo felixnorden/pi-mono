@@ -3,7 +3,7 @@ import { expect, it } from "@effect/vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { String as EffectString } from "effect";
+import { Array as EffectArray, String as EffectString } from "effect";
 
 const PACKAGES_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const SKIP = new Set(["node_modules", ".git", ".worktrees", "coverage"]);
@@ -22,29 +22,34 @@ const testFiles = (dir: string, found: string[] = []): string[] => {
 
 /** The runner modules a file imports. */
 const runnersOf = (source: string): string[] =>
-  RUNNER_MODULES.filter((module) => EffectString.includes(source, `from "${module}"`));
+  EffectArray.filter(RUNNER_MODULES, (module) => EffectString.includes(source, `from "${module}"`));
 
 it("every test file imports at most one runner module", () => {
-  const violations = testFiles(PACKAGES_ROOT)
-    .map((path) => ({ path, runners: runnersOf(readFileSync(path, "utf8")) }))
-    .filter((entry) => entry.runners.length > 1)
-    .map(
-      (entry) =>
-        `${EffectString.replace(entry.path, `${PACKAGES_ROOT}/`, "")}: ${entry.runners.join(", ")}`,
-    );
+  const violations = EffectArray.map(
+    EffectArray.filter(
+      EffectArray.map(testFiles(PACKAGES_ROOT), (path) => ({
+        path,
+        runners: runnersOf(readFileSync(path, "utf8")),
+      })),
+      (entry) => entry.runners.length > 1,
+    ),
+    (entry) =>
+      `${EffectString.replace(entry.path, `${PACKAGES_ROOT}/`, "")}: ${EffectArray.join(entry.runners, ", ")}`,
+  );
 
   expect(violations).toEqual([]);
 });
 
 it("no file asserts with both expect and node:assert", () => {
-  const violations = testFiles(PACKAGES_ROOT)
-    .filter((path) => {
+  const violations = EffectArray.map(
+    EffectArray.filter(testFiles(PACKAGES_ROOT), (path) => {
       const source = readFileSync(path, "utf8");
       const usesExpect = /\bexpect\(/.test(source);
       const importsNodeAssert = /from "node:assert(\/strict)?"/.test(source);
       return usesExpect && importsNodeAssert;
-    })
-    .map((path) => EffectString.replace(path, `${PACKAGES_ROOT}/`, ""));
+    }),
+    (path) => EffectString.replace(path, `${PACKAGES_ROOT}/`, ""),
+  );
 
   expect(violations).toEqual([]);
 });

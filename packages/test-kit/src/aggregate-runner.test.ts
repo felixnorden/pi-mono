@@ -3,6 +3,7 @@ import { expect, it } from "@effect/vitest";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createVitest } from "vitest/node";
+import { Array as EffectArray } from "effect";
 
 const KIT_DIR = fileURLToPath(new URL("..", import.meta.url));
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
@@ -30,8 +31,12 @@ it("a root run that selects no project fails", () => {
 it("the root configuration names the six unit projects and nothing else", async () => {
   const vitest = await createVitest({ root: REPOSITORY_ROOT, watch: false });
   try {
-    expect(vitest.projects.map((project) => project.name).sort()).toEqual(UNIT_PROJECTS);
-    expect(vitest.projects.map((project) => project.name)).not.toContain("tracker-evals");
+    expect(EffectArray.map(vitest.projects, (project) => project.name).sort()).toEqual(
+      UNIT_PROJECTS,
+    );
+    expect(EffectArray.map(vitest.projects, (project) => project.name)).not.toContain(
+      "tracker-evals",
+    );
     expect(vitest.config.passWithNoTests).toBe(false);
   } finally {
     await vitest.close();

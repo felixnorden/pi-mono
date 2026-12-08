@@ -376,6 +376,7 @@ export const componentsOf = (list: DependencyList): ComponentInfo => {
     Graph.weaklyConnectedComponents(graph),
     // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the comparator is a domain ranking, not an `Order`
     (component) =>
+      // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the comparator is a domain ranking, not an `Order`
       EffectArray.map(component, Number).toSorted((a, b) => rankOf(a) - rankOf(b) || a - b),
     // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the comparator is a domain ranking, not an `Order`
   ).toSorted((a, b) => rankOf(firstOf(a)) - rankOf(firstOf(b)) || firstOf(a) - firstOf(b));
