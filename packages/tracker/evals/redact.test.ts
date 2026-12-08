@@ -1,9 +1,10 @@
 import { assert, it } from "@effect/vitest";
 import { makeRedactionTally, redact, redactPath, redactWith } from "./redact.ts";
-import { String as EffectString } from "effect";
+import { Array as EffectArray, String as EffectString } from "effect";
 
 /** The rule names that fired, in order. */
-const rulesOf = (text: string): readonly string[] => redact(text).hits.map((hit) => hit.rule);
+const rulesOf = (text: string): readonly string[] =>
+  EffectArray.map(redact(text).hits, (hit) => hit.rule);
 
 it("redacts an encoded session directory whose project folder has a space", () => {
   const result = redact("--Users-someone-Downloads-Archer Book Project--/log.jsonl");

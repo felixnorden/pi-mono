@@ -4,7 +4,7 @@ import { readdirSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createVitest } from "vitest/node";
-import { String as EffectString } from "effect";
+import { Array as EffectArray, String as EffectString } from "effect";
 
 const PACKAGE_ROOT = fileURLToPath(new URL("..", import.meta.url));
 
@@ -25,7 +25,7 @@ const EVAL_CONFIG = fileURLToPath(new URL("../evals/vitest.config.ts", import.me
 const unitSpecs = async (): Promise<readonly string[]> => {
   const vitest = await createVitest({ root: PACKAGE_ROOT, watch: false });
   try {
-    return (await vitest.globTestSpecifications()).map((spec) => spec.moduleId);
+    return EffectArray.map(await vitest.globTestSpecifications(), (spec) => spec.moduleId);
   } finally {
     await vitest.close();
   }
@@ -39,7 +39,10 @@ const evalSpecs = async () => {
   });
   try {
     const specs = await vitest.globTestSpecifications();
-    return { ids: specs.map((spec) => spec.moduleId), config: vitest.projects.at(0)?.config };
+    return {
+      ids: EffectArray.map(specs, (spec) => spec.moduleId),
+      config: vitest.projects.at(0)?.config,
+    };
   } finally {
     await vitest.close();
   }
@@ -49,10 +52,14 @@ it("the unit project's file set is the source tree, and nothing else", async () 
   const vitest = await createVitest({ root: PACKAGE_ROOT, watch: false });
   try {
     const specs = await vitest.globTestSpecifications();
-    const collected = specs.map((spec) => relative(PACKAGE_ROOT, spec.moduleId)).sort();
+    const collected = EffectArray.map(specs, (spec) =>
+      relative(PACKAGE_ROOT, spec.moduleId),
+    ).sort();
 
     expect(collected).toEqual(walkTests("src").sort());
-    expect(specs.some((spec) => EffectString.includes(spec.moduleId, "/evals/"))).toBe(false);
+    expect(EffectArray.some(specs, (spec) => EffectString.includes(spec.moduleId, "/evals/"))).toBe(
+      false,
+    );
     expect(vitest.projects.at(0)?.config.name).toBe("tracker");
   } finally {
     await vitest.close();
@@ -63,7 +70,7 @@ it("the eval project collects exactly the eval tree and keeps isolation", async 
   const { ids, config } = await evalSpecs();
 
   expect(ids).toHaveLength(22);
-  expect(ids.every((id) => EffectString.includes(id, "/evals/"))).toBe(true);
+  expect(EffectArray.every(ids, (id) => EffectString.includes(id, "/evals/"))).toBe(true);
   expect(config?.name).toBe("tracker-evals");
   expect(config?.isolate).toBe(true);
   expect(config?.include).toEqual(["**/*.test.ts"]);
@@ -73,5 +80,5 @@ it("the two projects are disjoint", async () => {
   const unit = new Set(await unitSpecs());
   const { ids } = await evalSpecs();
 
-  expect(ids.filter((id) => unit.has(id))).toEqual([]);
+  expect(EffectArray.filter(ids, (id) => unit.has(id))).toEqual([]);
 });

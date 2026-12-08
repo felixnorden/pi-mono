@@ -1,4 +1,11 @@
-import { Effect, Option, Result, Schema, String as EffectString } from "effect";
+import {
+  Array as EffectArray,
+  Effect,
+  Option,
+  Result,
+  Schema,
+  String as EffectString,
+} from "effect";
 
 /**
  * Domain model for the tracker extension.
@@ -188,13 +195,13 @@ const migrateList = (list: TodoList): TodoList => {
       name: list.name,
       markerId: list.markerId,
       strict: list.strict,
-      items: list.items.map((item, index) => withId(item, index + 1)),
+      items: EffectArray.map(list.items, (item, index) => withId(item, index + 1)),
       nextItemId: list.items.length + 1,
     });
   }
-  const highest = list.items.reduce((max, item) => Math.max(max, item.id), 0);
+  const highest = EffectArray.reduce(list.items, 0, (max, item) => Math.max(max, item.id));
   let counter = Math.max(list.nextItemId, highest + 1);
-  const items = list.items.map((item) => {
+  const items = EffectArray.map(list.items, (item) => {
     if (item.id !== LEGACY_ITEM_COUNTER) return item;
     // A stray unassigned id (hand-edited snapshot): hand out a fresh one
     // rather than leave an item no reference can reach.
@@ -218,7 +225,7 @@ const migrateList = (list: TodoList): TodoList => {
  */
 export const migrateState = (state: TrackerState): TrackerState =>
   TrackerState.make({
-    lists: state.lists.map(migrateList),
+    lists: EffectArray.map(state.lists, migrateList),
     activeListId: state.activeListId,
     nextListId: state.nextListId,
   });
@@ -232,7 +239,7 @@ export const migrateState = (state: TrackerState): TrackerState =>
  * session.
  */
 const normalizeItem = (item: unknown): unknown => {
-  if (typeof item !== "object" || item === null || Array.isArray(item)) return item;
+  if (typeof item !== "object" || item === null || EffectArray.isArray(item)) return item;
   const record = item as Record<string, unknown>;
   const next: Record<string, unknown> = { ...record };
   let changed = false;
@@ -258,21 +265,21 @@ const normalizeItem = (item: unknown): unknown => {
  * the schema still reports the real error for malformed input.
  */
 const normalizeSnapshot = (snapshot: unknown): unknown => {
-  if (typeof snapshot !== "object" || snapshot === null || Array.isArray(snapshot)) {
+  if (typeof snapshot !== "object" || snapshot === null || EffectArray.isArray(snapshot)) {
     return snapshot;
   }
   const state = snapshot as Record<string, unknown>;
-  if (!Array.isArray(state.lists)) return snapshot;
+  if (!EffectArray.isArray(state.lists)) return snapshot;
   let changed = false;
-  const lists = state.lists.map((list) => {
-    if (typeof list !== "object" || list === null || Array.isArray(list)) return list;
+  const lists = EffectArray.map(state.lists, (list) => {
+    if (typeof list !== "object" || list === null || EffectArray.isArray(list)) return list;
     const record = list as Record<string, unknown>;
     const next: Record<string, unknown> = { ...record };
     let listChanged = false;
     const rawItems = record.items;
-    if (Array.isArray(rawItems)) {
-      const items = rawItems.map(normalizeItem);
-      if (items.some((item, index) => item !== rawItems[index])) {
+    if (EffectArray.isArray(rawItems)) {
+      const items = EffectArray.map(rawItems, normalizeItem);
+      if (EffectArray.some(items, (item, index) => item !== rawItems[index])) {
         next.items = items;
         listChanged = true;
       }

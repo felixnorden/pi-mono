@@ -1,4 +1,9 @@
-import { Result, Record as EffectRecord, String as EffectString } from "effect";
+import {
+  Array as EffectArray,
+  Result,
+  Record as EffectRecord,
+  String as EffectString,
+} from "effect";
 import { describe, expect, it } from "vitest";
 import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { compile } from "@earendil-works/pi-schema";
@@ -399,7 +404,7 @@ describe("validateTrackerCall (error-nudging layer)", () => {
 
   /** Every `description` string in the parameter schema, in declaration order. */
   const schemaDescriptions = (value: unknown, collected: string[] = []): string[] => {
-    if (Array.isArray(value)) {
+    if (EffectArray.isArray(value)) {
       for (const entry of value) schemaDescriptions(entry, collected);
       return collected;
     }
@@ -415,15 +420,19 @@ describe("validateTrackerCall (error-nudging layer)", () => {
     // The description stopped repeating the field shapes, so the guard follows
     // the title rule to its new home instead of dropping it.
     const fields = schemaDescriptions(TRACKER_TOOL_METADATA.parameters);
-    expect(fields.some((text) => EffectString.includes(text, "one short action line"))).toBe(true);
-    expect(fields.some((text) => EffectString.includes(text, "max 200 characters"))).toBe(true);
+    expect(
+      EffectArray.some(fields, (text) => EffectString.includes(text, "one short action line")),
+    ).toBe(true);
+    expect(
+      EffectArray.some(fields, (text) => EffectString.includes(text, "max 200 characters")),
+    ).toBe(true);
   });
 
   it("nudges on unknown actions and non-object args", () => {
     const unknown = validateTrackerCall({ action: "bogus" });
     expect(accepted(unknown)).toBe(false);
     expect(refusal(unknown)).toContain("bogus");
-    expect(refusal(unknown)).toContain(TOOL_ACTIONS.join(", "));
+    expect(refusal(unknown)).toContain(EffectArray.join(TOOL_ACTIONS, ", "));
     expect(accepted(validateTrackerCall("nope"))).toBe(false);
     expect(accepted(validateTrackerCall(undefined))).toBe(false);
     expect(accepted(validateTrackerCall([1]))).toBe(false);
@@ -720,7 +729,7 @@ describe("blockedDoneNote (advisory done-blocked guard)", () => {
           id: 1,
           name: "Work",
           nextItemId: deps.length + 1,
-          items: deps.map((itemDeps, index) =>
+          items: EffectArray.map(deps, (itemDeps, index) =>
             TodoItem.make({
               id: index + 1,
               title: `item ${index + 1}`,

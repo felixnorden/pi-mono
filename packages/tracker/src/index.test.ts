@@ -46,6 +46,7 @@ import {
 import tracker from "./index.ts";
 import { SettleDecider, type SettleDecision } from "./compaction/settle.ts";
 import type { TrackerToolDetails, TrackerToolParams } from "./presentation/tool-metadata.ts";
+import { Array as EffectArray } from "effect";
 
 /**
  * The variable `getAgentDir()` reads. Pi 1.0.2 does not re-export the
@@ -324,9 +325,10 @@ const identityTheme = themeDouble();
 /** Render a tool call through the registered `renderCall`. */
 const renderCallText = (harness: Harness, args: unknown): string =>
   EffectString.replace(
-    harness.tool.renderCall!(args as never, identityTheme, harness.ctx as never)
-      .render(400)
-      .join("\n"),
+    EffectArray.join(
+      harness.tool.renderCall!(args as never, identityTheme, harness.ctx as never).render(400),
+      "\n",
+    ),
     /\s+/g,
     " ",
   );
@@ -338,14 +340,15 @@ const renderList = (
   expanded: boolean,
 ): string =>
   EffectString.replace(
-    harness.tool.renderResult!(
-      result,
-      { expanded, isPartial: false },
-      identityTheme,
-      harness.ctx as never,
-    )
-      .render(400)
-      .join("\n"),
+    EffectArray.join(
+      harness.tool.renderResult!(
+        result,
+        { expanded, isPartial: false },
+        identityTheme,
+        harness.ctx as never,
+      ).render(400),
+      "\n",
+    ),
     /\s+/g,
     " ",
   );
@@ -358,7 +361,7 @@ const renderList = (
 const captureConsole = async (body: () => Promise<unknown>): Promise<string[]> => {
   const lines: string[] = [];
   const record = (...args: unknown[]) => {
-    lines.push(args.map(String).join(" "));
+    lines.push(EffectArray.join(EffectArray.map(args, String), " "));
   };
   vi.spyOn(console, "log").mockImplementation(record);
   vi.spyOn(console, "error").mockImplementation(record);
@@ -537,7 +540,7 @@ describe("tracker tool bridge", () => {
     overlay.handleInput("m");
     await harness.settled();
 
-    expect(overlay.render(120).join("\n")).toContain("outside the active group");
+    expect(EffectArray.join(overlay.render(120), "\n")).toContain("outside the active group");
   });
 
   it("prints bare item ids in the list rows, the ready line and the next line", async () => {
@@ -873,6 +876,7 @@ describe("tracker tool bridge", () => {
     const last = harness.appends.at(-1) as {
       lists: Array<{ items: Array<{ done: boolean }> }>;
     };
+    // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
     expect(last.lists[0]?.items.map((item) => item.done)).toEqual([true, true]);
 
     const text = textOf(await run(harness, { action: "list" }));
@@ -1357,13 +1361,16 @@ describe("tracker smart-compaction bridge", () => {
     });
 
     const result = await run(harness, { action: "update_items", item_id: "Work:1", done: true });
-    const appendsBefore = harness.appendTypes.filter((type) => type === "tracker/state").length;
+    const appendsBefore = EffectArray.filter(
+      harness.appendTypes,
+      (type) => type === "tracker/state",
+    ).length;
 
     await harness.settle();
 
-    expect(harness.appendTypes.filter((type) => type === "tracker/state")).toHaveLength(
-      appendsBefore,
-    );
+    expect(
+      EffectArray.filter(harness.appendTypes, (type) => type === "tracker/state"),
+    ).toHaveLength(appendsBefore);
     expect(textOf(result)).toBe("Updated 1 item: #1 (completed)");
   });
 

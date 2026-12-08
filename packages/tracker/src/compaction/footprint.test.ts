@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Effect, Record as EffectRecord } from "effect";
+import { Array as EffectArray, Effect, Record as EffectRecord } from "effect";
 import { fingerprintOf, type FileProbe } from "./observations.ts";
 import { makeFootprintRecorder, newSideSpans, pendingOf, type ToolEvent } from "./footprint.ts";
 
@@ -28,7 +28,7 @@ const write = (path: string, patch: string): ToolEvent => ({
 });
 
 const paths = (entries: readonly { readonly path: string }[]): readonly string[] =>
-  entries.map((entry) => entry.path);
+  EffectArray.map(entries, (entry) => entry.path);
 
 // ---------------------------------------------------------------------------
 // Projection

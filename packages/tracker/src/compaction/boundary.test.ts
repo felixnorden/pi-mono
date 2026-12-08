@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Record as EffectRecord } from "effect";
+import { Array as EffectArray, Record as EffectRecord } from "effect";
 import { TodoItem, TodoList } from "../core/domain.ts";
 import { buildView } from "../core/view.ts";
 import { firstBoundaryOutcome, boundaryOutcome, writesSurvive } from "./boundary.ts";
@@ -15,9 +15,10 @@ import {
 const probeOf = (files: Readonly<Record<string, string>>): FileProbe => ({
   read: (path) => files[path],
   findSymbol: (symbol) =>
-    EffectRecord.toEntries(files)
-      .filter(([, text]) => containsSymbol(text, symbol))
-      .map(([path]) => path),
+    EffectArray.map(
+      EffectArray.filter(EffectRecord.toEntries(files), ([, text]) => containsSymbol(text, symbol)),
+      ([path]) => path,
+    ),
 });
 
 interface ItemSpec {
@@ -34,13 +35,13 @@ const listOf = (name: string, specs: readonly ItemSpec[]): TodoList =>
     id: 1,
     name,
     nextItemId: specs.length + 1,
-    items: specs.map((spec) =>
+    items: EffectArray.map(specs, (spec) =>
       TodoItem.make({
         id: spec.id,
         title: `item ${spec.id}`,
         done: spec.done ?? false,
-        deps: (spec.deps ?? []).map((id) => `${name}:${id}`),
-        groups: (spec.groups ?? []).map((id) => `${name}:${id}`),
+        deps: EffectArray.map(spec.deps ?? [], (id) => `${name}:${id}`),
+        groups: EffectArray.map(spec.groups ?? [], (id) => `${name}:${id}`),
         refs: [...(spec.refs ?? [])],
       }),
     ),

@@ -1,4 +1,4 @@
-import { Option } from "effect";
+import { Array as EffectArray, Option } from "effect";
 import { formatItemRef, parseItemRef } from "../core/deps.ts";
 import type { DeclaredProduct, DeclaredReference } from "../core/domain.ts";
 import type { PendingCompletion } from "./completion.ts";
@@ -88,11 +88,14 @@ export const selectSubject = (input: {
 
   const ordered = [
     ...(refs.includes(input.markerRef) ? [input.markerRef] : []),
-    ...refs.filter((ref) => ref !== input.markerRef),
+    ...EffectArray.filter(refs, (ref) => ref !== input.markerRef),
   ];
   const members = ordered.slice(0, Math.max(1, input.cap));
   const memberIds = new Set(
-    refs.map((ref) => refId(ref, list.name)).filter((id): id is number => id !== undefined),
+    EffectArray.filter(
+      EffectArray.map(refs, (ref) => refId(ref, list.name)),
+      (id): id is number => id !== undefined,
+    ),
   );
 
   // Who depends on whom, from the stored refs. The walk starts at the completed
@@ -120,24 +123,32 @@ export const selectSubject = (input: {
     }
   }
 
-  const completed: CompletedItem[] = input.completion.completedItemIds.flatMap((id) => {
-    const item = list.items.find((candidate) => candidate.id === id);
-    if (item === undefined) return [];
-    return [
-      {
-        ref: formatItemRef(list.name, id),
-        text: item.title,
-        ...(item.description === undefined || item.description.length === 0
-          ? {}
-          : { description: item.description }),
-      },
-    ];
-  });
+  const completed: CompletedItem[] = EffectArray.flatMap(
+    input.completion.completedItemIds,
+    (id) => {
+      const item = Option.getOrUndefined(
+        EffectArray.findFirst(list.items, (candidate) => candidate.id === id),
+      );
+      if (item === undefined) return [];
+      return [
+        {
+          ref: formatItemRef(list.name, id),
+          text: item.title,
+          ...(item.description === undefined || item.description.length === 0
+            ? {}
+            : { description: item.description }),
+        },
+      ];
+    },
+  );
 
   const candidates: CompactionCandidate[] = [];
   for (const ref of members) {
     const id = refId(ref, list.name);
-    const item = id === undefined ? undefined : list.items.find((entry) => entry.id === id);
+    const item =
+      id === undefined
+        ? undefined
+        : Option.getOrUndefined(EffectArray.findFirst(list.items, (entry) => entry.id === id));
     if (item === undefined || id === undefined) continue;
     candidates.push({
       class: dependent.has(id) ? "dependent-successor" : "ready-queue",
@@ -158,7 +169,7 @@ export const selectSubject = (input: {
     chunk: {
       name: list.name,
       // Every judged member resolves (a non-resolving ref was skipped above).
-      members: candidates.map((candidate) => formatItemRef(list.name, candidate.id)),
+      members: EffectArray.map(candidates, (candidate) => formatItemRef(list.name, candidate.id)),
       remaining: refs.length,
       ordinal: input.ordinal,
     },

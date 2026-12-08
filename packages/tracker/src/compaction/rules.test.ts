@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Record as EffectRecord } from "effect";
+import { Array as EffectArray, Record as EffectRecord } from "effect";
 import { jsonText } from "@ftrdotdev/pi-test-kit";
 import type { CompactionCandidate } from "./candidate.ts";
 import {
@@ -198,9 +198,10 @@ const candidateOf = (overrides: Partial<CompactionCandidate>): CompactionCandida
 const probeOf = (files: Readonly<Record<string, string>>): FileProbe => ({
   read: (path) => files[path],
   findSymbol: (symbol) =>
-    EffectRecord.toEntries(files)
-      .filter(([, text]) => containsSymbol(text, symbol))
-      .map(([path]) => path),
+    EffectArray.map(
+      EffectArray.filter(EffectRecord.toEntries(files), ([, text]) => containsSymbol(text, symbol)),
+      ([path]) => path,
+    ),
 });
 
 const footprintWith = (overrides: Partial<BatchFootprint>): BatchFootprint => ({

@@ -1,7 +1,7 @@
 /* oxlint-disable effecttsgo/instance-of-schema -- this file asserts class identity, which a structural check cannot prove */
 import { assert, it } from "@effect/vitest";
 import { jsonText, jsonValue, PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
-import { Effect, Option, Result } from "effect";
+import { Array as EffectArray, Effect, Option, Result } from "effect";
 import { migrationStateArbitrary, trackerStateArbitrary } from "../../test-support/generators.ts";
 import {
   decodeStateEffect,
@@ -80,6 +80,7 @@ it.prop(
 it("encoded snapshots carry item ids, deps, and the list counter", () => {
   const encoded = encodeState(sampleState());
   assert.deepStrictEqual(
+    // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
     encoded.lists[0]?.items.map((i) => [i.id, i.deps]),
     [
       [1, []],
@@ -273,7 +274,7 @@ it.prop(
   { state: migrationStateArbitrary },
   ({ state }) => {
     for (const list of migrateState(state).lists) {
-      assert(list.items.every((item) => item.id >= 1));
+      assert(EffectArray.every(list.items, (item) => item.id >= 1));
     }
   },
   { arbitrary: { runs: PROPERTY_RUNS } },
@@ -284,7 +285,7 @@ it.prop(
   { state: migrationStateArbitrary },
   ({ state }) => {
     for (const list of migrateState(state).lists) {
-      assert(list.nextItemId > Math.max(0, ...list.items.map((item) => item.id)));
+      assert(list.nextItemId > Math.max(0, ...EffectArray.map(list.items, (item) => item.id)));
     }
   },
   { arbitrary: { runs: PROPERTY_RUNS } },

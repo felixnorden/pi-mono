@@ -1,6 +1,6 @@
 /* oxlint-disable effecttsgo/node-builtin-import -- the test reads the tree outside the runtime graph */
 import { assert, describe, it } from "@effect/vitest";
-import { Record as EffectRecord, String as EffectString } from "effect";
+import { Array as EffectArray, Record as EffectRecord, String as EffectString } from "effect";
 import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -57,13 +57,13 @@ const caseOf = (caseId: string, classes: readonly string[]): StoredCase => ({
     ],
   },
   completed: [{ ref: "Work:1", text: "first" }],
-  candidates: classes.map((cls, index) => ({
+  candidates: EffectArray.map(classes, (cls, index) => ({
     ref: `Work:${index + 2}`,
     text: `candidate ${index + 1}`,
     class: cls,
     relationship: "independent of Work:1",
   })),
-  questions: classes.map((_, index) => ({
+  questions: EffectArray.map(classes, (_, index) => ({
     key: `k${index}`,
     instructions: `Question ${index + 1}?`,
     criteria: { "needs-context": "it does", "stands-alone": "it does not" },
@@ -125,15 +125,18 @@ const memoryStore = (): LabelStore & { lines: string[] } => {
 const runOptions = { width: 80, now: () => "2026-10-05T00:00:00.000Z" };
 
 it("skips a malformed label line and a bad label", () => {
-  const text = [
-    jsonText({ caseId: "a", key: "k", label: "needs-context", at: "t" }),
-    "{ not json",
-    jsonText({ caseId: "a", key: "k2", label: "maybe", at: "t" }),
-    jsonText({ caseId: "a", key: "k3", label: "stands-alone", at: "t" }),
-  ].join("\n");
+  const text = EffectArray.join(
+    [
+      jsonText({ caseId: "a", key: "k", label: "needs-context", at: "t" }),
+      "{ not json",
+      jsonText({ caseId: "a", key: "k2", label: "maybe", at: "t" }),
+      jsonText({ caseId: "a", key: "k3", label: "stands-alone", at: "t" }),
+    ],
+    "\n",
+  );
   const records = parseLabels(text);
   assert.deepStrictEqual(
-    records.map((record) => record.key),
+    EffectArray.map(records, (record) => record.key),
     ["k", "k3"],
   );
 });
@@ -152,7 +155,7 @@ it("queues unanswered questions in corpus order", () => {
   const queue = buildQueue(cases, new Map(), { answered });
   assert.strictEqual(queue.length, 2);
   assert.deepStrictEqual(
-    queue[0]!.pending.map((entry) => entry.questionKey),
+    EffectArray.map(queue[0]!.pending, (entry) => entry.questionKey),
     ["k1"],
   );
   assert.strictEqual(queueSize(queue), 2);
@@ -165,7 +168,7 @@ it("filters the queue by candidate class", () => {
     classes: ["dependent-successor"],
   });
   assert.deepStrictEqual(
-    queue[0]!.pending.map((entry) => entry.questionKey),
+    EffectArray.map(queue[0]!.pending, (entry) => entry.questionKey),
     ["k1"],
   );
 });
@@ -320,10 +323,12 @@ it("accepts a suggestion with enter", async () => {
   const result = await runLabeling(queue, store, session, { ...runOptions, suggestions });
   assert.deepStrictEqual(result, { answered: 1, quit: false });
   assert.deepStrictEqual(
-    store.records.map((record) => [record.key, record.label]),
+    EffectArray.map(store.records, (record) => [record.key, record.label]),
     [["k0", "stands-alone"]],
   );
-  assert.ok(output.some((text) => EffectString.includes(text, "suggested: stands-alone")));
+  assert.ok(
+    EffectArray.some(output, (text) => EffectString.includes(text, "suggested: stands-alone")),
+  );
 });
 
 it("reports a missing suggestion instead of guessing", async () => {
@@ -333,10 +338,14 @@ it("reports a missing suggestion instead of guessing", async () => {
   const result = await runLabeling(queue, store, session, runOptions);
   assert.deepStrictEqual(result, { answered: 1, quit: false });
   assert.deepStrictEqual(
-    store.records.map((record) => record.label),
+    EffectArray.map(store.records, (record) => record.label),
     ["needs-context"],
   );
-  assert.ok(output.some((text) => EffectString.includes(text, "no suggestion for this question")));
+  assert.ok(
+    EffectArray.some(output, (text) =>
+      EffectString.includes(text, "no suggestion for this question"),
+    ),
+  );
 });
 
 it("records one answer per keypress", async () => {
@@ -348,14 +357,14 @@ it("records one answer per keypress", async () => {
   const result = await runLabeling(queue, store, session, runOptions);
   assert.deepStrictEqual(result, { answered: 2, quit: false });
   assert.deepStrictEqual(
-    store.records.map((record) => [record.key, record.label]),
+    EffectArray.map(store.records, (record) => [record.key, record.label]),
     [
       ["k0", "needs-context"],
       ["k1", "stands-alone"],
     ],
   );
   assert.strictEqual(store.lines.length, 2);
-  assert.ok(output.some((text) => EffectString.includes(text, PROMPT)));
+  assert.ok(EffectArray.some(output, (text) => EffectString.includes(text, PROMPT)));
 });
 
 it("labels the rest of a case with the answer-all key", async () => {
@@ -370,7 +379,7 @@ it("labels the rest of a case with the answer-all key", async () => {
   const result = await runLabeling(queue, store, scripted(["a"]).session, runOptions);
   assert.strictEqual(result.answered, 3);
   assert.deepStrictEqual(
-    store.records.map((record) => record.label),
+    EffectArray.map(store.records, (record) => record.label),
     ["stands-alone", "stands-alone", "stands-alone"],
   );
 });
@@ -387,7 +396,7 @@ it("skips the rest of a case", async () => {
   const result = await runLabeling(queue, store, scripted(["k", "n"]).session, runOptions);
   assert.strictEqual(result.answered, 1);
   assert.deepStrictEqual(
-    store.records.map((record) => [record.caseId, record.key]),
+    EffectArray.map(store.records, (record) => [record.caseId, record.key]),
     [["b", "k0"]],
   );
 });
@@ -404,7 +413,7 @@ it("undo removes the last answer and asks the question again", async () => {
   assert.strictEqual(store.records[0]!.key, "k0");
   assert.strictEqual(store.records[0]!.label, "stands-alone");
   assert.strictEqual(store.lines.length, 1);
-  assert.ok(output.some((text) => EffectString.includes(text, "undid answer for k0")));
+  assert.ok(EffectArray.some(output, (text) => EffectString.includes(text, "undid answer for k0")));
 });
 
 it("reports a quit and keeps what was answered", async () => {
@@ -433,7 +442,7 @@ it("undo can reach an answer from an earlier run", async () => {
   const result = await runLabeling(queue, store, session, runOptions);
   assert.strictEqual(result.answered, 1);
   assert.deepStrictEqual(
-    store.records.map((record) => [record.key, record.label]),
+    EffectArray.map(store.records, (record) => [record.key, record.label]),
     [["k0", "stands-alone"]],
   );
   assert.strictEqual(store.lines.length, 1);
@@ -445,7 +454,7 @@ it("says nothing to undo when the session has no answers", async () => {
   const { session, output } = scripted(["u", "n"]);
   const result = await runLabeling(queue, store, session, runOptions);
   assert.strictEqual(result.answered, 1);
-  assert.ok(output.some((text) => EffectString.includes(text, "nothing to undo")));
+  assert.ok(EffectArray.some(output, (text) => EffectString.includes(text, "nothing to undo")));
 });
 
 it("skips an unknown key and asks again", async () => {
@@ -454,7 +463,7 @@ it("skips an unknown key and asks again", async () => {
   const { session, output } = scripted(["z", "n"]);
   const result = await runLabeling(queue, store, session, runOptions);
   assert.strictEqual(result.answered, 1);
-  assert.ok(output.some((text) => EffectString.includes(text, "unknown key")));
+  assert.ok(EffectArray.some(output, (text) => EffectString.includes(text, "unknown key")));
 });
 
 it("counts answers by candidate class", () => {
@@ -492,7 +501,7 @@ it("renders prose as markdown and tool traffic as a code block", () => {
 });
 
 it("shows only the newest entries in the compact view", () => {
-  const entries = [1, 2, 3, 4, 5].map((index) => ({
+  const entries = EffectArray.map([1, 2, 3, 4, 5], (index) => ({
     kind: "assistant" as const,
     at: "2026-10-05T00:00:00.000Z",
     text: `entry ${index}`,
@@ -509,7 +518,7 @@ it("shows only the newest entries in the compact view", () => {
 });
 
 it("renders every entry in the full view", () => {
-  const entries = [1, 2, 3, 4, 5].map((index) => ({
+  const entries = EffectArray.map([1, 2, 3, 4, 5], (index) => ({
     kind: "assistant" as const,
     at: "2026-10-05T00:00:00.000Z",
     text: `entry ${index}`,
@@ -532,12 +541,14 @@ it("reprint switches the card to the full work record", async () => {
   const store = memoryStore();
   const { session, output } = scripted(["p", "n"]);
   await runLabeling(queue, store, session, runOptions);
-  const headers = output.filter((text) => EffectString.includes(text, "WORK RECORD ("));
+  const headers = EffectArray.filter(output, (text) =>
+    EffectString.includes(text, "WORK RECORD ("),
+  );
   assert.strictEqual(headers.length, 2);
   assert.match(headers[0]!, /press p for all/);
   assert.strictEqual(EffectString.includes(headers[1]!, "press p for all"), false);
   const lines = (text: string): readonly string[] =>
-    EffectString.split(text, "\n").map((line) => EffectString.trim(line));
+    EffectArray.map(EffectString.split(text, "\n"), (line) => EffectString.trim(line));
   assert.strictEqual(lines(headers[0]!).includes("note 1"), false);
   assert.strictEqual(lines(headers[1]!).includes("note 1"), true);
 });
@@ -552,7 +563,7 @@ it("shows item declarations under the list item", () => {
     ...caseEntry,
     list: {
       ...caseEntry.list,
-      items: caseEntry.list.items.map((item) =>
+      items: EffectArray.map(caseEntry.list.items, (item) =>
         item.id === 2
           ? {
               ...item,
@@ -611,7 +622,7 @@ describe("a sampled queue", () => {
     belowQuota: [],
     pilot: [],
     passes: EffectRecord.fromEntries(
-      EffectRecord.toEntries(passes).map(([name, cards]) => [
+      EffectArray.map(EffectRecord.toEntries(passes), ([name, cards]) => [
         name,
         { sittings: [{ cards, seededWith: [] }] },
       ]),
@@ -630,7 +641,7 @@ describe("a sampled queue", () => {
     });
     assert.strictEqual(queueSize(queue), 2);
     assert.deepStrictEqual(
-      queue.map((entry) => [entry.entry.caseId, entry.pending[0]!.index]),
+      EffectArray.map(queue, (entry) => [entry.entry.caseId, entry.pending[0]!.index]),
       [
         ["c1", 0],
         ["c2", 0],
@@ -649,7 +660,7 @@ describe("a sampled queue", () => {
       sample: sampleOf({ [CORPUS_PASSES[0]]: ["c3", "c1", "c2"] }),
     });
     assert.deepStrictEqual(
-      queue.map((entry) => entry.entry.caseId),
+      EffectArray.map(queue, (entry) => entry.entry.caseId),
       ["c3", "c1", "c2"],
     );
   });
@@ -667,7 +678,7 @@ describe("a sampled queue", () => {
       focus: "declared",
     });
     assert.deepStrictEqual(
-      queue.map((entry) => entry.entry.caseId),
+      EffectArray.map(queue, (entry) => entry.entry.caseId),
       ["c1"],
     );
   });
@@ -685,7 +696,7 @@ describe("a sampled queue", () => {
     };
     const queue = buildQueue(cases, new Map(), { answered: new Map(), sample: withSeed });
     assert.deepStrictEqual(
-      queue.map((entry) => [entry.entry.caseId, entry.pilot ?? false]),
+      EffectArray.map(queue, (entry) => [entry.entry.caseId, entry.pilot ?? false]),
       [
         ["p1", true],
         ["c1", false],
@@ -781,7 +792,7 @@ it("writes one record to each sampled pass with its corpus and row", async () =>
     },
   } as unknown as LabelSample;
   const facts = new Map(
-    ["a", "b"].map((caseId) => [
+    EffectArray.map(["a", "b"], (caseId) => [
       caseId,
       {
         caseId,
@@ -823,7 +834,12 @@ it("writes one record to each sampled pass with its corpus and row", async () =>
     });
   }
   assert.deepStrictEqual(
-    store.records.map((record) => [record.caseId, record.pass, record.corpus, record.rule]),
+    EffectArray.map(store.records, (record) => [
+      record.caseId,
+      record.pass,
+      record.corpus,
+      record.rule,
+    ]),
     [
       ["a", CORPUS_PASSES[0], CORPUS_VERSION, "reference-is-readable"],
       ["b", CORPUS_PASSES[1], CORPUS_VERSION, "reference-is-readable"],
@@ -978,7 +994,7 @@ describe("the pilot sitting", () => {
     ];
     const queue = buildQueue(cases, new Map(), { answered: new Map(), sample, pilot: true });
     assert.deepStrictEqual(
-      queue.map((entry) => [entry.entry.caseId, entry.pilot ?? false]),
+      EffectArray.map(queue, (entry) => [entry.entry.caseId, entry.pilot ?? false]),
       [
         ["p1", false],
         ["p2", false],

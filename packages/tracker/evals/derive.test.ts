@@ -1,5 +1,10 @@
 import { assert, it } from "@effect/vitest";
-import { Option, Record as EffectRecord, String as EffectString } from "effect";
+import {
+  Array as EffectArray,
+  Option,
+  Record as EffectRecord,
+  String as EffectString,
+} from "effect";
 import {
   TodoItem,
   TodoList,
@@ -28,7 +33,7 @@ const listWith = (items: readonly ItemSpec[], name = "Work", id = 1): TodoList =
     id,
     name,
     nextItemId: items.length + 1,
-    items: items.map((item) =>
+    items: EffectArray.map(items, (item) =>
       TodoItem.make({
         id: item.id,
         title: item.title,
@@ -192,7 +197,7 @@ it("judges the next chunk only and classes its members by reachability", () => {
 
   // The marker heads the chain; the item that leaves the seam is another chunk.
   assert.deepStrictEqual(
-    event.candidates.map((candidate) => [candidate.ref, candidate.class]),
+    EffectArray.map(event.candidates, (candidate) => [candidate.ref, candidate.class]),
     [
       ["Work:2", "dependent-successor"],
       ["Work:3", "dependent-successor"],
@@ -245,7 +250,7 @@ it("asks a head that follows nothing about the completed batch", () => {
 
 it("caps the stored chunk members and keeps the chunk's true remaining count", () => {
   const items = (done: readonly number[]): ItemSpec[] =>
-    [1, 2, 3, 4, 5].map((id) => ({
+    EffectArray.map([1, 2, 3, 4, 5], (id) => ({
       id,
       title: `item ${id}`,
       done: done.includes(id),
@@ -259,7 +264,7 @@ it("caps the stored chunk members and keeps the chunk's true remaining count", (
   assert.strictEqual(event.candidates.length, 2);
   assert.strictEqual(event.questions.length, 2);
   assert.deepStrictEqual(
-    event.candidates.map((candidate) => candidate.ref),
+    EffectArray.map(event.candidates, (candidate) => candidate.ref),
     ["Work:2", "Work:3"],
   );
   assert.strictEqual(event.chunk?.remaining, 4);
@@ -358,7 +363,7 @@ it("numbers events in time order", () => {
     16,
   );
   assert.deepStrictEqual(
-    events.map((event) => [event.index, event.at]),
+    EffectArray.map(events, (event) => [event.index, event.at]),
     [
       [0, "t1"],
       [1, "t2"],

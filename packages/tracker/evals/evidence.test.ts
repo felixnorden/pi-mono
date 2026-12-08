@@ -6,7 +6,7 @@ import {
   renderEntry,
   type EvidenceEntry,
 } from "./evidence.ts";
-import { String as EffectString } from "effect";
+import { Array as EffectArray, String as EffectString } from "effect";
 
 const assistantText = (text: string) => ({
   type: "message",
@@ -74,14 +74,10 @@ it("renders a tool result and marks an error", () => {
 });
 
 it("carries the call id and the new-side line range of an edit result", () => {
-  const patch = [
-    "--- a/a.ts",
-    "+++ b/a.ts",
-    "@@ -6,3 +6,4 @@",
-    " context",
-    "+added",
-    "@@ -20,2 +21,1 @@",
-  ].join("\n");
+  const patch = EffectArray.join(
+    ["--- a/a.ts", "+++ b/a.ts", "@@ -6,3 +6,4 @@", " context", "+added", "@@ -20,2 +21,1 @@"],
+    "\n",
+  );
   assert.deepStrictEqual(renderEntry(editResult("call_1", patch)), [
     {
       kind: "tool-result",
@@ -211,7 +207,7 @@ it("keeps the newest entries when the record is too long", () => {
   ];
   const capped = capEvidence(entries, 25);
   assert.deepStrictEqual(
-    capped.entries.map((entry) => entry.at),
+    EffectArray.map(capped.entries, (entry) => entry.at),
     ["t2", "t3"],
   );
   assert.strictEqual(capped.omitted, 1);
@@ -233,7 +229,7 @@ it("builds a work record from raw entries", () => {
     toolResult("edit", "ok"),
   ]);
   assert.deepStrictEqual(
-    evidence.entries.map((entry) => entry.kind),
+    EffectArray.map(evidence.entries, (entry) => entry.kind),
     ["assistant", "tool-call", "tool-result"],
   );
   assert.strictEqual(evidence.omitted, 0);

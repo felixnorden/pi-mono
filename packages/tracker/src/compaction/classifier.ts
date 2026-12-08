@@ -1,4 +1,12 @@
-import { Context, Effect, Layer, Option, Schema, Record as EffectRecord } from "effect";
+import {
+  Array as EffectArray,
+  Context,
+  Effect,
+  Layer,
+  Option,
+  Schema,
+  Record as EffectRecord,
+} from "effect";
 import type {
   ClassifierApi,
   ClassifierModel,
@@ -99,8 +107,11 @@ export const resolveClassifier = (
   chosen: Option.Option<ClassifierIdentity>,
 ): Option.Option<ClassifierModel<ClassifierApi>> => {
   const matches = (identity: ClassifierIdentity) =>
-    available.find(
-      (model) => model.provider === identity.provider && model.id === identity.modelId,
+    Option.getOrUndefined(
+      EffectArray.findFirst(
+        available,
+        (model) => model.provider === identity.provider && model.id === identity.modelId,
+      ),
     );
   if (Option.isSome(chosen)) {
     const selected = matches(chosen.value);
@@ -184,7 +195,7 @@ export class ClassifierGateway extends Context.Service<
             {
               state: input.digest,
               questions: EffectRecord.fromEntries(
-                input.questions.map((question) => [question.key, question.question]),
+                EffectArray.map(input.questions, (question) => [question.key, question.question]),
               ),
             },
             {
@@ -201,7 +212,7 @@ export class ClassifierGateway extends Context.Service<
         ? CLASSIFICATION_VERDICT.disabled
         : classifyVerdict(
             result.value,
-            input.questions.map((question) => question.key),
+            EffectArray.map(input.questions, (question) => question.key),
             input.needsContextProbabilityThreshold,
             input.minAnswerConfidence,
           );

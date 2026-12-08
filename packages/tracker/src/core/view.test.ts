@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import { TodoItem, TodoList } from "./domain.ts";
 import { buildView } from "./view.ts";
+import { Array as EffectArray, Option } from "effect";
 
 /**
  * A list whose items have ids 1..n in order and the given dependency sets. The
@@ -20,7 +21,7 @@ const listWith = (
     name: "Work",
     nextItemId: deps.length + 1,
     markerId: options.markerId ?? null,
-    items: deps.map((itemDeps, index) =>
+    items: EffectArray.map(deps, (itemDeps, index) =>
       TodoItem.make({
         id: index + 1,
         title: `item ${index + 1}`,
@@ -33,7 +34,7 @@ const listWith = (
 };
 
 /** The ids of a view's ordered items, so an order is easy to assert. */
-const idsOf = (items: readonly TodoItem[]): number[] => items.map((item) => item.id);
+const idsOf = (items: readonly TodoItem[]): number[] => EffectArray.map(items, (item) => item.id);
 
 it("the view orders items by the declared total tie-break: topological rank, then stored index", () => {
   // Item 2 waits for item 1; item 3 is independent and stays at rank 0.
@@ -56,7 +57,7 @@ it("the view's readiness runs parallel to its ordered items", () => {
 
   // Item 3 is ordered second and is ready; item 2 is ordered last and blocked.
   assert.deepStrictEqual(
-    view.readiness.map((entry) => [entry.index, entry.ready]),
+    EffectArray.map(view.readiness, (entry) => [entry.index, entry.ready]),
     [
       [0, true],
       [2, true],
@@ -64,8 +65,8 @@ it("the view's readiness runs parallel to its ordered items", () => {
     ],
   );
   assert.deepStrictEqual(
-    view.ordered.map((item) => item.id),
-    view.readiness.map((entry) => entry.index + 1),
+    EffectArray.map(view.ordered, (item) => item.id),
+    EffectArray.map(view.readiness, (entry) => entry.index + 1),
   );
 });
 
@@ -79,6 +80,7 @@ it("the view assigns every item a component and lists members in derived order",
 
   assert.strictEqual(view.components.length, 1);
   assert.deepStrictEqual(
+    // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
     view.components[0]?.members.map((item) => item.id),
     [1, 3, 2, 4],
   );
@@ -93,10 +95,12 @@ it("the view names the active component and its remaining members", () => {
 
   assert.strictEqual(view.activeComponent?.ordinal, 2);
   assert.deepStrictEqual(
+    // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
     view.activeComponent?.members.map((item) => item.id),
     [3, 4],
   );
   assert.deepStrictEqual(
+    // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
     view.activeComponent?.remaining.map((item) => item.id),
     [3, 4],
   );
@@ -112,7 +116,9 @@ it("the active component is null when nothing is ready", () => {
 it("a component fused by a group edge reports the merge", () => {
   const list = listWith([[], [], []], { groups: [[], ["Work:3"], ["Work:2"]] });
 
-  const component = buildView(list).components.find((entry) => entry.members.length > 1);
+  const component = Option.getOrUndefined(
+    EffectArray.findFirst(buildView(list).components, (entry) => entry.members.length > 1),
+  );
 
   assert.strictEqual(component?.mergedByGroup, true);
 });

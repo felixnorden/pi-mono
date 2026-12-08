@@ -1,4 +1,16 @@
-import { Context, Effect, Layer, Match, Ref, Result, Schema, String as EffectString } from "effect";
+import {
+  Array as EffectArray,
+  Context,
+  Effect,
+  Layer,
+  Match,
+  Ref,
+  Result,
+  Schema,
+  String as EffectString,
+  Option,
+  Order,
+} from "effect";
 import { at } from "./at.ts";
 import {
   blockersOf,
@@ -63,7 +75,10 @@ export class TrackerError extends Schema.TaggedError<
  * items" hint instead. Ids are bare (`#2`); the list name is named once.
  */
 const listNotFoundMessage = (s: TrackerState, listId: number): string => {
-  const available = s.lists.map((list) => formatItemId(list.id)).join(", ");
+  const available = EffectArray.join(
+    EffectArray.map(s.lists, (list) => formatItemId(list.id)),
+    ", ",
+  );
   return available === ""
     ? `List ${formatItemId(listId)} is not in the tracker. Create a list first.`
     : `List ${formatItemId(listId)} is not in the tracker. Available lists: ${available}.`;
@@ -99,19 +114,25 @@ const resolveItem = (
 ): Result.Result<ResolvedItem, ResolveFailure> => {
   if (isBareItemId(itemId)) {
     if (listId === undefined) return Result.fail({ kind: "needsList", ref: itemId });
-    const list = s.lists.find((l) => l.id === listId);
+    const list = Option.getOrUndefined(EffectArray.findFirst(s.lists, (l) => l.id === listId));
     if (list === undefined) return Result.fail({ kind: "noListById", listId });
     const id = Number(EffectString.replace(itemId, "#", ""));
-    const index = list.items.findIndex((item) => item.id === id);
+    const index = Option.getOrElse(
+      EffectArray.findFirstIndex(list.items, (item) => item.id === id),
+      () => -1,
+    );
     const item = index === -1 ? undefined : list.items[index];
     if (item === undefined) return Result.fail({ kind: "noItem", list });
     return Result.succeed({ list, item, index });
   }
   const parsed = parseItemRef(itemId);
   if (parsed === null) return Result.fail({ kind: "malformed" });
-  const list = s.lists.find((l) => l.name === parsed.name);
+  const list = Option.getOrUndefined(EffectArray.findFirst(s.lists, (l) => l.name === parsed.name));
   if (list === undefined) return Result.fail({ kind: "noList", listName: parsed.name });
-  const index = list.items.findIndex((item) => item.id === parsed.id);
+  const index = Option.getOrElse(
+    EffectArray.findFirstIndex(list.items, (item) => item.id === parsed.id),
+    () => -1,
+  );
   const item = index === -1 ? undefined : list.items[index];
   if (item === undefined) return Result.fail({ kind: "noItem", list });
   return Result.succeed({ list, item, index });
@@ -156,7 +177,10 @@ const resolveItemOrError = (
           }),
         ),
       noList: (failure) => {
-        const available = s.lists.map((list) => `[${list.id}] ${list.name}`).join(", ");
+        const available = EffectArray.join(
+          EffectArray.map(s.lists, (list) => `[${list.id}] ${list.name}`),
+          ", ",
+        );
         return Result.fail(
           TrackerError.make({
             reason: "ItemNotFound",
@@ -184,7 +208,10 @@ const resolveItemOrError = (
 
 /** Ids the caller can use instead, formatted as bare `#2`. */
 const availableItemIds = (list: TodoList): string =>
-  list.items.map((item) => formatItemId(item.id)).join(", ");
+  EffectArray.join(
+    EffectArray.map(list.items, (item) => formatItemId(item.id)),
+    ", ",
+  );
 
 /**
  * `#9 is not in list Work. Available: #1, #3.`
@@ -207,7 +234,7 @@ const notFoundMessage = (itemId: string, list: TodoList): string => {
  * a usable id, and a removed id is never reused.
  */
 const nextItemIdFor = (items: readonly TodoItem[], counter: number): number =>
-  items.reduce((max, item) => Math.max(max, item.id + 1), Math.max(counter, 1));
+  EffectArray.reduce(items, Math.max(counter, 1), (max, item) => Math.max(max, item.id + 1));
 
 /** The id of a stored group partner, or undefined when the ref does not resolve. */
 const groupPartnerId = (list: TodoList, ref: string): number | undefined => {
@@ -240,16 +267,19 @@ const withGroups = (
   list: TodoList,
   updates: ReadonlyMap<number, readonly string[]>,
 ): readonly TodoItem[] => {
-  const indexOfId = new Map(list.items.map((item, index) => [item.id, index]));
+  const indexOfId = new Map(EffectArray.map(list.items, (item, index) => [item.id, index]));
   /** Resolve refs to stored indexes, skipping anything that does not resolve. */
   const indexesOf = (refs: readonly string[]): Set<number> =>
     new Set(
-      refs
-        .map((ref) => groupPartnerId(list, ref))
-        .map((id) => (id === undefined ? undefined : indexOfId.get(id)))
-        .filter((at): at is number => at !== undefined),
+      EffectArray.filter(
+        EffectArray.map(
+          EffectArray.map(refs, (ref) => groupPartnerId(list, ref)),
+          (id) => (id === undefined ? undefined : indexOfId.get(id)),
+        ),
+        (at): at is number => at !== undefined,
+      ),
     );
-  const partners = list.items.map((item) => indexesOf(item.groups ?? []));
+  const partners = EffectArray.map(list.items, (item) => indexesOf(item.groups ?? []));
 
   for (const [index, groups] of updates) {
     const nextIndexes = indexesOf(groups);
@@ -260,17 +290,18 @@ const withGroups = (
   }
 
   // Close the relation both ways: every surviving edge appears on both items.
-  partners.forEach((set, index) => {
+  EffectArray.forEach(partners, (set, index) => {
     for (const partner of set) partners[partner]?.add(index);
   });
 
-  return list.items.map((item, index) => {
-    const ids = [...at(partners, index)]
-      .map((partner) => at(list.items, partner).id)
-      .toSorted((a, b) => a - b);
+  return EffectArray.map(list.items, (item, index) => {
+    const ids = EffectArray.sort(
+      EffectArray.map([...at(partners, index)], (partner) => at(list.items, partner).id),
+      Order.Number,
+    );
     return withItemGroups(
       item,
-      ids.map((id) => formatItemRef(list.name, id)),
+      EffectArray.map(ids, (id) => formatItemRef(list.name, id)),
     );
   });
 };
@@ -301,11 +332,11 @@ const withMarker = (list: TodoList, markerId: number | null, strict = list.stric
 const groupClause = (facts: RefusalFacts): string =>
   facts.unfinished.length === 0
     ? `‹${facts.ordinal}›`
-    : `‹${facts.ordinal}›: ${facts.unfinished.join(", ")}`;
+    : `‹${facts.ordinal}›: ${EffectArray.join(facts.unfinished, ", ")}`;
 
 /** `; joined with #1` when a group edge fuses the active group. */
 const mergedClause = (facts: RefusalFacts): string =>
-  facts.merged.length === 0 ? "" : `; joined with ${facts.merged.join(", ")}`;
+  facts.merged.length === 0 ? "" : `; joined with ${EffectArray.join(facts.merged, ", ")}`;
 
 /**
  * The strict refusal for completing the item at `index`, or null when the list
@@ -453,7 +484,7 @@ const firstDependencyError = (
           `Dependencies must be in ${list.name}.`,
       });
     }
-    if (!list.items.some((item) => item.id === parsed.id)) {
+    if (!EffectArray.some(list.items, (item) => item.id === parsed.id)) {
       return TrackerError.make({
         reason: "DependencyNotFound",
         message: notFoundMessage(ref, list),
@@ -471,7 +502,7 @@ const firstDependencyError = (
   const where =
     cycle.length === 0
       ? ` involving ${formatItemId(target?.id ?? targetIndex + 1)}`
-      : `: ${cycle.map(displayRef).join(" → ")}`;
+      : `: ${EffectArray.join(EffectArray.map(cycle, displayRef), " → ")}`;
   return TrackerError.make({
     reason: "DependencyCycle",
     message: `Dependency cycle${where}. Change or clear one of these dependencies.`,
@@ -507,7 +538,7 @@ const firstGroupError = (
           `Group partners must be in ${list.name}.`,
       });
     }
-    if (!list.items.some((item) => item.id === parsed.id)) {
+    if (!EffectArray.some(list.items, (item) => item.id === parsed.id)) {
       return TrackerError.make({
         reason: "DependencyNotFound",
         message: notFoundMessage(ref, list),
@@ -531,7 +562,7 @@ const blockedError = (list: TodoList, index: number): TrackerError | null => {
   const blockers = blockersOf(list, index);
   if (blockers.length === 0) return null;
   const id = at(list.items, index).id;
-  const names = blockers.map(displayRef).join(", ");
+  const names = EffectArray.join(EffectArray.map(blockers, displayRef), ", ");
   return TrackerError.make({
     reason: "ItemBlocked",
     message:
@@ -546,9 +577,10 @@ const dependedOnError = (list: TodoList, index: number): TrackerError | null => 
   const dependents = dependentsOf(list, index);
   if (dependents.length === 0) return null;
   const id = at(list.items, index).id;
-  const names = dependents
-    .map((dependent) => formatItemId(at(list.items, dependent).id))
-    .join(", ");
+  const names = EffectArray.join(
+    EffectArray.map(dependents, (dependent) => formatItemId(at(list.items, dependent).id)),
+    ", ",
+  );
   return TrackerError.make({
     reason: "ItemDependedOn",
     message:
@@ -597,7 +629,7 @@ const markerIdOrError = (
       }),
     );
   }
-  if (!list.items.some((item) => item.id === parsed.id)) {
+  if (!EffectArray.some(list.items, (item) => item.id === parsed.id)) {
     return Result.fail(
       TrackerError.make({
         reason: "ItemNotFound",
@@ -710,8 +742,8 @@ export class TrackerStore extends Context.Service<
             message: "List name must not be empty.",
           });
         }
-        const initialSpecs = (options.initialItems ?? []).map(normalizeSpec);
-        if (initialSpecs.some((spec) => spec.title === "")) {
+        const initialSpecs = EffectArray.map(options.initialItems ?? [], normalizeSpec);
+        if (EffectArray.some(initialSpecs, (spec) => spec.title === "")) {
           return yield* TrackerError.make({
             reason: "EmptyText",
             message: "Item title must not be empty.",
@@ -720,7 +752,7 @@ export class TrackerStore extends Context.Service<
         const activate = options.activate ?? true;
         return yield* mutate(
           (s): readonly [Result.Result<TodoList, TrackerError>, TrackerState] => {
-            if (s.lists.some((list) => list.name === trimmed)) {
+            if (EffectArray.some(s.lists, (list) => list.name === trimmed)) {
               return [
                 Result.fail(
                   TrackerError.make({
@@ -731,7 +763,7 @@ export class TrackerStore extends Context.Service<
                 s,
               ];
             }
-            const items = initialSpecs.map((spec, index) =>
+            const items = EffectArray.map(initialSpecs, (spec, index) =>
               TodoItem.make({
                 id: index + 1,
                 title: spec.title,
@@ -759,7 +791,10 @@ export class TrackerStore extends Context.Service<
             }
             const grouped = withItems(
               list,
-              withGroups(list, new Map(initialSpecs.map((spec, index) => [index, spec.groups]))),
+              withGroups(
+                list,
+                new Map(EffectArray.map(initialSpecs, (spec, index) => [index, spec.groups])),
+              ),
             );
             return [
               Result.succeed(grouped),
@@ -778,7 +813,7 @@ export class TrackerStore extends Context.Service<
 
       const deleteList = Effect.fn("TrackerStore.deleteList")(function* (listId: number) {
         return yield* mutate((s): readonly [Result.Result<void, TrackerError>, TrackerState] => {
-          if (!s.lists.some((list) => list.id === listId)) {
+          if (!EffectArray.some(s.lists, (list) => list.id === listId)) {
             return [
               Result.fail(
                 TrackerError.make({
@@ -790,7 +825,7 @@ export class TrackerStore extends Context.Service<
               s,
             ];
           }
-          const lists = s.lists.filter((list) => list.id !== listId);
+          const lists = EffectArray.filter(s.lists, (list) => list.id !== listId);
           const activeListId = s.activeListId === listId ? null : s.activeListId;
           return [Result.succeed(undefined), withState(s, { lists, activeListId })];
         });
@@ -803,7 +838,7 @@ export class TrackerStore extends Context.Service<
           if (listId === null) {
             return [Result.succeed(undefined), withState(s, { activeListId: null })];
           }
-          if (!s.lists.some((list) => list.id === listId)) {
+          if (!EffectArray.some(s.lists, (list) => list.id === listId)) {
             return [
               Result.fail(
                 TrackerError.make({
@@ -828,8 +863,8 @@ export class TrackerStore extends Context.Service<
         listId: number,
         items: readonly ItemSpec[],
       ) {
-        const specs = items.map(normalizeSpec);
-        if (specs.some((spec) => spec.title === "")) {
+        const specs = EffectArray.map(items, normalizeSpec);
+        if (EffectArray.some(specs, (spec) => spec.title === "")) {
           return yield* TrackerError.make({
             reason: "EmptyText",
             message: "Item title must not be empty.",
@@ -837,7 +872,9 @@ export class TrackerStore extends Context.Service<
         }
         return yield* mutate(
           (s): readonly [Result.Result<TodoItem[], TrackerError>, TrackerState] => {
-            const list = s.lists.find((l) => l.id === listId);
+            const list = Option.getOrUndefined(
+              EffectArray.findFirst(s.lists, (l) => l.id === listId),
+            );
             if (list === undefined) {
               return [
                 Result.fail(
@@ -851,7 +888,7 @@ export class TrackerStore extends Context.Service<
               ];
             }
             let nextId = nextItemIdFor(list.items, list.nextItemId);
-            const added = specs.map((spec) => {
+            const added = EffectArray.map(specs, (spec) => {
               const item = TodoItem.make({
                 id: nextId,
                 title: spec.title,
@@ -879,11 +916,16 @@ export class TrackerStore extends Context.Service<
               nextList,
               withGroups(
                 nextList,
-                new Map(specs.map((spec, offset) => [list.items.length + offset, spec.groups])),
+                new Map(
+                  EffectArray.map(specs, (spec, offset) => [
+                    list.items.length + offset,
+                    spec.groups,
+                  ]),
+                ),
               ),
             );
             const addedAfterGroups = grouped.items.slice(list.items.length);
-            const lists = s.lists.map((l) => (l.id === listId ? grouped : l));
+            const lists = EffectArray.map(s.lists, (l) => (l.id === listId ? grouped : l));
             return [Result.succeed(addedAfterGroups), withState(s, { lists })];
           },
         );
@@ -954,7 +996,7 @@ export class TrackerStore extends Context.Service<
             });
             const nextList = withItems(
               list,
-              list.items.map((i) => (i.id === item.id ? next : i)),
+              EffectArray.map(list.items, (i) => (i.id === item.id ? next : i)),
             );
             // The replacement set is validated against the list the change
             // produces, so dependencies are checked exactly as they will be
@@ -971,7 +1013,7 @@ export class TrackerStore extends Context.Service<
               );
             }
             const result = at(finalList.items, index);
-            const lists = s.lists.map((l) => (l.id === list.id ? finalList : l));
+            const lists = EffectArray.map(s.lists, (l) => (l.id === list.id ? finalList : l));
             return [Result.succeed(result), withState(s, { lists })];
           },
         );
@@ -1000,7 +1042,9 @@ export class TrackerStore extends Context.Service<
         }
         return yield* mutate(
           (s): readonly [Result.Result<TodoItem[], TrackerError>, TrackerState] => {
-            const list = s.lists.find((l) => l.id === listId);
+            const list = Option.getOrUndefined(
+              EffectArray.findFirst(s.lists, (l) => l.id === listId),
+            );
             if (list === undefined) {
               return [
                 Result.fail(
@@ -1047,7 +1091,10 @@ export class TrackerStore extends Context.Service<
                   s,
                 ];
               }
-              const index = list.items.findIndex((item) => item.id === parsed.id);
+              const index = Option.getOrElse(
+                EffectArray.findFirstIndex(list.items, (item) => item.id === parsed.id),
+                () => -1,
+              );
               if (index === -1) {
                 return [
                   Result.fail(
@@ -1089,7 +1136,7 @@ export class TrackerStore extends Context.Service<
                 if (blocked !== null) return [Result.fail(blocked), s];
               }
               const current = at(items, target);
-              items = items.map((item, at) =>
+              items = EffectArray.map(items, (item, at) =>
                 at === target
                   ? TodoItem.make({
                       id: current.id,
@@ -1142,7 +1189,12 @@ export class TrackerStore extends Context.Service<
               } else if (listPatch.next !== undefined) {
                 const parsed = parseItemRef(listPatch.next, list.name);
                 const index =
-                  parsed === null ? -1 : list.items.findIndex((item) => item.id === parsed.id);
+                  parsed === null
+                    ? -1
+                    : Option.getOrElse(
+                        EffectArray.findFirstIndex(list.items, (item) => item.id === parsed.id),
+                        () => -1,
+                      );
                 if (index !== -1) {
                   const strict = strictMarkerMoveError(list, index);
                   if (strict !== null) return [Result.fail(strict), s];
@@ -1154,11 +1206,11 @@ export class TrackerStore extends Context.Service<
               markerId,
               listPatch.strict ?? list.strict,
             );
-            const lists = s.lists.map((l) => (l.id === listId ? nextList : l));
+            const lists = EffectArray.map(s.lists, (l) => (l.id === listId ? nextList : l));
             return [
               // Results in patch order so the caller can map them 1:1. A patch
               // that a later one overwrote reports the later state.
-              Result.succeed(targets.map((index) => at(grouped, index))),
+              Result.succeed(EffectArray.map(targets, (index) => at(grouped, index))),
               withState(s, { lists }),
             ];
           },
@@ -1184,22 +1236,25 @@ export class TrackerStore extends Context.Service<
           const { list, item, index } = resolved.success;
           const dependedOn = dependedOnError(list, index);
           if (dependedOn !== null) return [Result.fail(dependedOn), s];
-          const lists = s.lists.map((l) =>
+          const lists = EffectArray.map(s.lists, (l) =>
             l.id === list.id
               ? withItems(
                   l,
-                  l.items
-                    .filter((i) => i.id !== item.id)
+                  EffectArray.map(
+                    EffectArray.filter(l.items, (i) => i.id !== item.id),
                     // A group edge cannot dangle: the departed item leaves
                     // every partner's set.
-                    .map((i) =>
-                      (i.groups ?? []).some((ref) => parseItemRef(ref)?.id === item.id)
+                    (i) =>
+                      EffectArray.some(i.groups ?? [], (ref) => parseItemRef(ref)?.id === item.id)
                         ? withItemGroups(
                             i,
-                            (i.groups ?? []).filter((ref) => parseItemRef(ref)?.id !== item.id),
+                            EffectArray.filter(
+                              i.groups ?? [],
+                              (ref) => parseItemRef(ref)?.id !== item.id,
+                            ),
                           )
                         : i,
-                    ),
+                  ),
                 )
               : l,
           );

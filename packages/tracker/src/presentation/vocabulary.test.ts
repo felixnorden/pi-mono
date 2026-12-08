@@ -11,7 +11,14 @@ import type {
   ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
-import { Effect, Option, Result, Record as EffectRecord, String as EffectString } from "effect";
+import {
+  Array as EffectArray,
+  Effect,
+  Option,
+  Result,
+  Record as EffectRecord,
+  String as EffectString,
+} from "effect";
 import * as FileSystem from "effect/FileSystem";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import { readFileSync } from "node:fs";
@@ -54,7 +61,7 @@ const INTERNAL_WORDS = [
 
 /** Every `description` string in a JSON schema, in declaration order. */
 const descriptions = (value: unknown, collected: string[] = []): string[] => {
-  if (Array.isArray(value)) {
+  if (EffectArray.isArray(value)) {
     for (const entry of value) descriptions(entry, collected);
     return collected;
   }
@@ -148,10 +155,13 @@ const makeHarness = async (): Promise<Harness> => {
 
 /** Split a message into sentences, keeping `e.g.` inside its sentence. */
 const sentences = (text: string): readonly string[] =>
-  EffectString.split(
-    EffectString.replace(EffectString.replace(text, /\be\.g\./g, "eg"), /\bi\.e\./g, "ie"),
-    /(?<=[.!?])\s+/,
-  ).filter((sentence) => EffectString.trim(sentence) !== "");
+  EffectArray.filter(
+    EffectString.split(
+      EffectString.replace(EffectString.replace(text, /\be\.g\./g, "eg"), /\bi\.e\./g, "ie"),
+      /(?<=[.!?])\s+/,
+    ),
+    (sentence) => EffectString.trim(sentence) !== "",
+  );
 
 /** Drive every refusal the tool can produce, and return their messages. */
 const refusals = async (harness: Harness): Promise<string[]> => {
@@ -199,71 +209,74 @@ const refusals = async (harness: Harness): Promise<string[]> => {
 const renderedStrings = async (harness: Harness): Promise<string[]> => {
   const state = sampleState();
   const theme = themeDouble();
-  return [
-    TRACKER_TOOL_METADATA.description,
-    TRACKER_TOOL_METADATA.promptSnippet,
-    ...TRACKER_TOOL_METADATA.promptGuidelines,
-    ...descriptions(TRACKER_TOOL_METADATA.parameters),
-    doneMarkReminder([{ done: true }, { done: true }], 0) ?? "",
-    blockedDoneNote(
-      [{ id: "Work:1", done: false }],
-      TrackerState.make({
-        lists: [
-          TodoList.make({
-            id: 1,
-            name: "Work",
-            nextItemId: 3,
-            items: [
-              TodoItem.make({ id: 1, title: "a", done: false }),
-              TodoItem.make({ id: 2, title: "b", done: true, deps: ["Work:1"] }),
-            ],
-          }),
-        ],
-        activeListId: 1,
-        nextListId: 2,
+  return EffectArray.filter(
+    [
+      TRACKER_TOOL_METADATA.description,
+      TRACKER_TOOL_METADATA.promptSnippet,
+      ...TRACKER_TOOL_METADATA.promptGuidelines,
+      ...descriptions(TRACKER_TOOL_METADATA.parameters),
+      doneMarkReminder([{ done: true }, { done: true }], 0) ?? "",
+      blockedDoneNote(
+        [{ id: "Work:1", done: false }],
+        TrackerState.make({
+          lists: [
+            TodoList.make({
+              id: 1,
+              name: "Work",
+              nextItemId: 3,
+              items: [
+                TodoItem.make({ id: 1, title: "a", done: false }),
+                TodoItem.make({ id: 2, title: "b", done: true, deps: ["Work:1"] }),
+              ],
+            }),
+          ],
+          activeListId: 1,
+          nextListId: 2,
+        }),
+      ) ?? "",
+      // The warning, the truncation notice and the continuation note.
+      nudgeMessage({
+        markerRef: "Work:2",
+        band: "at-or-above-nudge",
+        groupOrdinal: 1,
+        openRefs: ["Work:2", "Work:3"],
+        percent: 78,
       }),
-    ) ?? "",
-    // The warning, the truncation notice and the continuation note.
-    nudgeMessage({
-      markerRef: "Work:2",
-      band: "at-or-above-nudge",
-      groupOrdinal: 1,
-      openRefs: ["Work:2", "Work:3"],
-      percent: 78,
-    }),
-    nudgeNotice({
-      markerRef: "Work:2",
-      band: "at-or-above-nudge",
-      groupOrdinal: 1,
-      openRefs: ["Work:2", "Work:3"],
-      percent: 78,
-    }),
-    truncationNotice({ closed: 12, cap: 8, groupOrdinal: 1 }),
-    resumePointer({
-      chunk: { name: "Work", members: ["Work:2", "Work:3"], remaining: 2, ordinal: 1 },
-      marker: "Work:2",
-      candidates: [],
-    }),
-    // The list output and the mutation results, through the tool itself.
-    await harness.call({
-      action: "create_list",
-      name: "Work",
-      initial_items: [{ title: "a" }, { title: "b" }],
-    }),
-    await harness.call({ action: "update_items", list_id: 1, next: "Work:2" }),
-    await harness.call({ action: "list" }),
-    await harness.call({ action: "update_items", item_id: "Work:2", done: true }),
-    // The widget rows and the overlay's header, prompt and help line.
-    ...renderTrackerWidget(state, theme, 80),
-    ...makeTrackerOverlay({
-      getState: () => state,
-      theme,
-      requestRender: () => {},
-      onAction: async () => null,
-      onClose: () => {},
-    }).render(80),
-    ...(await refusals(harness)),
-  ].filter((text) => text !== "");
+      nudgeNotice({
+        markerRef: "Work:2",
+        band: "at-or-above-nudge",
+        groupOrdinal: 1,
+        openRefs: ["Work:2", "Work:3"],
+        percent: 78,
+      }),
+      truncationNotice({ closed: 12, cap: 8, groupOrdinal: 1 }),
+      resumePointer({
+        chunk: { name: "Work", members: ["Work:2", "Work:3"], remaining: 2, ordinal: 1 },
+        marker: "Work:2",
+        candidates: [],
+      }),
+      // The list output and the mutation results, through the tool itself.
+      await harness.call({
+        action: "create_list",
+        name: "Work",
+        initial_items: [{ title: "a" }, { title: "b" }],
+      }),
+      await harness.call({ action: "update_items", list_id: 1, next: "Work:2" }),
+      await harness.call({ action: "list" }),
+      await harness.call({ action: "update_items", item_id: "Work:2", done: true }),
+      // The widget rows and the overlay's header, prompt and help line.
+      ...renderTrackerWidget(state, theme, 80),
+      ...makeTrackerOverlay({
+        getState: () => state,
+        theme,
+        requestRender: () => {},
+        onAction: async () => null,
+        onClose: () => {},
+      }).render(80),
+      ...(await refusals(harness)),
+    ],
+    (text) => text !== "",
+  );
 };
 
 describe("the user-facing vocabulary", () => {

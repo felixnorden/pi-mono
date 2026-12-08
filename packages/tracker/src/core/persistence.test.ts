@@ -213,10 +213,12 @@ layer(
       const restored = yield* persistence.restore(legacy);
 
       assert.deepStrictEqual(
+        // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
         restored.lists[0]?.items.map((i) => i.id),
         [1, 2],
       );
       assert.deepStrictEqual(
+        // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
         restored.lists[0]?.items.map((i) => i.deps),
         [[], []],
       );
@@ -249,6 +251,7 @@ layer(
       const restored = yield* persistence.restore(snapshot);
 
       assert.deepStrictEqual(
+        // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
         restored.lists[0]?.items.map((i) => i.id),
         [1, 7],
       );
@@ -272,6 +275,7 @@ layer(
       const restored = yield* persistence.restore(legacy);
 
       assert.deepStrictEqual(
+        // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
         restored.lists[0]?.items.map((i) => [i.id, i.title]),
         [[1, "a"]],
       );

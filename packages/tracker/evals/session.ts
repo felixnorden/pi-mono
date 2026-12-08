@@ -1,4 +1,4 @@
-import { Effect, String as EffectString } from "effect";
+import { Array as EffectArray, Effect, String as EffectString } from "effect";
 import { jsonText, jsonValue } from "@ftrdotdev/pi-test-kit";
 import {
   DECISION_CUSTOM_TYPE,
@@ -33,10 +33,10 @@ const DECLARED_ITEM_KEYS = ["description", "refs", "produces"] as const;
 const rawItems = (raw: unknown): readonly unknown[] => {
   const state = asRecord(raw);
   const lists = state.lists;
-  if (!Array.isArray(lists)) return [];
-  return lists.flatMap((list) => {
+  if (!EffectArray.isArray(lists)) return [];
+  return EffectArray.flatMap(lists, (list) => {
     const items = asRecord(list).items;
-    return Array.isArray(items) ? items : [];
+    return EffectArray.isArray(items) ? items : [];
   });
 };
 
@@ -46,9 +46,9 @@ export const FORMAT_RULE =
 
 /** The format of one raw snapshot, under the snapshot rule. */
 export const snapshotFormat = (raw: unknown): SnapshotFormat =>
-  rawItems(raw).some((entry) => {
+  EffectArray.some(rawItems(raw), (entry) => {
     const record = asRecord(entry);
-    return DECLARED_ITEM_KEYS.some((key) => key in record);
+    return EffectArray.some(DECLARED_ITEM_KEYS, (key) => key in record);
   })
     ? "declared"
     : "legacy";
@@ -61,9 +61,9 @@ export const snapshotFormat = (raw: unknown): SnapshotFormat =>
 export const declaredItemIds = (raw: unknown): ReadonlySet<number> => {
   const ids = new Set<number>();
   const all = rawItems(raw);
-  all.forEach((entry, index) => {
+  EffectArray.forEach(all, (entry, index) => {
     const record = asRecord(entry);
-    if (!DECLARED_ITEM_KEYS.some((key) => key in record)) return;
+    if (!EffectArray.some(DECLARED_ITEM_KEYS, (key) => key in record)) return;
     ids.add(typeof record.id === "number" ? record.id : index + 1);
   });
   return ids;
@@ -79,7 +79,7 @@ export interface RawEntry {
 }
 
 export const asRecord = (value: unknown): Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
+  typeof value === "object" && value !== null && !EffectArray.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
 
