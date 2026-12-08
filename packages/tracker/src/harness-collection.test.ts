@@ -4,6 +4,7 @@ import { readdirSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createVitest } from "vitest/node";
+import { String as EffectString } from "effect";
 
 const PACKAGE_ROOT = fileURLToPath(new URL("..", import.meta.url));
 
@@ -12,7 +13,7 @@ const walkTests = (dir: string, found: string[] = []): string[] => {
   for (const entry of readdirSync(join(PACKAGE_ROOT, dir), { withFileTypes: true })) {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) walkTests(path, found);
-    else if (entry.name.endsWith(".test.ts")) found.push(path);
+    else if (EffectString.endsWith(entry.name, ".test.ts")) found.push(path);
   }
   return found;
 };
@@ -51,7 +52,7 @@ it("the unit project's file set is the source tree, and nothing else", async () 
     const collected = specs.map((spec) => relative(PACKAGE_ROOT, spec.moduleId)).sort();
 
     expect(collected).toEqual(walkTests("src").sort());
-    expect(specs.some((spec) => spec.moduleId.includes("/evals/"))).toBe(false);
+    expect(specs.some((spec) => EffectString.includes(spec.moduleId, "/evals/"))).toBe(false);
     expect(vitest.projects.at(0)?.config.name).toBe("tracker");
   } finally {
     await vitest.close();
@@ -62,7 +63,7 @@ it("the eval project collects exactly the eval tree and keeps isolation", async 
   const { ids, config } = await evalSpecs();
 
   expect(ids).toHaveLength(22);
-  expect(ids.every((id) => id.includes("/evals/"))).toBe(true);
+  expect(ids.every((id) => EffectString.includes(id, "/evals/"))).toBe(true);
   expect(config?.name).toBe("tracker-evals");
   expect(config?.isolate).toBe(true);
   expect(config?.include).toEqual(["**/*.test.ts"]);

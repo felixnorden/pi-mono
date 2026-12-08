@@ -1,4 +1,4 @@
-import { Effect, Result, Schema } from "effect";
+import { Effect, Option, Result, Schema, String as EffectString } from "effect";
 
 /**
  * Domain model for the tracker extension.
@@ -241,9 +241,9 @@ const normalizeItem = (item: unknown): unknown => {
     changed = true;
   }
   if (record.title === undefined && typeof record.text === "string") {
-    const newline = record.text.indexOf("\n");
-    next.title = newline === -1 ? record.text : record.text.slice(0, newline);
-    next.description = newline === -1 ? "" : record.text.slice(newline + 1);
+    const newline = Option.getOrElse(EffectString.indexOf(record.text, "\n"), () => -1);
+    next.title = newline === -1 ? record.text : EffectString.slice(record.text, 0, newline);
+    next.description = newline === -1 ? "" : EffectString.slice(record.text, newline + 1);
     delete next.text;
     changed = true;
   }

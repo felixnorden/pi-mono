@@ -1,4 +1,4 @@
-import { Result, Record as EffectRecord } from "effect";
+import { Result, Record as EffectRecord, String as EffectString } from "effect";
 import { describe, expect, it } from "vitest";
 import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { compile } from "@earendil-works/pi-schema";
@@ -304,7 +304,7 @@ describe("validateTrackerCall (error-nudging layer)", () => {
     const result = validateTrackerCall({
       action: "add_items",
       list_id: 1,
-      items: [{ title: "a".repeat(TITLE_LIMIT + 1) }],
+      items: [{ title: EffectString.repeat("a", TITLE_LIMIT + 1) }],
     });
     expect(accepted(result)).toBe(false);
     expect(refusal(result)).toContain(String(TITLE_LIMIT));
@@ -315,7 +315,7 @@ describe("validateTrackerCall (error-nudging layer)", () => {
         validateTrackerCall({
           action: "add_items",
           list_id: 1,
-          items: [{ title: "a".repeat(TITLE_LIMIT) }],
+          items: [{ title: EffectString.repeat("a", TITLE_LIMIT) }],
         }),
       ),
     ).toBe(true);
@@ -325,7 +325,7 @@ describe("validateTrackerCall (error-nudging layer)", () => {
     const result = validateTrackerCall({
       action: "create_list",
       name: "Work",
-      initial_items: [{ title: "a".repeat(TITLE_LIMIT + 1) }],
+      initial_items: [{ title: EffectString.repeat("a", TITLE_LIMIT + 1) }],
     });
     expect(accepted(result)).toBe(false);
     expect(refusal(result)).toContain(String(TITLE_LIMIT));
@@ -415,8 +415,8 @@ describe("validateTrackerCall (error-nudging layer)", () => {
     // The description stopped repeating the field shapes, so the guard follows
     // the title rule to its new home instead of dropping it.
     const fields = schemaDescriptions(TRACKER_TOOL_METADATA.parameters);
-    expect(fields.some((text) => text.includes("one short action line"))).toBe(true);
-    expect(fields.some((text) => text.includes("max 200 characters"))).toBe(true);
+    expect(fields.some((text) => EffectString.includes(text, "one short action line"))).toBe(true);
+    expect(fields.some((text) => EffectString.includes(text, "max 200 characters"))).toBe(true);
   });
 
   it("nudges on unknown actions and non-object args", () => {
@@ -783,6 +783,7 @@ describe("blockedDoneNote (advisory done-blocked guard)", () => {
       state,
     );
 
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     expect(note?.match(/#2/g) ?? []).toHaveLength(1);
   });
 

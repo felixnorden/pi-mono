@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
-import { Context, Effect, Layer, Queue, Ref } from "effect";
+import { Context, Effect, Layer, Queue, Ref, String as EffectString } from "effect";
 import {
   emptyFootprint,
   fingerprintOf,
@@ -83,7 +83,7 @@ const textOf = (value: unknown): string => (typeof value === "string" ? value : 
 export const newSideSpans = (details: unknown): readonly string[] => {
   const patch = textOf((details as { readonly patch?: unknown } | undefined)?.patch);
   const spans: string[] = [];
-  for (const line of patch.split("\n")) {
+  for (const line of EffectString.split(patch, "\n")) {
     const match = HUNK.exec(line);
     if (match === null) continue;
     const start = Number(match[1]);
@@ -351,7 +351,7 @@ export const productionProbe = (options: ProductionProbeOptions = {}): FileProbe
       }
     },
     findSymbol: (symbol) => {
-      if (symbol.trim().length === 0) return [];
+      if (EffectString.trim(symbol).length === 0) return [];
       try {
         const output = execFileSync(
           "rg",
@@ -372,11 +372,10 @@ export const productionProbe = (options: ProductionProbeOptions = {}): FileProbe
             stdio: ["ignore", "pipe", "ignore"],
           },
         );
-        return output
-          .split("\n")
-          .map((line) => line.trim())
+        return EffectString.split(output, "\n")
+          .map((line) => EffectString.trim(line))
           .filter((line) => line.length > 0)
-          .map((line) => line.replace(/^\.\//, ""))
+          .map((line) => EffectString.replace(line, /^\.\//, ""))
           .slice(0, findSymbolMaxPaths);
       } catch {
         return [];

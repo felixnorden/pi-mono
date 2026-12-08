@@ -2,7 +2,7 @@ import { assert, it, vi } from "@effect/vitest";
 import { jsonText, themeDouble } from "@ftrdotdev/pi-test-kit";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { VimRouter } from "@ftrdotdev/pi-tui";
-import { Effect } from "effect";
+import { Effect, Option, String as EffectString } from "effect";
 import { orderedItems } from "../core/deps.ts";
 import { TodoItem, TodoList, TrackerState } from "../core/domain.ts";
 import { buildView } from "../core/view.ts";
@@ -46,7 +46,11 @@ const twoListState = (): TrackerState =>
 
 /** Assert `text` does not contain `needle` (@effect/vitest lacks doesNotMatch). */
 const notContain = (text: string, needle: string): void => {
-  assert.equal(text.includes(needle), false, `expected text not to contain ${jsonText(needle)}`);
+  assert.equal(
+    EffectString.includes(text, needle),
+    false,
+    `expected text not to contain ${jsonText(needle)}`,
+  );
 };
 
 interface OverlayHarness {
@@ -106,7 +110,7 @@ it("overlay renders a multi-line description as separate lines", () => {
   const h = makeOverlay(TrackerState.make({ lists: [list], activeListId: 1, nextListId: 2 }));
   const lines = h.overlay.render(80);
   assert.equal(
-    lines.some((line) => line.includes("\n")),
+    lines.some((line) => EffectString.includes(line, "\n")),
     false,
   );
   const text = lines.join("\n");
@@ -204,7 +208,7 @@ it("help shows hjkl only when vim is on", () => {
   const off = makeOverlay(twoListState(), { router: vimRouter(false), enabled: false });
   const offText = off.overlay.render(200).join("\n");
   assert.match(offText, /\[↑↓←→\] move/);
-  assert.equal(offText.includes("hjkl"), false);
+  assert.equal(EffectString.includes(offText, "hjkl"), false);
 
   const on = makeOverlay(twoListState(), { router: vimRouter(true), enabled: true });
   assert.match(on.overlay.render(200).join("\n"), /\[↑↓←→\/hjkl\] move/);
@@ -302,8 +306,12 @@ it("keeps the cursor positional while the marker is authoritative", () => {
   overlay.handleInput("\t"); // items pane, cursor stays on item 1
   const text = overlay.render(80).join("\n");
 
-  const cursorRow = text.split("\n").find((line) => line.includes("item 1"));
-  const markerRow = text.split("\n").find((line) => line.includes("item 3"));
+  const cursorRow = EffectString.split(text, "\n").find((line) =>
+    EffectString.includes(line, "item 1"),
+  );
+  const markerRow = EffectString.split(text, "\n").find((line) =>
+    EffectString.includes(line, "item 3"),
+  );
 
   assert.match(cursorRow ?? "", /→/);
   assert.match(markerRow ?? "", /●/);
@@ -331,7 +339,7 @@ it("widget renders nothing when no list is active (bridge hides it)", () => {
 });
 
 it("widget shows a dimmed description line truncated to the width", () => {
-  const description = "x".repeat(120);
+  const description = EffectString.repeat("x", 120);
   const list = TodoList.make({
     id: 1,
     name: "Work",
@@ -343,7 +351,7 @@ it("widget shows a dimmed description line truncated to the width", () => {
   const text = lines.join("\n");
   assert.include(text, "long item");
   notContain(text, description);
-  const descriptionLine = lines.find((line) => line.includes("x"));
+  const descriptionLine = lines.find((line) => EffectString.includes(line, "x"));
   assert.isDefined(descriptionLine);
   assert.isAtMost(visibleWidth(descriptionLine!), width);
 });
@@ -359,7 +367,7 @@ it("widget collapses a multi-line description into one line", () => {
   const state = TrackerState.make({ lists: [list], activeListId: 1, nextListId: 2 });
   const lines = renderTrackerWidget(state, identityTheme, 60);
   assert.equal(
-    lines.some((line) => line.includes("\n")),
+    lines.some((line) => EffectString.includes(line, "\n")),
     false,
   );
   assert.include(lines.join("\n"), "first line second line");
@@ -513,7 +521,7 @@ it("widget renders a vertical ellipsis and hides collapsed items", () => {
 
   assert.match(text, /⋮/);
   // The rendered item rows stay within the budget instead of printing all 30.
-  const itemLines = text.split("\n").filter((line) => /item \d+/.test(line));
+  const itemLines = EffectString.split(text, "\n").filter((line) => /item \d+/.test(line));
   assert.isAtMost(itemLines.length, 12);
 });
 
@@ -529,13 +537,13 @@ it("marks the current item (first not-done) with a filled circle", () => {
   assert.match(text, /○ item 3/);
   assert.match(text, /✓ item 1/);
   // Only the current item carries the filled circle.
-  assert.equal(text.includes("● item 1"), false);
-  assert.equal(text.includes("● item 3"), false);
+  assert.equal(EffectString.includes(text, "● item 1"), false);
+  assert.equal(EffectString.includes(text, "● item 3"), false);
 });
 
 it("marks no item as current when every item is done", () => {
   const text = renderTrackerWidget(stateWith(listOfCount(3, 3)), identityTheme, 40).join("\n");
-  assert.equal(text.includes("●"), false);
+  assert.equal(EffectString.includes(text, "●"), false);
 });
 
 it("marks the effective marker when it differs from the first ready item", () => {
@@ -556,7 +564,7 @@ it("marks the effective marker when it differs from the first ready item", () =>
 
   assert.match(text, /● item 2/);
   assert.match(text, /○ item 1/);
-  assert.equal(text.includes("● item 1"), false);
+  assert.equal(EffectString.includes(text, "● item 1"), false);
 });
 
 it("distinguishes a set marker from an auto one", () => {
@@ -601,7 +609,7 @@ it("omits the tag for a list without a group edge", () => {
     40,
   ).join("\n");
 
-  assert.equal(text.includes("‹"), false);
+  assert.equal(EffectString.includes(text, "‹"), false);
 });
 
 it("the widget's tag agrees with the view's component ordinal", () => {
@@ -661,8 +669,10 @@ it("starts every item text at the same column, whatever the marker", () => {
     40,
   ).join("\n");
 
-  const lines = text.split("\n").filter((line) => /item \d+/.test(line));
-  const columns = lines.map((line) => visibleWidth(line.slice(0, line.indexOf("item"))));
+  const lines = EffectString.split(text, "\n").filter((line) => /item \d+/.test(line));
+  const columns = lines.map((line) =>
+    visibleWidth(EffectString.slice(line, 0, line.indexOf("item"))),
+  );
 
   // Every marker state is on screen: done, current ready, other ready, blocked.
   assert.isAtLeast(lines.length, 4);
@@ -683,7 +693,10 @@ it("renders items in dependency order, not stored order", () => {
     40,
   ).join("\n");
 
-  assert.isBelow(text.indexOf("item 2"), text.indexOf("item 1"));
+  assert.isBelow(
+    Option.getOrThrow(EffectString.indexOf(text, "item 2")),
+    Option.getOrThrow(EffectString.indexOf(text, "item 1")),
+  );
 });
 
 it("a dependency-free list renders exactly as before", () => {
@@ -761,7 +774,7 @@ it("paints the selected overlay row with the selection background", () => {
   // The lists pane opens with the first list selected, so its row carries the
   // background and unselected rows do not.
   const lines = overlay.render(80);
-  assert.strictEqual(lines.filter((line) => line.includes("[selectedBg]")).length, 1);
+  assert.strictEqual(lines.filter((line) => EffectString.includes(line, "[selectedBg]")).length, 1);
 });
 
 /** Overlay with a recording clipboard, so copy tests never touch the OS. */
@@ -786,7 +799,7 @@ it("copies the selected list and reports it (c in the lists pane)", async () => 
   await vi.waitFor(() => {
     assert.deepStrictEqual(copied, ["Work"]);
   });
-  assert.ok(overlay.render(80).some((line) => line.includes("Copied")));
+  assert.ok(overlay.render(80).some((line) => EffectString.includes(line, "Copied")));
 });
 
 it("copies the selected item reference and text (c in the items pane)", async () => {
@@ -801,10 +814,10 @@ it("copies the selected item reference and text (c in the items pane)", async ()
 
 it("moves the selection on wheel events", () => {
   const h = makeOverlay(twoListState());
-  assert.ok(h.overlay.render(80).join("\n").includes("→ ● Work"));
+  assert.ok(EffectString.includes(h.overlay.render(80).join("\n"), "→ ● Work"));
   h.overlay.handleMouse({
     type: "wheel",
     wheelDelta: 1,
   } as Parameters<TrackerOverlayHandle["handleMouse"]>[0]);
-  assert.ok(h.overlay.render(80).join("\n").includes("→ Home"));
+  assert.ok(EffectString.includes(h.overlay.render(80).join("\n"), "→ Home"));
 });

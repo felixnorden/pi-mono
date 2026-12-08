@@ -27,6 +27,7 @@ import {
   type RuleEntry,
   type StoredVerdict,
 } from "./rules.ts";
+import { String as EffectString } from "effect";
 
 const DATA = fileURLToPath(new URL("data", import.meta.url));
 
@@ -354,7 +355,7 @@ it("prints every declared row unmeasured with zero labeled passes", () => {
   ]);
   assert.match(text, /reference-is-readable/);
   assert.match(text, /unmeasured/);
-  assert.strictEqual(text.includes("ACCEPTED_RULES"), false);
+  assert.strictEqual(EffectString.includes(text, "ACCEPTED_RULES"), false);
 });
 
 it("skips a diagnostic entry in the gate but keeps its case", () => {

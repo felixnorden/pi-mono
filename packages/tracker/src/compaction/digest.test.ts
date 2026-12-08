@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Record as EffectRecord } from "effect";
+import { Record as EffectRecord, String as EffectString } from "effect";
 import { jsonText, PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { pendingCompletionArbitrary } from "../../test-support/generators.ts";
 import { digestOf } from "../../test-support/doubles.ts";
@@ -84,14 +84,17 @@ it("buildDigests carries the completed batch once as prior work", () => {
 // ---------------------------------------------------------------------------
 
 it("buildDigests carries a long description as its first paragraph with a named cut", () => {
-  const first = "a".repeat(DESCRIPTION_LIMIT + 50);
+  const first = EffectString.repeat("a", DESCRIPTION_LIMIT + 50);
   const candidate: CompactionCandidate = {
     ...readyQueue,
     description: `${first}\n\nsecond paragraph`,
   };
   const digest = digestOf([candidate], noFacts, subject);
   const description = digest.candidates[0]!.description!;
-  assert.strictEqual(description, `${"a".repeat(DESCRIPTION_LIMIT)}… [50 more characters]`);
+  assert.strictEqual(
+    description,
+    `${EffectString.repeat("a", DESCRIPTION_LIMIT)}… [50 more characters]`,
+  );
   assert.notInclude(description, "second paragraph");
 });
 

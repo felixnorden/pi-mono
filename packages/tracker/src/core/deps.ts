@@ -1,4 +1,4 @@
-import { Graph } from "effect";
+import { Graph, Option, String as EffectString } from "effect";
 
 /**
  * Dependency logic for tracker items: reference parsing, cycle detection, and
@@ -60,11 +60,11 @@ export const parseItemRef = (ref: string, listName?: string): ItemRef | null => 
   if (bare !== null) {
     return listName === undefined ? null : { name: listName, id: Number(bare[1]) };
   }
-  const colon = ref.lastIndexOf(":");
+  const colon = Option.getOrElse(EffectString.lastIndexOf(ref, ":"), () => -1);
   if (colon <= 0 || colon === ref.length - 1) return null;
-  const idText = ref.slice(colon + 1);
+  const idText = EffectString.slice(ref, colon + 1);
   if (!/^[1-9]\d*$/.test(idText)) return null;
-  return { name: ref.slice(0, colon), id: Number(idText) };
+  return { name: EffectString.slice(ref, 0, colon), id: Number(idText) };
 };
 
 /** Format a reference the way storage keeps it: `listName:id`. */
@@ -81,7 +81,7 @@ export const formatItemId = (id: number): string => `#${id}`;
 export const displayRef = (ref: string): string => {
   const parsed = parseItemRef(ref);
   if (parsed !== null) return formatItemId(parsed.id);
-  return isBareItemId(ref) ? formatItemId(Number(ref.replace("#", ""))) : ref;
+  return isBareItemId(ref) ? formatItemId(Number(EffectString.replace(ref, "#", ""))) : ref;
 };
 
 /**

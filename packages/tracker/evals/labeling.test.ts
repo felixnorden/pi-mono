@@ -1,6 +1,6 @@
 /* oxlint-disable effecttsgo/node-builtin-import -- the test reads the tree outside the runtime graph */
 import { assert, describe, it } from "@effect/vitest";
-import { Record as EffectRecord } from "effect";
+import { Record as EffectRecord, String as EffectString } from "effect";
 import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -193,7 +193,7 @@ it("renders the context with the batch and the work record", () => {
   assert.match(header, /WORK RECORD \(2 entries\)/);
   assert.match(header, /2 earlier entries omitted/);
   // The list moved out of the context block and now sits above each candidate.
-  assert.strictEqual(header.includes("THE LIST"), false);
+  assert.strictEqual(EffectString.includes(header, "THE LIST"), false);
 });
 
 it("renders the list with each item state", () => {
@@ -304,7 +304,7 @@ it("shows a suggestion above the prompt, and only when there is one", () => {
   });
   assert.match(shown, /suggested: stands-alone — no document and no plan in play \(high\)/);
   assert.match(shown, /\[enter\] accepts/);
-  assert.ok(!renderPrompt(plainPaint).includes("suggested:"));
+  assert.ok(!EffectString.includes(renderPrompt(plainPaint), "suggested:"));
 });
 
 it("accepts a suggestion with enter", async () => {
@@ -323,7 +323,7 @@ it("accepts a suggestion with enter", async () => {
     store.records.map((record) => [record.key, record.label]),
     [["k0", "stands-alone"]],
   );
-  assert.ok(output.some((text) => text.includes("suggested: stands-alone")));
+  assert.ok(output.some((text) => EffectString.includes(text, "suggested: stands-alone")));
 });
 
 it("reports a missing suggestion instead of guessing", async () => {
@@ -336,7 +336,7 @@ it("reports a missing suggestion instead of guessing", async () => {
     store.records.map((record) => record.label),
     ["needs-context"],
   );
-  assert.ok(output.some((text) => text.includes("no suggestion for this question")));
+  assert.ok(output.some((text) => EffectString.includes(text, "no suggestion for this question")));
 });
 
 it("records one answer per keypress", async () => {
@@ -355,7 +355,7 @@ it("records one answer per keypress", async () => {
     ],
   );
   assert.strictEqual(store.lines.length, 2);
-  assert.ok(output.some((text) => text.includes(PROMPT)));
+  assert.ok(output.some((text) => EffectString.includes(text, PROMPT)));
 });
 
 it("labels the rest of a case with the answer-all key", async () => {
@@ -404,7 +404,7 @@ it("undo removes the last answer and asks the question again", async () => {
   assert.strictEqual(store.records[0]!.key, "k0");
   assert.strictEqual(store.records[0]!.label, "stands-alone");
   assert.strictEqual(store.lines.length, 1);
-  assert.ok(output.some((text) => text.includes("undid answer for k0")));
+  assert.ok(output.some((text) => EffectString.includes(text, "undid answer for k0")));
 });
 
 it("reports a quit and keeps what was answered", async () => {
@@ -445,7 +445,7 @@ it("says nothing to undo when the session has no answers", async () => {
   const { session, output } = scripted(["u", "n"]);
   const result = await runLabeling(queue, store, session, runOptions);
   assert.strictEqual(result.answered, 1);
-  assert.ok(output.some((text) => text.includes("nothing to undo")));
+  assert.ok(output.some((text) => EffectString.includes(text, "nothing to undo")));
 });
 
 it("skips an unknown key and asks again", async () => {
@@ -454,7 +454,7 @@ it("skips an unknown key and asks again", async () => {
   const { session, output } = scripted(["z", "n"]);
   const result = await runLabeling(queue, store, session, runOptions);
   assert.strictEqual(result.answered, 1);
-  assert.ok(output.some((text) => text.includes("unknown key")));
+  assert.ok(output.some((text) => EffectString.includes(text, "unknown key")));
 });
 
 it("counts answers by candidate class", () => {
@@ -502,7 +502,7 @@ it("shows only the newest entries in the compact view", () => {
     lines: 10,
   });
   assert.match(rendered, /WORK RECORD \(5 entries, newest 2; press p for all\)/);
-  assert.strictEqual(rendered.includes("entry 1"), false);
+  assert.strictEqual(EffectString.includes(rendered, "entry 1"), false);
   assert.match(rendered, /entry 4/);
   assert.match(rendered, /entry 5/);
   assert.strictEqual(compactView.entries, 8);
@@ -532,11 +532,12 @@ it("reprint switches the card to the full work record", async () => {
   const store = memoryStore();
   const { session, output } = scripted(["p", "n"]);
   await runLabeling(queue, store, session, runOptions);
-  const headers = output.filter((text) => text.includes("WORK RECORD ("));
+  const headers = output.filter((text) => EffectString.includes(text, "WORK RECORD ("));
   assert.strictEqual(headers.length, 2);
   assert.match(headers[0]!, /press p for all/);
-  assert.strictEqual(headers[1]!.includes("press p for all"), false);
-  const lines = (text: string): readonly string[] => text.split("\n").map((line) => line.trim());
+  assert.strictEqual(EffectString.includes(headers[1]!, "press p for all"), false);
+  const lines = (text: string): readonly string[] =>
+    EffectString.split(text, "\n").map((line) => EffectString.trim(line));
   assert.strictEqual(lines(headers[0]!).includes("note 1"), false);
   assert.strictEqual(lines(headers[1]!).includes("note 1"), true);
 });
@@ -880,8 +881,8 @@ describe("the candidate card", () => {
     });
     assert.match(rendered, /src\/a\.ts/);
     assert.match(rendered, /readable/);
-    assert.strictEqual(rendered.includes("reference-is-readable"), false);
-    assert.strictEqual(rendered.includes("replayed"), false);
+    assert.strictEqual(EffectString.includes(rendered, "reference-is-readable"), false);
+    assert.strictEqual(EffectString.includes(rendered, "replayed"), false);
   });
 
   it("shows unresolved before the answer", () => {
@@ -894,7 +895,7 @@ describe("the candidate card", () => {
       revealed: false,
     });
     assert.match(rendered, /unresolved/);
-    assert.strictEqual(rendered.includes("reference-is-readable"), false);
+    assert.strictEqual(EffectString.includes(rendered, "reference-is-readable"), false);
   });
 
   it("reveals the row, the verdict, and the source", () => {

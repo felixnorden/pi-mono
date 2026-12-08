@@ -11,7 +11,7 @@ import type {
   ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
-import { Effect, Option, Result, Record as EffectRecord } from "effect";
+import { Effect, Option, Result, Record as EffectRecord, String as EffectString } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import { readFileSync } from "node:fs";
@@ -148,11 +148,10 @@ const makeHarness = async (): Promise<Harness> => {
 
 /** Split a message into sentences, keeping `e.g.` inside its sentence. */
 const sentences = (text: string): readonly string[] =>
-  text
-    .replace(/\be\.g\./g, "eg")
-    .replace(/\bi\.e\./g, "ie")
-    .split(/(?<=[.!?])\s+/)
-    .filter((sentence) => sentence.trim() !== "");
+  EffectString.split(
+    EffectString.replace(EffectString.replace(text, /\be\.g\./g, "eg"), /\bi\.e\./g, "ie"),
+    /(?<=[.!?])\s+/,
+  ).filter((sentence) => EffectString.trim(sentence) !== "");
 
 /** Drive every refusal the tool can produce, and return their messages. */
 const refusals = async (harness: Harness): Promise<string[]> => {
@@ -274,9 +273,9 @@ describe("the user-facing vocabulary", () => {
 
     const offenders: Array<{ readonly word: string; readonly text: string }> = [];
     for (const text of strings) {
-      const lower = text.toLowerCase();
+      const lower = EffectString.toLowerCase(text);
       for (const word of INTERNAL_WORDS) {
-        if (lower.includes(word)) offenders.push({ word, text });
+        if (EffectString.includes(lower, word)) offenders.push({ word, text });
       }
     }
     expect(offenders).toEqual([]);
@@ -284,7 +283,7 @@ describe("the user-facing vocabulary", () => {
 
   it("the tool description keeps every action and parameter and names the glossary words", () => {
     const description = TRACKER_TOOL_METADATA.description;
-    for (const word of GLOSSARY) expect(description.toLowerCase()).toContain(word);
+    for (const word of GLOSSARY) expect(EffectString.toLowerCase(description)).toContain(word);
     for (const action of [
       "list",
       "create_list",
@@ -312,7 +311,7 @@ describe("the user-facing vocabulary", () => {
   it("the README opens with the vocabulary table", () => {
     const here = new URL(".", import.meta.url).pathname;
     const readme = readFileSync(join(here, "..", "..", "README.md"), "utf8");
-    const head = readme.slice(0, 2500).toLowerCase();
+    const head = EffectString.toLowerCase(EffectString.slice(readme, 0, 2500));
     expect(head).toContain("| word");
     for (const word of GLOSSARY) expect(head).toContain(`| ${word}`);
   });

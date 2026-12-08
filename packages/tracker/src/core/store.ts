@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Match, Ref, Result, Schema } from "effect";
+import { Context, Effect, Layer, Match, Ref, Result, Schema, String as EffectString } from "effect";
 import { at } from "./at.ts";
 import {
   blockersOf,
@@ -101,7 +101,7 @@ const resolveItem = (
     if (listId === undefined) return Result.fail({ kind: "needsList", ref: itemId });
     const list = s.lists.find((l) => l.id === listId);
     if (list === undefined) return Result.fail({ kind: "noListById", listId });
-    const id = Number(itemId.replace("#", ""));
+    const id = Number(EffectString.replace(itemId, "#", ""));
     const index = list.items.findIndex((item) => item.id === id);
     const item = index === -1 ? undefined : list.items[index];
     if (item === undefined) return Result.fail({ kind: "noItem", list });
@@ -404,10 +404,17 @@ const normalizeSpec = (
   readonly groups: readonly string[];
 } => {
   if (typeof spec === "string") {
-    return { title: spec.trim(), description: "", refs: [], produces: [], deps: [], groups: [] };
+    return {
+      title: EffectString.trim(spec),
+      description: "",
+      refs: [],
+      produces: [],
+      deps: [],
+      groups: [],
+    };
   }
   return {
-    title: spec.title.trim(),
+    title: EffectString.trim(spec.title),
     description: spec.description ?? "",
     refs: spec.refs ?? [],
     produces: spec.produces ?? [],
@@ -696,7 +703,7 @@ export class TrackerStore extends Context.Service<
         name: string,
         options: CreateListOptions = {},
       ) {
-        const trimmed = name.trim();
+        const trimmed = EffectString.trim(name);
         if (trimmed === "") {
           return yield* TrackerError.make({
             reason: "EmptyText",
@@ -898,7 +905,7 @@ export class TrackerStore extends Context.Service<
         itemId: string,
         patch: UpdateItemPatch,
       ) {
-        const trimmed = patch.title === undefined ? undefined : patch.title.trim();
+        const trimmed = patch.title === undefined ? undefined : EffectString.trim(patch.title);
         if (patch.title !== undefined && trimmed === "") {
           return yield* TrackerError.make({
             reason: "EmptyText",
@@ -984,7 +991,7 @@ export class TrackerStore extends Context.Service<
         // Reject empty replacement titles up front so the whole batch fails
         // before touching the state (atomicity).
         for (const patch of patches) {
-          if (patch.title !== undefined && patch.title.trim() === "") {
+          if (patch.title !== undefined && EffectString.trim(patch.title) === "") {
             return yield* TrackerError.make({
               reason: "EmptyText",
               message: "Item title must not be empty.",
@@ -1086,7 +1093,8 @@ export class TrackerStore extends Context.Service<
                 at === target
                   ? TodoItem.make({
                       id: current.id,
-                      title: patch.title === undefined ? current.title : patch.title.trim(),
+                      title:
+                        patch.title === undefined ? current.title : EffectString.trim(patch.title),
                       description: patch.description ?? current.description,
                       refs: patch.refs === undefined ? current.refs : [...patch.refs],
                       produces:

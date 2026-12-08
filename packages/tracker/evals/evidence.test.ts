@@ -6,6 +6,7 @@ import {
   renderEntry,
   type EvidenceEntry,
 } from "./evidence.ts";
+import { String as EffectString } from "effect";
 
 const assistantText = (text: string) => ({
   type: "message",
@@ -198,15 +199,15 @@ it("ignores an entry that carries no work", () => {
 });
 
 it("cuts a long field and names what it removed", () => {
-  const [rendered] = renderEntry(assistantText("x".repeat(1000)));
+  const [rendered] = renderEntry(assistantText(EffectString.repeat("x", 1000)));
   assert.match(rendered!.text, /\[600 more characters\]$/);
 });
 
 it("keeps the newest entries when the record is too long", () => {
   const entries: readonly EvidenceEntry[] = [
-    { kind: "assistant", at: "t1", text: "a".repeat(10) },
-    { kind: "assistant", at: "t2", text: "b".repeat(10) },
-    { kind: "assistant", at: "t3", text: "c".repeat(10) },
+    { kind: "assistant", at: "t1", text: EffectString.repeat("a", 10) },
+    { kind: "assistant", at: "t2", text: EffectString.repeat("b", 10) },
+    { kind: "assistant", at: "t3", text: EffectString.repeat("c", 10) },
   ];
   const capped = capEvidence(entries, 25);
   assert.deepStrictEqual(
@@ -217,7 +218,10 @@ it("keeps the newest entries when the record is too long", () => {
 });
 
 it("keeps one oversized entry rather than nothing", () => {
-  const capped = capEvidence([{ kind: "assistant", at: "t1", text: "x".repeat(50) }], 10);
+  const capped = capEvidence(
+    [{ kind: "assistant", at: "t1", text: EffectString.repeat("x", 50) }],
+    10,
+  );
   assert.strictEqual(capped.entries.length, 1);
   assert.strictEqual(capped.omitted, 0);
 });

@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import { makeRedactionTally, redact, redactPath, redactWith } from "./redact.ts";
+import { String as EffectString } from "effect";
 
 /** The rule names that fired, in order. */
 const rulesOf = (text: string): readonly string[] => redact(text).hits.map((hit) => hit.rule);
@@ -45,7 +46,7 @@ it("redacts the credential families by name", () => {
   assert.strictEqual(redact("github_pat_abcdefghijklmnopqrstuvwx").text, "<REDACTED>");
   assert.strictEqual(redact("xoxb-1234567890-abcdefghijkl").text, "<REDACTED>");
   assert.strictEqual(redact("AKIAIOSFODNN7EXAMPLE").text, "<REDACTED>");
-  assert.strictEqual(redact(`AIza${"a".repeat(35)}`).text, "<REDACTED>");
+  assert.strictEqual(redact(`AIza${EffectString.repeat("a", 35)}`).text, "<REDACTED>");
 });
 
 it("names the rule for each credential family", () => {

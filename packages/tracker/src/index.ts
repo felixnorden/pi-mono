@@ -6,7 +6,7 @@ import type {
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { makeBorderedBox, VimRouter } from "@ftrdotdev/pi-tui";
-import { Effect, Layer, Match, Option, Result } from "effect";
+import { Effect, Layer, Match, Option, Result, String as EffectString } from "effect";
 /* oxlint-disable-next-line effecttsgo/node-builtin-import -- the tracker tool entry joins a path on a sync path */
 import { join } from "node:path";
 import { CompletionObserver } from "./compaction/completion.ts";
@@ -704,7 +704,7 @@ export default function (pi: ExtensionAPI, options: TrackerExtensionOptions = {}
           const name = list !== undefined ? list.name : `#${params.list_id}`;
           const marker = list === undefined ? null : buildView(list).marker;
           const strict = `Strict: ${list?.strict === true ? "on" : "off"}`;
-          text = `Updated list ${name} — ${[markerLine(marker).trim(), strict].filter((part) => part !== "").join(" · ")}`;
+          text = `Updated list ${name} — ${[EffectString.trim(markerLine(marker)), strict].filter((part) => part !== "").join(" · ")}`;
           break;
         }
         // Normalize both forms into patch records the renderer and reminder

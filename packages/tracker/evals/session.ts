@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Effect, String as EffectString } from "effect";
 import { jsonText, jsonValue } from "@ftrdotdev/pi-test-kit";
 import {
   DECISION_CUSTOM_TYPE,
@@ -108,7 +108,7 @@ export interface ParsedSession {
  * record needs the assistant and tool entries, not only the tracker snapshots.
  */
 export const parseSession = (text: string, onSkipped: () => void): ParsedSession => {
-  const lines = text.split("\n");
+  const lines = EffectString.split(text, "\n");
   const entries: unknown[] = Array.from({ length: lines.length });
   const snapshots: TimedSnapshot[] = [];
   const snapshotLines: number[] = [];

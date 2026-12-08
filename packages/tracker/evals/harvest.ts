@@ -18,7 +18,7 @@
  */
 
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { DateTime, Option, Record as EffectRecord } from "effect";
+import { DateTime, Option, Record as EffectRecord, String as EffectString } from "effect";
 import { jsonText, jsonTextPretty, jsonValue } from "@ftrdotdev/pi-test-kit";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -66,14 +66,14 @@ const parseOptions = (argv: readonly string[]): Options => {
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index];
     if (flag === undefined) continue;
-    if (!flag.startsWith("--")) continue;
-    const name = flag.slice(2);
+    if (!EffectString.startsWith(flag, "--")) continue;
+    const name = EffectString.slice(flag, 2);
     if (name === "force") {
       flags.add(name);
       continue;
     }
     const value = argv[index + 1];
-    if (value === undefined || value.startsWith("--")) {
+    if (value === undefined || EffectString.startsWith(value, "--")) {
       throw new Error(`missing value for ${flag}\n\n${usage}`);
     }
     values.set(name, value);
@@ -117,7 +117,7 @@ const jsonlFiles = (dir: string): readonly string[] => {
       const full = join(current, entry);
       const stats = statSync(full);
       if (stats.isDirectory()) walk(full);
-      else if (entry.endsWith(".jsonl")) found.push(full);
+      else if (EffectString.endsWith(entry, ".jsonl")) found.push(full);
     }
   };
   walk(dir);
@@ -162,7 +162,7 @@ export const harvestSession = (
   options: HarvestOptions,
   onSkipped: () => void,
 ): HarvestedSession | undefined => {
-  if (!text.includes(MARKER)) return undefined;
+  if (!EffectString.includes(text, MARKER)) return undefined;
   const parsed = parseSession(text, onSkipped);
   if (parsed.snapshots.length === 0) return undefined;
 
@@ -489,10 +489,14 @@ export const runHarvest = (options: HarvestRunOptions): { readonly manifest: Har
     } catch {
       continue;
     }
-    const relativePath = file.slice(options.root.length).replace(/^\//, "");
-    const slash = relativePath.indexOf("/");
-    const dir = slash === -1 ? "." : relativePath.slice(0, slash);
-    const name = slash === -1 ? relativePath : relativePath.slice(slash + 1);
+    const relativePath = EffectString.replace(
+      EffectString.slice(file, options.root.length),
+      /^\//,
+      "",
+    );
+    const slash = Option.getOrElse(EffectString.indexOf(relativePath, "/"), () => -1);
+    const dir = slash === -1 ? "." : EffectString.slice(relativePath, 0, slash);
+    const name = slash === -1 ? relativePath : EffectString.slice(relativePath, slash + 1);
     const harvested = harvestSession(
       text,
       dir,
@@ -597,17 +601,11 @@ export const runHarvest = (options: HarvestRunOptions): { readonly manifest: Har
   mkdirSync(options.out, { recursive: true });
   writeFileSync(
     join(options.out, "cases.jsonl"),
-    cases
-      .map((entry) => jsonText(entry))
-      .join("\n")
-      .concat("\n"),
+    EffectString.concat(cases.map((entry) => jsonText(entry)).join("\n"), "\n"),
   );
   writeFileSync(
     join(options.out, "evidence.jsonl"),
-    evidence
-      .map((record) => jsonText(record))
-      .join("\n")
-      .concat("\n"),
+    EffectString.concat(evidence.map((record) => jsonText(record)).join("\n"), "\n"),
   );
   writeFileSync(join(options.out, "manifest.json"), `${jsonTextPretty(manifest)}\n`);
   if (options.evidence !== undefined) {

@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Option, Record as EffectRecord } from "effect";
+import { Option, Record as EffectRecord, String as EffectString } from "effect";
 import {
   TodoItem,
   TodoList,
@@ -133,7 +133,7 @@ it("carries a candidate's description and declarations into the event", () => {
 });
 
 it("stores the candidate's full description, not the digest cut", () => {
-  const long = "a".repeat(450);
+  const long = EffectString.repeat("a", 450);
   const before = stateOf([listWith([{ id: 1, title: "first", done: false }])]);
   const after = stateOf([
     listWith([

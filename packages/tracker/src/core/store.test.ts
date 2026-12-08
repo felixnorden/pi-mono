@@ -1,5 +1,5 @@
 import { assert, layer } from "@effect/vitest";
-import { Effect, Option, Result, Schema } from "effect";
+import { Effect, Option, Result, Schema, String as EffectString } from "effect";
 import { parseItemRef, componentsOf } from "./deps.ts";
 import { TodoList, TrackerState, decodeStateEffect, encodeState, migrateState } from "./domain.ts";
 import { TrackerStore, type TrackerError } from "./store.ts";
@@ -926,7 +926,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       assert.strictEqual(failure.reason, "ItemNotFound");
       assert.match(failure.message, /#1/);
       assert.match(failure.message, /#3/);
-      assert.equal(failure.message.includes("#2"), false);
+      assert.equal(EffectString.includes(failure.message, "#2"), false);
       // A stale reference changes nothing.
       const after = yield* store.state;
       assert.deepStrictEqual(after, before);

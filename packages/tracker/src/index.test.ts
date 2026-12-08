@@ -24,7 +24,14 @@ import type {
   JsonObject,
 } from "@earendil-works/pi-ai";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
-import { Effect, Layer, Schema, Record as EffectRecord } from "effect";
+import {
+  Effect,
+  Layer,
+  Option,
+  Schema,
+  Record as EffectRecord,
+  String as EffectString,
+} from "effect";
 import * as FileSystem from "effect/FileSystem";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import { trackerApiDouble, trackerCtxDouble } from "../test-support/doubles.ts";
@@ -316,10 +323,13 @@ const identityTheme = themeDouble();
 
 /** Render a tool call through the registered `renderCall`. */
 const renderCallText = (harness: Harness, args: unknown): string =>
-  harness.tool.renderCall!(args as never, identityTheme, harness.ctx as never)
-    .render(400)
-    .join("\n")
-    .replace(/\s+/g, " ");
+  EffectString.replace(
+    harness.tool.renderCall!(args as never, identityTheme, harness.ctx as never)
+      .render(400)
+      .join("\n"),
+    /\s+/g,
+    " ",
+  );
 
 /** Render a tool result through the registered `renderResult`. */
 const renderList = (
@@ -327,15 +337,18 @@ const renderList = (
   result: AgentToolResult<TrackerToolDetails>,
   expanded: boolean,
 ): string =>
-  harness.tool.renderResult!(
-    result,
-    { expanded, isPartial: false },
-    identityTheme,
-    harness.ctx as never,
-  )
-    .render(400)
-    .join("\n")
-    .replace(/\s+/g, " ");
+  EffectString.replace(
+    harness.tool.renderResult!(
+      result,
+      { expanded, isPartial: false },
+      identityTheme,
+      harness.ctx as never,
+    )
+      .render(400)
+      .join("\n"),
+    /\s+/g,
+    " ",
+  );
 
 /**
  * Capture everything the tracker's Effect logger writes while `body` runs.
@@ -586,7 +599,7 @@ describe("tracker tool bridge", () => {
 
   it("shows the full description in the expanded list view", async () => {
     const harness = await makeHarness();
-    const description = "detail ".repeat(30).trim();
+    const description = EffectString.trim(EffectString.repeat("detail ", 30));
     await run(harness, { action: "create_list", name: "Work" });
     await run(harness, {
       action: "add_items",
@@ -879,7 +892,9 @@ describe("tracker tool bridge", () => {
 
     // "write plan" is the dependency, so it is listed before "ship" even
     // though "ship" was created first.
-    expect(text.indexOf("write plan")).toBeLessThan(text.indexOf("ship"));
+    expect(Option.getOrThrow(EffectString.indexOf(text, "write plan"))).toBeLessThan(
+      Option.getOrThrow(EffectString.indexOf(text, "ship")),
+    );
     expect(text).toContain("#2: write plan");
   });
   it("reports the effective marker and its origin", async () => {
@@ -1134,7 +1149,7 @@ describe("tracker smart-compaction bridge", () => {
           const answers: Record<string, ClassifierChoiceAnswer> = {};
           // Work:2 (dependent) says no; Work:3 (independent) says yes.
           for (const key of EffectRecord.keys(context.questions)) {
-            const needsMass = key.includes("Work_3") ? 0.9 : 0.1;
+            const needsMass = EffectString.includes(key, "Work_3") ? 0.9 : 0.1;
             answers[key] = {
               type: "choice",
               choice: needsMass >= 0.5 ? NEEDS_CONTEXT_LABEL : NEEDS_NONE_LABEL,
