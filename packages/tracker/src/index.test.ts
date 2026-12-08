@@ -24,7 +24,7 @@ import type {
   JsonObject,
 } from "@earendil-works/pi-ai";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Layer, Schema, Record as EffectRecord } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import { trackerApiDouble, trackerCtxDouble } from "../test-support/doubles.ts";
@@ -116,7 +116,7 @@ const choiceResult = (
   confidence = 1,
 ): ClassifierResult => {
   const answers: Record<string, ClassifierChoiceAnswer> = {};
-  for (const key of Object.keys(context.questions)) {
+  for (const key of EffectRecord.keys(context.questions)) {
     answers[key] = {
       type: "choice",
       choice: needsMass >= 0.5 ? NEEDS_CONTEXT_LABEL : NEEDS_NONE_LABEL,
@@ -1133,7 +1133,7 @@ describe("tracker smart-compaction bridge", () => {
           questions = context.questions;
           const answers: Record<string, ClassifierChoiceAnswer> = {};
           // Work:2 (dependent) says no; Work:3 (independent) says yes.
-          for (const key of Object.keys(context.questions)) {
+          for (const key of EffectRecord.keys(context.questions)) {
             const needsMass = key.includes("Work_3") ? 0.9 : 0.1;
             answers[key] = {
               type: "choice",
@@ -1169,7 +1169,7 @@ describe("tracker smart-compaction bridge", () => {
 
     await harness.settle();
 
-    expect(Object.keys(questions).length).toBe(2);
+    expect(EffectRecord.keys(questions).length).toBe(2);
     expect(harness.compacts).toHaveLength(0);
   });
 

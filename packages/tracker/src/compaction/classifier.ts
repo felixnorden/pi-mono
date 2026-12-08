@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Option, Schema } from "effect";
+import { Context, Effect, Layer, Option, Schema, Record as EffectRecord } from "effect";
 import type {
   ClassifierApi,
   ClassifierModel,
@@ -183,7 +183,7 @@ export class ClassifierGateway extends Context.Service<
             model.value,
             {
               state: input.digest,
-              questions: Object.fromEntries(
+              questions: EffectRecord.fromEntries(
                 input.questions.map((question) => [question.key, question.question]),
               ),
             },

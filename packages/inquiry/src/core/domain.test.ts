@@ -1,6 +1,6 @@
 import { assert, describe, expect, it } from "@effect/vitest";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
-import { Schema } from "effect";
+import { Schema, Record as EffectRecord } from "effect";
 import { questionParamsArbitrary } from "../../test-support/generators.ts";
 import {
   Option,
@@ -216,7 +216,7 @@ describe("QuestionListParamsJsonSchema", () => {
     const option = question.properties.options.items;
     expect(option.additionalProperties).toBe(true);
     expect(option.required).toEqual(["label"]);
-    expect(Object.keys(option.properties)).toEqual(["label", "description", "recommended"]);
+    expect(EffectRecord.keys(option.properties)).toEqual(["label", "description", "recommended"]);
   });
 
   it("does not project the recommendation rule", () => {

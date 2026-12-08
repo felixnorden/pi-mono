@@ -3,7 +3,7 @@
 /* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it } from "@effect/vitest";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
-import { Effect, Schema } from "effect";
+import { Effect, Schema, Record as EffectRecord } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 /* oxlint-disable-next-line effecttsgo/node-builtin-import -- the test joins a path outside the runtime graph */
@@ -654,8 +654,8 @@ it.effect(
         smartCompaction?: Record<string, unknown>;
       };
       assert.deepStrictEqual(
-        Object.keys(saved.smartCompaction ?? {}).sort(),
-        Object.keys(fixture.smartCompaction ?? {}).sort(),
+        EffectRecord.keys(saved.smartCompaction ?? {}).sort(),
+        EffectRecord.keys(fixture.smartCompaction ?? {}).sort(),
       );
       assert.strictEqual(saved.smartCompaction?.["nudgeContextTokens"], 460_000);
       assert.strictEqual(saved.smartCompaction?.["nudgeContextFraction"], 0.75);

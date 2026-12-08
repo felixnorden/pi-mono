@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { Record as EffectRecord } from "effect";
 import { DECLARATIONS, defaultEnabledFacts, declarationsFor, SURFACES } from "./declarations.ts";
 import type { FactId, FactRecord, SurfaceId } from "./facts.ts";
 import { FACTS, QUANTITY_EXCEPTIONS, factsFor } from "./facts.ts";
@@ -14,7 +15,7 @@ const declaration = (surface: SurfaceId, id: string) => {
 
 it("every fact has exactly one owning surface", () => {
   // Arrange: the registry.
-  const facts: readonly FactRecord[] = Object.values(FACTS);
+  const facts: readonly FactRecord[] = EffectRecord.values(FACTS);
 
   // Act: read every record.
   // Assert: the declared set is complete and each record is coherent.
@@ -34,7 +35,7 @@ it("every fact has exactly one owning surface", () => {
 
 it("no quantity is owned by two facts unless the exception is declared", () => {
   // Arrange: the registry and the declared exceptions.
-  const facts: readonly FactRecord[] = Object.values(FACTS);
+  const facts: readonly FactRecord[] = EffectRecord.values(FACTS);
 
   // Act: group facts by their user-visible quantity.
   const byQuantity = new Map<string, FactId[]>();

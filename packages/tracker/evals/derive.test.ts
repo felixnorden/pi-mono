@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Option } from "effect";
+import { Option, Record as EffectRecord } from "effect";
 import {
   TodoItem,
   TodoList,
@@ -219,7 +219,7 @@ it("asks a dependent successor about the item it depends on", () => {
   assert.strictEqual(event.questions.length, 1);
   assert.match(event.questions[0]!.instructions, /the head of group ‹1›/);
   assert.match(event.questions[0]!.instructions, /it follows/);
-  assert.deepStrictEqual(Object.keys(event.questions[0]!.criteria), [
+  assert.deepStrictEqual(EffectRecord.keys(event.questions[0]!.criteria), [
     "needs-context",
     "stands-alone",
   ]);

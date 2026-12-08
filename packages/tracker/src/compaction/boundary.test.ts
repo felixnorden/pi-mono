@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { Record as EffectRecord } from "effect";
 import { TodoItem, TodoList } from "../core/domain.ts";
 import { buildView } from "../core/view.ts";
 import { firstBoundaryOutcome, boundaryOutcome, writesSurvive } from "./boundary.ts";
@@ -14,7 +15,7 @@ import {
 const probeOf = (files: Readonly<Record<string, string>>): FileProbe => ({
   read: (path) => files[path],
   findSymbol: (symbol) =>
-    Object.entries(files)
+    EffectRecord.toEntries(files)
       .filter(([, text]) => containsSymbol(text, symbol))
       .map(([path]) => path),
 });

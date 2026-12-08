@@ -18,7 +18,7 @@
  */
 
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { DateTime, Option } from "effect";
+import { DateTime, Option, Record as EffectRecord } from "effect";
 import { jsonText, jsonTextPretty, jsonValue } from "@ftrdotdev/pi-test-kit";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -306,8 +306,8 @@ export const harvestSession = (
         questions: event.questions.map((question) => ({
           key: redactText(question.key),
           instructions: redactText(question.instructions),
-          criteria: Object.fromEntries(
-            Object.entries(question.criteria).map(([label, description]) => [
+          criteria: EffectRecord.fromEntries(
+            EffectRecord.toEntries(question.criteria).map(([label, description]) => [
               label,
               redactText(description),
             ]),

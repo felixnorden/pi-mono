@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { Record as EffectRecord } from "effect";
 import { jsonText } from "@ftrdotdev/pi-test-kit";
 import type { CompactionCandidate } from "./candidate.ts";
 import {
@@ -197,7 +198,7 @@ const candidateOf = (overrides: Partial<CompactionCandidate>): CompactionCandida
 const probeOf = (files: Readonly<Record<string, string>>): FileProbe => ({
   read: (path) => files[path],
   findSymbol: (symbol) =>
-    Object.entries(files)
+    EffectRecord.toEntries(files)
       .filter(([, text]) => containsSymbol(text, symbol))
       .map(([path]) => path),
 });

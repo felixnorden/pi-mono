@@ -4,7 +4,7 @@
 import { assert, it, vi } from "@effect/vitest";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import { headerCtxDouble, stubChromePort } from "../../test-support/doubles.ts";
-import { Effect } from "effect";
+import { Effect, Record as EffectRecord } from "effect";
 import { VERSION, type Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import type { ChromePort } from "../chrome/port.ts";
@@ -116,7 +116,7 @@ const EXPECTED: Record<string, string[]> = {
 // dependency bump does not break pixel parity. A version of a different length
 // changes the top-border padding, so restore each boxed row to its frozen width
 // by adding or removing trailing dashes before the closing corner.
-for (const [width, lines] of Object.entries(EXPECTED)) {
+for (const [width, lines] of EffectRecord.toEntries(EXPECTED)) {
   EXPECTED[width] = lines.map((line) => {
     if (!line.includes(FROZEN_VERSION)) return line;
     let next = line.replaceAll(FROZEN_VERSION, `v${VERSION}`);

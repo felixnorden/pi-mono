@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { Record as EffectRecord } from "effect";
 import { jsonText, PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { pendingCompletionArbitrary } from "../../test-support/generators.ts";
 import { digestOf } from "../../test-support/doubles.ts";
@@ -42,7 +43,7 @@ const subject: Subject = {
 
 it("buildDigests carries only the candidates, the completed batch, and the survival instruction", () => {
   const digest = buildDigests([dependent], noFacts, subject);
-  assert.deepStrictEqual(Object.keys(digest).sort(), [
+  assert.deepStrictEqual(EffectRecord.keys(digest).sort(), [
     "candidates",
     "chunk",
     "completed",
@@ -157,7 +158,7 @@ it("compactQuestions asks one two-label choice question per candidate", () => {
     if (question.type !== "choice") continue;
     assert.isAtLeast(question.instructions.length, 1);
     assert.deepStrictEqual(
-      Object.keys(question.criteria).sort(),
+      EffectRecord.keys(question.criteria).sort(),
       [NEEDS_CONTEXT_LABEL, NEEDS_NONE_LABEL].sort(),
     );
     assert.isAtLeast(question.criteria[NEEDS_CONTEXT_LABEL]!.length, 1);
@@ -268,7 +269,7 @@ it("there is one two-label question per judged member and none for done members"
   for (const question of questions) {
     assert.strictEqual(question.question.type, "choice");
     assert.deepStrictEqual(
-      Object.keys(question.question.criteria).sort(),
+      EffectRecord.keys(question.question.criteria as Readonly<Record<string, string>>).sort(),
       [NEEDS_CONTEXT_LABEL, NEEDS_NONE_LABEL].sort(),
     );
   }
@@ -289,7 +290,7 @@ it("relationship is chunk-relative", () => {
 
 it("the digest is descriptive and carries no threshold, band or magnitude", () => {
   const digest = buildDigests([dependent], noFacts, subject);
-  const keys = Object.keys(digest).sort();
+  const keys = EffectRecord.keys(digest).sort();
   assert.deepStrictEqual(keys, ["candidates", "chunk", "completed", "marker", "survival"]);
   const serialized = jsonText(digest);
   for (const word of ["threshold", "band", "percent", "floor", "magnitude"]) {

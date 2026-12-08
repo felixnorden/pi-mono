@@ -1,5 +1,6 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { assert, it } from "@effect/vitest";
+import { Record as EffectRecord } from "effect";
 import { jsonValue } from "@ftrdotdev/pi-test-kit";
 import { existsPath, join, readDir, readText } from "../test-support/platform.ts";
 
@@ -50,7 +51,7 @@ it("the manifest points Pi at paths that exist", async () => {
   const declared = [
     ...(manifest.pi?.extensions ?? []),
     ...(manifest.pi?.skills ?? []),
-    ...Object.values(manifest.exports ?? {}),
+    ...EffectRecord.values(manifest.exports ?? {}),
   ];
   assert.ok(declared.length > 0, "the manifest declares at least one entry");
   for (const relative of declared) {

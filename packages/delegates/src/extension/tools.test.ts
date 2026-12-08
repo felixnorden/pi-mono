@@ -21,7 +21,7 @@ import { storePathFor, type SessionIdentity, type SessionRuntime } from "../runt
 import { openTestSession, type TestSession } from "../../test-support/seams.ts";
 import type { SessionHandle } from "../runtime/handle.ts";
 import { handleFor } from "../../test-support/session-handle.ts";
-import { Effect, Ref } from "effect";
+import { Effect, Ref, Record as EffectRecord } from "effect";
 
 const host: HostDefaults = {
   model: { provider: "stub", modelId: "stub-1" },
@@ -148,7 +148,7 @@ const maxTurnsDescriptions = (value: unknown, found: string[] = []): string[] =>
       if (typeof description === "string") found.push(description);
     }
   }
-  for (const child of Object.values(record)) maxTurnsDescriptions(child, found);
+  for (const child of EffectRecord.values(record)) maxTurnsDescriptions(child, found);
   return found;
 };
 

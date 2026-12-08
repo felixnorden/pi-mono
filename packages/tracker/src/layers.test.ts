@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, Record as EffectRecord } from "effect";
 import { containsSymbol, type FileProbe } from "./compaction/observations.ts";
 import { emptyState, encodeState } from "./core/domain.ts";
 import { TrackerPersistence } from "./core/persistence.ts";
@@ -15,7 +15,7 @@ import { CUSTOM_TYPE, makeTrackerRuntime, type TrackerRuntimeDeps } from "./laye
 const probeOf = (files: Readonly<Record<string, string>>): FileProbe => ({
   read: (path) => files[path],
   findSymbol: (symbol) =>
-    Object.entries(files)
+    EffectRecord.toEntries(files)
       .filter(([, text]) => containsSymbol(text, symbol))
       .map(([path]) => path),
 });

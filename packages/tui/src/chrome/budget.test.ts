@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
-import { Arbitrary, Schema } from "effect";
+import { Arbitrary, Schema, Record as EffectRecord } from "effect";
 import { segmentPlanArbitrary } from "../../test-support/generators.ts";
 import { composeLine, fitSurface, type Decision } from "./budget.ts";
 import type { SegmentDeclaration, Degradation } from "./declarations.ts";
@@ -48,7 +48,7 @@ const declaration = (
 });
 
 const resolve = (entries: Record<string, string>) =>
-  Object.entries(entries).map(([id, text]) => ({ id, text }));
+  EffectRecord.toEntries(entries).map(([id, text]) => ({ id, text }));
 
 it("keeps everything when the width is sufficient", () => {
   // Arrange: two left segments that together need exactly 9 columns.

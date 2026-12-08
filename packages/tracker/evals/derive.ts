@@ -1,5 +1,5 @@
 import type { JsonObject } from "@earendil-works/pi-ai";
-import { Option } from "effect";
+import { Option, Record as EffectRecord } from "effect";
 import { type BoundaryKind, judgedChunkOf } from "../src/compaction/boundary.ts";
 import {
   type CompactionCandidate,
@@ -199,8 +199,10 @@ export const questionViews = (
   compactQuestions(candidates, subject).map(({ key, question }) => ({
     key,
     instructions: question.instructions,
-    criteria: Object.fromEntries(
-      Object.entries(question.criteria).map(([label, description]) => [label, String(description)]),
+    criteria: EffectRecord.fromEntries(
+      EffectRecord.toEntries(question.criteria as Readonly<Record<string, string>>).map(
+        ([label, description]) => [label, String(description)] as const,
+      ),
     ),
   }));
 

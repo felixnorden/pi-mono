@@ -1,5 +1,6 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { assert, it } from "@effect/vitest";
+import { Record as EffectRecord } from "effect";
 import { jsonValue } from "@ftrdotdev/pi-test-kit";
 import { join, makeTempDir, readText, writeText } from "../../test-support/platform.ts";
 import type { Report } from "@earendil-works/pi-durable";
@@ -138,5 +139,5 @@ it("an error message is truncated, not dropped", () => {
   assert.ok(entry !== undefined);
   assert.strictEqual(typeof entry.fields.detail, "string");
   assert.strictEqual((entry.fields.detail as string).length, 200);
-  assert.deepStrictEqual(Object.keys(entry.fields).sort(), ["detail", "error", "taskId"]);
+  assert.deepStrictEqual(EffectRecord.keys(entry.fields).sort(), ["detail", "error", "taskId"]);
 });

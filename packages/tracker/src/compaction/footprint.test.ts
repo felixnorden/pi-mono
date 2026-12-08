@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, Record as EffectRecord } from "effect";
 import { fingerprintOf, type FileProbe } from "./observations.ts";
 import { makeFootprintRecorder, newSideSpans, pendingOf, type ToolEvent } from "./footprint.ts";
 
@@ -59,7 +59,7 @@ it("newSideSpans reads the new-side range of each hunk and caps at four", () => 
 
 it.effect("capture never reads the disk", () =>
   Effect.gen(function* () {
-    const files = Object.fromEntries(
+    const files = EffectRecord.fromEntries(
       Array.from({ length: 10 }, (_value, index) => [`src/f${index}.ts`, "one\ntwo"]),
     );
     const { probe, reads } = countingProbe(files);

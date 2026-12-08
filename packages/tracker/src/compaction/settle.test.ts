@@ -2,7 +2,7 @@
 // runs its effects inside it, so providing there is the pattern the rule allows.
 /* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it } from "@effect/vitest";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Record as EffectRecord } from "effect";
 import type { ClassifierApi, ClassifierModel, ClassifierResult } from "@earendil-works/pi-ai";
 import { NEEDS_CONTEXT_LABEL, NEEDS_NONE_LABEL } from "./classifier.ts";
 import { ClassifierGateway, type ClassifierRegistry } from "./classifier.ts";
@@ -40,7 +40,7 @@ const model: ClassifierModel<ClassifierApi> = {
 const probeOf = (files: Readonly<Record<string, string>>): FileProbe => ({
   read: (path) => files[path],
   findSymbol: (symbol) =>
-    Object.entries(files)
+    EffectRecord.toEntries(files)
       .filter(([, text]) => containsSymbol(text, symbol))
       .map(([path]) => path),
 });
@@ -60,7 +60,7 @@ const registrySpy = (needsMass: number): RegistrySpy => {
       classify: async (_model, context) => {
         calls += 1;
         const answers: ClassifierResult["answers"] = {};
-        for (const key of Object.keys(context.questions)) {
+        for (const key of EffectRecord.keys(context.questions)) {
           answers[key] = {
             type: "choice",
             choice: needsMass >= 0.5 ? NEEDS_CONTEXT_LABEL : NEEDS_NONE_LABEL,
@@ -726,7 +726,7 @@ it.effect("a decision sends one classifier call over the next chunk", () =>
         calls += 1;
         contexts.push(context as never);
         const answers: ClassifierResult["answers"] = {};
-        for (const key of Object.keys(context.questions)) {
+        for (const key of EffectRecord.keys(context.questions)) {
           answers[key] = {
             type: "choice",
             choice: NEEDS_CONTEXT_LABEL,
@@ -773,7 +773,7 @@ it.effect("a decision sends one classifier call over the next chunk", () =>
     assert.deepStrictEqual(digest.chunk.members, ["Work:2", "Work:3"]);
     assert.strictEqual(digest.chunk.remaining, 2);
     assert.strictEqual(digest.marker, "Work:2");
-    assert.deepStrictEqual(Object.keys(contexts[0]!.questions), [
+    assert.deepStrictEqual(EffectRecord.keys(contexts[0]!.questions), [
       "needsCompletedContext.Work_2.0",
       "needsCompletedContext.Work_3.1",
     ]);

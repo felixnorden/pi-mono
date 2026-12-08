@@ -1,5 +1,6 @@
 /* oxlint-disable effecttsgo/node-builtin-import -- the test reads the tree outside the runtime graph */
 import { assert, it } from "@effect/vitest";
+import { Record as EffectRecord } from "effect";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,7 +10,7 @@ const CORE_DIR = fileURLToPath(new URL(".", import.meta.url));
 
 /** Every non-test module of the real core, read as text (house technique). */
 const realCore = (): Record<string, string> =>
-  Object.fromEntries(
+  EffectRecord.fromEntries(
     readdirSync(CORE_DIR)
       .filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts"))
       .map((file) => [file, readFileSync(join(CORE_DIR, file), "utf8")]),

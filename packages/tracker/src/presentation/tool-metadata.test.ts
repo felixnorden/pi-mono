@@ -1,4 +1,4 @@
-import { Result } from "effect";
+import { Result, Record as EffectRecord } from "effect";
 import { describe, expect, it } from "vitest";
 import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { compile } from "@earendil-works/pi-schema";
@@ -404,7 +404,7 @@ describe("validateTrackerCall (error-nudging layer)", () => {
       return collected;
     }
     if (typeof value !== "object" || value === null) return collected;
-    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    for (const [key, entry] of EffectRecord.toEntries(value as Record<string, unknown>)) {
       if (key === "description" && typeof entry === "string") collected.push(entry);
       else schemaDescriptions(entry, collected);
     }

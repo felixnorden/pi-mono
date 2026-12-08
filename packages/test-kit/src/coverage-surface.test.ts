@@ -1,4 +1,5 @@
 import { expect, it } from "@effect/vitest";
+import { Record as EffectRecord } from "effect";
 import { jsonValue } from "@ftrdotdev/pi-test-kit";
 /* oxlint-disable-next-line effecttsgo/node-builtin-import -- the test reads the tree outside the runtime graph */
 import { readFileSync } from "node:fs";
@@ -52,7 +53,7 @@ it("the provider is installed once, at the root", () => {
       ...(manifest.json.dependencies as object),
       ...(manifest.json.devDependencies as object),
     };
-    expect(Object.keys(dependencies)).not.toContain("@vitest/coverage-v8");
+    expect(EffectRecord.keys(dependencies)).not.toContain("@vitest/coverage-v8");
   }
 
   const rootDev = root?.json.devDependencies as Record<string, string>;

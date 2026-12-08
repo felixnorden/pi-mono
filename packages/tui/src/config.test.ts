@@ -3,7 +3,7 @@
 /* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it } from "@effect/vitest";
 import { jsonText, jsonValue, PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
-import { Effect, PlatformError, Result, Schema } from "effect";
+import { Effect, PlatformError, Result, Schema, Record as EffectRecord } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 /* oxlint-disable-next-line effecttsgo/node-builtin-import -- the test joins a path outside the runtime graph */
@@ -87,7 +87,7 @@ it("the defaults are the registry's defaults", () => {
 it("every registry key exists in the schema and every schema flag maps to a fact", () => {
   // Arrange: the decoded config and the registry's keyed facts.
   const decoded = Result.getOrThrow(Schema.decodeResult(TuiConfig)(DEFAULT_CONFIG));
-  const facts: readonly FactRecord[] = Object.values(FACTS);
+  const facts: readonly FactRecord[] = EffectRecord.values(FACTS);
   const registryKeys = facts.flatMap((fact) => (fact.key === undefined ? [] : [fact.key]));
 
   // Assert: every registry key resolves in the decoded config.
@@ -101,10 +101,10 @@ it("every registry key exists in the schema and every schema flag maps to a fact
 
   // Assert: every section flag (except the surface switch) has exactly one fact.
   const sections = [
-    { name: "footerSegments", flags: Object.keys(decoded.footerSegments) },
+    { name: "footerSegments", flags: EffectRecord.keys(decoded.footerSegments) },
     {
       name: "telemetry",
-      flags: Object.keys(decoded.telemetry).filter((flag) => flag !== "enabled"),
+      flags: EffectRecord.keys(decoded.telemetry).filter((flag) => flag !== "enabled"),
     },
   ] as const;
   for (const section of sections) {
@@ -123,7 +123,7 @@ interface MemFs {
 }
 
 function makeMemFs(init: Record<string, string> = {}, dirs: ReadonlyArray<string> = []): MemFs {
-  const files = new Map<string, string>(Object.entries(init));
+  const files = new Map<string, string>(EffectRecord.toEntries(init));
   const dirSet = new Set<string>(dirs);
 
   const fs: Partial<FileSystem.FileSystem> = {

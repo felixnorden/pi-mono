@@ -1,5 +1,6 @@
 /* oxlint-disable effecttsgo/node-builtin-import -- the test reads the tree outside the runtime graph */
 import { assert, describe, it } from "@effect/vitest";
+import { Record as EffectRecord } from "effect";
 import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -541,7 +542,7 @@ it("reprint switches the card to the full work record", async () => {
 });
 
 it("uses the two shipped label values", () => {
-  assert.deepStrictEqual(Object.values(LABELS), ["needs-context", "stands-alone"]);
+  assert.deepStrictEqual(EffectRecord.values(LABELS), ["needs-context", "stands-alone"]);
 });
 
 it("shows item declarations under the list item", () => {
@@ -608,8 +609,8 @@ describe("a sampled queue", () => {
     unmeasurable: [],
     belowQuota: [],
     pilot: [],
-    passes: Object.fromEntries(
-      Object.entries(passes).map(([name, cards]) => [
+    passes: EffectRecord.fromEntries(
+      EffectRecord.toEntries(passes).map(([name, cards]) => [
         name,
         { sittings: [{ cards, seededWith: [] }] },
       ]),

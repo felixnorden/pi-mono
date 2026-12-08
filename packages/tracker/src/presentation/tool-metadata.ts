@@ -26,7 +26,7 @@ import {
   parseItemRef,
   unsatisfiedDeps,
 } from "../core/deps.ts";
-import { Result, Schema as EffectSchema } from "effect";
+import { Result, Schema as EffectSchema, Record as EffectRecord } from "effect";
 import type { TodoItem, TodoList, TrackerState } from "../core/domain.ts";
 import type { EncodedState } from "../core/persistence.ts";
 
@@ -451,7 +451,7 @@ export function validateTrackerCall(args: unknown): TrackerCallValidation {
   }
   const typed = action as TrackerToolAction;
   const allowed = ACTION_PARAMS[typed];
-  const unexpected = Object.keys(record).filter(
+  const unexpected = EffectRecord.keys(record).filter(
     (key) => key !== "action" && !allowed.includes(key),
   );
   if (unexpected.length > 0) {

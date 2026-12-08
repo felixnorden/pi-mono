@@ -2,7 +2,16 @@ import type { Context } from "@earendil-works/chord/context";
 import { ReadOnlySession, SessionFailed } from "@earendil-works/pi-durable";
 /* oxlint-disable-next-line effecttsgo/node-builtin-import -- the run-id hash is computed on a sync path with no Effect runtime */
 import { createHash } from "node:crypto";
-import { Context as EffectContext, Effect, Layer, Predicate, Ref, Result, Schema } from "effect";
+import {
+  Context as EffectContext,
+  Effect,
+  Layer,
+  Predicate,
+  Ref,
+  Result,
+  Schema,
+  Record as EffectRecord,
+} from "effect";
 
 export type HarnessCalls = {
   readonly call: <A>(
@@ -109,8 +118,8 @@ export const stableJson = (value: unknown): string => {
   const canonical = (input: unknown): unknown => {
     if (Array.isArray(input)) return input.map(canonical);
     if (Predicate.isObject(input)) {
-      return Object.fromEntries(
-        Object.keys(input)
+      return EffectRecord.fromEntries(
+        EffectRecord.keys(input)
           .sort()
           .map((key) => [key, canonical(input[key])]),
       );

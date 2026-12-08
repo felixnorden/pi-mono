@@ -21,7 +21,16 @@
  * through the effect context captured there.
  */
 
-import { Context, Effect, Layer, Schema, Path, FileSystem, PlatformError } from "effect";
+import {
+  Context,
+  Effect,
+  Layer,
+  Schema,
+  Path,
+  FileSystem,
+  PlatformError,
+  Record as EffectRecord,
+} from "effect";
 import type { Component } from "@earendil-works/pi-tui";
 import type { ExtensionAPI, Theme } from "@earendil-works/pi-coding-agent";
 import {
@@ -73,7 +82,7 @@ const IMAGE_MIME_BY_EXT: Readonly<Record<string, string>> = {
  */
 export function mimeFromPath(path: string): string | undefined {
   const lower = path.toLowerCase();
-  for (const [ext, mime] of Object.entries(IMAGE_MIME_BY_EXT)) {
+  for (const [ext, mime] of EffectRecord.toEntries(IMAGE_MIME_BY_EXT)) {
     if (lower.endsWith(ext)) return mime;
   }
   return undefined;

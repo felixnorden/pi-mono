@@ -11,7 +11,7 @@ import type {
   ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
-import { Effect, Option, Result } from "effect";
+import { Effect, Option, Result, Record as EffectRecord } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import { readFileSync } from "node:fs";
@@ -59,7 +59,7 @@ const descriptions = (value: unknown, collected: string[] = []): string[] => {
     return collected;
   }
   if (typeof value !== "object" || value === null) return collected;
-  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+  for (const [key, entry] of EffectRecord.toEntries(value as Record<string, unknown>)) {
     if (key === "description" && typeof entry === "string") collected.push(entry);
     else descriptions(entry, collected);
   }
@@ -69,7 +69,7 @@ const descriptions = (value: unknown, collected: string[] = []): string[] => {
 /** The property names of a JSON schema object. */
 const propertiesOf = (value: unknown): string[] => {
   const properties = (value as { readonly properties?: Record<string, unknown> }).properties;
-  return properties === undefined ? [] : Object.keys(properties);
+  return properties === undefined ? [] : EffectRecord.keys(properties);
 };
 
 /** The vocabulary words the tool's own text must name. */

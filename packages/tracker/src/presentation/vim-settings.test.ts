@@ -2,7 +2,7 @@
 // runs its effects inside it, so providing there is the pattern the rule allows.
 /* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it } from "@effect/vitest";
-import { Effect, PlatformError, Result, Schema } from "effect";
+import { Effect, PlatformError, Result, Schema, Record as EffectRecord } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import { readVimEnabled, VimSettingsService } from "./vim-settings.ts";
 
@@ -18,7 +18,7 @@ interface MemFs {
 }
 
 function makeMemFs(init: Record<string, string> = {}): MemFs {
-  const files = new Map<string, string>(Object.entries(init));
+  const files = new Map<string, string>(EffectRecord.toEntries(init));
   const fs: Partial<FileSystem.FileSystem> = {
     readFileString: (path) =>
       files.has(path)

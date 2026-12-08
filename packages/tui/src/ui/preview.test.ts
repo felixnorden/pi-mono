@@ -13,7 +13,7 @@ import {
   setCapabilities,
   Text,
 } from "@earendil-works/pi-tui";
-import { Context, Effect, PlatformError, Schema } from "effect";
+import { Context, Effect, PlatformError, Schema, Record as EffectRecord } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import type { Component } from "@earendil-works/pi-tui";
 import {
@@ -229,8 +229,8 @@ function makeMemFs(
   binary: Record<string, Uint8Array> = {},
 ): MemFs {
   const files = new Map<string, Uint8Array>();
-  for (const [p, raw] of Object.entries(init)) files.set(p, new TextEncoder().encode(raw));
-  for (const [p, bytes] of Object.entries(binary)) files.set(p, bytes);
+  for (const [p, raw] of EffectRecord.toEntries(init)) files.set(p, new TextEncoder().encode(raw));
+  for (const [p, bytes] of EffectRecord.toEntries(binary)) files.set(p, bytes);
   const notFound = (method: string) => (path: string) =>
     Effect.fail(
       PlatformError.systemError({

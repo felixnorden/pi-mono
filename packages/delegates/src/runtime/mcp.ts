@@ -21,7 +21,15 @@ import {
 import { mkdir, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Context as EffectContext, Effect, Layer, Predicate, Result, Schema } from "effect";
+import {
+  Context as EffectContext,
+  Effect,
+  Layer,
+  Predicate,
+  Result,
+  Schema,
+  Record as EffectRecord,
+} from "effect";
 import { reasonOf, LogSinkService, type LogSink } from "./log.ts";
 import { TimersService, type Timers } from "./clock.ts";
 import type { DefinitionCatalogue } from "../domain/definitions.ts";
@@ -146,7 +154,7 @@ const resolvedExposures = (
       });
     } else {
       toolExposure = {};
-      for (const [tool, value] of Object.entries(raw.toolExposure)) {
+      for (const [tool, value] of EffectRecord.toEntries(raw.toolExposure)) {
         const normalized = normalizeExposure(value);
         if (normalized.kind === "ok") toolExposure[tool] = normalized.exposure;
         else {
@@ -244,17 +252,17 @@ export const readMcpConfig = (sources: McpConfigSources): McpConfigResult => {
   const servers = new Map<string, McpServerEntry>();
 
   const globalPath = join(sources.agentDir, "mcp.json");
-  for (const [name, raw] of Object.entries(readConfigFile(globalPath, diagnostics))) {
+  for (const [name, raw] of EffectRecord.toEntries(readConfigFile(globalPath, diagnostics))) {
     const entry = validatedEntry(name, raw, { path: globalPath, scope: "global" }, diagnostics);
     if (entry !== undefined) servers.set(name, entry);
   }
 
   if (sources.projectTrusted) {
     const projectPath = join(sources.cwd, ".pi", "mcp.json");
-    for (const [name, raw] of Object.entries(readConfigFile(projectPath, diagnostics))) {
+    for (const [name, raw] of EffectRecord.toEntries(readConfigFile(projectPath, diagnostics))) {
       if (Predicate.isObject(raw) && isMcpServerOverride(raw)) {
         const base = servers.get(name);
-        const extra = Object.keys(raw).filter(
+        const extra = EffectRecord.keys(raw).filter(
           (key) => !OVERRIDE_KEYS.some((allowed) => allowed === key),
         );
         if (base === undefined) {
@@ -498,7 +506,7 @@ export const toolExposureFor = (config: McpServerConfig, serverToolName: string)
   if (overrides !== undefined) {
     const exact = overrides[serverToolName];
     if (exact !== undefined) return exact;
-    for (const [pattern, exposure] of Object.entries(overrides)) {
+    for (const [pattern, exposure] of EffectRecord.toEntries(overrides)) {
       if (pattern.includes("*") && patternMatches(pattern, serverToolName)) return exposure;
     }
   }
@@ -724,7 +732,7 @@ const expandEntry = (
   if (values === undefined) return entry;
   const expanded: Record<string, string> = {};
   let refused = false;
-  for (const [key, value] of Object.entries(values)) {
+  for (const [key, value] of EffectRecord.toEntries(values)) {
     // A value that is not a string never reaches `expandEnv`, which would assume one.
     if (typeof value !== "string") {
       diagnostics.push({
