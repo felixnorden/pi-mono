@@ -1,5 +1,5 @@
 /* oxlint-disable effecttsgo/node-builtin-import -- a synchronous helper or host callback, with no Effect runtime to take Path or FileSystem from */
-import { Predicate } from "effect";
+import { Predicate, Result, Schema } from "effect";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -50,17 +50,19 @@ export const readDelegatesConfig = (
   const text = read(path);
   if (text === undefined) return { ...DEFAULTS, diagnostics: [] };
 
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch (error) {
+  const decoded = Schema.decodeResult(Schema.fromJsonString(Schema.Unknown))(text);
+  if (Result.isFailure(decoded)) {
     return {
       ...DEFAULTS,
       diagnostics: [
-        { code: "config.invalid_json", detail: `${path} is not valid JSON: ${String(error)}` },
+        {
+          code: "config.invalid_json",
+          detail: `${path} is not valid JSON: ${decoded.failure.message}`,
+        },
       ],
     };
   }
+  const parsed = decoded.success;
 
   if (!Predicate.isObject(parsed)) {
     return {

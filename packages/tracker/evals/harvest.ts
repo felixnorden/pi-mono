@@ -19,6 +19,7 @@
 
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { DateTime, Option } from "effect";
+import { jsonText, jsonTextPretty, jsonValue } from "@ftrdotdev/pi-test-kit";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -440,7 +441,7 @@ export const freezeRefusal = (out: string): string | null => {
   }
   let frozenAt = "unknown";
   try {
-    const parsed = JSON.parse(text) as Record<string, unknown>;
+    const parsed = jsonValue(text) as Record<string, unknown>;
     frozenAt = textOf(parsed.frozenAt ?? parsed.at, "unknown");
   } catch {
     // A malformed freeze file still freezes the directory.
@@ -451,7 +452,7 @@ export const freezeRefusal = (out: string): string | null => {
 /** The package version the manifest records. */
 const trackerVersion = (): string => {
   try {
-    const parsed = JSON.parse(readFileSync(join(HERE, "..", "package.json"), "utf8")) as {
+    const parsed = jsonValue(readFileSync(join(HERE, "..", "package.json"), "utf8")) as {
       version?: unknown;
     };
     return typeof parsed.version === "string" ? parsed.version : "unknown";
@@ -597,23 +598,23 @@ export const runHarvest = (options: HarvestRunOptions): { readonly manifest: Har
   writeFileSync(
     join(options.out, "cases.jsonl"),
     cases
-      .map((entry) => JSON.stringify(entry))
+      .map((entry) => jsonText(entry))
       .join("\n")
       .concat("\n"),
   );
   writeFileSync(
     join(options.out, "evidence.jsonl"),
     evidence
-      .map((record) => JSON.stringify(record))
+      .map((record) => jsonText(record))
       .join("\n")
       .concat("\n"),
   );
-  writeFileSync(join(options.out, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+  writeFileSync(join(options.out, "manifest.json"), `${jsonTextPretty(manifest)}\n`);
   if (options.evidence !== undefined) {
     mkdirSync(options.evidence, { recursive: true });
     writeFileSync(
       join(options.evidence, "manifest.json"),
-      `${JSON.stringify(privateManifest(manifest), null, 2)}\n`,
+      `${jsonTextPretty(privateManifest(manifest))}\n`,
     );
   }
   return { manifest };
@@ -622,7 +623,7 @@ export const runHarvest = (options: HarvestRunOptions): { readonly manifest: Har
 const main = (): void => {
   const options = parseOptions(process.argv.slice(2));
   const { manifest } = runHarvest(options);
-  process.stdout.write(`${JSON.stringify(manifest, null, 2)}\n`);
+  process.stdout.write(`${jsonTextPretty(manifest)}\n`);
 };
 
 if (import.meta.main) main();

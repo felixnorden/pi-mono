@@ -6,6 +6,7 @@ import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import type { CodemodeSandboxBase } from "@earendil-works/pi-codemode/portable";
 import type { Message } from "@earendil-works/pi-ai";
 import { assert, it } from "@effect/vitest";
+import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { makeTempDir } from "../../../test-support/platform.ts";
 import { rejects, throws } from "../../../test-support/assertions.ts";
 import { Effect, Layer, Ref, Schema } from "effect";
@@ -221,8 +222,8 @@ it("a workflow launch runs the script and returns its result", async () => {
       doc!.childConversationId as never,
       BACKGROUND_CONTEXT,
     );
-    assert.ok(extensionsOf(agent).includes("codemode"), JSON.stringify(extensionsOf(agent)));
-    assert.ok(extensionsOf(agent).includes("runs"), JSON.stringify(extensionsOf(agent)));
+    assert.ok(extensionsOf(agent).includes("codemode"), jsonText(extensionsOf(agent)));
+    assert.ok(extensionsOf(agent).includes("runs"), jsonText(extensionsOf(agent)));
   } finally {
     await runtime.close();
   }
@@ -277,9 +278,9 @@ it("the model sees codemode and not the run tools", async () => {
     );
     const agent = await runtime.run((context) => conversation!.agent(context));
     const offered = agent.tools.map((tool) => tool.name);
-    assert.ok(offered.includes("codemode"), JSON.stringify(offered));
+    assert.ok(offered.includes("codemode"), jsonText(offered));
     for (const name of RUN_TOOL_NAMES) {
-      assert.ok(!offered.includes(name), `${name} in ${JSON.stringify(offered)}`);
+      assert.ok(!offered.includes(name), `${name} in ${jsonText(offered)}`);
     }
   } finally {
     await runtime.close();
@@ -654,16 +655,16 @@ it("a gated child of a group parks under the workflow", async () => {
       return record?.status === "pending" ? record : undefined;
     });
     assert.strictEqual(gate.runId, parent.runId);
-    assert.strictEqual(gate.childRunIds.length, 1, JSON.stringify(gate.childRunIds));
+    assert.strictEqual(gate.childRunIds.length, 1, jsonText(gate.childRunIds));
     const parkedParent = await workflowRun(runtime);
     assert.ok(
       parkedParent.childRunIds.includes(gate.childRunIds[0]!),
-      JSON.stringify(parkedParent.childRunIds),
+      jsonText(parkedParent.childRunIds),
     );
     const parkedView = await viewRun(parkedParent.runId, runtime);
     assert.ok(
       parkedView.children.some((child) => child.runId === gate.childRunIds[0]),
-      JSON.stringify(parkedView.children),
+      jsonText(parkedView.children),
     );
 
     await control(
@@ -723,7 +724,7 @@ it("stopping a workflow mid-group keeps its child nested", async () => {
     assert.strictEqual(stopped.status, "stopped");
     assert.ok(
       stopped.children.some((child) => child.runId === childId),
-      JSON.stringify(stopped.children),
+      jsonText(stopped.children),
     );
     assert.strictEqual((await runDoc(runtime, childId))?.parentRunId, parent.runId);
     release();

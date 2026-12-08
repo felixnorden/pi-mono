@@ -9,8 +9,8 @@ import {
   type HarnessInspection,
 } from "@earendil-works/pi-durable";
 import { assert, it } from "@effect/vitest";
+import { jsonText, PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { join, makeTempDir, writeText } from "../../../test-support/platform.ts";
-import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { capArbitrary } from "../../../test-support/arbitraries.ts";
 import { stubHostSource } from "../../../test-support/stub-model-source.ts";
 import { createCatalogue, presets } from "../definitions.ts";
@@ -119,7 +119,7 @@ it("fail-fast aborts the other children and reports the failing child", async ()
     assert.ok(result.view.diagnostic?.includes("child 1"), result.view.diagnostic ?? "");
     assert.ok(
       result.view.children.some((child) => child.status === "stopped"),
-      JSON.stringify(result.view.children),
+      jsonText(result.view.children),
     );
   } finally {
     await runtime.close();
@@ -130,7 +130,7 @@ it("caps come from delegates.json and survive a reopen", async () => {
   const identity = await identityFor("s-1");
   await writeText(
     join(identity.agentDir, "delegates.json"),
-    JSON.stringify({ caps: { laneCap: 2, sessionCeiling: 3 } }),
+    jsonText({ caps: { laneCap: 2, sessionCeiling: 3 } }),
   );
   const source = stubHostSource({ delayMs: 15 });
   const first = await openTestSession({

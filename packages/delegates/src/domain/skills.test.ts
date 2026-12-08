@@ -3,6 +3,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { defineDoc, MemoryStorage, type JsonObject } from "@earendil-works/pi-durable";
 import { Effect, Schema } from "effect";
 import { assert, it } from "@effect/vitest";
+import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { join, makeDir, makeTempDir, removePath, writeText } from "../../test-support/platform.ts";
 import { rejects, throws } from "../../test-support/assertions.ts";
 import { stubHostSource, type StubModelSource } from "../../test-support/stub-model-source.ts";
@@ -333,7 +334,7 @@ it("the toolkit document records the names and no bodies", async () => {
       runtime.harness.snapshot(ToolkitDoc, childId as never, context),
     );
     assert.deepStrictEqual(toolkit?.skills, ["alpha"]);
-    assert.ok(!JSON.stringify(toolkit).includes("ALPHA_BODY_MARKER"));
+    assert.ok(!jsonText(toolkit).includes("ALPHA_BODY_MARKER"));
   } finally {
     await runtime.close();
   }
@@ -359,7 +360,7 @@ it("the skills reload hands back its diagnostics when one root cannot be read", 
   const skills = SkillsCatalogue.make({ cwd: root, agentDir: root, skillPaths: [root, missing] });
   const diagnostics = await Effect.runPromise(skills.reload);
   assert.strictEqual(diagnostics.length, 1);
-  assert.ok(diagnostics[0]?.detail.includes(missing), JSON.stringify(diagnostics));
+  assert.ok(diagnostics[0]?.detail.includes(missing), jsonText(diagnostics));
 });
 
 it("reload sees a skill added since the session opened", async () => {

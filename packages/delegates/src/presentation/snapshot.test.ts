@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { jsonText } from "@ftrdotdev/pi-test-kit";
 import type { GateRecord } from "../domain/orchestration/gates.ts";
 import type { RequestRecord } from "../domain/orchestration/requests.ts";
 import {
@@ -243,7 +244,7 @@ it("a projection carries no answer text", () => {
     revision: 1,
   });
   for (const row of snapshot.rows) assert.ok(!("answer" in row));
-  assert.ok(!JSON.stringify(snapshot).includes("deployed"));
+  assert.ok(!jsonText(snapshot).includes("deployed"));
 });
 
 it("lane counters in the snapshot equal the existing lane derivation", () => {

@@ -1,6 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { assert, it } from "@effect/vitest";
+import { jsonValue } from "@ftrdotdev/pi-test-kit";
 import { join, makeTempDir, readText } from "../../test-support/platform.ts";
 import { stubHostSource } from "../../test-support/stub-model-source.ts";
 import { makeStubPi } from "../../test-support/stub-pi.ts";
@@ -194,7 +195,7 @@ it("a refused listing with a failing reader prints the message and one line", as
   const entries = (await readText(join(sessionDir, "delegates.log")))
     .trim()
     .split("\n")
-    .map((line) => JSON.parse(line) as { code: string });
+    .map((line) => jsonValue(line) as { code: string });
   assert.deepStrictEqual(
     entries.map((entry) => entry.code),
     ["command.viewer_failed"],

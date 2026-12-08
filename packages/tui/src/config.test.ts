@@ -2,7 +2,7 @@
 // runs its effects inside it, so providing there is the pattern the rule allows.
 /* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it } from "@effect/vitest";
-import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
+import { jsonText, jsonValue, PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { Effect, PlatformError, Result, Schema } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
@@ -28,13 +28,6 @@ import {
 } from "./config.ts";
 
 const TEST_PATH = "/tmp/tui-test/tui.json";
-
-/**
- * A fixture file's text: arbitrary JSON, because some fixtures are deliberately
- * invalid and no config schema can encode them.
- */
-const jsonText = (value: unknown): string =>
-  Result.getOrThrow(Schema.encodeResult(Schema.fromJsonString(Schema.Unknown))(value));
 
 it("the defaults are the registry's defaults", () => {
   // Arrange: the registry-derived expected values. Each mapping is explicit
@@ -618,7 +611,7 @@ it("a config file without the smart-compaction section applies the smart-compact
 });
 
 it("an encoded default config carries all smart-compaction keys", () => {
-  const encoded = JSON.parse(encodeConfig(DEFAULT_CONFIG)) as {
+  const encoded = jsonValue(encodeConfig(DEFAULT_CONFIG)) as {
     smartCompaction: unknown;
   };
   assert.deepStrictEqual(encoded.smartCompaction, {
@@ -663,7 +656,7 @@ it("a non-positive token threshold falls back to the default", () => {
 });
 
 it("an encoded default config omits the legacy probability aliases", () => {
-  const encoded = JSON.parse(encodeConfig(DEFAULT_CONFIG)) as {
+  const encoded = jsonValue(encodeConfig(DEFAULT_CONFIG)) as {
     smartCompaction: Record<string, unknown>;
   };
   assert.strictEqual("keepContextThreshold" in encoded.smartCompaction, false);
@@ -699,7 +692,7 @@ it("an out-of-range min answer confidence falls back to the default", () => {
 it("a config file with only the legacy probability keys decodes and resolves", () => {
   const config = applyDefaults(
     decodeConfig(
-      JSON.stringify({
+      jsonText({
         smartCompaction: { keepContextThreshold: 0.72, keepContextMinConfidence: 0.31 },
       }),
     ),
@@ -785,8 +778,8 @@ it.prop(
   ({ config }) => {
     const once = encodeConfig(config);
     assert.deepStrictEqual(
-      JSON.parse(JSON.stringify(encodeConfig(decodeConfig(once)))),
-      JSON.parse(JSON.stringify(once)),
+      jsonValue(jsonText(encodeConfig(decodeConfig(once)))),
+      jsonValue(jsonText(once)),
     );
   },
   { arbitrary: { runs: PROPERTY_RUNS } },

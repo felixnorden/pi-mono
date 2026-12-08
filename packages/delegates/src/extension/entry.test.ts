@@ -1,6 +1,7 @@
 /* oxlint-disable effecttsgo/global-timers -- these waits run on real timers because they wait on a Promise-shaped host double, never on the test Clock */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { assert, afterEach, it } from "@effect/vitest";
+import { jsonText, jsonValue } from "@ftrdotdev/pi-test-kit";
 import { join, makeDir, makeTempDir, readText, writeText } from "../../test-support/platform.ts";
 import { Ref } from "effect";
 import { rejects, throws } from "../../test-support/assertions.ts";
@@ -226,7 +227,7 @@ it("a refusal writes one log line", async () => {
   const entries = (await readText(join(sessionDir, "delegates.log")))
     .trim()
     .split("\n")
-    .map((line) => JSON.parse(line) as { code: string; conflict?: string; removed?: string });
+    .map((line) => jsonValue(line) as { code: string; conflict?: string; removed?: string });
   assert.strictEqual(entries.length, 1);
   assert.strictEqual(entries[0]?.code, "coexistence.revoked");
   assert.strictEqual(entries[0]?.conflict, "pi-subagents");
@@ -437,7 +438,7 @@ it("an unverified version note is logged at session start", async () => {
   await stub.fire("session_start", { type: "session_start", reason: "startup" });
 
   const lines = (await readText(join(sessionDir, "delegates.log"))).trim().split("\n");
-  const entries = lines.map((line) => JSON.parse(line) as { code: string; level: string });
+  const entries = lines.map((line) => jsonValue(line) as { code: string; level: string });
   const notes = entries.filter((entry) => entry.code === "version.unverified");
   assert.strictEqual(notes.length, 1);
   assert.strictEqual(notes[0]?.level, "warn");
@@ -953,10 +954,10 @@ it("a close that never settles does not block the start", async () => {
   const entries = (await readText(join(sessionDirOf(stub), "delegates.log")))
     .trim()
     .split("\n")
-    .map((line) => JSON.parse(line) as { code: string });
+    .map((line) => jsonValue(line) as { code: string });
   assert.ok(
     entries.some((entry) => entry.code === "revocation.close_timeout"),
-    JSON.stringify(entries),
+    jsonText(entries),
   );
 
   const filtered = stub.calls.setActiveTools;
@@ -1100,7 +1101,7 @@ it("committed runs stay readable", async () => {
   });
   try {
     const index = await viewer.snapshot(RunIndexDoc);
-    assert.ok(index?.runIds.includes(runId), JSON.stringify(index?.runIds));
+    assert.ok(index?.runIds.includes(runId), jsonText(index?.runIds));
     await rejects(
       viewer.harness.commit(async (tx) => {
         const index = await tx.doc(RunIndexDoc);
@@ -1214,11 +1215,11 @@ it("a close that outlives its bound still closes once when the shutdown drains i
   const entries = (await readText(join(sessionDirOf(stub), "delegates.log")))
     .trim()
     .split("\n")
-    .map((line) => JSON.parse(line) as { code: string });
+    .map((line) => jsonValue(line) as { code: string });
   assert.strictEqual(
     entries.filter((entry) => entry.code === "revocation.close_timeout").length,
     1,
-    JSON.stringify(entries),
+    jsonText(entries),
   );
 });
 
@@ -1272,6 +1273,6 @@ it("a reload swap serves the new runtime when the next tool call runs", async ()
   assert.strictEqual(result.content[0]?.text, "served");
   assert.strictEqual(runtimes[0]?.state.kind, "closed");
   const index = await runtimes[1]?.snapshot(RunIndexDoc);
-  assert.strictEqual(index?.runIds.length, 1, JSON.stringify(index));
+  assert.strictEqual(index?.runIds.length, 1, jsonText(index));
   await stub.fire("session_shutdown", { type: "session_shutdown" });
 });

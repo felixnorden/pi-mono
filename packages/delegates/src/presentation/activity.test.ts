@@ -4,6 +4,7 @@
 import { MemoryStorage, type TaskGraph } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { assert, it } from "@effect/vitest";
+import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { makeTempDir } from "../../test-support/platform.ts";
 import { stubHostSource } from "../../test-support/stub-model-source.ts";
 import { waitFor } from "../../test-support/wait.ts";
@@ -132,7 +133,7 @@ it("activity never carries transcript text", async () => {
         assert.ok(!(key in activity), `activity owns ${key}`);
       }
     }
-    const serialized = JSON.stringify(activities);
+    const serialized = jsonText(activities);
     assert.ok(!serialized.includes("echo deploy"), serialized);
     assert.ok(!serialized.includes("deployed"), serialized);
   } finally {
@@ -380,7 +381,7 @@ it("an observation carries no transcript text", async () => {
       end: () => {},
     });
     await approve(run);
-    const serialized = JSON.stringify({ activities, values });
+    const serialized = jsonText({ activities, values });
     assert.ok(!serialized.includes("echo deploy"), serialized);
     assert.ok(!serialized.includes("deployed"), serialized);
   } finally {

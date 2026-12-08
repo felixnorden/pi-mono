@@ -3,10 +3,10 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { assert, it } from "@effect/vitest";
+import { jsonText, PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { DateTime, Schema } from "effect";
 import { makeTempDir } from "../../../test-support/platform.ts";
 import { rejects } from "../../../test-support/assertions.ts";
-import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { ruleCallArbitrary, ruleListArbitrary } from "../../../test-support/arbitraries.ts";
 import { stubHostSource } from "../../../test-support/stub-model-source.ts";
 import { createCatalogue, defineAgent } from "../definitions.ts";
@@ -85,7 +85,7 @@ const waitForGateTasks = async (
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   const record = await runtime.snapshot(GateDoc, key);
-  throw new Error(`gate ${key} did not park ${count} tasks: ${JSON.stringify(record)}`);
+  throw new Error(`gate ${key} did not park ${count} tasks: ${jsonText(record)}`);
 };
 
 const openRuntime = async (
@@ -634,8 +634,8 @@ it("each fanout child settles on its own gate", async () => {
     const earlierChild = earlierName === "deploy" ? 0 : 1;
     const laterChild = laterName === "deploy" ? 0 : 1;
     const statuses = approved.view!.children.map((child) => child.status);
-    assert.strictEqual(statuses[earlierChild], "failed", JSON.stringify(statuses));
-    assert.strictEqual(statuses[laterChild], "denied", JSON.stringify(statuses));
+    assert.strictEqual(statuses[earlierChild], "failed", jsonText(statuses));
+    assert.strictEqual(statuses[laterChild], "denied", jsonText(statuses));
   } finally {
     hold.release();
     await runtime.close();

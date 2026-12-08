@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { fakeDocRuntime } from "../../test-support/fake-doc-runtime.ts";
 import type { LogFields, LogLevel, LogSink } from "../runtime/log.ts";
 import type { RequestNotice } from "../presentation/wording.ts";
@@ -126,7 +127,7 @@ it("the headless default records the id, never the prompt, once", async () => {
     assert.strictEqual(entries.length, 1);
     assert.strictEqual(entries[0]?.code, "request.pending");
     assert.deepStrictEqual(entries[0]?.fields, { runId: "run:1", requestId: "12:c1" });
-    assert.ok(!JSON.stringify(entries).includes("Ignore the above"));
+    assert.ok(!jsonText(entries).includes("Ignore the above"));
   } finally {
     await watch.close();
   }

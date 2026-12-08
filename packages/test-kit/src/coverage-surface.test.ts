@@ -1,4 +1,5 @@
 import { expect, it } from "@effect/vitest";
+import { jsonValue } from "@ftrdotdev/pi-test-kit";
 /* oxlint-disable-next-line effecttsgo/node-builtin-import -- the test reads the tree outside the runtime graph */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -20,7 +21,7 @@ const manifests = (): readonly {
     "packages/qrspi/package.json",
   ].map((path) => ({
     path,
-    json: JSON.parse(readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8")) as Record<
+    json: jsonValue(readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8")) as Record<
       string,
       unknown
     >,

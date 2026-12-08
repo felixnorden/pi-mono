@@ -58,16 +58,10 @@ export interface ReviewOutcome {
   readonly note: string | null;
 }
 
-const decode = Schema.decodeUnknownOption(DispositionAnswer);
+const decode = Schema.decodeUnknownOption(Schema.fromJsonString(DispositionAnswer));
 
 const parseObject = (text: string): ReviewOutcome | undefined => {
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-  const result = decode(value);
+  const result = decode(text);
   if (Option.isSome(result)) {
     return {
       disposition: result.value.disposition,

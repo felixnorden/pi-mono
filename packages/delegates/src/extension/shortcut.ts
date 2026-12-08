@@ -1,6 +1,6 @@
 /* oxlint-disable effecttsgo/node-builtin-import -- a synchronous helper or host callback, with no Effect runtime to take Path or FileSystem from */
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { Predicate } from "effect";
+import { Option, Predicate, Schema } from "effect";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_INSPECT_SHORTCUT } from "../presentation/shortcut.ts";
@@ -87,7 +87,11 @@ const accepted = (value: unknown): string | undefined =>
 
 const fromFile = (agentDir: string): string | undefined => {
   try {
-    const parsed: unknown = JSON.parse(readFileSync(join(agentDir, INSPECT_SHORTCUT_FILE), "utf8"));
+    const parsed: unknown = Option.getOrUndefined(
+      Schema.decodeOption(Schema.fromJsonString(Schema.Unknown))(
+        readFileSync(join(agentDir, INSPECT_SHORTCUT_FILE), "utf8"),
+      ),
+    );
     if (!Predicate.isObject(parsed)) return undefined;
     return accepted(parsed.inspectorShortcut);
   } catch {

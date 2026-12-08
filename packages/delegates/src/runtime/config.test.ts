@@ -1,5 +1,6 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { assert, it } from "@effect/vitest";
+import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { join, makeTempDir, writeText } from "../../test-support/platform.ts";
 import { DEFAULTS, readDelegatesConfig } from "./config.ts";
 
@@ -7,7 +8,7 @@ it("delegates.json overrides the caps and default turn limit", async () => {
   const agentDir = await makeTempDir("delegates-config-");
   await writeText(
     join(agentDir, "delegates.json"),
-    JSON.stringify({
+    jsonText({
       caps: { laneCap: 2, sessionCeiling: 3 },
       defaults: { maxTurns: 7, launchWaitMs: 1000 },
     }),
@@ -52,7 +53,7 @@ it("the default budget is 120 and the ceiling 400", () => {
 
 it("an unusable caps value falls back with one diagnostic", () => {
   const config = readDelegatesConfig("/agent", () =>
-    JSON.stringify({ caps: { maxTurns: 0 }, defaults: { maxTurns: "many" } }),
+    jsonText({ caps: { maxTurns: 0 }, defaults: { maxTurns: "many" } }),
   );
   assert.strictEqual(config.maxTurnsCeiling, DEFAULTS.maxTurnsCeiling);
   assert.strictEqual(config.maxTurns, DEFAULTS.maxTurns);

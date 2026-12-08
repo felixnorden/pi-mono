@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
+import { jsonText, PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import {
   acyclicListArbitrary,
   cyclicListArbitrary,
@@ -55,7 +55,7 @@ const listOf = (deps: ReadonlyArray<readonly string[]>, name = "Work"): TodoList
 
 it("parseItemRef returns null for a malformed reference", () => {
   for (const bad of ["Work", "", ":1", "Work:0", "Work:1x", "Work:-1", "Work:"]) {
-    assert.strictEqual(parseItemRef(bad), null, `expected ${JSON.stringify(bad)} to be rejected`);
+    assert.strictEqual(parseItemRef(bad), null, `expected ${jsonText(bad)} to be rejected`);
   }
 });
 

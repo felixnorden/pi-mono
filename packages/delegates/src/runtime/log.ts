@@ -1,5 +1,5 @@
 import type { Report } from "@earendil-works/pi-durable";
-import { Context, DateTime, Layer } from "effect";
+import { Context, DateTime, Layer, Result, Schema } from "effect";
 /* oxlint-disable-next-line effecttsgo/node-builtin-import -- a log sink is synchronous by contract */
 import { appendFileSync } from "node:fs";
 
@@ -82,6 +82,12 @@ export const logReport = (sink: LogSink, report: Report): void => {
  */
 const nowMillis = (): number => DateTime.toEpochMillis(DateTime.nowUnsafe());
 
+/** One JSON line: the sink writes text, so the encoder runs here and cannot fail
+ * on the values a log line carries.
+ */
+const jsonLine = (value: unknown): string =>
+  Result.getOrThrow(Schema.encodeResult(Schema.fromJsonString(Schema.Unknown))(value));
+
 /**
  * One JSON object per line under the session directory. No rotation: a session
  * writes a few short lines. A failed write is dropped, never thrown.
@@ -89,7 +95,7 @@ const nowMillis = (): number => DateTime.toEpochMillis(DateTime.nowUnsafe());
 export const fileLogSink = (path: string): LogSink => ({
   write: (level, code, fields) => {
     try {
-      appendFileSync(path, `${JSON.stringify({ ts: nowMillis(), level, code, ...fields })}\n`);
+      appendFileSync(path, `${jsonLine({ ts: nowMillis(), level, code, ...fields })}\n`);
     } catch {
       // A logger never throws: a dropped line is better than a failed call.
     }

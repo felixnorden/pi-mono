@@ -1,5 +1,5 @@
 import { assert, it, vi } from "@effect/vitest";
-import { themeDouble } from "@ftrdotdev/pi-test-kit";
+import { jsonText, themeDouble } from "@ftrdotdev/pi-test-kit";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { VimRouter } from "@ftrdotdev/pi-tui";
 import { Effect } from "effect";
@@ -46,11 +46,7 @@ const twoListState = (): TrackerState =>
 
 /** Assert `text` does not contain `needle` (@effect/vitest lacks doesNotMatch). */
 const notContain = (text: string, needle: string): void => {
-  assert.equal(
-    text.includes(needle),
-    false,
-    `expected text not to contain ${JSON.stringify(needle)}`,
-  );
+  assert.equal(text.includes(needle), false, `expected text not to contain ${jsonText(needle)}`);
 };
 
 interface OverlayHarness {

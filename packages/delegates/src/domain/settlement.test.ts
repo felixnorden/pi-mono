@@ -1,5 +1,6 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { assert, it } from "@effect/vitest";
+import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { makeTempDir } from "../../test-support/platform.ts";
 import { stubHostSource, type StubHostOptions } from "../../test-support/stub-model-source.ts";
@@ -55,7 +56,7 @@ it("every failure reason has a remedy and the set is closed", () => {
   const remedies = FAILURE_REASONS.map(remedyOf);
   assert.ok(
     remedies.every((remedy) => remedy !== undefined),
-    JSON.stringify(remedies),
+    jsonText(remedies),
   );
   assert.deepStrictEqual(remedies, [
     "relaunch",

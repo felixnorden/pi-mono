@@ -1,9 +1,9 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { assert, it } from "@effect/vitest";
+import { jsonText, PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { makeTempDir } from "../../test-support/platform.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { AgentDoc, type TaskRecord } from "@earendil-works/pi-durable";
-import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { taskStateArbitrary, type TaskStateSample } from "../../test-support/arbitraries.ts";
 import { stubHostSource } from "../../test-support/stub-model-source.ts";
 import { makeStubPi } from "../../test-support/stub-pi.ts";
@@ -186,7 +186,7 @@ it("status reports one row per child and lane counts", async () => {
     );
     assert.ok(
       run.children.every((child) => child.durationMs !== null),
-      JSON.stringify(run.children.map((child) => child.durationMs)),
+      jsonText(run.children.map((child) => child.durationMs)),
     );
     assert.deepStrictEqual(laneViews([run]), [
       { name: "review", running: 0, queued: 0, answered: 6 },

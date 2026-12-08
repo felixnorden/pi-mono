@@ -5,6 +5,7 @@ import type { Theme } from "@earendil-works/pi-coding-agent";
 import { MemoryStorage } from "@earendil-works/pi-durable";
 import { Effect, Ref } from "effect";
 import { assert, beforeEach, it } from "@effect/vitest";
+import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { makeTempDir } from "../../test-support/platform.ts";
 import { fakeObservations } from "../../test-support/fake-observations.ts";
 import { inspectorClock } from "../../test-support/inspector-clock.ts";
@@ -1050,7 +1051,7 @@ it("a rejected action is logged and leaves no status line", async () => {
     );
     const failures = log.entries.filter((entry) => entry.code === "inspector.action_failed");
     assert.strictEqual(failures.length, 1);
-    assert.ok(String(failures[0]?.fields.detail).includes("boom"), JSON.stringify(failures));
+    assert.ok(String(failures[0]?.fields.detail).includes("boom"), jsonText(failures));
     assert.ok(!component.render(80).some((line) => line.includes("stopped run")));
   } finally {
     await reset();
@@ -1317,8 +1318,8 @@ it("teardown detaches a sink before it interrupts the subscription when the over
     // Every sink detaches before the activation's scope closes its observations.
     const firstDetach = events.indexOf("detach");
     const firstClosed = events.indexOf("scope-closed");
-    assert.ok(firstDetach >= 0, `the sink detached: ${JSON.stringify(events)}`);
-    assert.ok(firstClosed > firstDetach, `the scope closed after: ${JSON.stringify(events)}`);
+    assert.ok(firstDetach >= 0, `the sink detached: ${jsonText(events)}`);
+    assert.ok(firstClosed > firstDetach, `the scope closed after: ${jsonText(events)}`);
     assert.ok(events.slice(firstClosed).every((event) => event === "scope-closed"));
     const after = events.length;
     fake.push(RUN_INDEX_ADDRESS);

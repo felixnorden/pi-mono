@@ -1,5 +1,6 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { assert, it } from "@effect/vitest";
+import { jsonValue } from "@ftrdotdev/pi-test-kit";
 import { join, makeTempDir, readText, writeText } from "../../test-support/platform.ts";
 import type { Report } from "@earendil-works/pi-durable";
 import {
@@ -24,12 +25,12 @@ it("the file sink appends one JSON object per line", async () => {
 
   const lines = (await readText(path)).trim().split("\n");
   assert.strictEqual(lines.length, 2);
-  const first = JSON.parse(lines[0] ?? "") as Record<string, unknown>;
+  const first = jsonValue(lines[0] ?? "") as Record<string, unknown>;
   assert.strictEqual(first.level, "info");
   assert.strictEqual(first.code, "a.one");
   assert.strictEqual(first.taskId, 7);
   assert.strictEqual(typeof first.ts, "number");
-  assert.strictEqual((JSON.parse(lines[1] ?? "") as Record<string, unknown>).code, "b.two");
+  assert.strictEqual((jsonValue(lines[1] ?? "") as Record<string, unknown>).code, "b.two");
 });
 
 it("the file sink never throws when its path cannot be written", async () => {

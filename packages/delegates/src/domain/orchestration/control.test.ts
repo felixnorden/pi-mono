@@ -4,6 +4,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { AgentDoc } from "@earendil-works/pi-durable";
 import { assert, it } from "@effect/vitest";
+import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { DateTime, Effect, Schema } from "effect";
 import {
   join,
@@ -82,7 +83,7 @@ const waitForStatus = async (
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
   const last = await viewRun(runId, runtime);
-  throw new Error(`run ${runId} did not reach ${status}: ${JSON.stringify(last)}`);
+  throw new Error(`run ${runId} did not reach ${status}: ${jsonText(last)}`);
 };
 
 const deps = (runtime: SessionRuntime) => ({ runtime, catalogue: createCatalogue(), host });
@@ -831,7 +832,7 @@ it("answer commits the answer and wakes the parked call", async () => {
     );
     assert.strictEqual(launched.view.status, "waiting");
     const request = launched.view.requests[0];
-    assert.ok(request !== undefined, JSON.stringify(launched.view));
+    assert.ok(request !== undefined, jsonText(launched.view));
 
     const result = await control(
       { action: "answer", run: launched.view.runId, request, answer: "staging" },
@@ -864,7 +865,7 @@ it("stop cancels the parked request and logs it once", async () => {
     );
     assert.strictEqual(launched.view.status, "waiting");
     const request = launched.view.requests[0];
-    assert.ok(request !== undefined, JSON.stringify(launched.view));
+    assert.ok(request !== undefined, jsonText(launched.view));
 
     await control(
       { action: "stop", run: launched.view.runId },
@@ -905,7 +906,7 @@ it("the answer returns the child's next request", async () => {
     );
 
     const next = result.view?.requests[0];
-    assert.ok(next !== undefined, JSON.stringify(result.view));
+    assert.ok(next !== undefined, jsonText(result.view));
     assert.notStrictEqual(next, first);
     assert.strictEqual(result.text, `answer ${launched.view.runId}: waits for request ${next}`);
   } finally {
@@ -922,8 +923,8 @@ it("the answer addressed by a child run id returns at its next request", async (
     );
     const childRunId = launched.view.children[0]?.runId;
     const first = launched.view.requests[0];
-    assert.ok(childRunId !== undefined, JSON.stringify(launched.view));
-    assert.ok(first !== undefined, JSON.stringify(launched.view));
+    assert.ok(childRunId !== undefined, jsonText(launched.view));
+    assert.ok(first !== undefined, jsonText(launched.view));
 
     const result = await control(
       { action: "answer", run: childRunId, request: first, answer: "staging" },
@@ -931,7 +932,7 @@ it("the answer addressed by a child run id returns at its next request", async (
     );
 
     const next = result.view?.requests[0];
-    assert.ok(next !== undefined, JSON.stringify(result.view));
+    assert.ok(next !== undefined, jsonText(result.view));
     assert.notStrictEqual(next, first);
     assert.strictEqual(result.text, `answer ${childRunId}: waits for request ${next}`);
   } finally {
@@ -1174,7 +1175,7 @@ it("an answer outside the options leaves the request pending", async () => {
       { runtime, catalogue: askCatalogue, host, waitMs: 5_000 },
     );
     const request = launched.view.requests[0];
-    assert.ok(request !== undefined, JSON.stringify(launched.view));
+    assert.ok(request !== undefined, jsonText(launched.view));
 
     await rejects(
       answerRequest(
@@ -1270,7 +1271,7 @@ it("an expired request renders no waiting text", async () => {
       { runtime, catalogue: askCatalogue, host, waitMs: 5_000 },
     );
     const request = launched.view.requests[0];
-    assert.ok(request !== undefined, JSON.stringify(launched.view));
+    assert.ok(request !== undefined, jsonText(launched.view));
     const record = await runtime.snapshot(RequestDoc, request);
     assert.ok(record !== undefined);
     now = record.deadline + 1;
@@ -1279,7 +1280,7 @@ it("an expired request renders no waiting text", async () => {
     const text = renderStatusText({ runs: [run], lanes: [], gates: [], requests: [], reviews: [] });
 
     assert.ok(!text.includes("waiting on request"), text);
-    assert.ok(run.requests.length === 0, JSON.stringify(run));
+    assert.ok(run.requests.length === 0, jsonText(run));
   } finally {
     await runtime.close();
   }

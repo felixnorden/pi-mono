@@ -1,5 +1,6 @@
 /* oxlint-disable effecttsgo/node-builtin-import -- the test reads the tree outside the runtime graph */
 import { assert, describe, it } from "@effect/vitest";
+import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -111,11 +112,11 @@ const memoryStore = (): LabelStore & { lines: string[] } => {
     lines,
     append: (record) => {
       records.push(record);
-      lines.push(JSON.stringify(record));
+      lines.push(jsonText(record));
     },
     rewrite: () => {
       lines.length = 0;
-      for (const record of records) lines.push(JSON.stringify(record));
+      for (const record of records) lines.push(jsonText(record));
     },
   };
 };
@@ -124,10 +125,10 @@ const runOptions = { width: 80, now: () => "2026-10-05T00:00:00.000Z" };
 
 it("skips a malformed label line and a bad label", () => {
   const text = [
-    JSON.stringify({ caseId: "a", key: "k", label: "needs-context", at: "t" }),
+    jsonText({ caseId: "a", key: "k", label: "needs-context", at: "t" }),
     "{ not json",
-    JSON.stringify({ caseId: "a", key: "k2", label: "maybe", at: "t" }),
-    JSON.stringify({ caseId: "a", key: "k3", label: "stands-alone", at: "t" }),
+    jsonText({ caseId: "a", key: "k2", label: "maybe", at: "t" }),
+    jsonText({ caseId: "a", key: "k3", label: "stands-alone", at: "t" }),
   ].join("\n");
   const records = parseLabels(text);
   assert.deepStrictEqual(
@@ -590,7 +591,7 @@ describe("label records name their corpus and pass", () => {
       label: LABELS.standsAlone,
       at: "2026-10-05T00:00:00.000Z",
     };
-    const parsed = parseLabels(JSON.stringify(old));
+    const parsed = parseLabels(jsonText(old));
     assert.deepStrictEqual(parsed, [old]);
     assert.strictEqual(passOfRecord(parsed[0]!), "pass1");
   });
@@ -733,7 +734,7 @@ describe("pass and suggestion guards", () => {
   it("refuses --suggest for a declared corpus", () => {
     const out = mkdtempSync(join(tmpdir(), "label-"));
     try {
-      writeFileSync(join(out, "manifest.json"), JSON.stringify({ format: "declared" }));
+      writeFileSync(join(out, "manifest.json"), jsonText({ format: "declared" }));
       assert.throws(
         () => parseOptions(["--out", out, "--suggest", "x.json"]),
         /disabled for a declared corpus/,

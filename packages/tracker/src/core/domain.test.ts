@@ -1,6 +1,6 @@
 /* oxlint-disable effecttsgo/instance-of-schema -- this file asserts class identity, which a structural check cannot prove */
 import { assert, it } from "@effect/vitest";
-import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
+import { jsonText, jsonValue, PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { Effect, Option, Result } from "effect";
 import { migrationStateArbitrary, trackerStateArbitrary } from "../../test-support/generators.ts";
 import {
@@ -72,7 +72,7 @@ it.prop(
   { state: trackerStateArbitrary },
   ({ state }) => {
     const encoded = encodeState(state);
-    assert.deepStrictEqual(JSON.parse(JSON.stringify(encoded)), encoded);
+    assert.deepStrictEqual(jsonValue(jsonText(encoded)), encoded);
   },
   { arbitrary: { runs: PROPERTY_RUNS } },
 );
@@ -264,7 +264,7 @@ it("rejects a snapshot missing required fields", () => {
 it("rejects non-object input", () => {
   for (const bad of ["not json", 42, null, undefined, [1, 2]]) {
     const result = Effect.result(decodeStateEffect(bad)).pipe(Effect.runSync);
-    if (!Result.isFailure(result)) assert.fail(`expected ${JSON.stringify(bad)} to fail`);
+    if (!Result.isFailure(result)) assert.fail(`expected ${jsonText(bad)} to fail`);
   }
 });
 

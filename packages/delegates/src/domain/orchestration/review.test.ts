@@ -1,8 +1,8 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { MemoryStorage } from "@earendil-works/pi-durable";
 import { assert, it } from "@effect/vitest";
+import { jsonText, PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { makeTempDir } from "../../../test-support/platform.ts";
-import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import {
   dispositionArbitrary,
   dispositionsArbitrary,
@@ -136,7 +136,7 @@ it.prop(
   "only a well-formed answer parses",
   { disposition: dispositionArbitrary, note: noteArbitrary },
   ({ disposition, note }) => {
-    const json = JSON.stringify({ disposition, note });
+    const json = jsonText({ disposition, note });
     assert.deepStrictEqual(parseDisposition(json), { disposition, note });
     assert.deepStrictEqual(parseDisposition(`Here is my review.\n${json}`), {
       disposition,

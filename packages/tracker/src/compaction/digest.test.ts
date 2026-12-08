@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
+import { jsonText, PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { pendingCompletionArbitrary } from "../../test-support/generators.ts";
 import { digestOf } from "../../test-support/doubles.ts";
 import { NEEDS_CONTEXT_LABEL, NEEDS_NONE_LABEL } from "./classifier.ts";
@@ -129,15 +129,15 @@ it("buildDigests carries a declared decision as a fact and never asserts it is a
   assert.deepStrictEqual(digest.candidates[0]!.references, [
     { kind: "decision", topic: "storage shape", state: "unresolved" },
   ]);
-  assert.notInclude(JSON.stringify(digest), "archived");
+  assert.notInclude(jsonText(digest), "archived");
 });
 
 it("buildDigests carries the survival instruction and no transcript text", () => {
   const digest = digestOf([dependent], noFacts, subject);
   assert.include(digest.survival, "transcript");
   assert.include(digest.survival, "description");
-  assert.notInclude(JSON.stringify(digest), "assistant said");
-  assert.notInclude(JSON.stringify(digest), "tool-call");
+  assert.notInclude(jsonText(digest), "assistant said");
+  assert.notInclude(jsonText(digest), "tool-call");
 });
 
 it("compactQuestions keys each question by its candidate reference and index", () => {
@@ -291,7 +291,7 @@ it("the digest is descriptive and carries no threshold, band or magnitude", () =
   const digest = buildDigests([dependent], noFacts, subject);
   const keys = Object.keys(digest).sort();
   assert.deepStrictEqual(keys, ["candidates", "chunk", "completed", "marker", "survival"]);
-  const serialized = JSON.stringify(digest);
+  const serialized = jsonText(digest);
   for (const word of ["threshold", "band", "percent", "floor", "magnitude"]) {
     assert.notInclude(serialized, word);
   }

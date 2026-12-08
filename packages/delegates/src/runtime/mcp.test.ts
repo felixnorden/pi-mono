@@ -7,6 +7,7 @@ import type { CallToolResult, Tool } from "@earendil-works/pi-mcp";
 import { MCP_OUTPUT_MAX_BYTES } from "@earendil-works/pi-mcp";
 import { Effect, Schema } from "effect";
 import { assert, it } from "@effect/vitest";
+import { jsonText, jsonValue } from "@ftrdotdev/pi-test-kit";
 import { rejects } from "../../test-support/assertions.ts";
 import type { SkillsCatalogue } from "../domain/skills.ts";
 import { join, makeDir, makeTempDir, readText, writeText } from "../../test-support/platform.ts";
@@ -76,8 +77,7 @@ const tempWorkspace = async (options: {
 };
 
 /** A string is written as raw file text, so a malformed file needs no special case. */
-const textOf = (value: unknown): string =>
-  typeof value === "string" ? value : JSON.stringify(value);
+const textOf = (value: unknown): string => (typeof value === "string" ? value : jsonText(value));
 
 const codes = (result: ReturnType<typeof readMcpConfig>): readonly string[] =>
   result.diagnostics.map((diagnostic) => diagnostic.code);
@@ -823,7 +823,7 @@ const definitionOf = (name: string, tools: readonly string[]): AgentDefinition =
 });
 
 const writeMcpJson = async (dir: string, servers: Record<string, unknown>): Promise<void> => {
-  await writeText(join(dir, "mcp.json"), JSON.stringify({ mcpServers: servers }));
+  await writeText(join(dir, "mcp.json"), jsonText({ mcpServers: servers }));
 };
 
 it("only a referenced server connects", async () => {
@@ -960,7 +960,7 @@ it("session start shows one aggregated notice", async () => {
     const lines = (await readText(join(sessionDir, "delegates.log")))
       .trim()
       .split("\n")
-      .map((line) => JSON.parse(line) as { code: string; detail?: string });
+      .map((line) => jsonValue(line) as { code: string; detail?: string });
     const failures = lines.filter((line) => line.code === "mcp.connect_failed");
     assert.strictEqual(failures.length, 2);
   } finally {

@@ -1,5 +1,6 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { assert, it } from "@effect/vitest";
+import { jsonValue } from "@ftrdotdev/pi-test-kit";
 import { existsPath, join, readDir, readText } from "../test-support/platform.ts";
 
 const PACKAGE_ROOT = join(import.meta.dirname, "..");
@@ -24,7 +25,7 @@ interface Manifest {
 }
 
 const readManifest = async (path: string): Promise<Manifest> =>
-  JSON.parse(await readText(path)) as Manifest;
+  jsonValue(await readText(path)) as Manifest;
 
 const exists = (path: string): Promise<boolean> => existsPath(path);
 

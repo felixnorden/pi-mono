@@ -5,6 +5,7 @@ import { MemoryStorage, type Harness, type Storage } from "@earendil-works/pi-du
 import { Effect, Schema } from "effect";
 import type { CodemodeSandboxBase } from "@earendil-works/pi-codemode/portable";
 import { assert, it } from "@effect/vitest";
+import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { rejects } from "../../test-support/assertions.ts";
 import { failingStorage } from "../../test-support/failing-storage.ts";
 import { ProbeDoc } from "../../test-support/probe-doc.ts";
@@ -302,9 +303,9 @@ it("a skill scan problem reaches the log at open", async () => {
     assert.ok(
       entries.some(
         (entry) =>
-          entry.code === "skill.warning" && JSON.stringify(entry.fields).includes("absent-skills"),
+          entry.code === "skill.warning" && jsonText(entry.fields).includes("absent-skills"),
       ),
-      JSON.stringify(entries),
+      jsonText(entries),
     );
   } finally {
     await runtime.close();

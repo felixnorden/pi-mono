@@ -1,4 +1,5 @@
 import { Effect } from "effect";
+import { jsonText, jsonValue } from "@ftrdotdev/pi-test-kit";
 import {
   DECISION_CUSTOM_TYPE,
   decodeDecisionRecord,
@@ -120,7 +121,7 @@ export const parseSession = (text: string, onSkipped: () => void): ParsedSession
     if (line.length === 0) continue;
     let parsed: unknown;
     try {
-      parsed = JSON.parse(line);
+      parsed = jsonValue(line);
     } catch {
       continue;
     }
@@ -209,7 +210,7 @@ export const contextAt = (entries: readonly unknown[], lineIndex: number): Conte
     const raw = entries[index];
     if (raw === undefined) continue;
     count += 1;
-    chars += JSON.stringify(raw).length;
+    chars += jsonText(raw).length;
     const entry = asRecord(raw);
     if (textOf(entry.type) !== "message") continue;
     const message = asRecord(entry.message);

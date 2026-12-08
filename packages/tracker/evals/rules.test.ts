@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { fileURLToPath } from "node:url";
 import { productionFacts, type RecordText } from "../src/compaction/observations.ts";
 import { ACCEPTED_RULES, type RuleVerdict } from "../src/compaction/rules.ts";
@@ -200,7 +201,7 @@ it("the harvest reads the decision entry into the case", () => {
   assert.deepStrictEqual(stored.decision?.references, [
     { kind: "path", path: "src/a.ts", state: "readable" },
   ]);
-  assert.notInclude(JSON.stringify(stored), "transcript");
+  assert.notInclude(jsonText(stored), "transcript");
   assert.strictEqual(evidence.get(stored.caseId)?.caseId, stored.caseId);
 });
 

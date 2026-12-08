@@ -2,6 +2,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { AgentDoc, MemoryStorage, type Harness, type Storage } from "@earendil-works/pi-durable";
 import { compile } from "@earendil-works/pi-schema";
 import { assert, it } from "@effect/vitest";
+import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { rejects } from "../../test-support/assertions.ts";
 import { makeTempDir } from "../../test-support/platform.ts";
 import { countingRuntime } from "../../test-support/counting-runtime.ts";
@@ -1212,7 +1213,7 @@ it("a tool call registered before a swap runs in the new session", async () => {
     );
 
     const runId = result.details?.run?.runId;
-    assert.ok(runId !== undefined && runId.length > 0, JSON.stringify(result));
+    assert.ok(runId !== undefined && runId.length > 0, jsonText(result));
     assert.ok((await second.snapshot(RunDoc, runId)) !== undefined);
     assert.strictEqual(await first.snapshot(RunDoc, runId), undefined);
   } finally {

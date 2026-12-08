@@ -42,7 +42,7 @@ export const readVersionSignals = (
     if (path === undefined) return undefined;
     try {
       return Option.getOrUndefined(
-        Schema.decodeUnknownOption(ManifestSchema)(JSON.parse(readFileSync(path, "utf8"))),
+        Schema.decodeOption(Schema.fromJsonString(ManifestSchema))(readFileSync(path, "utf8")),
       );
     } catch {
       return undefined;

@@ -7,7 +7,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { VimRouter } from "@ftrdotdev/pi-tui";
-import { Effect, Fiber, Predicate, Schema, Stream } from "effect";
+import { Effect, Fiber, Option, Predicate, Schema, Stream } from "effect";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { endNotice, InspectorReadFailed, type InspectorEnd } from "../presentation/inspector.ts";
@@ -279,7 +279,9 @@ const messageOf = (error: unknown): string => {
 const readVimEnabled = async (): Promise<boolean> => {
   try {
     const raw = await readFile(join(getAgentDir(), TUI_CONFIG_FILE), "utf8");
-    const parsed: unknown = JSON.parse(raw);
+    const parsed: unknown = Option.getOrUndefined(
+      Schema.decodeOption(Schema.fromJsonString(Schema.Unknown))(raw),
+    );
     return Predicate.isObject(parsed) && readFlag(parsed.vim);
   } catch {
     return false;

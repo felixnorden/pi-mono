@@ -21,7 +21,7 @@ import {
 import { mkdir, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Context as EffectContext, Effect, Layer, Predicate } from "effect";
+import { Context as EffectContext, Effect, Layer, Predicate, Result, Schema } from "effect";
 import { reasonOf, LogSinkService, type LogSink } from "./log.ts";
 import { TimersService, type Timers } from "./clock.ts";
 import type { DefinitionCatalogue } from "../domain/definitions.ts";
@@ -65,7 +65,11 @@ const EXPOSURE_LIST = "codemode, deferred, direct or hidden";
 
 /** A configured value as a diagnostic shows it; never a secret, only a name. */
 const shown = (value: unknown): string =>
-  typeof value === "string" ? value : (JSON.stringify(value) ?? String(value));
+  typeof value === "string"
+    ? value
+    : Result.getOrElse(Schema.encodeResult(Schema.fromJsonString(Schema.Unknown))(value), () =>
+        String(value),
+      );
 
 const stripBom = (text: string): string => (text.startsWith("\uFEFF") ? text.slice(1) : text);
 
@@ -81,16 +85,15 @@ const readConfigFile = (
     // A missing file is configuration, not degradation.
     return {};
   }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(stripBom(text));
-  } catch (error) {
+  const decoded = Schema.decodeResult(Schema.fromJsonString(Schema.Unknown))(stripBom(text));
+  if (Result.isFailure(decoded)) {
     diagnostics.push({
       code: "mcp.config_invalid",
-      detail: `${path} is not valid JSON: ${String(error)}`,
+      detail: `${path} is not valid JSON: ${decoded.failure.message}`,
     });
     return {};
   }
+  const parsed = decoded.success;
   if (!Predicate.isObject(parsed)) {
     diagnostics.push({
       code: "mcp.config_invalid",

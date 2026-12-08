@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { jsonText } from "@ftrdotdev/pi-test-kit";
 import type { CompactionCandidate } from "./candidate.ts";
 import {
   containsSymbol,
@@ -95,7 +96,7 @@ it("the legacy rows reproduce the frozen table on all sixteen fact combinations"
           const facts = { writes, reads, dependent, planDocument };
           const frozen = frozenRoute(facts);
           const renamed = { verdict: frozen.verdict, rule: RENAMED[frozen.rule] ?? frozen.rule };
-          assert.deepStrictEqual(route(legacyInput(facts)), renamed, JSON.stringify(facts));
+          assert.deepStrictEqual(route(legacyInput(facts)), renamed, jsonText(facts));
         }
       }
     }

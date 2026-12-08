@@ -26,9 +26,16 @@ import {
   parseItemRef,
   unsatisfiedDeps,
 } from "../core/deps.ts";
-import { Result } from "effect";
+import { Result, Schema as EffectSchema } from "effect";
 import type { TodoItem, TodoList, TrackerState } from "../core/domain.ts";
 import type { EncodedState } from "../core/persistence.ts";
+
+/** A value quoted as JSON, for a refusal message the model reads. */
+const quoted = (value: unknown): string =>
+  Result.getOrElse(
+    EffectSchema.encodeResult(EffectSchema.fromJsonString(EffectSchema.Unknown))(value),
+    () => String(value),
+  );
 
 /** Tracker tool actions, in the same order as the store operations. */
 export const TOOL_ACTIONS = [
@@ -328,7 +335,7 @@ const referenceError = (refs: unknown, where = "refs"): string | null => {
         return `${where}[${index}] is a decision reference and requires a 'topic' string`;
       }
     } else {
-      return `${where}[${index}].kind must be "path" or "decision" (got ${JSON.stringify(record.kind)})`;
+      return `${where}[${index}].kind must be "path" or "decision" (got ${quoted(record.kind)})`;
     }
   }
   return null;
@@ -439,7 +446,7 @@ export function validateTrackerCall(args: unknown): TrackerCallValidation {
   const action = record.action;
   if (typeof action !== "string" || !(TOOL_ACTIONS as readonly string[]).includes(action)) {
     return refuse(
-      `Unknown tracker action ${JSON.stringify(action)}; expected one of: ${TOOL_ACTIONS.join(", ")}`,
+      `Unknown tracker action ${quoted(action)}; expected one of: ${TOOL_ACTIONS.join(", ")}`,
     );
   }
   const typed = action as TrackerToolAction;
