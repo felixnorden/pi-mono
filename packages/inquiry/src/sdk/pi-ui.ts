@@ -12,7 +12,15 @@
  */
 /* oxlint-disable effecttsgo/process-env -- resolveFdPath reads the live PATH and agent dirs in a host callback, where no Effect runtime exists */
 
-import { Console, Effect, Fiber, Queue, Schema, String as EffectString } from "effect";
+import {
+  Array as EffectArray,
+  Console,
+  Effect,
+  Fiber,
+  Queue,
+  Schema,
+  String as EffectString,
+} from "effect";
 import { existsSync } from "fs";
 import { homedir } from "os";
 import { delimiter, join } from "path";
@@ -40,9 +48,12 @@ import { paintScene } from "./painter.ts";
 export const questionClipboardText = (state: MachineState): string => {
   const question = state.questions[state.currentTab];
   if (question === undefined) return "";
-  const lines = [question.prompt, ...question.options.map((o, i) => `${i + 1}. ${o.label}`)];
+  const lines = [
+    question.prompt,
+    ...EffectArray.map(question.options, (o, i) => `${i + 1}. ${o.label}`),
+  ];
   if (question.allowOther) lines.push(`${question.options.length + 1}. Type something.`);
-  return lines.join("\n");
+  return EffectArray.join(lines, "\n");
 };
 
 /**
@@ -245,9 +256,10 @@ const makeFileSuggestions = (cwd: string): FileSuggestions["Service"] => {
 
 /** Code-point index (core editor unit) -> UTF-16 code-unit offset. */
 export const codePointToUtf16 = (text: string, cursor: number): number =>
-  Array.from(text)
-    .slice(0, Math.max(0, Math.min(cursor, Array.from(text).length)))
-    .join("").length;
+  EffectArray.join(
+    Array.from(text).slice(0, Math.max(0, Math.min(cursor, Array.from(text).length))),
+    "",
+  ).length;
 
 /** UTF-16 code-unit offset -> code-point index. */
 export const utf16ToCodePoint = (text: string, offset: number): number =>

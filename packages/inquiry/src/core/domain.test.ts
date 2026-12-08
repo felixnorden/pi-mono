@@ -1,6 +1,11 @@
 import { assert, describe, expect, it } from "@effect/vitest";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
-import { Schema, Record as EffectRecord, String as EffectString } from "effect";
+import {
+  Array as EffectArray,
+  Schema,
+  Record as EffectRecord,
+  String as EffectString,
+} from "effect";
 import { questionParamsArbitrary } from "../../test-support/generators.ts";
 import {
   Option,
@@ -161,6 +166,7 @@ describe("decodeParams", () => {
         },
       ],
     });
+    // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
     expect(params.questions[0]?.options.map((o) => o.recommended)).toEqual([true, true]);
   });
 
@@ -269,8 +275,8 @@ describe("normalizeQuestions", () => {
         ],
       }),
     );
-    expect(questions.map((q) => q.id)).toEqual(["q1", "q2"]);
-    expect(questions.map((q) => q.label)).toEqual(["Q1", "Q2"]);
+    expect(EffectArray.map(questions, (q) => q.id)).toEqual(["q1", "q2"]);
+    expect(EffectArray.map(questions, (q) => q.label)).toEqual(["Q1", "Q2"]);
   });
 
   it("preserves explicit values", () => {
@@ -375,12 +381,12 @@ it.prop(
   ({ params }) => {
     const normalized = normalizeQuestions(decodeParams(params));
     assert.strictEqual(normalized.length, params.questions.length);
-    params.questions.forEach((wire, index) => {
+    EffectArray.forEach(params.questions, (wire, index) => {
       const question = normalized[index]!;
       assert.strictEqual(question.id, wire.id ?? `q${index + 1}`);
       assert.deepStrictEqual(
-        question.options.map((option) => [option.label, option.description]),
-        wire.options.map((option) => [option.label, option.description]),
+        EffectArray.map(question.options, (option) => [option.label, option.description]),
+        EffectArray.map(wire.options, (option) => [option.label, option.description]),
       );
     });
   },
@@ -393,7 +399,10 @@ it.prop(
   ({ params }) => {
     for (const question of normalizeQuestions(decodeParams(params))) {
       if (question.multiple) continue;
-      assert.isAtMost(question.options.filter((option) => option.recommended).length, 1);
+      assert.isAtMost(
+        EffectArray.filter(question.options, (option) => option.recommended).length,
+        1,
+      );
     }
   },
   { arbitrary: { runs: PROPERTY_RUNS } },

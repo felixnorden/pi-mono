@@ -1,6 +1,11 @@
 /* oxlint-disable effecttsgo/node-builtin-import -- the test reads the tree outside the runtime graph */
 import { assert, it } from "@effect/vitest";
-import { Option, Record as EffectRecord, String as EffectString } from "effect";
+import {
+  Array as EffectArray,
+  Option,
+  Record as EffectRecord,
+  String as EffectString,
+} from "effect";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,11 +16,13 @@ const CORE_DIR = fileURLToPath(new URL(".", import.meta.url));
 /** Every non-test module of the real core, read as text (house technique). */
 const realCore = (): Record<string, string> =>
   EffectRecord.fromEntries(
-    readdirSync(CORE_DIR)
-      .filter(
+    EffectArray.map(
+      EffectArray.filter(
+        readdirSync(CORE_DIR),
         (file) => EffectString.endsWith(file, ".ts") && !EffectString.endsWith(file, ".test.ts"),
-      )
-      .map((file) => [file, readFileSync(join(CORE_DIR, file), "utf8")]),
+      ),
+      (file) => [file, readFileSync(join(CORE_DIR, file), "utf8")],
+    ),
   );
 
 // ---------------------------------------------------------------------------
@@ -64,26 +71,35 @@ it("the detector reports bare imports, re-exports and dynamic imports", () => {
 
   // Assert: one per file, each naming its specifier.
   assert.deepStrictEqual(
-    violations
-      .map((violation) => EffectString.split(violation, ":")[0])
-      .sort((a, b) => (a! < b! ? -1 : 1)),
+    EffectArray.map(violations, (violation) => EffectString.split(violation, ":")[0]).sort((a, b) =>
+      a! < b! ? -1 : 1,
+    ),
     ["dynamic.ts", "reexport.ts", "side-effect.ts"],
   );
-  assert.ok(violations.some((violation) => EffectString.includes(violation, "node:fs")));
   assert.ok(
-    violations.some((violation) => EffectString.includes(violation, "@effect/platform-node")),
+    EffectArray.some(violations, (violation) => EffectString.includes(violation, "node:fs")),
   );
-  assert.ok(violations.some((violation) => EffectString.includes(violation, "node:path")));
+  assert.ok(
+    EffectArray.some(violations, (violation) =>
+      EffectString.includes(violation, "@effect/platform-node"),
+    ),
+  );
+  assert.ok(
+    EffectArray.some(violations, (violation) => EffectString.includes(violation, "node:path")),
+  );
 });
 
 it("the detector reports a Layer in the core, including a static layer on a service", () => {
   // Arrange
   const sources = {
-    "svc.ts": [
-      'export class K extends Context.Service<K, {}>()("k") {',
-      "  static readonly layer = Layer.succeed(K, K.of({}));",
-      "}",
-    ].join("\n"),
+    "svc.ts": EffectArray.join(
+      [
+        'export class K extends Context.Service<K, {}>()("k") {',
+        "  static readonly layer = Layer.succeed(K, K.of({}));",
+        "}",
+      ],
+      "\n",
+    ),
   };
 
   // Act / Assert
@@ -107,7 +123,7 @@ it("the real core is clean, and the box-frame carve-out is exercised", () => {
   // reports exactly that file, so the empty result above is proof, not a stub.
   const poisoned = { ...sources, "hot.ts": 'import { TUI } from "@earendil-works/pi-tui";' };
   assert.deepStrictEqual(
-    findViolations(poisoned).map((violation) => EffectString.split(violation, ":")[0]),
+    EffectArray.map(findViolations(poisoned), (violation) => EffectString.split(violation, ":")[0]),
     ["hot.ts"],
   );
 });

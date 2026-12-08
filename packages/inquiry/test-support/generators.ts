@@ -1,5 +1,5 @@
 import { textFrom } from "@ftrdotdev/pi-test-kit";
-import { Arbitrary, Schema, String as EffectString } from "effect";
+import { Array as EffectArray, Arbitrary, Schema, String as EffectString } from "effect";
 import type { QuestionListParams } from "../src/core/domain.ts";
 
 /**
@@ -101,7 +101,7 @@ const questionParamsFrom = (text: Arbitrary.Arbitrary<string>) =>
     }),
     ({ prompt, id, hasId, label, hasLabel, allowOther, multiple, options, ...rest }) => ({
       prompt,
-      options: options.map((option, index) => ({
+      options: EffectArray.map(options, (option, index) => ({
         label: option.label,
         ...(option.hasDescription ? { description: option.description } : {}),
         ...(multiple
