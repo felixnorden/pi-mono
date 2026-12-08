@@ -4,6 +4,7 @@
 import { assert, it } from "@effect/vitest";
 import { jsonText, jsonValue, PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import {
+  Array as EffectArray,
   Effect,
   Option,
   PlatformError,
@@ -96,7 +97,9 @@ it("every registry key exists in the schema and every schema flag maps to a fact
   // Arrange: the decoded config and the registry's keyed facts.
   const decoded = Result.getOrThrow(Schema.decodeResult(TuiConfig)(DEFAULT_CONFIG));
   const facts: readonly FactRecord[] = EffectRecord.values(FACTS);
-  const registryKeys = facts.flatMap((fact) => (fact.key === undefined ? [] : [fact.key]));
+  const registryKeys = EffectArray.flatMap(facts, (fact) =>
+    fact.key === undefined ? [] : [fact.key],
+  );
 
   // Assert: every registry key resolves in the decoded config.
   for (const key of registryKeys) {
@@ -115,13 +118,13 @@ it("every registry key exists in the schema and every schema flag maps to a fact
     { name: "footerSegments", flags: EffectRecord.keys(decoded.footerSegments) },
     {
       name: "telemetry",
-      flags: EffectRecord.keys(decoded.telemetry).filter((flag) => flag !== "enabled"),
+      flags: EffectArray.filter(EffectRecord.keys(decoded.telemetry), (flag) => flag !== "enabled"),
     },
   ] as const;
   for (const section of sections) {
     for (const flag of section.flags) {
       const key = `${section.name}.${flag}`;
-      const owners = registryKeys.filter((candidate) => candidate === key);
+      const owners = EffectArray.filter(registryKeys, (candidate) => candidate === key);
       assert.strictEqual(owners.length, 1, `${key}: expected one fact owner, got ${owners.length}`);
     }
   }

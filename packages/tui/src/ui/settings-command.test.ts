@@ -3,7 +3,14 @@
 /* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it } from "@effect/vitest";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
-import { Effect, Schema, Record as EffectRecord, String as EffectString } from "effect";
+import {
+  Array as EffectArray,
+  Effect,
+  Schema,
+  Record as EffectRecord,
+  String as EffectString,
+  Option,
+} from "effect";
 import * as FileSystem from "effect/FileSystem";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 /* oxlint-disable-next-line effecttsgo/node-builtin-import -- the test joins a path outside the runtime graph */
@@ -75,10 +82,12 @@ const makeUi = (
 const rendered = (ui: SettingsUiHandle): readonly string[] => ui.render(RENDER_WIDTH);
 
 const selectedShows = (ui: SettingsUiHandle, label: string): boolean =>
-  rendered(ui).some((line) => EffectString.includes(line, `→ ${label}`));
+  EffectArray.some(rendered(ui), (line) => EffectString.includes(line, `→ ${label}`));
 
 const activeTab = (ui: SettingsUiHandle): string | undefined => {
-  const line = rendered(ui).find((l) => EffectString.includes(l, "["));
+  const line = Option.getOrUndefined(
+    EffectArray.findFirst(rendered(ui), (l) => EffectString.includes(l, "[")),
+  );
   if (line === undefined || line === "") return undefined;
   for (const tab of ["General", "Compaction", "Icons", "Footer", "Telemetry"] as const) {
     if (EffectString.includes(line, `[${tab}]`)) return tab;
@@ -101,7 +110,8 @@ it("renders the Vim mode item on the features tab showing Off by default", () =>
   const { ui } = makeUi();
   const lines = rendered(ui);
   assert.strictEqual(
-    lines.some(
+    EffectArray.some(
+      lines,
       (line) => EffectString.includes(line, "Vim mode") && EffectString.includes(line, "Off"),
     ),
     true,
@@ -116,7 +126,8 @@ it("Space toggles vim on and reports the change", () => {
   assert.strictEqual(changes[0]!.vim, true);
   assert.strictEqual(changes[0]!.enabled, true); // other fields untouched
   assert.strictEqual(
-    rendered(ui).some(
+    EffectArray.some(
+      rendered(ui),
       (line) => EffectString.includes(line, "Vim mode") && EffectString.includes(line, "On"),
     ),
     true,
@@ -264,7 +275,7 @@ const goToTab = (ui: SettingsUiHandle, times: number): void => {
 
 /** Walk the current tab's rows and assert the labels appear in this order. */
 const assertLabelOrder = (ui: SettingsUiHandle, labels: readonly string[]): void => {
-  labels.forEach((label, index) => {
+  EffectArray.forEach(labels, (label, index) => {
     if (index > 0) ui.handleInput("j");
     assert.strictEqual(selectedShows(ui, label), true, `${label} at position ${index}`);
   });
@@ -366,7 +377,7 @@ it("the Compaction tab is hidden when the tracker extension is not loaded", () =
   ui.handleInput("l");
   assert.strictEqual(activeTab(ui), "Icons");
   assert.strictEqual(
-    rendered(ui).some((line) => EffectString.includes(line, "Smart compaction")),
+    EffectArray.some(rendered(ui), (line) => EffectString.includes(line, "Smart compaction")),
     false,
   );
 });
@@ -387,7 +398,7 @@ it("the Compaction tab shows nine rows with the vocabulary labels", () => {
     "Max items judged",
   ]) {
     assert.strictEqual(
-      lines.some((line) => EffectString.includes(line, label)),
+      EffectArray.some(lines, (line) => EffectString.includes(line, label)),
       true,
     );
   }
@@ -403,7 +414,7 @@ it("pressing enter toggles smart compaction On -> Off -> On", () => {
   ui.handleInput("\r");
   assert.strictEqual(changes.at(-1)?.smartCompaction.enabled, true);
   assert.deepStrictEqual(
-    changes.map((config) => config.smartCompaction.enabled),
+    EffectArray.map(changes, (config) => config.smartCompaction.enabled),
     [false, true],
   );
 });
@@ -439,7 +450,8 @@ it("the classifier row shows the label of the chosen model", () => {
   selectCompactionRow(ui, "classifier");
   const lines = rendered(ui);
   assert.strictEqual(
-    lines.some(
+    EffectArray.some(
+      lines,
       (line) =>
         EffectString.includes(line, "Compaction classifier") && EffectString.includes(line, "Safe"),
     ),
@@ -461,7 +473,8 @@ it("the needs-context probability row shows the current value with two decimals"
   });
   goToCompaction(ui);
   assert.strictEqual(
-    rendered(ui).some(
+    EffectArray.some(
+      rendered(ui),
       (line) =>
         EffectString.includes(line, "Needs-context probability") &&
         EffectString.includes(line, "0.70"),
@@ -499,7 +512,8 @@ it("the minimum answer confidence row shows the current value with two decimals"
   });
   goToCompaction(ui);
   assert.strictEqual(
-    rendered(ui).some(
+    EffectArray.some(
+      rendered(ui),
       (line) =>
         EffectString.includes(line, "Minimum answer confidence") &&
         EffectString.includes(line, "0.70"),
@@ -537,7 +551,8 @@ it("the max items judged row shows the integer value", () => {
   });
   goToCompaction(ui);
   assert.strictEqual(
-    rendered(ui).some(
+    EffectArray.some(
+      rendered(ui),
       (line) => EffectString.includes(line, "Max items judged") && EffectString.includes(line, "3"),
     ),
     true,
@@ -579,7 +594,10 @@ it("the four threshold rows show their configured values", () => {
   goToCompaction(ui);
   const lines = rendered(ui);
   const shows = (label: string, value: string): boolean =>
-    lines.some((line) => EffectString.includes(line, label) && EffectString.includes(line, value));
+    EffectArray.some(
+      lines,
+      (line) => EffectString.includes(line, label) && EffectString.includes(line, value),
+    );
   assert.strictEqual(shows("Compaction minimum (tokens)", "120000"), true);
   assert.strictEqual(shows("Compaction minimum (window fraction)", "0.25"), true);
   assert.strictEqual(shows("Context warning (tokens)", "500000"), true);
@@ -686,7 +704,7 @@ const probe = (
   getAllTools: () => readonly { name: string }[];
   getCommands: () => readonly { name: string; source: string }[];
 } => ({
-  getAllTools: () => tools.map((name) => ({ name })),
+  getAllTools: () => EffectArray.map(tools, (name) => ({ name })),
   getCommands: () => commands,
 });
 
@@ -740,7 +758,7 @@ const source = (available: readonly ClassifierDescriptor[]): ClassifierSource =>
 it("loadClassifierChoices prefers credential-available classifiers", async () => {
   const choices = await loadClassifierChoices(source([catalogModels[0]!, catalogModels[1]!]));
   assert.deepStrictEqual(
-    choices.map((choice) => choice.value),
+    EffectArray.map(choices, (choice) => choice.value),
     [null, "cloudflare-workers-ai/@cf/cloudflare/clef-flash", "typesafe/jev-latest"],
   );
   assert.strictEqual(choices[0]!.label, "Automatic (prefer Clef Flash, then Jev)");
@@ -750,7 +768,7 @@ it("loadClassifierChoices falls back to the full catalog when none are available
   const choices = await loadClassifierChoices(source([]));
   assert.strictEqual(choices.length, catalogModels.length + 1);
   assert.deepStrictEqual(
-    choices.map((choice) => choice.value),
+    EffectArray.map(choices, (choice) => choice.value),
     [
       null,
       "cloudflare-workers-ai/@cf/cloudflare/clef-flash",

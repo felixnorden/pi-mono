@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { String as EffectString } from "effect";
+import { Array as EffectArray, String as EffectString } from "effect";
 import { VimEditorState } from "./editor-state.ts";
 import { makeRange, type Cursor, type Range, type VimTextModelShape } from "./text-model.ts";
 import { wordBackward, wordEnd, wordForward } from "./word-motion.ts";
@@ -19,7 +19,7 @@ export class FakeVimTextModel implements VimTextModelShape {
   }
 
   getText(): string {
-    return this.lines.join("\n");
+    return EffectArray.join(this.lines, "\n");
   }
 
   getCursor(): Cursor {

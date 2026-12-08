@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Result, String as EffectString } from "effect";
+import { Array as EffectArray, Result, String as EffectString } from "effect";
 import { SelectList } from "@earendil-works/pi-tui";
 import {
   decodeAutocompleteInternals,
@@ -112,7 +112,7 @@ it("accepts a real SelectList instance (prototype render) and preserves identity
     const lines = inspection.success.autocompleteList?.render(20) ?? [];
     assert.strictEqual(lines.length > 0, true);
     assert.strictEqual(
-      lines.some((line) => EffectString.includes(line, "A")),
+      EffectArray.some(lines, (line) => EffectString.includes(line, "A")),
       true,
     );
   }

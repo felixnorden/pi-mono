@@ -6,6 +6,7 @@ import {
   type TimeBreakdown,
   type TrackerEventSource,
 } from "./activity.ts";
+import { Array as EffectArray } from "effect";
 
 // ---------------------------------------------------------------------------
 // ActivityTracker — pure scripted-event activity state machine. Every event
@@ -131,7 +132,7 @@ it("keeps inference plus tool plus wait at or below total active time at every i
     }
     return partial.breakdown(now);
   };
-  const observed: TimeBreakdown[] = [1500, 2000, 2700, 3200].map(at);
+  const observed: TimeBreakdown[] = EffectArray.map([1500, 2000, 2700, 3200], at);
 
   // Assert — buckets are mutually exclusive, so the sum never exceeds the
   // run's wall clock; the difference is the implicit overhead.

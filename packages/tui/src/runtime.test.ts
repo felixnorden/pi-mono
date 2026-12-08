@@ -5,7 +5,7 @@
 import { assert, it, vi } from "@effect/vitest";
 /* oxlint-disable-next-line effecttsgo/node-builtin-import -- the test joins a path outside the runtime graph */
 import { join } from "node:path";
-import { Effect, Layer, Path, PlatformError } from "effect";
+import { Array as EffectArray, Effect, Layer, Path, PlatformError } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import * as CP from "effect/process";
 import * as NodeChildProcessSpawner from "@effect/platform-node/NodeChildProcessSpawner";
@@ -30,7 +30,9 @@ const ENV_KEYS = [
 ] as const;
 
 /** The environment the runner started with; a stub must not outlive its test. */
-const ENV_AT_MODULE_LOAD = new Map(ENV_KEYS.map((key) => [key, process.env[key]] as const));
+const ENV_AT_MODULE_LOAD = new Map(
+  EffectArray.map(ENV_KEYS, (key) => [key, process.env[key]] as const),
+);
 
 type Platform = FileSystem.FileSystem | CP.ChildProcessSpawner.ChildProcessSpawner | Path.Path;
 
@@ -79,7 +81,7 @@ it.effect("returns every matching runtime in table order", () =>
       yield* fs.writeFileString(join(dir, "CMakeLists.txt"), "");
       const runtimes = yield* discoverIn(dir);
       assert.deepStrictEqual(
-        runtimes.map((r) => r.name),
+        EffectArray.map(runtimes, (r) => r.name),
         ["cpp", "c", "cmake"],
       );
     }),
@@ -106,7 +108,7 @@ it.effect("matches env-based runtimes without a marker file", () =>
       vi.stubEnv("CONDA_DEFAULT_ENV", "pi-tui-test");
       const runtimes = yield* discoverIn(dir);
       assert.deepStrictEqual(
-        runtimes.map((r) => r.name),
+        EffectArray.map(runtimes, (r) => r.name),
         ["conda"],
       );
     }),
@@ -160,11 +162,14 @@ it.effect("a large stdout and stderr keep the version and still drain", () =>
       const spawner = yield* CP.ChildProcessSpawner.ChildProcessSpawner;
       const version = yield* (yield* platformEnv(fs, spawner)).version(
         probeDef(
-          [
-            "console.log('v20.11.0')",
-            "process.stdout.write('x'.repeat(2 * 1024 * 1024))",
-            "process.stderr.write('y'.repeat(2 * 1024 * 1024))",
-          ].join("; "),
+          EffectArray.join(
+            [
+              "console.log('v20.11.0')",
+              "process.stdout.write('x'.repeat(2 * 1024 * 1024))",
+              "process.stderr.write('y'.repeat(2 * 1024 * 1024))",
+            ],
+            "; ",
+          ),
         ),
         dir,
       );

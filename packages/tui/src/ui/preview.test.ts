@@ -14,6 +14,7 @@ import {
   Text,
 } from "@earendil-works/pi-tui";
 import {
+  Array as EffectArray,
   Context,
   Effect,
   Option,
@@ -362,7 +363,7 @@ it("mimeFromPath maps supported image extensions to their MIME type", () => {
 it("bytesToBase64 round-trips through atob for ASCII and binary bytes", () => {
   assert.strictEqual(bytesToBase64(encode("abc")), "YWJj");
   const round = new Uint8Array(
-    EffectString.split(atob(bytesToBase64(PNG_BYTES)), "").map((c) =>
+    EffectArray.map(EffectString.split(atob(bytesToBase64(PNG_BYTES)), ""), (c) =>
       Option.getOrThrow(EffectString.charCodeAt(c, 0)),
     ),
   );
@@ -693,7 +694,10 @@ it("renderBodyComponent renders code content with the Text component when the la
 });
 
 it("renderBodyComponent collapses code content to the collapsed line count when not expanded", () => {
-  const content = Array.from({ length: 45 }, (_, i) => `line ${i + 1}`).join("\n");
+  const content = EffectArray.join(
+    Array.from({ length: 45 }, (_, i) => `line ${i + 1}`),
+    "\n",
+  );
   const data = {
     kind: "text" as const,
     path: "/a.ts",
@@ -704,7 +708,10 @@ it("renderBodyComponent collapses code content to the collapsed line count when 
   const out = renderBodyComponent(data, false, theme);
   assert.instanceOf(out, Text);
   assert.strictEqual(
-    EffectString.includes(out.render(200).join("\n"), "... (5 lines shown, expand to view all)"),
+    EffectString.includes(
+      EffectArray.join(out.render(200), "\n"),
+      "... (5 lines shown, expand to view all)",
+    ),
     true,
   );
 });
@@ -720,13 +727,16 @@ it("renderBodyComponent appends the truncated note for a truncated expanded reco
   const out = renderBodyComponent(data, true, theme);
   assert.instanceOf(out, Markdown);
   assert.strictEqual(
-    EffectString.includes(out.render(200).join("\n"), "... (truncated preview)"),
+    EffectString.includes(EffectArray.join(out.render(200), "\n"), "... (truncated preview)"),
     true,
   );
 });
 
 it("renderBodyComponent appends the more-lines note for a collapsed markdown record", () => {
-  const content = Array.from({ length: 41 }, (_, i) => `line ${i + 1}`).join("\n");
+  const content = EffectArray.join(
+    Array.from({ length: 41 }, (_, i) => `line ${i + 1}`),
+    "\n",
+  );
   const data = {
     kind: "text" as const,
     path: "/a.md",
@@ -737,7 +747,10 @@ it("renderBodyComponent appends the more-lines note for a collapsed markdown rec
   const out = renderBodyComponent(data, false, theme);
   assert.instanceOf(out, Markdown);
   assert.strictEqual(
-    EffectString.includes(out.render(200).join("\n"), "... (1 more lines, expand to view all)"),
+    EffectString.includes(
+      EffectArray.join(out.render(200), "\n"),
+      "... (1 more lines, expand to view all)",
+    ),
     true,
   );
 });
@@ -768,7 +781,7 @@ it("renderBodyComponent image falls back to a text notice when the terminal lack
     };
     const out = renderBodyComponent(data, true, theme);
     assert.instanceOf(out, Image);
-    const lines = out.render(200).join("\n");
+    const lines = EffectArray.join(out.render(200), "\n");
     assert.strictEqual(EffectString.includes(lines, "/a/pic.png"), true);
     assert.strictEqual(EffectString.includes(lines, "image/png"), true);
     assert.strictEqual(EffectString.includes(lines, "512x256"), true);
@@ -808,7 +821,7 @@ it("renderCall renders the preview tool title and the path argument", async () =
   const tool = await registerTool();
   const out = tool.renderCall!({ path: "/abs/x.ts" }, theme, {} as any);
   assert.ok(isComponent(out));
-  const rendered = out.render(200).join("\n");
+  const rendered = EffectArray.join(out.render(200), "\n");
   assert.strictEqual(EffectString.startsWith(rendered, "╭"), true); // borders, not raw text
   assert.strictEqual(EffectString.includes(rendered, "preview"), true);
   assert.strictEqual(EffectString.includes(rendered, "/abs/x.ts"), true);
@@ -846,9 +859,9 @@ it("renderResult renders the warning box for an error result", async () => {
   } as any;
   const out = tool.renderResult!(result, { expanded: true, isPartial: false }, theme, {} as any);
   assert.ok(isComponent(out));
-  assert.strictEqual(EffectString.startsWith(out.render(200).join("\n"), "╭"), true); // bordered warning box
+  assert.strictEqual(EffectString.startsWith(EffectArray.join(out.render(200), "\n"), "╭"), true); // bordered warning box
   assert.strictEqual(
-    EffectString.includes(out.render(200).join("\n"), "preview failed: boom"),
+    EffectString.includes(EffectArray.join(out.render(200), "\n"), "preview failed: boom"),
     true,
   );
 });
@@ -869,8 +882,8 @@ it("renderResult renders the body in a bordered box for a success result", async
     {} as any,
   );
   assert.ok(isComponent(out));
-  assert.strictEqual(EffectString.startsWith(out.render(200).join("\n"), "╭"), true); // bordered body
-  assert.strictEqual(EffectString.includes(out.render(200).join("\n"), "Hi"), true);
+  assert.strictEqual(EffectString.startsWith(EffectArray.join(out.render(200), "\n"), "╭"), true); // bordered body
+  assert.strictEqual(EffectString.includes(EffectArray.join(out.render(200), "\n"), "Hi"), true);
 });
 
 it("renderResult draws an image caption and leaves pixel drawing to pi's native content blocks", async () => {
@@ -890,7 +903,7 @@ it("renderResult draws an image caption and leaves pixel drawing to pi's native 
     {} as any,
   );
   assert.ok(isComponent(out));
-  const rendered = out.render(200).join("\n");
+  const rendered = EffectArray.join(out.render(200), "\n");
   assert.strictEqual(EffectString.startsWith(rendered, "╭"), true); // caption box
   assert.strictEqual(EffectString.includes(rendered, "/a/pic.png"), true);
   assert.strictEqual(EffectString.includes(rendered, "512x256"), true);
@@ -931,7 +944,11 @@ const makeCommandCtx = (): NotifySpy => {
 const registerCommand = async (mem: MemFs = makeMemFs()) => {
   const pi = new FakePi();
   registerPreview(extensionApiDouble(pi), await makePreviewContext(mem));
-  return { pi, handler: pi.commands.find((c) => c.name === "preview")!.handler };
+  return {
+    pi,
+    handler: Option.getOrUndefined(EffectArray.findFirst(pi.commands, (c) => c.name === "preview"))!
+      .handler,
+  };
 };
 
 it("the preview command notifies the usage warning when the argument is empty", async () => {
@@ -1000,17 +1017,24 @@ it("the preview command notifies the error message when the reference is unresol
 it("the entry renderer renders a warning bordered box when the entry has no data", async () => {
   const pi = new FakePi();
   registerPreview(extensionApiDouble(pi), await makePreviewContext(makeMemFs()));
-  const renderer = pi.renderers.find((r) => r.type === "preview")!.renderer;
+  const renderer = Option.getOrUndefined(
+    EffectArray.findFirst(pi.renderers, (r) => r.type === "preview"),
+  )!.renderer;
   const out = renderer({ data: undefined }, { expanded: true }, theme);
   assert.ok(isComponent(out));
-  assert.strictEqual(EffectString.startsWith(out.render(200).join("\n"), "╭"), true); // bordered warning box
-  assert.strictEqual(EffectString.includes(out.render(200).join("\n"), "[preview] no data"), true);
+  assert.strictEqual(EffectString.startsWith(EffectArray.join(out.render(200), "\n"), "╭"), true); // bordered warning box
+  assert.strictEqual(
+    EffectString.includes(EffectArray.join(out.render(200), "\n"), "[preview] no data"),
+    true,
+  );
 });
 
 it("the entry renderer renders the path header and the body inside a bordered box when the entry has data", async () => {
   const pi = new FakePi();
   registerPreview(extensionApiDouble(pi), await makePreviewContext(makeMemFs()));
-  const renderer = pi.renderers.find((r) => r.type === "preview")!.renderer;
+  const renderer = Option.getOrUndefined(
+    EffectArray.findFirst(pi.renderers, (r) => r.type === "preview"),
+  )!.renderer;
   const out = renderer(
     {
       data: {
@@ -1025,7 +1049,7 @@ it("the entry renderer renders the path header and the body inside a bordered bo
     theme,
   );
   assert.ok(isComponent(out));
-  const rendered = out.render(200).join("\n");
+  const rendered = EffectArray.join(out.render(200), "\n");
   assert.strictEqual(EffectString.startsWith(rendered, "╭"), true); // bordered body
   assert.strictEqual(EffectString.includes(rendered, "/abs/a.md"), true);
   assert.strictEqual(EffectString.includes(rendered, "Hi"), true);
@@ -1036,7 +1060,9 @@ it("the entry renderer draws image entries as caption box + spacer + bare kitty 
   try {
     const pi = new FakePi();
     registerPreview(extensionApiDouble(pi), await makePreviewContext(makeMemFs()));
-    const renderer = pi.renderers.find((r) => r.type === "preview")!.renderer;
+    const renderer = Option.getOrUndefined(
+      EffectArray.findFirst(pi.renderers, (r) => r.type === "preview"),
+    )!.renderer;
     const out = renderer(
       {
         data: {
@@ -1053,7 +1079,7 @@ it("the entry renderer draws image entries as caption box + spacer + bare kitty 
     );
     assert.ok(isComponent(out));
     const lines = out.render(200);
-    const rendered = lines.join("\n");
+    const rendered = EffectArray.join(lines, "\n");
     // Caption box on top…
     assert.strictEqual(EffectString.startsWith(rendered, "╭"), true);
     assert.strictEqual(EffectString.includes(rendered, "/abs/pic.png"), true);
@@ -1062,11 +1088,12 @@ it("the entry renderer draws image entries as caption box + spacer + bare kitty 
     assert.strictEqual(boxRows.includes(""), true);
     // …then the kitty transmission on its own line (no rail prefix, no box glyph before \x1b_G).
     assert.strictEqual(
-      lines.some((l: string) => EffectString.startsWith(l, "\x1b_G")),
+      EffectArray.some(lines, (l: string) => EffectString.startsWith(l, "\x1b_G")),
       true,
     );
     assert.strictEqual(
-      lines.some(
+      EffectArray.some(
+        lines,
         (l: string) =>
           EffectString.includes(l, "│ \x1b_G") ||
           EffectString.includes(l, "╭ \x1b_G") ||

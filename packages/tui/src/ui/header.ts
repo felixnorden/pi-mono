@@ -1,5 +1,5 @@
 import { VERSION, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
-import { Context, Effect, Layer } from "effect";
+import { Array as EffectArray, Context, Effect, Layer } from "effect";
 import { makeBorderedBox } from "../components/bordered-box.ts";
 import { defineComponent, type DisposableComponent } from "../components/define-component.ts";
 import { renderLogo } from "./render-helpers.ts";
@@ -68,7 +68,7 @@ export class HeaderRenderService extends Context.Service<
             const paint = (s: string) => theme.fg("accent", s);
             const bold = (s: string) => theme.bold(s);
             return [
-              ...renderLogo(paint).map((line) => center(line, innerWidth)),
+              ...EffectArray.map(renderLogo(paint), (line) => center(line, innerWidth)),
               center(bold("Let's make some Pi(e)"), innerWidth),
             ];
           });

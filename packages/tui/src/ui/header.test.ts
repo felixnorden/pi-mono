@@ -4,7 +4,12 @@
 import { assert, it, vi } from "@effect/vitest";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import { headerCtxDouble, stubChromePort } from "../../test-support/doubles.ts";
-import { Effect, Record as EffectRecord, String as EffectString } from "effect";
+import {
+  Array as EffectArray,
+  Effect,
+  Record as EffectRecord,
+  String as EffectString,
+} from "effect";
 import { VERSION, type Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import type { ChromePort } from "../chrome/port.ts";
@@ -117,7 +122,7 @@ const EXPECTED: Record<string, string[]> = {
 // changes the top-border padding, so restore each boxed row to its frozen width
 // by adding or removing trailing dashes before the closing corner.
 for (const [width, lines] of EffectRecord.toEntries(EXPECTED)) {
-  EXPECTED[width] = lines.map((line) => {
+  EXPECTED[width] = EffectArray.map(lines, (line) => {
     if (!EffectString.includes(line, FROZEN_VERSION)) return line;
     let next = EffectString.replaceAll(line, FROZEN_VERSION, `v${VERSION}`);
     if (!EffectString.endsWith(next, "\u256e")) return next;
@@ -144,7 +149,7 @@ it.effect("the header renders no fact other than its version", () =>
 
     // Act: render at 80.
     const lines = yield* svc.render(80);
-    const joined = lines.join("\n");
+    const joined = EffectArray.join(lines, "\n");
 
     // Assert: none of the footer's facts appear, and the version does.
     assert.ok(!EffectString.includes(joined, "anthropic"));
@@ -173,7 +178,7 @@ it.effect("the header renders from the port's theme", () => {
     // model fact stays absent.
     assert.ok(EffectString.includes(lines[8]!, "*Let's make some Pi(e)*"));
     assert.ok(EffectString.includes(lines[0]!, "accent:"));
-    assert.ok(!EffectString.includes(lines.join("\n"), "anthropic"));
+    assert.ok(!EffectString.includes(EffectArray.join(lines, "\n"), "anthropic"));
   }).pipe(Effect.provide(HeaderRenderService.layer(headerPort(markerTheme))));
 });
 

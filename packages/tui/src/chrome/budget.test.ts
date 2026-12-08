@@ -1,6 +1,12 @@
 import { assert, it } from "@effect/vitest";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
-import { Arbitrary, Schema, Record as EffectRecord, String as EffectString } from "effect";
+import {
+  Array as EffectArray,
+  Arbitrary,
+  Schema,
+  Record as EffectRecord,
+  String as EffectString,
+} from "effect";
 import { segmentPlanArbitrary } from "../../test-support/generators.ts";
 import { composeLine, fitSurface, type Decision } from "./budget.ts";
 import type { SegmentDeclaration, Degradation } from "./declarations.ts";
@@ -48,7 +54,7 @@ const declaration = (
 });
 
 const resolve = (entries: Record<string, string>) =>
-  EffectRecord.toEntries(entries).map(([id, text]) => ({ id, text }));
+  EffectArray.map(EffectRecord.toEntries(entries), ([id, text]) => ({ id, text }));
 
 it("keeps everything when the width is sufficient", () => {
   // Arrange: two left segments that together need exactly 9 columns.
@@ -63,7 +69,7 @@ it("keeps everything when the width is sufficient", () => {
 
   // Assert: both kept, in declaration order, composed at exactly 9.
   assert.deepStrictEqual(
-    decisions.map((entry) => [entry.id, entry.action]),
+    EffectArray.map(decisions, (entry) => [entry.id, entry.action]),
     [
       ["first", "keep"],
       ["second", "keep"],
@@ -190,11 +196,11 @@ it("keeps the right-aligned group on the right and counts its separator once", (
 
   // Assert: every decision carries its declaration separator; exact fit.
   assert.deepStrictEqual(
-    decisions.map((entry) => entry.separator),
+    EffectArray.map(decisions, (entry) => entry.separator),
     [" ", " ", " "],
   );
   assert.deepStrictEqual(
-    decisions.map((entry) => entry.action),
+    EffectArray.map(decisions, (entry) => entry.action),
     ["keep", "keep", "keep"],
   );
   const composed = composeLine(decisions, 10);
@@ -212,7 +218,7 @@ it("keeps the right-aligned group on the right and counts its separator once", (
 it("measures a wide separator in columns when composing", () => {
   // Arrange: two right-aligned fields joined by a two-column separator.
   const wideMeasure = (text: string): number =>
-    Array.from(text).reduce((total, char) => total + (char === "界" ? 2 : 1), 0);
+    EffectArray.reduce(Array.from(text), 0, (total, char) => total + (char === "界" ? 2 : 1));
   const declarations = [
     declaration("a", { priority: 2, minWidth: 2, align: "right", separator: "界" }),
     declaration("b", { priority: 1, minWidth: 2, align: "right", separator: "界" }),
@@ -251,7 +257,7 @@ it.prop(
   { fit: fitCaseArbitrary },
   ({ fit }) => {
     // Arrange: generated declarations with unique ids and a resolved text each.
-    const declarations = fit.plan.map((row, index) =>
+    const declarations = EffectArray.map(fit.plan, (row, index) =>
       declaration(`s${index}`, {
         priority: row.priority,
         minWidth: row.minWidth,
@@ -261,7 +267,10 @@ it.prop(
         separator: row.separator,
       }),
     );
-    const resolved = fit.plan.map((row, index) => ({ id: `s${index}`, text: row.text }));
+    const resolved = EffectArray.map(fit.plan, (row, index) => ({
+      id: `s${index}`,
+      text: row.text,
+    }));
     const options = {
       ...fitOptions,
       ...(fit.maxPerLine === undefined ? {} : { maxPerLine: fit.maxPerLine }),
@@ -275,13 +284,17 @@ it.prop(
     assert.deepStrictEqual(first, second);
     assert.strictEqual(first.length, declarations.length);
     assert.deepStrictEqual(
-      first.map((entry) => entry.id),
-      declarations.map((entry) => entry.id),
+      EffectArray.map(first, (entry) => entry.id),
+      EffectArray.map(declarations, (entry) => entry.id),
     );
 
     // Assert: floors hold, and nothing exceeds the available width.
-    const priorityById = new Map(declarations.map((entry) => [entry.id, entry.priority]));
-    const minWidthById = new Map(declarations.map((entry) => [entry.id, entry.minWidth]));
+    const priorityById = new Map(
+      EffectArray.map(declarations, (entry) => [entry.id, entry.priority]),
+    );
+    const minWidthById = new Map(
+      EffectArray.map(declarations, (entry) => [entry.id, entry.minWidth]),
+    );
     for (const entry of first) {
       if (entry.action === "drop") continue;
       assert.ok(
@@ -313,9 +326,10 @@ it.prop(
     // Assert: priority monotonicity within a line — nothing keeps below a
     // width drop. Fitting is per line, so the total order is per line too.
     for (const lineDecisions of byLine.values()) {
-      const keptOnLine = lineDecisions
-        .filter((entry) => entry.action === "keep")
-        .map((entry) => priorityById.get(entry.id)!);
+      const keptOnLine = EffectArray.map(
+        EffectArray.filter(lineDecisions, (entry) => entry.action === "keep"),
+        (entry) => priorityById.get(entry.id)!,
+      );
       for (const entry of lineDecisions) {
         if (entry.action !== "drop" || entry.reason !== "width") continue;
         const dropped = priorityById.get(entry.id)!;
@@ -334,7 +348,7 @@ it.prop(
     }
 
     // Assert: decisions mirror their declarations' alignment and separator.
-    const declarationById = new Map(declarations.map((entry) => [entry.id, entry]));
+    const declarationById = new Map(EffectArray.map(declarations, (entry) => [entry.id, entry]));
     for (const entry of first as readonly Decision[]) {
       const source = declarationById.get(entry.id)!;
       assert.strictEqual(entry.align, source.align);

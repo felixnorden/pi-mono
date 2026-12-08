@@ -1,6 +1,6 @@
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { Context, Effect, Layer } from "effect";
+import { Array as EffectArray, Context, Effect, Layer } from "effect";
 import { resolveGlyphs } from "../icons.ts";
 import { effortColor, formatCwd, isNonEmptyString, providerColor, truncatePath } from "../utils.ts";
 import type { ModelMeta, UsageTotals } from "../state.ts";
@@ -97,7 +97,7 @@ export function planFooterLine1(port: ChromePort, width: number): readonly Decis
   }
 
   return fitSurface(
-    DECLARATIONS.footer.filter((declaration) => declaration.line === 1),
+    EffectArray.filter(DECLARATIONS.footer, (declaration) => declaration.line === 1),
     resolved,
     width,
     fitOptions(theme, width),
@@ -130,7 +130,7 @@ export function planFooterLine2(port: ChromePort, width: number): readonly Decis
   ];
 
   return fitSurface(
-    DECLARATIONS.footer.filter((declaration) => declaration.line === 2),
+    EffectArray.filter(DECLARATIONS.footer, (declaration) => declaration.line === 2),
     resolved,
     width,
     fitOptions(theme, width),

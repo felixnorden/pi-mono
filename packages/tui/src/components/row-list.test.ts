@@ -1,7 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
-import { Effect, String as EffectString } from "effect";
+import { Array as EffectArray, Effect, String as EffectString } from "effect";
 import { VimRouter } from "../vim/vim-router.ts";
 import { makeRowList, SELECTION_MARKER, type SelectableRow } from "./row-list.ts";
 
@@ -36,7 +36,7 @@ const vimRouter = (enabled: boolean): VimRouter["Service"] =>
   Effect.service(VimRouter).pipe(Effect.provide(VimRouter.layer(() => enabled)), Effect.runSync);
 
 const rows = (labels: readonly string[]): SelectableRow[] =>
-  labels.map((label) => ({ id: label, lines: [label] }));
+  EffectArray.map(labels, (label) => ({ id: label, lines: [label] }));
 
 it("renders one line per row in order with the house cursor on the selected row", () => {
   const { theme, calls } = recordingTheme();
@@ -47,7 +47,7 @@ it("renders one line per row in order with the house cursor on the selected row"
   assert.ok(lines[0]?.startsWith(SELECTION_MARKER));
   // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(!(lines[1]?.startsWith(SELECTION_MARKER) ?? false));
-  assert.ok(calls.some((call) => call.options?.bg === "selectedBg"));
+  assert.ok(EffectArray.some(calls, (call) => call.options?.bg === "selectedBg"));
 });
 
 it("a multi-line row keeps the cursor on its first line and rules its detail span", () => {
@@ -121,9 +121,10 @@ it("selection survives a replaced row set and falls back to the nearest survivor
   current = rows(["r1", "r3"]);
   const lines = list.render(40);
   assert.strictEqual(list.selectedId(), "r3");
-  assert.strictEqual(changes.filter((id) => id === "r3").length, 1);
+  assert.strictEqual(EffectArray.filter(changes, (id) => id === "r3").length, 1);
   assert.ok(
-    lines.some(
+    EffectArray.some(
+      lines,
       (line) =>
         EffectString.startsWith(line, SELECTION_MARKER) && EffectString.includes(line, "r3"),
     ),
@@ -217,16 +218,16 @@ it("a group span keeps its children inside the window when the parent sits at th
   const lines = list.render(40);
   assert.strictEqual(lines.length, 4);
   assert.ok(
-    lines.some((line) => EffectString.includes(line, "→ parent")),
-    lines.join("\n"),
+    EffectArray.some(lines, (line) => EffectString.includes(line, "→ parent")),
+    EffectArray.join(lines, "\n"),
   );
   assert.ok(
-    lines.some((line) => EffectString.includes(line, "child 0")),
-    lines.join("\n"),
+    EffectArray.some(lines, (line) => EffectString.includes(line, "child 0")),
+    EffectArray.join(lines, "\n"),
   );
   assert.ok(
-    lines.some((line) => EffectString.includes(line, "child 1")),
-    lines.join("\n"),
+    EffectArray.some(lines, (line) => EffectString.includes(line, "child 1")),
+    EffectArray.join(lines, "\n"),
   );
 });
 
@@ -240,13 +241,14 @@ it("the cursor stays inside maxLines and the list scrolls", () => {
   const lines = list.render(40);
   assert.strictEqual(lines.length, 5);
   assert.ok(
-    lines.some(
+    EffectArray.some(
+      lines,
       (line) =>
         EffectString.startsWith(line, SELECTION_MARKER) && EffectString.includes(line, "row 11"),
     ),
   );
   // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
-  assert.ok(!(lines[0]?.includes("row 0") ?? false), lines.join("\n"));
+  assert.ok(!(lines[0]?.includes("row 0") ?? false), EffectArray.join(lines, "\n"));
 });
 
 it("the window keeps an expanded row's detail span visible", () => {
@@ -259,8 +261,8 @@ it("the window keeps an expanded row's detail span visible", () => {
   list.select("r7");
   const lines = list.render(40);
   assert.strictEqual(lines.length, 4);
-  assert.ok(lines.some((line) => EffectString.includes(line, "→ r7")));
-  assert.ok(lines.some((line) => EffectString.includes(line, "detail three")));
+  assert.ok(EffectArray.some(lines, (line) => EffectString.includes(line, "→ r7")));
+  assert.ok(EffectArray.some(lines, (line) => EffectString.includes(line, "detail three")));
 });
 
 it("a distant parent does not push the selected child out of the window", () => {
@@ -278,8 +280,8 @@ it("a distant parent does not push the selected child out of the window", () => 
   const lines = list.render(40);
   assert.strictEqual(lines.length, 5);
   assert.ok(
-    lines.some((line) => EffectString.includes(line, "→   child 19")),
-    lines.join("\n"),
+    EffectArray.some(lines, (line) => EffectString.includes(line, "→   child 19")),
+    EffectArray.join(lines, "\n"),
   );
 });
 

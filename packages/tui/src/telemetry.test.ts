@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { String as EffectString } from "effect";
+import { Array as EffectArray, String as EffectString } from "effect";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import { stubChromePort } from "../test-support/doubles.ts";
 import type { TelemetryConfig } from "./config.ts";
@@ -95,7 +95,7 @@ it("the declared ceiling is the default set, not a cap on configuration", () => 
   const defaultDecisions = planNotify(telemetry, defaultNotifyConfig, 120, glyphs, theme);
   const allOnDecisions = planNotify(telemetry, allOnNotifyConfig, 120, glyphs, theme);
   const kept = (decisions: readonly { action: string }[]) =>
-    decisions.filter((decision) => decision.action !== "drop").length;
+    EffectArray.filter(decisions, (decision) => decision.action !== "drop").length;
 
   // Assert: the default set is the ceiling; a user-enabled extra still shows.
   assert.strictEqual(kept(defaultDecisions), 3);

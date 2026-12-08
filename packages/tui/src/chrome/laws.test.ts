@@ -15,6 +15,7 @@ import { planFrame } from "./frame.ts";
 import { makePlainChromeProvider } from "./port.ts";
 import type { TurnTelemetry } from "../telemetry.ts";
 import type { BorderState } from "../ui/editor.ts";
+import { Array as EffectArray, Option } from "effect";
 
 const plainTheme = themeDouble();
 
@@ -132,7 +133,9 @@ const assertDeclaredFloors = (
   for (const [surface, byLine] of bySurface) {
     for (const kept of byLine.values()) {
       for (const decision of kept) {
-        const declaration = DECLARATIONS[surface].find((entry) => entry.id === decision.id);
+        const declaration = Option.getOrUndefined(
+          EffectArray.findFirst(DECLARATIONS[surface], (entry) => entry.id === decision.id),
+        );
         assert.ok(declaration, `${surface}/${decision.id}: no declaration`);
         assert.ok(
           decision.width >= declaration.minWidth,
@@ -163,7 +166,7 @@ it("no quantity renders on two surfaces in one frame", () => {
       assert.deepStrictEqual(
         [...surfaces],
         [surfaces.values().next().value],
-        `width ${width}: ${quantity} rendered on ${[...surfaces].join(", ")}`,
+        `width ${width}: ${quantity} rendered on ${EffectArray.join([...surfaces], ", ")}`,
       );
       assert.ok(!surfaces.has("header"), `width ${width}: the header contributed a fact`);
     }
@@ -174,7 +177,7 @@ it("each surface honours its declared ceiling and floor at wide widths", () => {
   for (const width of WIDE_WIDTHS) {
     const bySurface = keptBySurface(width);
     for (const [surface, byLine] of bySurface) {
-      const total = [...byLine.values()].reduce((sum, kept) => sum + kept.length, 0);
+      const total = EffectArray.reduce([...byLine.values()], 0, (sum, kept) => sum + kept.length);
       assert.ok(
         total <= SURFACES[surface].maxFields,
         `width ${width}: ${surface} kept ${total} over ${SURFACES[surface].maxFields}`,
@@ -194,6 +197,7 @@ it("each surface keeps its highest-priority field per line at 30 columns", () =>
     bySurface
       .get("footer")
       ?.get(1)
+      // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
       ?.map((decision) => decision.id),
     ["contextOccupancy"],
   );
@@ -201,6 +205,7 @@ it("each surface keeps its highest-priority field per line at 30 columns", () =>
     bySurface
       .get("footer")
       ?.get(2)
+      // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
       ?.map((decision) => decision.id),
     ["modelIdentity"],
   );
@@ -208,6 +213,7 @@ it("each surface keeps its highest-priority field per line at 30 columns", () =>
     bySurface
       .get("notify")
       ?.get(1)
+      // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
       ?.map((decision) => decision.id),
     ["turnTps"],
   );
@@ -215,6 +221,7 @@ it("each surface keeps its highest-priority field per line at 30 columns", () =>
     bySurface
       .get("border")
       ?.get(0)
+      // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
       ?.map((decision) => decision.id),
     ["editorStatus"],
   );

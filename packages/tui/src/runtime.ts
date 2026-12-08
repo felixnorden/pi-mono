@@ -1,4 +1,13 @@
-import { Duration, Effect, Fiber, Option, Path, Stream, String as EffectString } from "effect";
+import {
+  Array as EffectArray,
+  Duration,
+  Effect,
+  Fiber,
+  Option,
+  Path,
+  Stream,
+  String as EffectString,
+} from "effect";
 import * as FileSystem from "effect/FileSystem";
 import * as CP from "effect/process";
 import { isNonEmptyString } from "./utils.ts";
@@ -208,7 +217,11 @@ export const platformRuntimeEnv = (
     if (def.extensions !== undefined && def.extensions.length > 0) {
       const entries = yield* readDirectory(fs, cwd);
       const extensions = def.extensions ?? [];
-      if (entries.some((entry) => extensions.some((ext) => EffectString.endsWith(entry, ext)))) {
+      if (
+        EffectArray.some(entries, (entry) =>
+          EffectArray.some(extensions, (ext) => EffectString.endsWith(entry, ext)),
+        )
+      ) {
         return true;
       }
     }
@@ -238,7 +251,7 @@ export const platformRuntimeEnv = (
     }
     const envValue = def.env === undefined ? undefined : getEnv(def.env);
     if (isNonEmptyString(envValue)) parts.push(`${def.env}=${envValue}`);
-    return parts.join("\0");
+    return EffectArray.join(parts, "\0");
   }),
   version: Effect.fnUntraced(
     function* (def: RuntimeDef, cwd: string) {

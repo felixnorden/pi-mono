@@ -1,4 +1,13 @@
-import { Context, Effect, Layer, Match, Option, Schema, String as EffectString } from "effect";
+import {
+  Array as EffectArray,
+  Context,
+  Effect,
+  Layer,
+  Match,
+  Option,
+  Schema,
+  String as EffectString,
+} from "effect";
 import {
   GitExecutionService,
   type CommandResult,
@@ -191,7 +200,10 @@ export function parseFileLines(lines: ReadonlyArray<string>): FileCounts {
  */
 export function parseStashCount(output: string): number {
   if (EffectString.trim(output) === "") return 0;
-  return EffectString.split(output, "\n").filter((line) => EffectString.trim(line) !== "").length;
+  return EffectArray.filter(
+    EffectString.split(output, "\n"),
+    (line) => EffectString.trim(line) !== "",
+  ).length;
 }
 
 // ---------------------------------------------------------------------------
@@ -291,7 +303,9 @@ export class GitStatusService extends Context.Service<
 
         let status = GitStatus.empty();
         const lines = EffectString.split(primary.stdout, "\n");
-        const branchLine = lines.find((line) => EffectString.startsWith(line, "## "));
+        const branchLine = Option.getOrUndefined(
+          EffectArray.findFirst(lines, (line) => EffectString.startsWith(line, "## ")),
+        );
         if (isNonEmptyString(branchLine)) {
           const parsed = parseBranchLine(branchLine);
           if (parsed.detached) {

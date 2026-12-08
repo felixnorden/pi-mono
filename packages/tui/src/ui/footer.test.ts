@@ -4,7 +4,7 @@
 import { afterEach, assert, beforeEach, it, vi } from "@effect/vitest";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import { footerCtxDouble, stubChromePort } from "../../test-support/doubles.ts";
-import { Effect, String as EffectString } from "effect";
+import { Array as EffectArray, Effect, String as EffectString, Option } from "effect";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { GitStatus } from "../commands/git-status.ts";
 import type { TuiConfig } from "../config.ts";
@@ -265,8 +265,8 @@ const FOOTER_EXPECTED: Record<string, string[]> = {
 
 it("the footer renders identical lines across repeated runs under the deterministic fixture", () => {
   const { component } = runMount();
-  const first = WIDTHS.map((w) => component.render(w));
-  const mirror = WIDTHS.map((w) => component.render(w));
+  const first = EffectArray.map(WIDTHS, (w) => component.render(w));
+  const mirror = EffectArray.map(WIDTHS, (w) => component.render(w));
   assert.deepStrictEqual(mirror, first);
 });
 
@@ -449,8 +449,12 @@ it("line 2 is fitted by declared priority, not by a tail truncation", () => {
   const decisions = planFooterLine2(stubPort(), 20);
 
   // Assert: the token total (priority 8) survives, cost (7) yields in order.
-  const token = decisions.find((entry) => entry.id === "tokenCounts");
-  const cost = decisions.find((entry) => entry.id === "cost");
+  const token = Option.getOrUndefined(
+    EffectArray.findFirst(decisions, (entry) => entry.id === "tokenCounts"),
+  );
+  const cost = Option.getOrUndefined(
+    EffectArray.findFirst(decisions, (entry) => entry.id === "cost"),
+  );
   assert.ok(token);
   assert.ok(cost);
   assert.ok(token.action === "keep" || token.action === "truncate");
@@ -470,7 +474,9 @@ it("keeps the context ratio at 30 columns before any tokens are counted", () => 
     };
 
     // Act: plan line 1 at the narrow width.
-    const context = planFooterLine1(port, 30).find((entry) => entry.id === "contextOccupancy");
+    const context = Option.getOrUndefined(
+      EffectArray.findFirst(planFooterLine1(port, 30), (entry) => entry.id === "contextOccupancy"),
+    );
 
     // Assert: the highest-priority fact is kept, not dropped by its floor.
     assert.ok(context, `${tokens}: missing context decision`);
@@ -493,7 +499,9 @@ it("keeps every non-off thinking level, including low and max", () => {
     };
 
     // Act: plan line 2 at the frozen 80-column width.
-    const thinking = planFooterLine2(port, 80).find((entry) => entry.id === "thinking");
+    const thinking = Option.getOrUndefined(
+      EffectArray.findFirst(planFooterLine2(port, 80), (entry) => entry.id === "thinking"),
+    );
 
     // Assert: the label is present, not dropped below its floor.
     assert.ok(thinking, `${effort}: missing thinking decision`);
@@ -522,7 +530,7 @@ it.effect("styles the line-2 separators with the theme's dim token", () => {
     // separator) are painted dim by the service wiring.
     assert.ok(EffectString.includes(line, "↑"));
     assert.ok(dims.includes(" | "));
-    assert.ok(dims.filter((text) => text === " · ").length >= 2);
+    assert.ok(EffectArray.filter(dims, (text) => text === " · ").length >= 2);
   }).pipe(Effect.provide(FooterRenderService.layer(themedPort(spyTheme))));
 });
 

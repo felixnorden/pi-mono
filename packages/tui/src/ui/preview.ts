@@ -51,6 +51,7 @@ import {
 import { makeBorderedBox } from "../components/bordered-box.ts";
 import { isNonEmptyString } from "../utils.ts";
 import { obj, str, type Static } from "@earendil-works/pi-schema";
+import { Array as EffectArray } from "effect";
 
 export const MAX_BYTES = 50 * 1024; // 50KB, matching the built-in read limits
 export const MAX_LINES = 2000;
@@ -208,7 +209,7 @@ export function capContent(
   let content = truncatedBytes ? new TextDecoder().decode(sliceUtf8(buf, maxBytes)) : raw;
   const lines = EffectString.split(content, "\n");
   const truncatedLines = lines.length > maxLines;
-  if (truncatedLines) content = lines.slice(0, maxLines).join("\n");
+  if (truncatedLines) content = EffectArray.join(lines.slice(0, maxLines), "\n");
   return { content, truncated: truncatedBytes || truncatedLines };
 }
 
@@ -420,7 +421,7 @@ export function renderBodyComponent(
   if (isMarkdown) {
     const content = expanded
       ? data.content
-      : EffectString.split(data.content, "\n").slice(0, collapsedLines).join("\n");
+      : EffectArray.join(EffectString.split(data.content, "\n").slice(0, collapsedLines), "\n");
     const lines = EffectString.split(data.content, "\n");
     const note =
       expanded && data.truncated
@@ -439,7 +440,7 @@ export function renderBodyComponent(
   if (max < lines.length || data.truncated) {
     out.push(theme.fg("muted", `... (${lines.length - max} lines shown, expand to view all)`));
   }
-  return new Text(`\n${out.join("\n")}`, 0, 0);
+  return new Text(`\n${EffectArray.join(out, "\n")}`, 0, 0);
 }
 
 /**

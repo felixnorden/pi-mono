@@ -2,7 +2,7 @@
 // runs its effects inside it, so providing there is the pattern the rule allows.
 /* oxlint-disable effecttsgo/strict-effect-provide */
 import { afterEach, assert, it, vi } from "@effect/vitest";
-import { Effect, String as EffectString } from "effect";
+import { Array as EffectArray, Effect, String as EffectString } from "effect";
 import { CustomEditor, type ThemeColor } from "@earendil-works/pi-coding-agent";
 import {
   getKeybindings,
@@ -337,7 +337,10 @@ it("the border composes work-state \u2192 vim glyph \u2192 scroll hint in declar
 
   // Assert: all three kept, in declaration order.
   assert.deepStrictEqual(
-    wide.filter((decision) => decision.action !== "drop").map((decision) => decision.id),
+    EffectArray.map(
+      EffectArray.filter(wide, (decision) => decision.action !== "drop"),
+      (decision) => decision.id,
+    ),
     ["editorStatus", "vimMode", "scrollHint"],
   );
 
@@ -350,7 +353,10 @@ it("the border composes work-state \u2192 vim glyph \u2192 scroll hint in declar
 
   // Assert: the status outranks the glyph and the hint.
   assert.deepStrictEqual(
-    narrowFrame.filter((decision) => decision.action !== "drop").map((decision) => decision.id),
+    EffectArray.map(
+      EffectArray.filter(narrowFrame, (decision) => decision.action !== "drop"),
+      (decision) => decision.id,
+    ),
     ["editorStatus"],
   );
 
@@ -363,7 +369,10 @@ it("the border composes work-state \u2192 vim glyph \u2192 scroll hint in declar
 
   // Assert: only the highest-priority fact that reaches its floor is kept.
   assert.deepStrictEqual(
-    narrow.filter((decision) => decision.action !== "drop").map((decision) => decision.id),
+    EffectArray.map(
+      EffectArray.filter(narrow, (decision) => decision.action !== "drop"),
+      (decision) => decision.id,
+    ),
     ["vimMode"],
   );
 
@@ -376,7 +385,10 @@ it("the border composes work-state \u2192 vim glyph \u2192 scroll hint in declar
 
   // Assert: the vim glyph is the only survivor at the narrowest frame.
   assert.deepStrictEqual(
-    narrowest.filter((decision) => decision.action !== "drop").map((decision) => decision.id),
+    EffectArray.map(
+      EffectArray.filter(narrowest, (decision) => decision.action !== "drop"),
+      (decision) => decision.id,
+    ),
     ["vimMode"],
   );
 });

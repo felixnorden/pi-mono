@@ -3,7 +3,7 @@
 /* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it } from "@effect/vitest";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
-import { Duration, Effect, Layer } from "effect";
+import { Array as EffectArray, Duration, Effect, Layer } from "effect";
 import { porcelainLineArbitrary, porcelainLinesArbitrary } from "../../test-support/generators.ts";
 import type { StubEntry } from "./git-execution.ts";
 import { GitExecutionService } from "./git-execution.ts";
@@ -402,7 +402,7 @@ it.prop(
       counts.deleted,
     ];
     assert.isAtMost(
-      fields.reduce((total, value) => total + value, 0),
+      EffectArray.reduce(fields, 0, (total, value) => total + value),
       2,
     );
     for (const value of fields) assert.isAtMost(value, 1);

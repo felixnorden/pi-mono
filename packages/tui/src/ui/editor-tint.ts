@@ -1,4 +1,4 @@
-import { Context, Layer } from "effect";
+import { Array as EffectArray, Context, Layer } from "effect";
 import type { ThemeColor } from "@earendil-works/pi-coding-agent";
 import type { Color } from "@earendil-works/pi-tui";
 
@@ -67,5 +67,5 @@ export function upsertBorderTintProvider(
   current: readonly BorderTintProvider[],
   provider: BorderTintProvider,
 ): readonly BorderTintProvider[] {
-  return [...current.filter((p) => p.id !== provider.id), provider];
+  return [...EffectArray.filter(current, (p) => p.id !== provider.id), provider];
 }

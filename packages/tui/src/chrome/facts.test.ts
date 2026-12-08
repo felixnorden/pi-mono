@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Record as EffectRecord } from "effect";
+import { Array as EffectArray, Record as EffectRecord, Option } from "effect";
 import { DECLARATIONS, defaultEnabledFacts, declarationsFor, SURFACES } from "./declarations.ts";
 import type { FactId, FactRecord, SurfaceId } from "./facts.ts";
 import { FACTS, QUANTITY_EXCEPTIONS, factsFor } from "./facts.ts";
@@ -8,7 +8,9 @@ const SURFACE_IDS: readonly SurfaceId[] = ["footer", "header", "notify", "border
 
 /** One declared segment by surface and id, or a readable failure. */
 const declaration = (surface: SurfaceId, id: string) => {
-  const found = declarationsFor(surface).find((entry) => entry.id === id);
+  const found = Option.getOrUndefined(
+    EffectArray.findFirst(declarationsFor(surface), (entry) => entry.id === id),
+  );
   assert.ok(found, `expected a ${surface} declaration for "${id}", got none`);
   return found;
 };
@@ -46,11 +48,11 @@ it("no quantity is owned by two facts unless the exception is declared", () => {
   // Assert: exactly three declared exceptions, each coherent.
   assert.strictEqual(QUANTITY_EXCEPTIONS.length, 3);
   assert.deepStrictEqual(
-    QUANTITY_EXCEPTIONS.map((entry) => entry.quantity),
+    EffectArray.map(QUANTITY_EXCEPTIONS, (entry) => entry.quantity),
     ["tokens", "cost", "duration"],
   );
   assert.deepStrictEqual(
-    QUANTITY_EXCEPTIONS.map((entry) => [...entry.facts]),
+    EffectArray.map(QUANTITY_EXCEPTIONS, (entry) => [...entry.facts]),
     [
       ["contextOccupancy", "tokenCounts", "turnTokens"],
       ["cost", "turnCostRate"],
@@ -68,7 +70,7 @@ it("no quantity is owned by two facts unless the exception is declared", () => {
       );
     }
   }
-  const declared = new Set<string>(QUANTITY_EXCEPTIONS.map((entry) => entry.quantity));
+  const declared = new Set<string>(EffectArray.map(QUANTITY_EXCEPTIONS, (entry) => entry.quantity));
   for (const [quantity, owners] of byQuantity) {
     if (owners.length >= 2) {
       assert.ok(declared.has(quantity), `duplicate quantity "${quantity}" is undeclared`);
@@ -115,7 +117,7 @@ it("each surface lists its declarations in descending priority", () => {
   // Assert: declaration order is the composer's output order, so the whole
   // list must read highest priority first; priorities are globally unique.
   for (const surface of SURFACE_IDS) {
-    const priorities = (DECLARATIONS[surface] ?? []).map((entry) => entry.priority);
+    const priorities = EffectArray.map(DECLARATIONS[surface] ?? [], (entry) => entry.priority);
     for (let index = 1; index < priorities.length; index += 1) {
       assert.ok(priorities[index - 1]! > priorities[index]!, `${surface}: priorities must descend`);
     }
@@ -126,9 +128,12 @@ it("each surface's declared ceiling equals its default-enabled field count", () 
   // Arrange: every surface and its default-enabled fitted facts.
   const fittedDefaultCount = (surface: SurfaceId): number => {
     const unfitted = new Set(SURFACES[surface]?.unfittedLines ?? []);
-    const declared = declarationsFor(surface).filter((entry) => !unfitted.has(entry.line));
-    return defaultEnabledFacts(surface).filter((fact) =>
-      declared.some((entry) => entry.fact === fact),
+    const declared = EffectArray.filter(
+      declarationsFor(surface),
+      (entry) => !unfitted.has(entry.line),
+    );
+    return EffectArray.filter(defaultEnabledFacts(surface), (fact) =>
+      EffectArray.some(declared, (entry) => entry.fact === fact),
     ).length;
   };
 
@@ -146,7 +151,7 @@ it("each surface's declared ceiling equals its default-enabled field count", () 
     );
   }
   assert.deepStrictEqual(
-    factsFor("footer").map((fact) => fact.id),
+    EffectArray.map(factsFor("footer"), (fact) => fact.id),
     [
       "cwd",
       "gitBranch",
