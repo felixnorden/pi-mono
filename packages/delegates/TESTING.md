@@ -282,8 +282,9 @@ child lines and one waiting child line. Expect no lane line.
 { "action": "approve", "run": "<run id>", "gate": "vault-access" }
 ```
 
-Expect `approve <run id>: <status>` and the child finishing. A second approve of
-the same gate is refused.
+Expect the run's row, which reads `Delegate fanout fanout answered: 3 children
+answered` for the `G1` group, and the child finishing; the tool's own text is
+`approve <run id>: <status>`. A second approve of the same gate is refused.
 
 **`G4` — deny.** Repeat `G1`, then call:
 
