@@ -1,4 +1,5 @@
 import { Array as EffectArray, Option } from "effect";
+import { at } from "../core/at.ts";
 import { formatItemRef, parseItemRef } from "../core/deps.ts";
 import type { DependencyItem } from "../core/deps.ts";
 import type { DeclaredReference } from "../core/domain.ts";
@@ -165,7 +166,7 @@ const positionOfId = <T extends GateItem>(view: TrackerView<T>, id: number): num
 
 /** The stored index of the item at a derived position. */
 const storedIndexOf = <T extends GateItem>(view: TrackerView<T>, position: number): number =>
-  view.readiness[position]?.index ?? -1;
+  at(view.readinessByIndex, position).index;
 
 /** True when the dependency edge crosses done and open work: a seam. */
 const isSeam = <T extends GateItem>(from: T, to: T): boolean => from.done !== to.done;
@@ -253,7 +254,7 @@ export const boundaryOutcome = <T extends GateItem>(input: BoundaryInput<T>): Bo
 
   const firstCompleted = completedPositions[0];
   if (firstCompleted === undefined) return BOUNDARY_OUTCOME.midComponent();
-  const componentOrdinal = view.componentByIndex[storedIndexOf(view, firstCompleted)];
+  const componentOrdinal = at(view.componentByIndex, storedIndexOf(view, firstCompleted));
   const component = Option.getOrUndefined(
     EffectArray.findFirst(view.components, (entry) => entry.ordinal === componentOrdinal),
   );
@@ -312,7 +313,7 @@ export const judgedChunkOf = <T extends GateItem>(input: {
   if (marker === null) return Option.none();
   const position = positionOfId(input.view, marker.id);
   if (position < 0) return Option.none();
-  const ordinal = input.view.componentByIndex[storedIndexOf(input.view, position)];
+  const ordinal = at(input.view.componentByIndex, storedIndexOf(input.view, position));
   const component = Option.getOrUndefined(
     EffectArray.findFirst(input.view.components, (entry) => entry.ordinal === ordinal),
   );

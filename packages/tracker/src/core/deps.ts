@@ -37,7 +37,8 @@ export interface DependencyListView<T extends DependencyItem> {
 export type DependencyList = DependencyListView<DependencyItem>;
 
 /** True when the item declares a group partner, so it is a member of a group. */
-export const isGroupMember = (item: DependencyItem): boolean => (item.groups ?? []).length > 0;
+export const isGroupMember = (item: { readonly groups?: readonly string[] | undefined }): boolean =>
+  (item.groups ?? []).length > 0;
 
 /** True when any item declares a group partner, so the list shows group marks. */
 export const hasGroupEdge = (items: readonly DependencyItem[]): boolean =>

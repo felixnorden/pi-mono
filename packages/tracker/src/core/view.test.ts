@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { groupedListArbitrary } from "../../test-support/generators.ts";
+import { at } from "./at.ts";
 import { isGroupMember } from "./deps.ts";
 import { TodoItem, TodoList } from "./domain.ts";
 import { buildView } from "./view.ts";
@@ -61,7 +62,7 @@ it("the view's readiness runs parallel to its ordered items", () => {
 
   // Item 3 is ordered second and is ready; item 2 is ordered last and blocked.
   assert.deepStrictEqual(
-    EffectArray.map(view.readiness, (entry) => [entry.index, entry.ready]),
+    EffectArray.map(view.readinessByIndex, (entry) => [entry.index, entry.ready]),
     [
       [0, true],
       [2, true],
@@ -70,7 +71,7 @@ it("the view's readiness runs parallel to its ordered items", () => {
   );
   assert.deepStrictEqual(
     EffectArray.map(view.ordered, (item) => item.id),
-    EffectArray.map(view.readiness, (entry) => entry.index + 1),
+    EffectArray.map(view.readinessByIndex, (entry) => entry.index + 1),
   );
 });
 
@@ -214,7 +215,7 @@ it.prop(
     assert.isAbove(width, 0, "the generator always draws one group edge");
     assert.lengthOf(view.gutter.byIndex, view.ordered.length);
 
-    const corners = new Map<number, { open: number; close: number }>();
+    const corners = new Map<number, { open: number; close: number; openedAt: number }>();
     view.gutter.byIndex.forEach((bar, position) => {
       assert.strictEqual(visibleWidth(bar), width, `row ${position} ${JSON.stringify(bar)}`);
       const item = view.ordered[position];
@@ -224,9 +225,19 @@ it.prop(
       if (!member) return;
       const corner = bar.slice(0, 1);
       const ordinal = Number(bar.trim().slice(1));
-      const entry = corners.get(ordinal) ?? { open: 0, close: 0 };
-      if (corner === "╭") entry.open += 1;
-      if (corner === "╰") entry.close += 1;
+      // The bar names the component the view assigned, not a numbering of its
+      // own; the stored index is what `componentByIndex` is keyed by.
+      const storedIndex = at(view.readinessByIndex, position).index;
+      assert.strictEqual(ordinal, at(view.componentByIndex, storedIndex));
+      const entry = corners.get(ordinal) ?? { open: 0, close: 0, openedAt: -1 };
+      if (corner === "╭") {
+        entry.open += 1;
+        entry.openedAt = position;
+      }
+      if (corner === "╰") {
+        entry.close += 1;
+        assert.isBelow(entry.openedAt, position, `group ${ordinal} closes after it opens`);
+      }
       corners.set(ordinal, entry);
     });
     for (const [ordinal, entry] of corners) {

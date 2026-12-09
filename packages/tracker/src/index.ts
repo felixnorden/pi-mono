@@ -582,10 +582,10 @@ export default function (pi: ExtensionAPI, options: TrackerExtensionOptions = {}
     return {
       items: view.ordered,
       suffixByIndex: EffectArray.map(view.ordered, (item, index) =>
-        readinessSuffix(item.done, view.readiness[index]?.blockers ?? []),
+        readinessSuffix(item.done, at(view.readinessByIndex, index).blockers),
       ),
       tagByIndex: view.tagByIndex,
-      readyRefs: EffectArray.flatMap(view.readiness, (entry) =>
+      readyRefs: EffectArray.flatMap(view.readinessByIndex, (entry) =>
         entry.ready && entry.id !== undefined ? [formatItemId(entry.id)] : [],
       ),
       hasDependencies: EffectArray.some(view.ordered, (item) => (item.deps ?? []).length > 0),
@@ -618,7 +618,7 @@ export default function (pi: ExtensionAPI, options: TrackerExtensionOptions = {}
                   (item, index) =>
                     `  [${item.done ? "x" : " "}] ${at(annotations.tagByIndex, index)}` +
                     `${formatItemId(item.id)}: ${item.title}` +
-                    `${annotations.suffixByIndex[index]}`,
+                    `${at(annotations.suffixByIndex, index)}`,
                 ),
                 "\n",
               );

@@ -4,6 +4,7 @@ import {
   componentsOf,
   formatItemId,
   formatItemRef,
+  isGroupMember,
   readiness,
   type ComponentInfo,
   type DependencyItem,
@@ -38,16 +39,6 @@ export interface MarkerListView<T extends DependencyItem> extends DependencyList
 }
 
 /**
- * The effective marker of a list, deriving the chosen-or-advanced fact.
- *
- * Total while anything is ready: the stored choice is used when it names a
- * present, open, unblocked item. Otherwise the advance anchors on the stored
- * choice: it scans that item's component in derived order from the anchor,
- * wrapping once, and leaves the component only when none of its members is
- * ready. The stored choice is never rewritten, so it survives later mutations
- * and a restore. `null` only when nothing is ready.
- */
-/**
  * The first ready derived position at or after `start`, wrapping once. One scan
  * for the effective marker and for the marker a cleared choice would derive, so
  * the two can never disagree.
@@ -65,28 +56,34 @@ const firstReadyFrom = (
   return undefined;
 };
 
+/**
+ * The effective marker of a list, deriving the chosen-or-advanced fact.
+ *
+ * Total while anything is ready: the stored choice is used when it names a
+ * present, open, unblocked item. Otherwise the advance anchors on the stored
+ * choice: it scans that item's component in derived order from the anchor,
+ * wrapping once, and leaves the component only when none of its members is
+ * ready. The stored choice is never rewritten, so it survives later mutations
+ * and a restore. `null` only when nothing is ready.
+ */
 export const effectiveMarkerOf = <T extends DependencyItem>(
   list: MarkerListView<T>,
   ordered: readonly number[],
   components: ComponentInfo = componentsOf(list),
 ): EffectiveMarker | null => {
-  const ready = readiness(list);
+  const readyByIndex = readiness(list);
   /** Build a marker from the item's position in the derived order. */
   const markerAt = (position: number, origin: MarkerOrigin): EffectiveMarker => {
-    const storedIndex = ordered[position];
-    const id = (storedIndex === undefined ? undefined : list.items[storedIndex]?.id) ?? 0;
+    const id = at(list.items, at(ordered, position)).id ?? 0;
     return { index: position, id, ref: formatItemRef(list.name, id), origin };
   };
-  const isReadyAt = (position: number): boolean => {
-    const storedIndex = ordered[position];
-    return storedIndex === undefined ? false : (ready[storedIndex]?.ready ?? false);
-  };
+  const isReadyAt = (position: number): boolean => at(readyByIndex, at(ordered, position)).ready;
 
   const chosen = list.markerId;
   const anchor =
     chosen === null || chosen === undefined
       ? undefined
-      : ordered.findIndex((candidate) => list.items[candidate]?.id === chosen);
+      : ordered.findIndex((candidate) => at(list.items, candidate).id === chosen);
   if (anchor !== undefined && anchor !== -1 && isReadyAt(anchor)) {
     return markerAt(anchor, "chosen");
   }
@@ -97,13 +94,13 @@ export const effectiveMarkerOf = <T extends DependencyItem>(
 
   // The anchor's declared component first; another component only when every
   // member of this one is done or blocked.
-  const anchorStored = anchor === undefined || anchor === -1 ? undefined : ordered[anchor];
+  const anchorStored = anchor === undefined || anchor === -1 ? undefined : at(ordered, anchor);
   const anchorComponent =
     anchorStored === undefined ? undefined : components.ordinalOf(anchorStored);
   if (anchorComponent !== undefined) {
     const inside = scan((position) => {
-      const storedIndex = ordered[position];
-      return storedIndex !== undefined && components.ordinalOf(storedIndex) === anchorComponent;
+      const storedIndex = at(ordered, position);
+      return components.ordinalOf(storedIndex) === anchorComponent;
     });
     if (inside !== undefined) return markerAt(inside, "advanced");
   }
@@ -134,9 +131,7 @@ const factsOf = (component: {
 }): RefusalFacts => ({
   ordinal: component.ordinal,
   unfinished: component.remaining.map((item) => formatItemId(item.id ?? 0)),
-  merged: component.members
-    .filter((item) => (item.groups ?? []).length > 0)
-    .map((item) => formatItemId(item.id ?? 0)),
+  merged: component.members.filter(isGroupMember).map((item) => formatItemId(item.id ?? 0)),
 });
 
 /** The component ordinal of a stored index; every stored index has one. */
@@ -171,11 +166,11 @@ export const markerClearRefusal = (view: TrackerView): RefusalFacts | null => {
   // Without a stored choice the marker is the first ready position in derived
   // order, which is the same scan the effective marker runs.
   const position = firstReadyFrom(
-    view.readiness.length,
+    view.readinessByIndex.length,
     0,
-    (at) => view.readiness[at]?.ready ?? false,
+    (candidate) => at(view.readinessByIndex, candidate).ready,
   );
-  const row = position === undefined ? undefined : view.readiness[position];
+  const row = position === undefined ? undefined : at(view.readinessByIndex, position);
   if (row === undefined) return null;
   const derived = ordinalOfStored(view, row.index);
   return derived === active.ordinal ? null : factsOf(active);

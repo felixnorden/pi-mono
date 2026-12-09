@@ -219,7 +219,7 @@ const widgetRows =
       }
       const item = view.ordered[row.index];
       if (item === undefined) continue;
-      const blocked = (view.readiness[row.index]?.blockers.length ?? 0) > 0;
+      const blocked = at(view.readinessByIndex, row.index).blockers.length > 0;
       const isCurrent = row.index === current;
       const marker = itemMarker(item, blocked, isCurrent, theme);
       const gutter = at(view.gutter.byIndex, row.index);
@@ -499,7 +499,7 @@ export const makeTrackerOverlay = (options: TrackerOverlayOptions): TrackerOverl
       for (const [index, item] of view.ordered.slice(0, MAX_ITEMS).entries()) {
         const selected = mode === "items" && index === itemIndex;
         const prefix = selected ? theme.fg("accent", "→ ") : "  ";
-        const blocker = readinessSuffix(item.done, view.readiness[index]?.blockers ?? []);
+        const blocker = readinessSuffix(item.done, at(view.readinessByIndex, index).blockers);
         const check = itemMarker(item, blocker !== "", marker?.index === index, theme);
         const gutter = at(view.gutter.byIndex, index);
         const title = item.done

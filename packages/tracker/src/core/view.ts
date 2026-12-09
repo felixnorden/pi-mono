@@ -38,10 +38,11 @@ export interface TrackerView<T extends DependencyItem = DependencyItem> {
   /** The items in derived order. */
   readonly ordered: readonly T[];
   /**
-   * Readiness parallel to `ordered`: `readiness[i]` describes `ordered[i]`.
-   * Each entry's `index` is the item's position in the stored list.
+   * Readiness parallel to `ordered`: `readinessByIndex[i]` describes
+   * `ordered[i]`. Each entry's `index` is the item's position in the stored
+   * list.
    */
-  readonly readiness: readonly ItemReadiness[];
+  readonly readinessByIndex: readonly ItemReadiness[];
   readonly marker: EffectiveMarker | null;
   readonly components: readonly ComponentView<T>[];
   /** Component ordinal (1-based) of each stored index. */
@@ -117,15 +118,12 @@ export const buildView = <T extends DependencyItem>(list: MarkerListView<T>): Tr
   const stored = readiness(list);
   const componentInfo = componentsOf(list);
   const components: ComponentView<T>[] = componentInfo.members.map((members, position) => {
-    const items = members.flatMap((index) => {
-      const item = list.items[index];
-      return item === undefined ? [] : [item];
-    });
+    const memberItems = members.map((index) => at(list.items, index));
     return {
       ordinal: position + 1,
-      members: items,
-      remaining: items.filter((item) => !item.done),
-      mergedByGroup: hasGroupEdge(items),
+      members: memberItems,
+      remaining: memberItems.filter((item) => !item.done),
+      mergedByGroup: hasGroupEdge(memberItems),
     };
   });
   const marker = effectiveMarkerOf(list, ordered, componentInfo);
@@ -134,23 +132,20 @@ export const buildView = <T extends DependencyItem>(list: MarkerListView<T>): Tr
   // group edge; a dependency-only or edge-free list renders as before.
   const tagged = hasGroupEdge(list.items);
   const tagByIndex = ordered.map((index) =>
-    !tagged || list.items[index]?.done !== false ? "" : `‹${at(componentInfo.byIndex, index)}› `,
+    !tagged || at(list.items, index).done !== false ? "" : `‹${at(componentInfo.byIndex, index)}› `,
   );
-  const markerStored = marker === null ? undefined : ordered[marker.index];
+  const markerStored = marker === null ? undefined : at(ordered, marker.index);
   const activeComponent =
-    markerStored === undefined
-      ? null
-      : (components[componentInfo.ordinalOf(markerStored) - 1] ?? null);
-  // Derived order, items and readiness stay index-aligned: a stored index
-  // outside the list (only a hand-edited snapshot) drops from all three.
-  const rows = ordered.flatMap((index) => {
-    const item = list.items[index];
-    const state = stored[index];
-    return item === undefined || state === undefined ? [] : [{ item, state }];
-  });
+    markerStored === undefined ? null : at(components, componentInfo.ordinalOf(markerStored) - 1);
+  // `ordered` and `readiness` are built from the same items array, so every
+  // derived position is in range for both.
+  const derived = ordered.map((index) => ({
+    item: at(list.items, index),
+    state: at(stored, index),
+  }));
   return {
-    ordered: rows.map((row) => row.item),
-    readiness: rows.map((row) => row.state),
+    ordered: derived.map((row) => row.item),
+    readinessByIndex: derived.map((row) => row.state),
     marker,
     components,
     componentByIndex: componentInfo.byIndex,

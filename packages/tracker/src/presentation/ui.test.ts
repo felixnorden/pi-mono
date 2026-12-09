@@ -5,6 +5,7 @@ import { visibleWidth } from "@earendil-works/pi-tui";
 import { VimRouter } from "@ftrdotdev/pi-tui";
 import { Array as EffectArray, Effect, Option, String as EffectString } from "effect";
 import { orderedItems } from "../core/deps.ts";
+import { at } from "../core/at.ts";
 import { TodoItem, TodoList, TrackerState } from "../core/domain.ts";
 import { buildView } from "../core/view.ts";
 import {
@@ -648,7 +649,7 @@ it("the gutter's ordinal agrees with the view's component ordinal", () => {
   const view = buildView(list);
   const text = EffectArray.join(renderTrackerWidget(stateWith(list), identityTheme, 40), "\n");
 
-  const ordinal = view.componentByIndex[1]!;
+  const ordinal = at(view.componentByIndex, 1);
   assert.match(text, new RegExp(`╭${ordinal} item 2`));
 });
 
