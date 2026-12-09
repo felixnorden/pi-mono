@@ -101,4 +101,12 @@ describe("the README matches the schema and the renderer", () => {
     assert.ok(readme.includes("`(waiting on #1)`"));
     assert.ok(!readme.includes("waiting on #Work:1"));
   });
+
+  it("prints the group gutter the widget and the overlay draw", () => {
+    const readme = read("README.md");
+    assert.ok(readme.includes("`╭1` marks the first member"), "README is missing the open corner");
+    assert.ok(readme.includes("`╰1` the last"), "README is missing the close corner");
+    assert.ok(readme.includes("`│1` the\nmembers between"), "README is missing the middle bar");
+    assert.ok(readme.includes("the same bar"), "README does not name the overlay");
+  });
 });

@@ -1,4 +1,5 @@
 /* oxlint-disable effecttsgo/prefer-effect-array -- imports no Effect module, so the Effect-native form is unavailable */
+import { at } from "./at.ts";
 import {
   componentsOf,
   formatItemId,
@@ -138,9 +139,9 @@ const factsOf = (component: {
     .map((item) => formatItemId(item.id ?? 0)),
 });
 
-/** The component ordinal of a stored index, or 0 when it has none. */
+/** The component ordinal of a stored index; every stored index has one. */
 const ordinalOfStored = (view: TrackerView, storedIndex: number): number =>
-  view.componentByIndex[storedIndex] ?? 0;
+  at(view.componentByIndex, storedIndex);
 
 /**
  * The refusal for targeting an item outside the active group, or null when the

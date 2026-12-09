@@ -1,12 +1,15 @@
 /* oxlint-disable effecttsgo/prefer-effect-array -- imports no Effect module, so the Effect-native form is unavailable */
 import {
   componentsOf,
+  hasGroupEdge,
+  isGroupMember,
   orderedIndexes,
   readiness,
   type ComponentInfo,
   type DependencyItem,
   type ItemReadiness,
 } from "./deps.ts";
+import { at } from "./at.ts";
 import { effectiveMarkerOf, type EffectiveMarker, type MarkerListView } from "./marker.ts";
 
 /**
@@ -52,13 +55,23 @@ export interface TrackerView<T extends DependencyItem = DependencyItem> {
   /** The component the marker points into; null when nothing is ready. */
   readonly activeComponent: ComponentView<T> | null;
   /**
-   * The group gutter for each derived position: `╭n ` on a group's first member,
-   * `╰n ` on its last, `│n ` on the members between, and spaces elsewhere. Empty
-   * strings when the list declares no group edge.
+   * The group gutter: the bars that collect each group's declared members, and
+   * the columns they occupy. Empty bars and width 0 when the list declares no
+   * group edge.
    */
-  readonly gutterByIndex: readonly string[];
+  readonly gutter: GroupGutter;
+}
+
+/** The group gutter of a view, and the columns it costs every row. */
+export interface GroupGutter {
+  /**
+   * The bar for each derived position: `╭n ` on a group's first member, `╰n ` on
+   * its last, `│n ` on the members between, and spaces elsewhere. Empty strings
+   * when the list declares no group edge.
+   */
+  readonly byIndex: readonly string[];
   /** The gutter's column width; 0 when the list declares no group edge. */
-  readonly gutterWidth: number;
+  readonly width: number;
 }
 
 /**
@@ -71,30 +84,30 @@ const groupGutter = (
   list: MarkerListView<DependencyItem>,
   ordered: readonly number[],
   info: ComponentInfo,
-): { readonly byIndex: readonly string[]; readonly width: number } => {
-  const tagged = list.items.some((item) => (item.groups ?? []).length > 0);
-  if (!tagged) return { byIndex: ordered.map(() => ""), width: 0 };
+): GroupGutter => {
+  if (!hasGroupEdge(list.items)) return { byIndex: ordered.map(() => ""), width: 0 };
   const digits = String(info.members.length).length;
   const width = digits + 2;
-  const members = new Map<number, number[]>();
+  // One walk records, for each ordinal, its first and last position and every
+  // member's position, so the render pass reads no index it did not build.
+  const ordinalAt = new Map<number, number>();
+  const firstAt = new Map<number, number>();
+  const lastAt = new Map<number, number>();
   ordered.forEach((stored, position) => {
     const item = list.items[stored];
-    if (item === undefined || (item.groups ?? []).length === 0) return;
-    const ordinal = info.byIndex[stored] ?? 0;
-    const positions = members.get(ordinal) ?? [];
-    positions.push(position);
-    members.set(ordinal, positions);
+    if (item === undefined || !isGroupMember(item)) return;
+    const ordinal = at(info.byIndex, stored);
+    ordinalAt.set(position, ordinal);
+    if (!firstAt.has(ordinal)) firstAt.set(ordinal, position);
+    lastAt.set(ordinal, position);
   });
-  const byIndex = ordered.map(() => " ".repeat(width));
-  for (const [ordinal, positions] of members) {
-    const first = positions[0];
-    const last = positions[positions.length - 1];
-    const label = String(ordinal).padStart(digits);
-    for (const position of positions) {
-      const corner = position === first ? "╭" : position === last ? "╰" : "│";
-      byIndex[position] = `${corner}${label} `;
-    }
-  }
+  const byIndex = ordered.map((_, position) => {
+    const ordinal = ordinalAt.get(position);
+    if (ordinal === undefined) return " ".repeat(width);
+    const corner =
+      firstAt.get(ordinal) === position ? "╭" : lastAt.get(ordinal) === position ? "╰" : "│";
+    return `${corner}${String(ordinal).padStart(digits)} `;
+  });
   return { byIndex, width };
 };
 
@@ -112,16 +125,16 @@ export const buildView = <T extends DependencyItem>(list: MarkerListView<T>): Tr
       ordinal: position + 1,
       members: items,
       remaining: items.filter((item) => !item.done),
-      mergedByGroup: items.some((item) => (item.groups ?? []).length > 0),
+      mergedByGroup: hasGroupEdge(items),
     };
   });
   const marker = effectiveMarkerOf(list, ordered, componentInfo);
   const gutter = groupGutter(list, ordered, componentInfo);
   // Tags exist to tell groups apart, so they appear once a list declares a
   // group edge; a dependency-only or edge-free list renders as before.
-  const tagged = list.items.some((item) => (item.groups ?? []).length > 0);
+  const tagged = hasGroupEdge(list.items);
   const tagByIndex = ordered.map((index) =>
-    !tagged || list.items[index]?.done !== false ? "" : `‹${componentInfo.byIndex[index] ?? 0}› `,
+    !tagged || list.items[index]?.done !== false ? "" : `‹${at(componentInfo.byIndex, index)}› `,
   );
   const markerStored = marker === null ? undefined : ordered[marker.index];
   const activeComponent =
@@ -143,7 +156,6 @@ export const buildView = <T extends DependencyItem>(list: MarkerListView<T>): Tr
     componentByIndex: componentInfo.byIndex,
     tagByIndex,
     activeComponent,
-    gutterByIndex: gutter.byIndex,
-    gutterWidth: gutter.width,
+    gutter,
   };
 };

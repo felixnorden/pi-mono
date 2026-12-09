@@ -166,6 +166,7 @@ export const refusedReferenceArbitrary: Arbitrary.Arbitrary<{ name: string; idTe
 interface ItemSpec {
   readonly deps: readonly string[];
   readonly done: boolean;
+  readonly groups?: readonly string[];
 }
 
 /** A single-list fixture: item ids are the positions 1..n, as the store assigns them. */
@@ -180,6 +181,7 @@ const makeList = (name: string, specs: readonly ItemSpec[]): TodoList =>
         title: `item ${index + 1}`,
         done: spec.done,
         deps: spec.deps,
+        groups: spec.groups ?? [],
       }),
     ),
   });
@@ -303,6 +305,55 @@ const graphSpecs = ({ count, masks, done }: GraphShape): ItemSpec[] =>
 export const graphListArbitrary: Arbitrary.Arbitrary<TodoList> = Arbitrary.map(
   graphShapeArbitrary,
   (shape) => makeList("Work", graphSpecs(shape)),
+);
+
+/**
+ * The group partners of every item, as symmetric edges: a drawn mask cell
+ * (`index` wants `other`) writes both directions, because a group edge is
+ * undirected. At least one pair is always drawn, so a law read over this
+ * generator is never vacuous.
+ */
+const groupPartners = (
+  count: number,
+  groupMasks: readonly (readonly boolean[])[],
+): readonly (readonly number[])[] => {
+  const partners = Array.from({ length: count }, () => new Set<number>());
+  groupMasks.forEach((mask, index) => {
+    if (index >= count) return;
+    mask.forEach((wanted, other) => {
+      if (!wanted || other === index || other >= count) return;
+      partners[index]?.add(other);
+      partners[other]?.add(index);
+    });
+  });
+  if (count >= 2 && partners.every((set) => set.size === 0)) {
+    partners[0]?.add(1);
+    partners[1]?.add(0);
+  }
+  return partners.map((set) => [...set].toSorted((a, b) => a - b));
+};
+
+/** A list whose dependencies and group edges may point at any other item. */
+export const groupedListArbitrary: Arbitrary.Arbitrary<TodoList> = Arbitrary.map(
+  Arbitrary.all({
+    shape: graphShapeArbitrary,
+    groupMasks: Arbitrary.array(
+      Arbitrary.array(Arbitrary.schema(Schema.Boolean), { minLength: 5, maxLength: 5 }),
+      { minLength: 5, maxLength: 5 },
+    ),
+  }),
+  ({ shape, groupMasks }) => {
+    // Two items at least, so the partner fallback below can always draw a pair.
+    const count = Math.max(2, shape.count);
+    const partners = groupPartners(count, groupMasks);
+    return makeList(
+      "Work",
+      graphSpecs({ ...shape, count }).map((spec, index) => ({
+        ...spec,
+        groups: (partners[index] ?? []).map((other) => formatItemRef("Work", other + 1)),
+      })),
+    );
+  },
 );
 
 /** Bounds a settle decision, at least one candidate. */

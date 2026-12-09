@@ -240,11 +240,17 @@ the item, and `(auto)` when the tracker moved on. The current item is
 authoritative: it is the item you set, or the first ready one after that item
 completed. The widget window stays centred on it.
 
-When a list declares a group edge, every open row carries its group's number,
-`‹1›`, between the glyph and the title. The `list` action uses the same
-number, and a list with no group edge shows no tag.
+When a list declares a group edge, the group's members carry a bar between the
+glyph and the title. `╭1` marks the first member, `╰1` the last, and `│1` the
+members between. A row outside every group shows blank columns. The corners
+mark the true first and last member, so a window that hides one end still shows
+the bar. The number is the component ordinal: the same number the `list` action
+prints as `‹1›` and a strict refusal names. A component with no group still
+takes a number, so the bars can skip from 1 to 3. A list with no group edge
+shows neither a bar nor a tag. The `/tracker` items pane draws the same bar.
 
-The glyph field is two columns wide for every glyph, so the text stays flush.
+The glyph field is two columns wide for every glyph and the gutter adds its own
+columns, so the text stays flush.
 The widget and the `list` action show the same derived order and the same
 readiness, so the two surfaces never disagree. The glyph is the widget's whole
 report of an item's state, so a done item whose dependency was reopened keeps

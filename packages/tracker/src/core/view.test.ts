@@ -1,4 +1,8 @@
 import { assert, it } from "@effect/vitest";
+import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
+import { visibleWidth } from "@earendil-works/pi-tui";
+import { groupedListArbitrary } from "../../test-support/generators.ts";
+import { isGroupMember } from "./deps.ts";
 import { TodoItem, TodoList } from "./domain.ts";
 import { buildView } from "./view.ts";
 import { Array as EffectArray, Option } from "effect";
@@ -126,8 +130,8 @@ it("a component fused by a group edge reports the merge", () => {
 it("a list without a group edge has no gutter", () => {
   const view = buildView(listWith([[], ["Work:1"]], { groups: [[], []] }));
 
-  assert.deepStrictEqual(view.gutterByIndex, ["", ""]);
-  assert.strictEqual(view.gutterWidth, 0);
+  assert.deepStrictEqual(view.gutter.byIndex, ["", ""]);
+  assert.strictEqual(view.gutter.width, 0);
 });
 
 it("the gutter opens on the first member and closes on the last", () => {
@@ -138,8 +142,8 @@ it("the gutter opens on the first member and closes on the last", () => {
   const view = buildView(list);
 
   // Order is 1, 2, 3, 4: the group {1, 3} is split by item 2.
-  assert.deepStrictEqual(view.gutterByIndex, ["╭1 ", "   ", "╰1 ", "   "]);
-  assert.strictEqual(view.gutterWidth, 3);
+  assert.deepStrictEqual(view.gutter.byIndex, ["╭1 ", "   ", "╰1 ", "   "]);
+  assert.strictEqual(view.gutter.width, 3);
 });
 
 it("the gutter keeps its corners when other items sit between the members", () => {
@@ -152,7 +156,7 @@ it("the gutter keeps its corners when other items sit between the members", () =
   const view = buildView(list);
 
   assert.deepStrictEqual(idsOf(view.ordered), [1, 3, 4, 2]);
-  assert.deepStrictEqual(view.gutterByIndex, ["╭1 ", "   ", "╰1 ", "   "]);
+  assert.deepStrictEqual(view.gutter.byIndex, ["╭1 ", "   ", "╰1 ", "   "]);
 });
 
 it("a done member keeps its bar so a half-finished group stays visible", () => {
@@ -163,7 +167,7 @@ it("a done member keeps its bar so a half-finished group stays visible", () => {
 
   const view = buildView(list);
 
-  assert.deepStrictEqual(view.gutterByIndex, ["╭1 ", "╰1 ", "   "]);
+  assert.deepStrictEqual(view.gutter.byIndex, ["╭1 ", "╰1 ", "   "]);
 });
 
 it("each group opens and closes on its own members", () => {
@@ -173,7 +177,7 @@ it("each group opens and closes on its own members", () => {
 
   const view = buildView(list);
 
-  assert.deepStrictEqual(view.gutterByIndex, ["╭1 ", "╰1 ", "╭2 ", "╰2 "]);
+  assert.deepStrictEqual(view.gutter.byIndex, ["╭1 ", "╰1 ", "╭2 ", "╰2 "]);
 });
 
 it("a single row that is both first and last member opens the bar", () => {
@@ -183,5 +187,52 @@ it("a single row that is both first and last member opens the bar", () => {
 
   const view = buildView(list);
 
-  assert.deepStrictEqual(view.gutterByIndex, ["   ", "╭2 ", "   "]);
+  assert.deepStrictEqual(view.gutter.byIndex, ["   ", "╭2 ", "   "]);
 });
+
+it("pads every label to the widest ordinal, so a two-digit group lines up", () => {
+  // Nine singletons then one group: ten components, so the group is ordinal 10.
+  const deps = Array.from({ length: 11 }, () => [] as readonly string[]);
+  const groups = Array.from({ length: 11 }, () => [] as readonly string[]);
+  groups[9] = ["Work:11"];
+  groups[10] = ["Work:10"];
+
+  const view = buildView(listWith(deps, { groups }));
+
+  assert.strictEqual(view.gutter.width, 4);
+  assert.deepStrictEqual(view.gutter.byIndex.slice(0, 2), ["    ", "    "]);
+  assert.deepStrictEqual(view.gutter.byIndex.slice(9), ["╭10 ", "╰10 "]);
+});
+
+it.prop(
+  "every gutter row is the gutter's width, and each group has one pair of corners",
+  { list: groupedListArbitrary },
+  ({ list }) => {
+    const view = buildView(list);
+    const width = view.gutter.width;
+
+    assert.isAbove(width, 0, "the generator always draws one group edge");
+    assert.lengthOf(view.gutter.byIndex, view.ordered.length);
+
+    const corners = new Map<number, { open: number; close: number }>();
+    view.gutter.byIndex.forEach((bar, position) => {
+      assert.strictEqual(visibleWidth(bar), width, `row ${position} ${JSON.stringify(bar)}`);
+      const item = view.ordered[position];
+      const member = item !== undefined && isGroupMember(item);
+      // A row outside every group is blank; a member row carries a bar.
+      assert.strictEqual(bar.trim() === "", !member, `row ${position} ${JSON.stringify(bar)}`);
+      if (!member) return;
+      const corner = bar.slice(0, 1);
+      const ordinal = Number(bar.trim().slice(1));
+      const entry = corners.get(ordinal) ?? { open: 0, close: 0 };
+      if (corner === "╭") entry.open += 1;
+      if (corner === "╰") entry.close += 1;
+      corners.set(ordinal, entry);
+    });
+    for (const [ordinal, entry] of corners) {
+      assert.strictEqual(entry.open, 1, `group ${ordinal} opens once`);
+      assert.strictEqual(entry.close, 1, `group ${ordinal} closes once`);
+    }
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);

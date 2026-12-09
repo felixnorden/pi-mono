@@ -21,6 +21,8 @@
  * - `match-over-switch`: a switch that returns a value from every case of a
  *   tagged union is a `Match` with `Match.exhaustive`, so a new variant fails
  *   the typecheck. Warning, in a file that imports Effect.
+ * - `by-index-fallback`: a `…ByIndex` array read with a `?? ` default hides the
+ *   invariant the walk guarantees; the read is `at(values, index)`. Warning.
  *
  * The rules are structural, so they hold without a type checker. The one
  * convention they cannot decide is "`Option` only where the caller branches":
@@ -355,6 +357,47 @@ const matchOverSwitch: RuleModule = {
   },
 };
 
+/** True when the name is a parallel array's: `byIndex` or `…ByIndex`. */
+const isByIndexName = (name: string | undefined): boolean =>
+  name !== undefined && (name === "byIndex" || name.endsWith("ByIndex"));
+
+/**
+ * True when the object is a parallel array the walk built: it is named for the
+ * name it carries, `…ByIndex`, or it is a `byIndex` field of one.
+ */
+const isByIndexArray = (node: any): boolean => {
+  if (node?.type === "Identifier") return isByIndexName(node.name);
+  if (node?.type === "MemberExpression" && node.property?.type === "Identifier") {
+    return isByIndexName(node.property.name);
+  }
+  return false;
+};
+
+const byIndexFallback: RuleModule = {
+  meta: {
+    type: "problem",
+    docs: {
+      description:
+        "A `…ByIndex` array is parallel to the walk that built it: read it with `at(values, index)`, " +
+        "not with a `?? ` default that hides a broken invariant.",
+    },
+  },
+  create: (context) => ({
+    LogicalExpression: (node: any): void => {
+      if (node.operator !== "??") return;
+      const left = node.left;
+      if (left?.type !== "MemberExpression" || left.computed !== true) return;
+      if (!isByIndexArray(left.object)) return;
+      context.report({
+        node,
+        message:
+          "A `…ByIndex` array is parallel to the walk that built it: read it with " +
+          "`at(values, index)`, which throws on a broken invariant, not with a `?? ` default.",
+      });
+    },
+  }),
+};
+
 export default {
   meta: { name: "effect-conventions" },
   rules: {
@@ -363,5 +406,6 @@ export default {
     "no-deep-effect-import": noDeepEffectImport,
     "union-constructor": unionConstructor,
     "match-over-switch": matchOverSwitch,
+    "by-index-fallback": byIndexFallback,
   },
 };

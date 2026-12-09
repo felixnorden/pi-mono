@@ -17,7 +17,8 @@ import {
   type DependencyList,
 } from "../core/deps.ts";
 import type { TodoItem, TodoList, TrackerState } from "../core/domain.ts";
-import { buildView } from "../core/view.ts";
+import { buildView, type TrackerView } from "../core/view.ts";
+import { at } from "../core/at.ts";
 import type { UpdateItemPatch } from "../core/store.ts";
 
 const MAX_LISTS = 8;
@@ -77,6 +78,13 @@ const itemMarker = (item: TodoItem, blocked: boolean, isCurrent: boolean, theme:
         : (["○", "dim"] as const);
   return theme.fg(color, glyph + " ".repeat(Math.max(0, MARKER_WIDTH - visibleWidth(glyph))));
 };
+
+/**
+ * The column an item's title starts at: the row prefix, the marker field and
+ * the group gutter. A description aligns under the title it belongs to, so both
+ * surfaces derive the indent from one place instead of a repeated literal.
+ */
+const itemIndent = (view: TrackerView): string => " ".repeat(2 + MARKER_WIDTH + view.gutter.width);
 
 /** `#1, #2`, or `?` for a reference that does not resolve. */
 const blockerRefs = (blockers: readonly string[]): string =>
@@ -214,7 +222,7 @@ const widgetRows =
       const blocked = (view.readiness[row.index]?.blockers.length ?? 0) > 0;
       const isCurrent = row.index === current;
       const marker = itemMarker(item, blocked, isCurrent, theme);
-      const gutter = view.gutterByIndex[row.index] ?? "";
+      const gutter = at(view.gutter.byIndex, row.index);
       const title = item.done
         ? theme.style(item.title, { fg: "muted", strikethrough: true })
         : item.title;
@@ -225,7 +233,7 @@ const widgetRows =
         const description = item.description.replace(/\s+/g, " ").trim();
         rows.push(
           truncateToWidth(
-            `${" ".repeat(2 + MARKER_WIDTH + view.gutterWidth)}${theme.fg("dim", description)}`,
+            `${itemIndent(view)}${theme.fg("dim", description)}`,
             Math.max(0, _width),
           ),
         );
@@ -493,7 +501,7 @@ export const makeTrackerOverlay = (options: TrackerOverlayOptions): TrackerOverl
         const prefix = selected ? theme.fg("accent", "→ ") : "  ";
         const blocker = readinessSuffix(item.done, view.readiness[index]?.blockers ?? []);
         const check = itemMarker(item, blocker !== "", marker?.index === index, theme);
-        const gutter = view.gutterByIndex[index] ?? "";
+        const gutter = at(view.gutter.byIndex, index);
         const title = item.done
           ? theme.style(item.title, { fg: "muted", strikethrough: true })
           : item.title;
@@ -502,7 +510,7 @@ export const makeTrackerOverlay = (options: TrackerOverlayOptions): TrackerOverl
         if (item.description.length > 0) {
           // The overlay shows the full description; each source line becomes
           // its own row so no embedded newline reaches the renderer.
-          const indent = `    ${" ".repeat(view.gutterWidth)}`;
+          const indent = itemIndent(view);
           for (const descriptionLine of item.description.split("\n")) {
             lines.push(truncateToWidth(`${indent}${theme.fg("dim", descriptionLine)}`, width));
           }

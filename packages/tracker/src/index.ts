@@ -28,6 +28,7 @@ import {
   type DependencyItem,
   type DependencyListView,
 } from "./core/deps.ts";
+import { at } from "./core/at.ts";
 import { TodoItem, TodoList, TrackerState, emptyState, encodeState } from "./core/domain.ts";
 import { buildView } from "./core/view.ts";
 import type { EffectiveMarker } from "./core/marker.ts";
@@ -615,7 +616,7 @@ export default function (pi: ExtensionAPI, options: TrackerExtensionOptions = {}
                 EffectArray.map(
                   annotations.items,
                   (item, index) =>
-                    `  [${item.done ? "x" : " "}] ${annotations.tagByIndex[index] ?? ""}` +
+                    `  [${item.done ? "x" : " "}] ${at(annotations.tagByIndex, index)}` +
                     `${formatItemId(item.id)}: ${item.title}` +
                     `${annotations.suffixByIndex[index]}`,
                 ),
@@ -940,9 +941,9 @@ export default function (pi: ExtensionAPI, options: TrackerExtensionOptions = {}
           for (const [index, item] of display.entries()) {
             const check = item.done ? theme.fg("success", "✓") : theme.fg("dim", "○");
             const itemText = item.done ? theme.fg("dim", item.title) : item.title;
-            const blocked = theme.fg("dim", annotations.suffixByIndex[index] ?? "");
+            const blocked = theme.fg("dim", at(annotations.suffixByIndex, index));
             parts.push(
-              `  ${check} ${theme.fg("dim", annotations.tagByIndex[index] ?? "")}${theme.fg("accent", formatItemId(item.id ?? 0))} ${itemText}${blocked}`,
+              `  ${check} ${theme.fg("dim", at(annotations.tagByIndex, index))}${theme.fg("accent", formatItemId(item.id ?? 0))} ${itemText}${blocked}`,
             );
             if (expanded && (item.description ?? "").length > 0) {
               parts.push(`    ${theme.fg("dim", item.description ?? "")}`);

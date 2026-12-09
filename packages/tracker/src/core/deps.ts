@@ -1,4 +1,5 @@
 import { Array as EffectArray, Graph, Option, String as EffectString } from "effect";
+import { at } from "./at.ts";
 
 /**
  * Dependency logic for tracker items: reference parsing, cycle detection, and
@@ -34,6 +35,13 @@ export interface DependencyListView<T extends DependencyItem> {
 
 /** A list of plain items, as the dependency helpers need it. */
 export type DependencyList = DependencyListView<DependencyItem>;
+
+/** True when the item declares a group partner, so it is a member of a group. */
+export const isGroupMember = (item: DependencyItem): boolean => (item.groups ?? []).length > 0;
+
+/** True when any item declares a group partner, so the list shows group marks. */
+export const hasGroupEdge = (items: readonly DependencyItem[]): boolean =>
+  items.some(isGroupMember);
 
 /** A parsed `listName:id` reference. */
 export interface ItemRef {
@@ -389,6 +397,6 @@ export const componentsOf = (list: DependencyList): ComponentInfo => {
   return {
     members: components,
     byIndex,
-    ordinalOf: (index) => byIndex[index] ?? 0,
+    ordinalOf: (index) => at(byIndex, index),
   };
 };
