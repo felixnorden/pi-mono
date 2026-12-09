@@ -20,7 +20,7 @@ import { HostModelAdapter } from "./models.ts";
 import type { LogFields, LogLevel, LogSink } from "./log.ts";
 import { storePathFor, type SessionIdentity } from "./session.ts";
 import { openReadOnlyRuntime } from "../layers.ts";
-import { openTestSession } from "../../test-support/seams.ts";
+import { openTestSession, runIn } from "../../test-support/seams.ts";
 import { existsPath, join, makeTempDir, readDir, writeText } from "../../test-support/platform.ts";
 
 const identityFor = async (sessionId: string): Promise<SessionIdentity> => {
@@ -352,14 +352,17 @@ it("a viewer reads a store written by a runtime", async () => {
 it("the read-only viewer satisfies the view port", async () => {
   const identity = await identityFor("s-1");
   const writer = await openTestSession({ identity, models: models() });
-  const launched = await launch(
-    { kind: "single", agent: "scout", task: "look" },
-    {
-      runtime: writer,
-      catalogue: createCatalogue(),
-      host: { model: { provider: "stub", modelId: "stub-1" }, thinkingLevel: "low" },
-      waitMs: 10_000,
-    },
+  const launched = await runIn(
+    writer,
+    launch(
+      { kind: "single", agent: "scout", task: "look" },
+      {
+        runtime: writer,
+        catalogue: createCatalogue(),
+        host: { model: { provider: "stub", modelId: "stub-1" }, thinkingLevel: "low" },
+        waitMs: 10_000,
+      },
+    ),
   );
   const runId = launched.view.runId;
   await writer.close();

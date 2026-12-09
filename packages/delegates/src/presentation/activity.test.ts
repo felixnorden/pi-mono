@@ -62,9 +62,12 @@ interface ParkedRun {
 /** The shared Arrange: a real runtime, a gated run, and the ids a watch needs. */
 const parkedRun = async (): Promise<ParkedRun> => {
   const runtime = await openRuntime();
-  const result = await launch(
-    { kind: "single", agent: "deployer", task: "deploy it" },
-    { runtime, catalogue, host, waitMs: 10_000 },
+  const result = await runIn(
+    runtime,
+    launch(
+      { kind: "single", agent: "deployer", task: "deploy it" },
+      { runtime, catalogue, host, waitMs: 10_000 },
+    ),
   );
   const doc = await runtime.snapshot(RunDoc, result.view.runId);
   assert.ok(doc?.childConversationId !== null && doc?.childConversationId !== undefined);
@@ -266,9 +269,12 @@ it("an index observation pushes once per committed change", async () => {
     await observeSessionDoc(run.runtime, RunIndexDoc, recorded.sink);
     const before = recorded.values.length;
 
-    const second = await launch(
-      { kind: "single", agent: "deployer", task: "deploy again" },
-      { runtime: run.runtime, catalogue, host, waitMs: 100 },
+    const second = await runIn(
+      run.runtime,
+      launch(
+        { kind: "single", agent: "deployer", task: "deploy again" },
+        { runtime: run.runtime, catalogue, host, waitMs: 100 },
+      ),
     );
     await waitFor(() => recorded.values.length > before, "the index observation saw the new run");
     await new Promise((resolve) => setTimeout(resolve, 50));

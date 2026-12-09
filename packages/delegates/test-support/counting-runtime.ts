@@ -5,8 +5,9 @@ import type {
   JsonObject,
   SessionDocFamilyToken,
   SessionDocToken,
+  Tx,
 } from "@earendil-works/pi-durable";
-import { Array as EffectArray, Effect, Layer } from "effect";
+import { Array as EffectArray, Effect, Layer, Predicate } from "effect";
 import { DurableBridge, type HarnessClosed, type HarnessFailure } from "../src/runtime/bridge.ts";
 import { DurableHarness } from "../src/runtime/harness.ts";
 import { SessionCore } from "../src/runtime/handle.ts";
@@ -128,6 +129,89 @@ export const failingCommitHarness = (error: unknown = new Error("disk")): Failin
     }),
   ),
 });
+
+/** The request id a run input carries, when the value has one. */
+const requestIdOf = (input: unknown): string | undefined => {
+  if (!Predicate.isObject(input) || !("requestId" in input)) return undefined;
+  return typeof input.requestId === "string" ? input.requestId : undefined;
+};
+
+/** The released transaction with one call counted: the task a claim creates. */
+const countedTx = (tx: Tx, record: (requestId: string | undefined) => void): Tx =>
+  new Proxy(tx, {
+    get(target, property) {
+      if (property === "createTask") {
+        const createTask: Tx["createTask"] = (task, input, options) => {
+          record(requestIdOf(input));
+          return target.createTask(task, input, options);
+        };
+        return createTask;
+      }
+      const value = Reflect.get(target, property, target) as unknown;
+      return typeof value === "function"
+        ? (value as (...args: readonly unknown[]) => unknown).bind(target)
+        : value;
+    },
+  });
+
+export interface CountingCommitRuntime<R extends SessionRuntime> {
+  /** The same session, with only its borrowed committer replaced. */
+  readonly runtime: R;
+  /** Commits that created a task, by the request id they carried, in commit order. */
+  readonly claims: readonly string[];
+  /** Claims that created a task for one request. */
+  count(requestId: string): number;
+}
+
+/**
+ * A runtime whose borrowed committer is counted, for a fixture that drives a
+ * claim: `claimSingle` passes `runtime.harness.commit`, so the recording sits on
+ * the runtime value the caller holds, not on a service the graph builds.
+ *
+ * A commit counts as a claim only when its transaction created a task, so the
+ * claim that made the run counts once and a claim that reused one does not.
+ */
+export const countingCommitRuntime = <R extends SessionRuntime>(
+  runtime: R,
+): CountingCommitRuntime<R> => {
+  const claims: string[] = [];
+  const commit: DurableHarness["Service"]["commit"] = (change, context, options) =>
+    runtime.harness.commit(
+      (tx) =>
+        Promise.resolve(
+          change(
+            countedTx(tx, (requestId) => {
+              if (requestId !== undefined) claims.push(requestId);
+            }),
+          ),
+        ),
+      context,
+      options,
+    );
+  const harness = new Proxy(runtime.harness, {
+    get(target, property) {
+      if (property === "commit") return commit;
+      const value = Reflect.get(target, property, target) as unknown;
+      return typeof value === "function"
+        ? (value as (...args: readonly unknown[]) => unknown).bind(target)
+        : value;
+    },
+  });
+  const proxied = new Proxy(runtime, {
+    get(target, property) {
+      if (property === "harness") return harness;
+      const value = Reflect.get(target, property, target) as unknown;
+      return typeof value === "function"
+        ? (value as (...args: readonly unknown[]) => unknown).bind(target)
+        : value;
+    },
+  });
+  return {
+    runtime: proxied,
+    claims,
+    count: (requestId) => EffectArray.filter(claims, (claimed) => claimed === requestId).length,
+  };
+};
 
 export interface CountingRuntime {
   readonly runtime: SessionRuntime;

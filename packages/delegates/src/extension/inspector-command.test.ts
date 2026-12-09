@@ -46,7 +46,7 @@ import {
 import { OVERLAY_OPTIONS } from "../presentation/overlay.ts";
 import type { RequestNotice, SettleNotice } from "../presentation/wording.ts";
 import { DEFAULT_INSPECT_SHORTCUT } from "../presentation/shortcut.ts";
-import { openTestSession, type TestSession } from "../../test-support/seams.ts";
+import { openTestSession, runIn, type TestSession } from "../../test-support/seams.ts";
 import type { HandleAccessor } from "../runtime/handle.ts";
 
 const plainTheme = {
@@ -913,9 +913,12 @@ it("a publication repaints the open overlay", async () => {
 it("the action status line survives the push that settles the row", async () => {
   const stub = makeStubPi({ mode: "tui" });
   const runtime = await openRuntime();
-  const run = await launch(
-    { kind: "single", agent: "deployer", task: "deploy it" },
-    { runtime, catalogue: gatedCatalogue, host, waitMs: 10_000 },
+  const run = await runIn(
+    runtime,
+    launch(
+      { kind: "single", agent: "deployer", task: "deploy it" },
+      { runtime, catalogue: gatedCatalogue, host, waitMs: 10_000 },
+    ),
   );
   const runId = run.view.runId;
   const waiting = view([

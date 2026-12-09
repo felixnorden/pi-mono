@@ -10,7 +10,7 @@ import { statusOf } from "../domain/view.ts";
 import type { LogFields, LogLevel, LogSink } from "../runtime/log.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
 import { taskId as toTaskId } from "../domain/ids.ts";
-import { openTestSession, type TestSession } from "../../test-support/seams.ts";
+import { openTestSession, runIn, type TestSession } from "../../test-support/seams.ts";
 import { RETRY_RECONCILE_MS, startRetryObserver } from "./retry-observer.ts";
 import { Array as EffectArray } from "effect";
 
@@ -265,9 +265,12 @@ it("an observed throttle leaves one retry line and a persisted count", async () 
   const runtime = await open(recorder.sink);
   const observer = startRetryObserver({ runtime, log: recorder.sink });
   try {
-    const result = await launch(
-      { kind: "single", agent: "scout", task: "look" },
-      { runtime, catalogue: createCatalogue(), host, waitMs: 10_000 },
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "scout", task: "look" },
+        { runtime, catalogue: createCatalogue(), host, waitMs: 10_000 },
+      ),
     );
 
     const retries = EffectArray.filter(recorder.entries, (entry) => entry.code === "run.retry");

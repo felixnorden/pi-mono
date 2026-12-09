@@ -208,9 +208,12 @@ it.effect("building the owner publishes revision 1 with the session's rows", () 
     (runtime) =>
       Effect.gen(function* () {
         yield* Effect.promise(() =>
-          launch(
-            { kind: "single", agent: "scout", task: "look" },
-            { runtime, catalogue: createCatalogue(), host, waitMs: 10_000 },
+          runIn(
+            runtime,
+            launch(
+              { kind: "single", agent: "scout", task: "look" },
+              { runtime, catalogue: createCatalogue(), host, waitMs: 10_000 },
+            ),
           ),
         );
         const counted = countingRuntime(runtime);

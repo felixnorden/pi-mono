@@ -54,9 +54,12 @@ it("each reviewer gets a disposition row", async () => {
     storage: new MemoryStorage(),
   });
   try {
-    const result = await launch(
-      { kind: "review", reviewers, task: "review the diff" },
-      { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "review", reviewers, task: "review the diff" },
+        { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+      ),
     );
     const record = await runtime.snapshot(ReviewDoc, result.view.runId);
     assert.strictEqual(record?.reviewers.length, 3);
@@ -98,9 +101,12 @@ it("a reviewer that fails yields inconclusive", async () => {
     config: { ...DEFAULTS, laneCap: 1, sessionCeiling: 8, diagnostics: [] },
   });
   try {
-    const result = await launch(
-      { kind: "review", reviewers, task: "review the diff" },
-      { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "review", reviewers, task: "review the diff" },
+        { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+      ),
     );
     const record = await runtime.snapshot(ReviewDoc, result.view.runId);
     assert.strictEqual(record?.reviewers[1]?.disposition, "inconclusive");
@@ -118,9 +124,12 @@ it("a malformed answer is inconclusive and keeps the raw text", async () => {
     storage: new MemoryStorage(),
   });
   try {
-    const result = await launch(
-      { kind: "review", reviewers: reviewers.slice(0, 2), task: "review the diff" },
-      { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "review", reviewers: reviewers.slice(0, 2), task: "review the diff" },
+        { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+      ),
     );
     const record = await runtime.snapshot(ReviewDoc, result.view.runId);
     assert.deepStrictEqual(
@@ -186,9 +195,12 @@ it("dispositions survive a reopen", async () => {
       corpus(['{"disposition":"accepted"}', '{"disposition":"rejected"}']),
     ),
   });
-  const result = await launch(
-    { kind: "review", reviewers: reviewers.slice(0, 2), task: "review" },
-    { runtime: first, catalogue: createCatalogue(), host, waitMs: 20_000 },
+  const result = await runIn(
+    first,
+    launch(
+      { kind: "review", reviewers: reviewers.slice(0, 2), task: "review" },
+      { runtime: first, catalogue: createCatalogue(), host, waitMs: 20_000 },
+    ),
   );
   await first.close();
 
@@ -241,14 +253,17 @@ it("a detached review returns the group status without waiting", async () => {
     storage: new MemoryStorage(),
   });
   try {
-    const result = await launch(
-      {
-        kind: "review",
-        task: "review the diff",
-        reviewers: [{ agent: "reviewer" }, { agent: "reviewer" }],
-        execution: "detached",
-      },
-      { runtime, catalogue: createCatalogue(), host, waitMs: 5_000 },
+    const result = await runIn(
+      runtime,
+      launch(
+        {
+          kind: "review",
+          task: "review the diff",
+          reviewers: [{ agent: "reviewer" }, { agent: "reviewer" }],
+          execution: "detached",
+        },
+        { runtime, catalogue: createCatalogue(), host, waitMs: 5_000 },
+      ),
     );
     assert.notStrictEqual(result.view.status, "answered");
     assert.strictEqual(await runtime.snapshot(ReviewDoc, result.view.runId), undefined);
@@ -273,14 +288,17 @@ it("a review honours a reviewer's own budget", async () => {
     storage: new MemoryStorage(),
   });
   try {
-    const result = await launch(
-      {
-        kind: "review",
-        task: "review the diff",
-        maxTurns: 120,
-        reviewers: [{ agent: "reviewer", maxTurns: 40 }, { agent: "reviewer" }],
-      },
-      { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+    const result = await runIn(
+      runtime,
+      launch(
+        {
+          kind: "review",
+          task: "review the diff",
+          maxTurns: 120,
+          reviewers: [{ agent: "reviewer", maxTurns: 40 }, { agent: "reviewer" }],
+        },
+        { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+      ),
     );
     const parent = await runtime.snapshot(RunDoc, result.view.runId);
     const docs = [];

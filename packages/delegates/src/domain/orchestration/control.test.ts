@@ -95,9 +95,12 @@ it("steering a running child delivers the message", async () => {
     models: new HostModelAdapter(stubHostSource({ hold: () => hold.promise })),
   });
   try {
-    const result = await launch(
-      { kind: "single", agent: "scout", task: "look around" },
-      { ...deps(runtime), waitMs: 50 },
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "scout", task: "look around" },
+        { ...deps(runtime), waitMs: 50 },
+      ),
     );
     assert.strictEqual(result.view.status, "running");
     await control(
@@ -141,9 +144,12 @@ it("a steer without a message is refused and the session still reads", async () 
     models: new HostModelAdapter(stubHostSource({ text: "done" })),
   });
   try {
-    const result = await launch(
-      { kind: "single", agent: "scout", task: "look around" },
-      { ...deps(runtime), waitMs: 10_000 },
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "scout", task: "look around" },
+        { ...deps(runtime), waitMs: 10_000 },
+      ),
     );
     await rejects(
       control({ action: "steer", run: result.view.runId } as never, {
@@ -169,9 +175,12 @@ it("stopping ends the run as stopped and keeps its record", async () => {
     models: new HostModelAdapter(stubHostSource({ hang: true })),
   });
   try {
-    const result = await launch(
-      { kind: "single", agent: "scout", task: "look around" },
-      { ...deps(runtime), waitMs: 50 },
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "scout", task: "look around" },
+        { ...deps(runtime), waitMs: 50 },
+      ),
     );
     const stopped = await control(
       { action: "stop", run: result.view.runId },
@@ -206,9 +215,9 @@ it("a stopped run is not restarted by reopen", async () => {
     identity,
     models: new HostModelAdapter(stubHostSource({ hang: true })),
   });
-  const result = await launch(
-    { kind: "single", agent: "scout", task: "look around" },
-    { ...deps(first), waitMs: 50 },
+  const result = await runIn(
+    first,
+    launch({ kind: "single", agent: "scout", task: "look around" }, { ...deps(first), waitMs: 50 }),
   );
   await control(
     { action: "stop", run: result.view.runId },
@@ -238,16 +247,19 @@ it("resume restarts a stopped fanout and signals every child", async () => {
     models: new HostModelAdapter(stubHostSource({ hold: () => hold.promise })),
   });
   try {
-    const result = await launch(
-      {
-        kind: "fanout",
-        lane: "review",
-        agents: [
-          { agent: "scout", task: "first" },
-          { agent: "scout", task: "second" },
-        ],
-      },
-      { ...deps(runtime), waitMs: 50 },
+    const result = await runIn(
+      runtime,
+      launch(
+        {
+          kind: "fanout",
+          lane: "review",
+          agents: [
+            { agent: "scout", task: "first" },
+            { agent: "scout", task: "second" },
+          ],
+        },
+        { ...deps(runtime), waitMs: 50 },
+      ),
     );
     assert.strictEqual(result.view.children.length, 2);
     await control(
@@ -283,17 +295,20 @@ it("resume keeps answered fanout children and restarts the rest", async () => {
     models: new HostModelAdapter(source),
   });
   try {
-    const result = await launch(
-      {
-        kind: "fanout",
-        lane: "review",
-        agents: [
-          { agent: "scout", task: "first" },
-          { agent: "scout", task: "second" },
-          { agent: "scout", task: "third" },
-        ],
-      },
-      { ...deps(runtime), waitMs: 100 },
+    const result = await runIn(
+      runtime,
+      launch(
+        {
+          kind: "fanout",
+          lane: "review",
+          agents: [
+            { agent: "scout", task: "first" },
+            { agent: "scout", task: "second" },
+            { agent: "scout", task: "third" },
+          ],
+        },
+        { ...deps(runtime), waitMs: 100 },
+      ),
     );
     for (let i = 0; i < 400; i += 1) {
       const view = await runIn(runtime, viewRun(result.view.runId, runtime));
@@ -336,13 +351,16 @@ it("resume restarts a stopped review and rebuilds its dispositions", async () =>
     ),
   });
   try {
-    const result = await launch(
-      {
-        kind: "review",
-        reviewers: [{ agent: "reviewer" }, { agent: "reviewer" }],
-        task: "review the diff",
-      },
-      { ...deps(runtime), waitMs: 50 },
+    const result = await runIn(
+      runtime,
+      launch(
+        {
+          kind: "review",
+          reviewers: [{ agent: "reviewer" }, { agent: "reviewer" }],
+          task: "review the diff",
+        },
+        { ...deps(runtime), waitMs: 50 },
+      ),
     );
     await control(
       { action: "stop", run: result.view.runId },
@@ -388,9 +406,9 @@ it("an interrupted run resumes by itself after reopen", async () => {
     identity,
     models: new HostModelAdapter(stubHostSource({ hang: true })),
   });
-  const result = await launch(
-    { kind: "single", agent: "scout", task: "look around" },
-    { ...deps(first), waitMs: 50 },
+  const result = await runIn(
+    first,
+    launch({ kind: "single", agent: "scout", task: "look around" }, { ...deps(first), waitMs: 50 }),
   );
   const firstDoc = await first.snapshot(RunDoc, result.view.runId);
   await first.close();
@@ -417,9 +435,12 @@ it("resume continues a run stopped in this session", async () => {
     models: new HostModelAdapter(stubHostSource({ hold: () => hold.promise })),
   });
   try {
-    const result = await launch(
-      { kind: "single", agent: "scout", task: "look around" },
-      { ...deps(runtime), waitMs: 50 },
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "scout", task: "look around" },
+        { ...deps(runtime), waitMs: 50 },
+      ),
     );
     const doc = await runtime.snapshot(RunDoc, result.view.runId);
     const childId = doc!.childConversationId;
@@ -452,9 +473,12 @@ it("resume refuses a live run without waiting", async () => {
     log: { write: (_level, code) => entries.push({ code }) },
   });
   try {
-    const result = await launch(
-      { kind: "single", agent: "scout", task: "look around" },
-      { ...deps(runtime), waitMs: 50 },
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "scout", task: "look around" },
+        { ...deps(runtime), waitMs: 50 },
+      ),
     );
     assert.strictEqual(result.view.status, "running");
     entries.length = 0;
@@ -484,9 +508,12 @@ it("resume refuses a finished run naming its status", async () => {
     models: new HostModelAdapter(stubHostSource()),
   });
   try {
-    const result = await launch(
-      { kind: "single", agent: "scout", task: "look around" },
-      { ...deps(runtime), waitMs: 10_000 },
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "scout", task: "look around" },
+        { ...deps(runtime), waitMs: 10_000 },
+      ),
     );
     await rejects(
       control(
@@ -508,16 +535,19 @@ it("steering one fanout child uses its child run id", async () => {
     models: new HostModelAdapter(stubHostSource({ hold: () => hold.promise })),
   });
   try {
-    const result = await launch(
-      {
-        kind: "fanout",
-        lane: "review",
-        agents: [
-          { agent: "scout", task: "first" },
-          { agent: "scout", task: "second" },
-        ],
-      },
-      { ...deps(runtime), waitMs: 50 },
+    const result = await runIn(
+      runtime,
+      launch(
+        {
+          kind: "fanout",
+          lane: "review",
+          agents: [
+            { agent: "scout", task: "first" },
+            { agent: "scout", task: "second" },
+          ],
+        },
+        { ...deps(runtime), waitMs: 50 },
+      ),
     );
     const childRunId = result.view.children[0]?.runId;
     assert.ok(childRunId !== undefined);
@@ -565,9 +595,12 @@ it("steering a run with a missing toolkit name names the alternatives", async ()
     models: new HostModelAdapter(stubHostSource()),
   });
   try {
-    const result = await launch(
-      { kind: "single", agent: "scout", task: "look around" },
-      { ...deps(runtime), waitMs: 10_000 },
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "scout", task: "look around" },
+        { ...deps(runtime), waitMs: 10_000 },
+      ),
     );
     const doc = await runtime.snapshot(RunDoc, result.view.runId);
     await runtime.harness.commit(async (tx) => {
@@ -602,9 +635,12 @@ it("a refused resume records the names that no longer resolve", async () => {
     log: sink,
   });
   try {
-    const result = await launch(
-      { kind: "single", agent: "scout", task: "look around" },
-      { ...deps(runtime), waitMs: 50 },
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "scout", task: "look around" },
+        { ...deps(runtime), waitMs: 50 },
+      ),
     );
     await control(
       { action: "stop", run: result.view.runId },
@@ -648,16 +684,19 @@ it("control missing check reads no child runs", async () => {
     models: new HostModelAdapter(stubHostSource({ hold: () => hold.promise })),
   });
   try {
-    const result = await launch(
-      {
-        kind: "fanout",
-        lane: "review",
-        agents: [
-          { agent: "scout", task: "first" },
-          { agent: "scout", task: "second" },
-        ],
-      },
-      { ...deps(runtime), waitMs: 50 },
+    const result = await runIn(
+      runtime,
+      launch(
+        {
+          kind: "fanout",
+          lane: "review",
+          agents: [
+            { agent: "scout", task: "first" },
+            { agent: "scout", task: "second" },
+          ],
+        },
+        { ...deps(runtime), waitMs: 50 },
+      ),
     );
     const first = result.view.children[0]?.runId;
     const second = result.view.children[1]?.runId;
@@ -711,9 +750,12 @@ it("a control wait timeout is logged and a settled wait is not", async () => {
     log: { write: (_level, code, fields = {}) => entries.push({ code, fields }) },
   });
   try {
-    const result = await launch(
-      { kind: "single", agent: "scout", task: "look around" },
-      { ...deps(runtime), waitMs: 50 },
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "scout", task: "look around" },
+        { ...deps(runtime), waitMs: 50 },
+      ),
     );
     const runId = result.view.runId;
     entries.length = 0;
@@ -768,9 +810,12 @@ it("a steer refuses a run whose declared skill was deleted", async () => {
       approval: { gates: [] },
       skills: ["alpha"],
     });
-    const result = await launch(
-      { kind: "single", agent: "tester", task: "look" },
-      { ...deps(runtime), catalogue: createCatalogue([definition]), waitMs: 10_000 },
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "tester", task: "look" },
+        { ...deps(runtime), catalogue: createCatalogue([definition]), waitMs: 10_000 },
+      ),
     );
     await removePath(join(root, "alpha", "SKILL.md"));
     await Effect.runPromise(runtime.skills.reload);
@@ -851,9 +896,12 @@ const askTwice = {
 it("answer commits the answer and wakes the parked call", async () => {
   const runtime = await openAsker(askOnce);
   try {
-    const launched = await launch(
-      { kind: "single", agent: "asker", task: "deploy it" },
-      { runtime, catalogue: askCatalogue, host, waitMs: 5_000 },
+    const launched = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "asker", task: "deploy it" },
+        { runtime, catalogue: askCatalogue, host, waitMs: 5_000 },
+      ),
     );
     assert.strictEqual(launched.view.status, "waiting");
     const request = launched.view.requests[0];
@@ -884,9 +932,12 @@ it("stop cancels the parked request and logs it once", async () => {
   };
   const runtime = await openAsker(askOnce, undefined, log);
   try {
-    const launched = await launch(
-      { kind: "single", agent: "asker", task: "deploy it" },
-      { runtime, catalogue: askCatalogue, host, waitMs: 5_000 },
+    const launched = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "asker", task: "deploy it" },
+        { runtime, catalogue: askCatalogue, host, waitMs: 5_000 },
+      ),
     );
     assert.strictEqual(launched.view.status, "waiting");
     const request = launched.view.requests[0];
@@ -918,9 +969,12 @@ it("stop cancels the parked request and logs it once", async () => {
 it("the answer returns the child's next request", async () => {
   const runtime = await openAsker(askTwice);
   try {
-    const launched = await launch(
-      { kind: "single", agent: "asker", task: "deploy it" },
-      { runtime, catalogue: askCatalogue, host, waitMs: 5_000 },
+    const launched = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "asker", task: "deploy it" },
+        { runtime, catalogue: askCatalogue, host, waitMs: 5_000 },
+      ),
     );
     const first = launched.view.requests[0];
     assert.ok(first !== undefined);
@@ -942,9 +996,12 @@ it("the answer returns the child's next request", async () => {
 it("the answer addressed by a child run id returns at its next request", async () => {
   const runtime = await openAsker(askTwice);
   try {
-    const launched = await launch(
-      { kind: "fanout", lane: "default", agents: [{ agent: "asker", task: "deploy it" }] },
-      { runtime, catalogue: askCatalogue, host, waitMs: 5_000 },
+    const launched = await runIn(
+      runtime,
+      launch(
+        { kind: "fanout", lane: "default", agents: [{ agent: "asker", task: "deploy it" }] },
+        { runtime, catalogue: askCatalogue, host, waitMs: 5_000 },
+      ),
     );
     const childRunId = launched.view.children[0]?.runId;
     const first = launched.view.requests[0];
@@ -976,9 +1033,12 @@ it("the answer text names the next request or falls back to the status", () => {
 it("a second answer is refused", async () => {
   const runtime = await openAsker(askOnce);
   try {
-    const launched = await launch(
-      { kind: "single", agent: "asker", task: "deploy it" },
-      { runtime, catalogue: askCatalogue, host, waitMs: 5_000 },
+    const launched = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "asker", task: "deploy it" },
+        { runtime, catalogue: askCatalogue, host, waitMs: 5_000 },
+      ),
     );
     const request = launched.view.requests[0] as string;
     await runIn(
@@ -1008,9 +1068,12 @@ it("a second answer is refused", async () => {
 it("decline cancels the request without waiting", async () => {
   const runtime = await openAsker(askOnce);
   try {
-    const launched = await launch(
-      { kind: "single", agent: "asker", task: "deploy it" },
-      { runtime, catalogue: askCatalogue, host, waitMs: 5_000 },
+    const launched = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "asker", task: "deploy it" },
+        { runtime, catalogue: askCatalogue, host, waitMs: 5_000 },
+      ),
     );
     const request = launched.view.requests[0] as string;
 
@@ -1221,9 +1284,12 @@ it("an answer outside the options leaves the request pending", async () => {
   };
   const runtime = await openAsker(strict);
   try {
-    const launched = await launch(
-      { kind: "single", agent: "asker", task: "deploy it" },
-      { runtime, catalogue: askCatalogue, host, waitMs: 5_000 },
+    const launched = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "asker", task: "deploy it" },
+        { runtime, catalogue: askCatalogue, host, waitMs: 5_000 },
+      ),
     );
     const request = launched.view.requests[0];
     assert.ok(request !== undefined, jsonText(launched.view));
@@ -1301,9 +1367,12 @@ it("control decodes the new actions", () => {
 it("stop cancels the run's pending requests", async () => {
   const runtime = await openAsker(askOnce);
   try {
-    const launched = await launch(
-      { kind: "single", agent: "asker", task: "deploy it" },
-      { runtime, catalogue: askCatalogue, host, waitMs: 5_000 },
+    const launched = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "asker", task: "deploy it" },
+        { runtime, catalogue: askCatalogue, host, waitMs: 5_000 },
+      ),
     );
     const request = launched.view.requests[0] as string;
 
@@ -1324,9 +1393,12 @@ it("an expired request renders no waiting text", async () => {
   let now = 1_000;
   const runtime = await openAsker(askOnce, () => now);
   try {
-    const launched = await launch(
-      { kind: "single", agent: "asker", task: "deploy it" },
-      { runtime, catalogue: askCatalogue, host, waitMs: 5_000 },
+    const launched = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "asker", task: "deploy it" },
+        { runtime, catalogue: askCatalogue, host, waitMs: 5_000 },
+      ),
     );
     const request = launched.view.requests[0];
     assert.ok(request !== undefined, jsonText(launched.view));
@@ -1347,9 +1419,12 @@ it("an expired request renders no waiting text", async () => {
 it("status names the waiting request", async () => {
   const runtime = await openAsker(askOnce);
   try {
-    const launched = await launch(
-      { kind: "single", agent: "asker", task: "deploy it" },
-      { runtime, catalogue: askCatalogue, host, waitMs: 5_000 },
+    const launched = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "asker", task: "deploy it" },
+        { runtime, catalogue: askCatalogue, host, waitMs: 5_000 },
+      ),
     );
     const request = launched.view.requests[0] as string;
     const run = await runIn(runtime, viewRun(launched.view.runId, runtime));
@@ -1412,9 +1487,12 @@ it("resume refuses a budget that does not raise the recorded budget", async () =
     ),
   });
   try {
-    const result = await launch(
-      { kind: "single", agent: "scout", task: "look", maxTurns: 1 },
-      { ...deps(runtime), waitMs: 10_000 },
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "scout", task: "look", maxTurns: 1 },
+        { ...deps(runtime), waitMs: 10_000 },
+      ),
     );
     assert.strictEqual(result.view.status, "failed");
     const before = await runtime.snapshot(RunDoc, result.view.runId);
@@ -1451,16 +1529,19 @@ it("resume refuses a group that carries a budget", async () => {
     models: new HostModelAdapter(stubHostSource({ hold: () => hold.promise })),
   });
   try {
-    const result = await launch(
-      {
-        kind: "fanout",
-        lane: "review",
-        agents: [
-          { agent: "scout", task: "first" },
-          { agent: "scout", task: "second" },
-        ],
-      },
-      { ...deps(runtime), waitMs: 50 },
+    const result = await runIn(
+      runtime,
+      launch(
+        {
+          kind: "fanout",
+          lane: "review",
+          agents: [
+            { agent: "scout", task: "first" },
+            { agent: "scout", task: "second" },
+          ],
+        },
+        { ...deps(runtime), waitMs: 50 },
+      ),
     );
     await control(
       { action: "stop", run: result.view.runId },
@@ -1498,9 +1579,12 @@ it("a resume that cannot add rounds is refused naming the ceiling", async () => 
     models: new HostModelAdapter(stubHostSource({ text: "clamped", hold: () => hold.promise })),
   });
   try {
-    const result = await launch(
-      { kind: "single", agent: "scout", task: "look", maxTurns: 400 },
-      { ...deps(runtime), waitMs: 50 },
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "scout", task: "look", maxTurns: 400 },
+        { ...deps(runtime), waitMs: 50 },
+      ),
     );
     await control(
       { action: "stop", run: result.view.runId },
@@ -1542,9 +1626,12 @@ it("a resume above the ceiling clamps when the run recorded less than the ceilin
     models: new HostModelAdapter(stubHostSource({ text: "clamped", hold: () => hold.promise })),
   });
   try {
-    const result = await launch(
-      { kind: "single", agent: "scout", task: "look", maxTurns: 5 },
-      { ...deps(runtime), waitMs: 50 },
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "scout", task: "look", maxTurns: 5 },
+        { ...deps(runtime), waitMs: 50 },
+      ),
     );
     await control(
       { action: "stop", run: result.view.runId },
@@ -1574,9 +1661,12 @@ it("a resume falls back to the stored input when the run document recorded no bu
     ),
   });
   try {
-    const result = await launch(
-      { kind: "single", agent: "scout", task: "look", maxTurns: 1 },
-      { ...deps(runtime), waitMs: 10_000 },
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "scout", task: "look", maxTurns: 1 },
+        { ...deps(runtime), waitMs: 10_000 },
+      ),
     );
     const runId = result.view.runId;
     const before = await runtime.snapshot(RunDoc, runId);
@@ -1621,9 +1711,12 @@ it("a resume without a budget leaves the reused child's agent document unchanged
     models: new HostModelAdapter(stubHostSource({ text: "answered", hold: () => hold.promise })),
   });
   try {
-    const result = await launch(
-      { kind: "single", agent: "scout", task: "look", maxTurns: 5 },
-      { ...deps(runtime), waitMs: 50 },
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "scout", task: "look", maxTurns: 5 },
+        { ...deps(runtime), waitMs: 50 },
+      ),
     );
     const before = await runtime.snapshot(RunDoc, result.view.runId);
     const childId = before?.childConversationId;
@@ -1661,9 +1754,12 @@ it("a chained resume takes its baseline from the budget the previous resume wrot
     ),
   });
   try {
-    const result = await launch(
-      { kind: "single", agent: "scout", task: "walk", maxTurns: 1 },
-      { ...deps(runtime), waitMs: 10_000 },
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "scout", task: "walk", maxTurns: 1 },
+        { ...deps(runtime), waitMs: 10_000 },
+      ),
     );
     const runId = result.view.runId;
     const doc = await runtime.snapshot(RunDoc, runId);

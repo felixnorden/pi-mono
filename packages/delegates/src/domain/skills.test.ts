@@ -221,7 +221,10 @@ it("an unknown skill name fails before any run is claimed", async () => {
   try {
     const definition = tester(["gamma"]);
     await rejects(
-      launch({ kind: "single", agent: "tester", task: "look" }, launchDeps(runtime, definition)),
+      runIn(
+        runtime,
+        launch({ kind: "single", agent: "tester", task: "look" }, launchDeps(runtime, definition)),
+      ),
       (error: unknown) =>
         Schema.is(ToolkitUnresolved)(error) &&
         EffectString.includes(error.message, "gamma") &&
@@ -287,9 +290,12 @@ it("a child prompt lists only its declared skills", async () => {
   const source = stubHostSource({ text: "ok" });
   const runtime = await openWithSource(await identityFor("s-1"), [root], source);
   try {
-    const result = await launch(
-      { kind: "single", agent: "tester", task: "look" },
-      launchDeps(runtime, tester(["alpha"])),
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "tester", task: "look" },
+        launchDeps(runtime, tester(["alpha"])),
+      ),
     );
     assert.strictEqual(result.view.status, "answered");
     const prompt = source.requests[0]?.systemPrompt ?? "";
@@ -307,9 +313,12 @@ it("a skill marked disable-model-invocation is omitted from the prompt", async (
   const source = stubHostSource({ text: "ok" });
   const runtime = await openWithSource(await identityFor("s-1"), [root], source);
   try {
-    const result = await launch(
-      { kind: "single", agent: "tester", task: "look" },
-      launchDeps(runtime, tester(["alpha", "gamma"])),
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "tester", task: "look" },
+        launchDeps(runtime, tester(["alpha", "gamma"])),
+      ),
     );
     assert.strictEqual(result.view.status, "answered");
     const prompt = source.requests[0]?.systemPrompt ?? "";
@@ -324,9 +333,12 @@ it("the toolkit document records the names and no bodies", async () => {
   const root = await skillRoot(["alpha"]);
   const runtime = await openRuntime(await identityFor("s-1"), [root]);
   try {
-    const result = await launch(
-      { kind: "single", agent: "tester", task: "look" },
-      launchDeps(runtime, tester(["alpha"])),
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "tester", task: "look" },
+        launchDeps(runtime, tester(["alpha"])),
+      ),
     );
     const doc = await runtime.snapshot(RunDoc, result.view.runId);
     const childId = doc!.childConversationId!;
@@ -396,9 +408,12 @@ it("a reopened session sees the new skill and keeps declared names", async () =>
   let runId = "";
   let childId = 0;
   try {
-    const result = await launch(
-      { kind: "single", agent: "tester", task: "look" },
-      launchDeps(first, tester(["alpha"])),
+    const result = await runIn(
+      first,
+      launch(
+        { kind: "single", agent: "tester", task: "look" },
+        launchDeps(first, tester(["alpha"])),
+      ),
     );
     runId = result.view.runId;
     const doc = await first.snapshot(RunDoc, runId);
@@ -433,9 +448,12 @@ it("a viewer resolves the skills section from its own registry", async () => {
   const first = await openPersistent(identity, [root]);
   let childId = 0;
   try {
-    const result = await launch(
-      { kind: "single", agent: "tester", task: "look" },
-      launchDeps(first, tester(["alpha"])),
+    const result = await runIn(
+      first,
+      launch(
+        { kind: "single", agent: "tester", task: "look" },
+        launchDeps(first, tester(["alpha"])),
+      ),
     );
     const doc = await first.snapshot(RunDoc, result.view.runId);
     childId = doc!.childConversationId!;
@@ -472,9 +490,12 @@ it("a skill deleted after open joins the view's missing list", async () => {
   const root = await skillRoot(["alpha"]);
   const runtime = await openRuntime(await identityFor("s-1"), [root]);
   try {
-    const result = await launch(
-      { kind: "single", agent: "tester", task: "look" },
-      launchDeps(runtime, tester(["alpha"])),
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "tester", task: "look" },
+        launchDeps(runtime, tester(["alpha"])),
+      ),
     );
     await removePath(join(root, "alpha", "SKILL.md"));
     await Effect.runPromise(runtime.skills.reload);

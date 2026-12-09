@@ -116,9 +116,12 @@ const openRuntime = async (
   });
 
 const parkedRun = async (runtime: Awaited<ReturnType<typeof openTestSession>>) => {
-  const result = await launch(
-    { kind: "single", agent: "deployer", task: "deploy it" },
-    { runtime, catalogue, host, waitMs: 10_000 },
+  const result = await runIn(
+    runtime,
+    launch(
+      { kind: "single", agent: "deployer", task: "deploy it" },
+      { runtime, catalogue, host, waitMs: 10_000 },
+    ),
   );
   return result.view;
 };
@@ -299,16 +302,19 @@ it("a partial wake reports the ended task and wakes the rest", async () => {
     ),
   });
   try {
-    const result = await launch(
-      {
-        kind: "fanout",
-        lane: "deploy",
-        agents: [
-          { agent: "deployer", task: "first deploy" },
-          { agent: "deployer", task: "second deploy" },
-        ],
-      },
-      { runtime, catalogue, host, waitMs: 10_000 },
+    const result = await runIn(
+      runtime,
+      launch(
+        {
+          kind: "fanout",
+          lane: "deploy",
+          agents: [
+            { agent: "deployer", task: "first deploy" },
+            { agent: "deployer", task: "second deploy" },
+          ],
+        },
+        { runtime, catalogue, host, waitMs: 10_000 },
+      ),
     );
     const key = gateKey(result.view.runId, "deploy");
     const pending = await waitForGateTasks(runtime, key, 2);
@@ -531,16 +537,19 @@ it("only the child at a gate is reported waiting", async () => {
     ),
   });
   try {
-    const result = await launch(
-      {
-        kind: "fanout",
-        lane: "deploy",
-        agents: [
-          { agent: "deployer", task: "deploy it" },
-          { agent: "scout", task: "look around" },
-        ],
-      },
-      { runtime, catalogue, host, waitMs: 10_000 },
+    const result = await runIn(
+      runtime,
+      launch(
+        {
+          kind: "fanout",
+          lane: "deploy",
+          agents: [
+            { agent: "deployer", task: "deploy it" },
+            { agent: "scout", task: "look around" },
+          ],
+        },
+        { runtime, catalogue, host, waitMs: 10_000 },
+      ),
     );
     const pending = await waitForGateTasks(runtime, gateKey(result.view.runId, "deploy"), 1);
     assert.deepStrictEqual(pending.childRunIds, [`${result.view.runId}:child:0`]);
@@ -575,16 +584,19 @@ it("every task parked on one gate is signaled", async () => {
     ),
   });
   try {
-    const result = await launch(
-      {
-        kind: "fanout",
-        lane: "deploy",
-        agents: [
-          { agent: "deployer", task: "first deploy" },
-          { agent: "deployer", task: "second deploy" },
-        ],
-      },
-      { runtime, catalogue, host, waitMs: 10_000 },
+    const result = await runIn(
+      runtime,
+      launch(
+        {
+          kind: "fanout",
+          lane: "deploy",
+          agents: [
+            { agent: "deployer", task: "first deploy" },
+            { agent: "deployer", task: "second deploy" },
+          ],
+        },
+        { runtime, catalogue, host, waitMs: 10_000 },
+      ),
     );
     const pending = await waitForGateTasks(runtime, gateKey(result.view.runId, "deploy"), 2);
     assert.strictEqual(pending.taskIds.length, 2);
@@ -661,9 +673,12 @@ it("a decision after the gate deadline is refused", async () => {
 it("a fanout child's gate belongs to the parent run and can be approved", async () => {
   const runtime = await openRuntime(true);
   try {
-    const result = await launch(
-      { kind: "fanout", lane: "deploy", agents: [{ agent: "deployer", task: "deploy it" }] },
-      { runtime, catalogue, host, waitMs: 10_000 },
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "fanout", lane: "deploy", agents: [{ agent: "deployer", task: "deploy it" }] },
+        { runtime, catalogue, host, waitMs: 10_000 },
+      ),
     );
     assert.strictEqual(result.view.status, "waiting");
     assert.deepStrictEqual(result.view.gates, ["deploy"]);
@@ -705,16 +720,19 @@ it("each fanout child settles on its own gate", async () => {
     ),
   });
   try {
-    const result = await launch(
-      {
-        kind: "fanout",
-        lane: "deploy",
-        agents: [
-          { agent: "deployer", task: "deploy it" },
-          { agent: "releaser", task: "release it" },
-        ],
-      },
-      { runtime, catalogue, host, waitMs: 10_000 },
+    const result = await runIn(
+      runtime,
+      launch(
+        {
+          kind: "fanout",
+          lane: "deploy",
+          agents: [
+            { agent: "deployer", task: "deploy it" },
+            { agent: "releaser", task: "release it" },
+          ],
+        },
+        { runtime, catalogue, host, waitMs: 10_000 },
+      ),
     );
     const parent = result.view.runId;
     const deployGate = gateKey(parent, "deploy");

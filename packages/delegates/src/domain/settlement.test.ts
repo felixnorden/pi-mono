@@ -7,7 +7,7 @@ import { stubHostSource, type StubHostOptions } from "../../test-support/stub-mo
 import { HostModelAdapter } from "../runtime/models.ts";
 import { DEFAULTS, type DelegatesConfig } from "../runtime/config.ts";
 import type { LogFields, LogLevel, LogSink } from "../runtime/log.ts";
-import { openTestSession, type TestSession } from "../../test-support/seams.ts";
+import { openTestSession, runIn, type TestSession } from "../../test-support/seams.ts";
 import { createCatalogue } from "./definitions.ts";
 import { launch, type HostDefaults } from "./orchestration/launch.ts";
 import { RunDoc } from "./run-records.ts";
@@ -47,9 +47,12 @@ const open = async (
 };
 
 const launchScout = (runtime: TestSession, waitMs = 10_000) =>
-  launch(
-    { kind: "single", agent: "scout", task: "look" },
-    { runtime, catalogue: createCatalogue(), host, waitMs },
+  runIn(
+    runtime,
+    launch(
+      { kind: "single", agent: "scout", task: "look" },
+      { runtime, catalogue: createCatalogue(), host, waitMs },
+    ),
   );
 
 it("every failure reason has a remedy and the set is closed", () => {

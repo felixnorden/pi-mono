@@ -3,9 +3,10 @@
 import { AgentDoc, MemoryStorage } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { assert, it } from "@effect/vitest";
-import { Array as EffectArray, Schema, String as EffectString } from "effect";
+import { Array as EffectArray, Effect, Schema, String as EffectString } from "effect";
 import { makeTempDir } from "../../../test-support/platform.ts";
 import { rejects } from "../../../test-support/assertions.ts";
+import { countingCommitRuntime } from "../../../test-support/counting-runtime.ts";
 import { stubHostSource, type StubModelSource } from "../../../test-support/stub-model-source.ts";
 import { waitFor } from "../../../test-support/wait.ts";
 import { createCatalogue, defineAgent } from "../definitions.ts";
@@ -15,9 +16,16 @@ import { CODING_EXTENSION } from "../names.ts";
 import { control } from "./control.ts";
 import { HostModelAdapter } from "../../runtime/models.ts";
 import type { LogFields, LogLevel, LogSink } from "../../runtime/log.ts";
+import { requestId } from "../../runtime/bridge.ts";
 import { type SessionRuntime } from "../../runtime/session.ts";
 
-import { HostModelMissing, launch, type HostDefaults } from "./launch.ts";
+import {
+  HostModelMissing,
+  launch,
+  requestForIdentity,
+  type HostDefaults,
+  type LaunchRequest,
+} from "./launch.ts";
 import { openTestSession, runIn, type TestSession } from "../../../test-support/seams.ts";
 
 const host: HostDefaults = {
@@ -86,14 +94,17 @@ it("a launch fails before task creation when the host model is empty", async () 
   const runtime = await open(sink);
   try {
     await rejects(
-      launch(
-        { kind: "single", agent: "scout", task: "look" },
-        {
-          runtime,
-          catalogue,
-          host: { model: { provider: "", modelId: "" }, thinkingLevel: "low" },
-          waitMs: 5_000,
-        },
+      runIn(
+        runtime,
+        launch(
+          { kind: "single", agent: "scout", task: "look" },
+          {
+            runtime,
+            catalogue,
+            host: { model: { provider: "", modelId: "" }, thinkingLevel: "low" },
+            waitMs: 5_000,
+          },
+        ),
       ),
       (error: unknown) =>
         Schema.is(HostModelMissing)(error) &&
@@ -119,7 +130,10 @@ it("a timeout and a gate are logged with the run id, and settled is not", async 
   const timed = recordingSink();
   const slow = await open(timed.sink, { hang: true });
   try {
-    const result = await launch({ kind: "single", agent: "scout", task: "slow" }, deps(slow, 50));
+    const result = await runIn(
+      slow,
+      launch({ kind: "single", agent: "scout", task: "slow" }, deps(slow, 50)),
+    );
     const waits = EffectArray.filter(timed.entries, (entry) =>
       EffectString.startsWith(entry.code, "wait."),
     );
@@ -137,9 +151,9 @@ it("a timeout and a gate are logged with the run id, and settled is not", async 
     toolCall: { name: "bash", arguments: { command: "echo deploy" } },
   });
   try {
-    const parked = await launch(
-      { kind: "single", agent: "deployer", task: "deploy it" },
-      deps(gatedRuntime, 10_000),
+    const parked = await runIn(
+      gatedRuntime,
+      launch({ kind: "single", agent: "deployer", task: "deploy it" }, deps(gatedRuntime, 10_000)),
     );
     assert.strictEqual(parked.view.status, "waiting");
     const waits = EffectArray.filter(gated.entries, (entry) =>
@@ -160,7 +174,7 @@ it("a timeout and a gate are logged with the run id, and settled is not", async 
   const answered = recordingSink();
   const done = await open(answered.sink, { text: "done" });
   try {
-    await launch({ kind: "single", agent: "scout", task: "look" }, deps(done));
+    await runIn(done, launch({ kind: "single", agent: "scout", task: "look" }, deps(done)));
     assert.deepStrictEqual(
       EffectArray.filter(answered.entries, (entry) => EffectString.startsWith(entry.code, "wait.")),
       [],
@@ -173,7 +187,10 @@ it("a timeout and a gate are logged with the run id, and settled is not", async 
 it("a timed-out wait launch marks its run for one settle notice", async () => {
   const slow = await open(undefined, { hang: true });
   try {
-    const timed = await launch({ kind: "single", agent: "scout", task: "slow" }, deps(slow, 50));
+    const timed = await runIn(
+      slow,
+      launch({ kind: "single", agent: "scout", task: "slow" }, deps(slow, 50)),
+    );
     assert.notStrictEqual(timed.view.status, "answered");
     const doc = await slow.snapshot(RunDoc, timed.view.runId);
     assert.strictEqual(doc?.noticePending, true);
@@ -183,9 +200,12 @@ it("a timed-out wait launch marks its run for one settle notice", async () => {
 
   const detachedRuntime = await open(undefined, { hang: true });
   try {
-    const detached = await launch(
-      { kind: "single", agent: "scout", task: "slow", execution: "detached" },
-      deps(detachedRuntime),
+    const detached = await runIn(
+      detachedRuntime,
+      launch(
+        { kind: "single", agent: "scout", task: "slow", execution: "detached" },
+        deps(detachedRuntime),
+      ),
     );
     const doc = await detachedRuntime.snapshot(RunDoc, detached.view.runId);
     assert.strictEqual(doc?.noticePending, true);
@@ -195,7 +215,10 @@ it("a timed-out wait launch marks its run for one settle notice", async () => {
 
   const done = await open(undefined, { text: "done" });
   try {
-    const answered = await launch({ kind: "single", agent: "scout", task: "look" }, deps(done));
+    const answered = await runIn(
+      done,
+      launch({ kind: "single", agent: "scout", task: "look" }, deps(done)),
+    );
     assert.strictEqual(answered.view.status, "answered");
     const doc = await done.snapshot(RunDoc, answered.view.runId);
     assert.strictEqual(doc?.noticePending, false);
@@ -209,9 +232,12 @@ it("a cancelled launch logs aborted and ends stopped", async () => {
   const runtime = await open(sink, { hang: true });
   try {
     const controller = new AbortController();
-    const pending = launch(
-      { kind: "single", agent: "scout", task: "slow" },
-      { ...deps(runtime), signal: controller.signal },
+    const pending = runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "scout", task: "slow" },
+        { ...deps(runtime), signal: controller.signal },
+      ),
     );
     // oxlint-disable-next-line effecttsgo/global-timers -- the abort fires after real time in an `async` test
     setTimeout(() => controller.abort(), 25);
@@ -238,9 +264,12 @@ it("a detached single launch returns before the child answers", async () => {
   const source = stubHostSource({ text: "late answer", hold: () => held, holdAt: [1] });
   const runtime = await open(undefined, { source });
   try {
-    const result = await launch(
-      { kind: "single", agent: "scout", task: "look", execution: "detached" },
-      deps(runtime),
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "scout", task: "look", execution: "detached" },
+        deps(runtime),
+      ),
     );
     assert.strictEqual(result.view.answer, null);
     assert.ok(
@@ -272,9 +301,12 @@ it("a detached launch arms no deadline and writes no wait line", async () => {
   const { sink, entries } = recordingSink();
   const runtime = await open(sink, { source });
   try {
-    const result = await launch(
-      { kind: "single", agent: "scout", task: "look", execution: "detached" },
-      deps(runtime),
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "scout", task: "look", execution: "detached" },
+        deps(runtime),
+      ),
     );
     await waitFor(() => source.active === 1, "the child generation started while held");
     release();
@@ -302,21 +334,27 @@ it("an absent execution and execution wait share one request identity", async ()
   const source = stubHostSource({ text: "ok", hold: () => held, holdAt: [1] });
   const runtime = await open(undefined, { source });
   try {
-    const first = launch({ kind: "single", agent: "scout", task: "look" }, deps(runtime));
+    const first = runIn(
+      runtime,
+      launch({ kind: "single", agent: "scout", task: "look" }, deps(runtime)),
+    );
     await waitFor(
       async () => ((await runtime.snapshot(RunIndexDoc))?.runIds.length ?? 0) === 1,
       "the first run is claimed",
     );
-    const second = launch(
-      { kind: "single", agent: "scout", task: "look", execution: "wait" },
-      deps(runtime),
+    const second = runIn(
+      runtime,
+      launch({ kind: "single", agent: "scout", task: "look", execution: "wait" }, deps(runtime)),
     );
     release();
     const [absent, waited] = await Promise.all([first, second]);
     assert.strictEqual(absent.view.runId, waited.view.runId);
     assert.deepStrictEqual((await runtime.snapshot(RunIndexDoc))?.runIds, [absent.view.runId]);
 
-    const third = await launch({ kind: "single", agent: "scout", task: "look" }, deps(runtime));
+    const third = await runIn(
+      runtime,
+      launch({ kind: "single", agent: "scout", task: "look" }, deps(runtime)),
+    );
     assert.notStrictEqual(third.view.runId, absent.view.runId);
     assert.ok(EffectString.endsWith(third.view.runId, "#2"), third.view.runId);
   } finally {
@@ -324,14 +362,42 @@ it("an absent execution and execution wait share one request identity", async ()
   }
 });
 
+it("two concurrent launches of one request commit one run", async () => {
+  const session = await open(undefined, { text: "ok" });
+  const commits = countingCommitRuntime(session);
+  const runtime = commits.runtime;
+  try {
+    const request: LaunchRequest = { kind: "single", agent: "scout", task: "look" };
+    const identity = requestId(runtime.sessionId, requestForIdentity(request));
+    const [first, second] = await runIn(
+      runtime,
+      Effect.all([launch(request, deps(runtime)), launch(request, deps(runtime))], {
+        concurrency: 2,
+      }),
+    );
+    // One claim created the run; the other reused it, so the window did not widen.
+    assert.strictEqual(commits.count(identity), 1);
+    assert.strictEqual(first.view.runId, second.view.runId);
+    assert.deepStrictEqual((await session.snapshot(RunIndexDoc))?.runIds, [first.view.runId]);
+  } finally {
+    await session.close();
+  }
+});
+
 it("a detached and a wait launch of one request are two runs", async () => {
   const runtime = await open(undefined, { text: "ok" });
   try {
-    const detached = await launch(
-      { kind: "single", agent: "scout", task: "look", execution: "detached" },
-      deps(runtime),
+    const detached = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "scout", task: "look", execution: "detached" },
+        deps(runtime),
+      ),
     );
-    const waited = await launch({ kind: "single", agent: "scout", task: "look" }, deps(runtime));
+    const waited = await runIn(
+      runtime,
+      launch({ kind: "single", agent: "scout", task: "look" }, deps(runtime)),
+    );
     assert.notStrictEqual(detached.view.runId, waited.view.runId);
     const index = await runtime.snapshot(RunIndexDoc);
     assert.deepStrictEqual(
@@ -351,7 +417,10 @@ it("a detached and a wait launch of one request are two runs", async () => {
 it("a request without execution still waits for the answer", async () => {
   const runtime = await open(undefined, { text: "hello" });
   try {
-    const result = await launch({ kind: "single", agent: "scout", task: "look" }, deps(runtime));
+    const result = await runIn(
+      runtime,
+      launch({ kind: "single", agent: "scout", task: "look" }, deps(runtime)),
+    );
     assert.strictEqual(result.view.status, "answered");
     assert.strictEqual(result.text, "hello");
   } finally {
@@ -363,7 +432,10 @@ it("a detached launch refuses an unknown definition before claiming", async () =
   const runtime = await open(undefined, { text: "ok" });
   try {
     await rejects(
-      launch({ kind: "single", agent: "nope", task: "x", execution: "detached" }, deps(runtime)),
+      runIn(
+        runtime,
+        launch({ kind: "single", agent: "nope", task: "x", execution: "detached" }, deps(runtime)),
+      ),
       (error: unknown) => error instanceof Error && EffectString.includes(error.message, "nope"),
     );
     assert.deepStrictEqual((await runtime.snapshot(RunIndexDoc))?.runIds ?? [], []);
@@ -378,9 +450,9 @@ const childAgentOf = async (runtime: TestSession, childId: number) =>
 it("a request budget reaches the conversation and the document", async () => {
   const runtime = await open(undefined, { text: "ok" });
   try {
-    const result = await launch(
-      { kind: "single", agent: "scout", task: "look", maxTurns: 60 },
-      deps(runtime),
+    const result = await runIn(
+      runtime,
+      launch({ kind: "single", agent: "scout", task: "look", maxTurns: 60 }, deps(runtime)),
     );
     const doc = await runtime.snapshot(RunDoc, result.view.runId);
     assert.strictEqual(doc?.maxTurns, 60);
@@ -396,21 +468,27 @@ it("a definition budget applies and a request budget overrides it", async () => 
   const runtime = await open(undefined, { text: "ok" });
   const budgeted = createCatalogue([defineAgent({ ...scoutDefinition, maxTurns: 100 })]);
   try {
-    const fromDefinition = await launch(
-      { kind: "single", agent: "scout", task: "look" },
-      { runtime, catalogue: budgeted, host, waitMs: 5_000 },
+    const fromDefinition = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "scout", task: "look" },
+        { runtime, catalogue: budgeted, host, waitMs: 5_000 },
+      ),
     );
     assert.strictEqual((await runtime.snapshot(RunDoc, fromDefinition.view.runId))?.maxTurns, 100);
 
-    const fromRequest = await launch(
-      { kind: "single", agent: "scout", task: "look", maxTurns: 60 },
-      { runtime, catalogue: budgeted, host, waitMs: 5_000 },
+    const fromRequest = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "scout", task: "look", maxTurns: 60 },
+        { runtime, catalogue: budgeted, host, waitMs: 5_000 },
+      ),
     );
     assert.strictEqual((await runtime.snapshot(RunDoc, fromRequest.view.runId))?.maxTurns, 60);
 
-    const fromDefault = await launch(
-      { kind: "single", agent: "scout", task: "another" },
-      deps(runtime),
+    const fromDefault = await runIn(
+      runtime,
+      launch({ kind: "single", agent: "scout", task: "another" }, deps(runtime)),
     );
     assert.strictEqual((await runtime.snapshot(RunDoc, fromDefault.view.runId))?.maxTurns, 120);
   } finally {
@@ -424,9 +502,9 @@ it("a turn-limit launch names the budget and points at resume", async () => {
     toolCall: { name: "read", arguments: { path: "x" } },
   });
   try {
-    const result = await launch(
-      { kind: "single", agent: "scout", task: "look", maxTurns: 1 },
-      deps(runtime),
+    const result = await runIn(
+      runtime,
+      launch({ kind: "single", agent: "scout", task: "look", maxTurns: 1 }, deps(runtime)),
     );
     assert.strictEqual(result.view.status, "failed");
     assert.strictEqual(

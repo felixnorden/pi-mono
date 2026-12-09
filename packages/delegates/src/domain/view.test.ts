@@ -176,9 +176,12 @@ it("status reports one row per child and lane counts", async () => {
       agent: "scout",
       task: `task ${index}`,
     }));
-    const result = await launch(
-      { kind: "fanout", lane: "review", agents },
-      { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "fanout", lane: "review", agents },
+        { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+      ),
     );
     const run = await runIn(runtime, viewRun(result.view.runId, runtime));
     assert.deepStrictEqual(
@@ -259,9 +262,12 @@ it("a run with a missing toolkit name reports the diagnostic", async () => {
     models: new HostModelAdapter(stubHostSource()),
   });
   try {
-    const result = await launch(
-      { kind: "single", agent: "scout", task: "look" },
-      { runtime, catalogue: createCatalogue(), host, waitMs: 10_000 },
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "scout", task: "look" },
+        { runtime, catalogue: createCatalogue(), host, waitMs: 10_000 },
+      ),
     );
     const doc = await runtime.snapshot(RunDoc, result.view.runId);
     const childId = doc!.childConversationId as never;
@@ -403,9 +409,12 @@ it("a fanout with six children builds one resolver", async () => {
       agent: "scout",
       task: `task ${index}`,
     }));
-    const result = await launch(
-      { kind: "fanout", lane: "review", agents },
-      { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "fanout", lane: "review", agents },
+        { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+      ),
     );
     const spied = snapshotSpy(runtime);
     const session = await runIn(runtime, viewSession(spied.runtime));
@@ -445,19 +454,25 @@ it("the session view makes one pass over the run index", async () => {
   const runtime = await openView({ harness: counted.layer });
   try {
     for (let index = 0; index < 3; index += 1) {
-      await launch(
-        { kind: "single", agent: "scout", task: `task ${index}` },
-        { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+      await runIn(
+        runtime,
+        launch(
+          { kind: "single", agent: "scout", task: `task ${index}` },
+          { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+        ),
       );
     }
     for (let index = 0; index < 2; index += 1) {
-      await launch(
-        {
-          kind: "review",
-          task: `review ${index}`,
-          reviewers: [{ agent: "reviewer" }, { agent: "reviewer" }],
-        },
-        { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+      await runIn(
+        runtime,
+        launch(
+          {
+            kind: "review",
+            task: `review ${index}`,
+            reviewers: [{ agent: "reviewer" }, { agent: "reviewer" }],
+          },
+          { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+        ),
       );
     }
 
@@ -731,9 +746,12 @@ it("the status text shows a run's mode except for single", () => {
 it("a launched run row names its child conversation", async () => {
   const runtime = await openView();
   try {
-    const result = await launch(
-      { kind: "single", agent: "scout", task: "look" },
-      { runtime, catalogue: createCatalogue(), host, waitMs: 10_000 },
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "scout", task: "look" },
+        { runtime, catalogue: createCatalogue(), host, waitMs: 10_000 },
+      ),
     );
     const row = await runIn(runtime, viewRun(result.view.runId, runtime));
     const doc = await runtime.snapshot(RunDoc, result.view.runId);
@@ -747,16 +765,19 @@ it("a launched run row names its child conversation", async () => {
 it("a fanout child row names its own child conversation", async () => {
   const runtime = await openView();
   try {
-    const result = await launch(
-      {
-        kind: "fanout",
-        lane: "review",
-        agents: [
-          { agent: "scout", task: "first" },
-          { agent: "scout", task: "second" },
-        ],
-      },
-      { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+    const result = await runIn(
+      runtime,
+      launch(
+        {
+          kind: "fanout",
+          lane: "review",
+          agents: [
+            { agent: "scout", task: "first" },
+            { agent: "scout", task: "second" },
+          ],
+        },
+        { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+      ),
     );
     const row = await runIn(runtime, viewRun(result.view.runId, runtime));
     assert.strictEqual(row.children.length, 2);
@@ -780,9 +801,12 @@ it("a run row names its task and a missing conversation stays nullable", async (
     assert.strictEqual(row.conversationId, null);
     assert.strictEqual(row.taskId, null);
 
-    const result = await launch(
-      { kind: "single", agent: "scout", task: "look" },
-      { runtime, catalogue: createCatalogue(), host, waitMs: 10_000 },
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "scout", task: "look" },
+        { runtime, catalogue: createCatalogue(), host, waitMs: 10_000 },
+      ),
     );
     const launched = await runIn(runtime, viewRun(result.view.runId, runtime));
     const doc = await runtime.snapshot(RunDoc, result.view.runId);

@@ -1,10 +1,12 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
-import type { ConversationId, Task, TaskOptions, Tx } from "@earendil-works/pi-durable";
+import type { ConversationId, Task, TaskOptions } from "@earendil-works/pi-durable";
 import { Array as EffectArray, Effect, Match, Schema } from "effect";
 import type { SessionRuntime } from "../../runtime/session.ts";
 import { DurableHarness } from "../../runtime/harness.ts";
-import { requestId } from "../../runtime/bridge.ts";
+import { CommitService, type Committer } from "../../runtime/commit.ts";
+import { operationContext } from "../../runtime/context.ts";
+import { requestId, type HarnessClosed, type HarnessFailure } from "../../runtime/bridge.ts";
 import {
   AgentDefinition,
   availableDefinitionNames,
@@ -130,8 +132,11 @@ export class WorkflowTooLarge extends Schema.TaggedError<
 
 const EMPTY_APPROVAL = { gates: [] } as const;
 
-const validateToolkit = (definition: AgentDefinition, deps: LaunchDeps): Promise<unknown> =>
-  Effect.runPromise(
+const validateToolkit = (
+  definition: AgentDefinition,
+  deps: LaunchDeps,
+): Effect.Effect<void, never> =>
+  Effect.orDie(
     bindToolkit(
       definition,
       resolverFor({
@@ -140,19 +145,19 @@ const validateToolkit = (definition: AgentDefinition, deps: LaunchDeps): Promise
         presence: deps.runtime.mcpPresence,
       }),
     ),
-  );
+  ).pipe(Effect.asVoid);
 
 /** Plans one single request and records a missing host model before it can claim a run. */
-const planFor = async (request: SingleRequest, deps: LaunchDeps): Promise<RunPlan> => {
-  try {
-    return await Effect.runPromise(planLaunch(request, deps.catalogue, deps.host));
-  } catch (error) {
-    if (Schema.is(HostModelMissing)(error)) {
-      deps.runtime.log.write("error", "launch.host_model_missing", { agent: request.agent });
-    }
-    throw error;
-  }
-};
+const planFor = (request: SingleRequest, deps: LaunchDeps): Effect.Effect<RunPlan, never> =>
+  planLaunch(request, deps.catalogue, deps.host).pipe(
+    Effect.catchTag("HostModelMissing", (error) =>
+      Effect.sync(() => {
+        deps.runtime.log.write("error", "launch.host_model_missing", { agent: request.agent });
+      }).pipe(Effect.andThen(Effect.fail(error))),
+    ),
+    // A refusal the caller reads as a thrown error, exactly as the promise form rejected.
+    Effect.orDie,
+  );
 
 const fillHost = (definition: AgentDefinition, host: HostDefaults): AgentDefinition => ({
   ...definition,
@@ -291,35 +296,40 @@ export const textFor = (view: RunView): string =>
     Match.exhaustive,
   );
 
-const finish = async (
+const finish = (
   runId: string,
-  runtime: SessionRuntime,
-  waitMs: number,
-  signal: AbortSignal | undefined,
-): Promise<LaunchResult> => {
-  const runDoc = await runtime.snapshot(RunDoc, runId);
-  if (runDoc?.taskId === undefined || runDoc.taskId === null) {
-    throw new Error(`Run ${runId} did not record its task.`);
-  }
-  const taskId = runDoc.taskId;
-  const outcome = await waitForRun(
-    { runtime, timers: runtime.timers },
-    { runId, taskId, waitMs, ...(signal === undefined ? {} : { signal }) },
-  );
-  if (outcome !== "settled") runtime.log.write("info", `wait.${outcome}`, { runId });
-  if (outcome === "aborted") {
-    await runtime.run((context) => runtime.harness.abortTask(toTaskId(taskId), context));
-    await runtime.run((context) => runtime.harness.waitForTask(toTaskId(taskId), context));
-  }
-  const view = await Effect.runPromise(
-    viewRun(runId, runtime).pipe(
-      Effect.provideService(DurableHarness, DurableHarness.make(runtime.harness, runtime.bridge)),
-    ),
-  );
-  // The caller keeps a run id for an unfinished run, so its settlement must reach it.
-  if (!isTerminalStatus(view.status)) await recordNoticePending(runtime, runId);
-  return { view, text: textFor(view) };
-};
+  deps: LaunchDeps,
+): Effect.Effect<LaunchResult, never, DurableHarness> =>
+  Effect.gen(function* () {
+    const harness = yield* DurableHarness;
+    const runDoc = yield* Effect.promise(() => deps.runtime.snapshot(RunDoc, runId));
+    if (runDoc?.taskId === undefined || runDoc.taskId === null) {
+      throw new Error(`Run ${runId} did not record its task.`);
+    }
+    const taskId = runDoc.taskId;
+    const outcome = yield* Effect.promise(() =>
+      waitForRun(
+        { runtime: deps.runtime, timers: deps.runtime.timers },
+        {
+          runId,
+          taskId,
+          waitMs: deps.waitMs,
+          ...(deps.signal === undefined ? {} : { signal: deps.signal }),
+        },
+      ),
+    );
+    if (outcome !== "settled") deps.runtime.log.write("info", `wait.${outcome}`, { runId });
+    if (outcome === "aborted") {
+      yield* Effect.orDie(harness.abortTask(toTaskId(taskId)));
+      yield* Effect.orDie(harness.waitForTask(toTaskId(taskId)));
+    }
+    const view = yield* viewRun(runId, deps.runtime);
+    // The caller keeps a run id for an unfinished run, so its settlement must reach it.
+    if (!isTerminalStatus(view.status)) {
+      yield* Effect.promise(() => recordNoticePending(deps.runtime, runId));
+    }
+    return { view, text: textFor(view) };
+  });
 
 /** One child's budget: child level, request level, definition, then the config default. */
 const budgetOf = (input: {
@@ -345,52 +355,44 @@ export const awaitChildren = (
   runId: string,
   count: number,
   boundMs: number = DETACHED_ADMIT_MS,
-): Promise<void> =>
-  Effect.runPromise(
-    Effect.gen(function* () {
-      const deadline = runtime.now() + boundMs;
-      while (runtime.now() < deadline) {
-        const doc = yield* Effect.promise(() => runtime.snapshot(RunDoc, runId));
-        if ((doc?.childRunIds.length ?? 0) >= count) return;
-        // The wait arms the injected timer, so the loop sees the same clock the
-        // rest of the domain does; interrupting the fiber clears it.
-        yield* Effect.callback<void>((resume) => {
-          const handle = runtime.timers.setTimeout(() => resume(Effect.void), 10);
-          return Effect.sync(() => runtime.timers.clearTimeout(handle));
-        });
-      }
-    }),
-  );
+): Effect.Effect<void> =>
+  Effect.gen(function* () {
+    const deadline = runtime.now() + boundMs;
+    while (runtime.now() < deadline) {
+      const doc = yield* Effect.promise(() => runtime.snapshot(RunDoc, runId));
+      if ((doc?.childRunIds.length ?? 0) >= count) return;
+      // The wait arms the injected timer, so the loop sees the same clock the
+      // rest of the domain does; interrupting the fiber clears it.
+      yield* Effect.callback<void>((resume) => {
+        const handle = runtime.timers.setTimeout(() => resume(Effect.void), 10);
+        return Effect.sync(() => runtime.timers.clearTimeout(handle));
+      });
+    }
+  });
 
 /**
  * Wait enters the frozen wait unchanged; detached returns the opening view at
  * claim, or once a group's children exist so the view names one row per child.
  */
-const afterClaim = async (
+const afterClaim = (
   execution: Execution | undefined,
   runId: string,
   deps: LaunchDeps,
   children: number = 0,
-): Promise<LaunchResult> => {
-  if (execution !== "detached") return finish(runId, deps.runtime, deps.waitMs, deps.signal);
-  if (children > 0) {
-    await awaitChildren(
-      deps.runtime,
-      runId,
-      children,
-      Math.min(deps.waitMs > 0 ? deps.waitMs : DETACHED_ADMIT_MS, DETACHED_ADMIT_MS),
-    );
-  }
-  const view = await Effect.runPromise(
-    viewRun(runId, deps.runtime).pipe(
-      Effect.provideService(
-        DurableHarness,
-        DurableHarness.make(deps.runtime.harness, deps.runtime.bridge),
-      ),
-    ),
-  );
-  return { view, text: textFor(view) };
-};
+): Effect.Effect<LaunchResult, never, DurableHarness> =>
+  Effect.gen(function* () {
+    if (execution !== "detached") return yield* finish(runId, deps);
+    if (children > 0) {
+      yield* awaitChildren(
+        deps.runtime,
+        runId,
+        children,
+        Math.min(deps.waitMs > 0 ? deps.waitMs : DETACHED_ADMIT_MS, DETACHED_ADMIT_MS),
+      );
+    }
+    const view = yield* viewRun(runId, deps.runtime);
+    return { view, text: textFor(view) };
+  });
 
 /** A codemode definition accepts workflow launches only. */
 const assertWorkflowOnly = (agent: string, definition: AgentDefinition): void => {
@@ -422,8 +424,11 @@ const assertScriptSize = (script: string): void => {
 };
 
 /** Launches one agent, waits under the soft deadline and returns its view. */
-export const launch = async (request: LaunchRequest, deps: LaunchDeps): Promise<LaunchResult> =>
-  Match.value(request).pipe(
+export const launch = Effect.fn("launch")(function* (
+  request: LaunchRequest,
+  deps: LaunchDeps,
+): Effect.fn.Return<LaunchResult, never, DurableHarness | CommitService> {
+  return yield* Match.value(request).pipe(
     Match.discriminators("kind")({
       single: (r) => launchSingle(r, deps, { lane: "default", mode: "single" }),
       fanout: (r) => launchFanout(r, deps),
@@ -436,6 +441,7 @@ export const launch = async (request: LaunchRequest, deps: LaunchDeps): Promise<
     }),
     Match.exhaustive,
   );
+});
 
 export interface SingleClaimRequest {
   readonly runTask: Task<RunInput, RunState, RunResult, Record<never, never>>;
@@ -465,122 +471,143 @@ export interface SingleClaim {
   readonly taskId: number;
 }
 
-/** One commit claims the run, creates its task and writes the run document. */
-export type ClaimCommit = <T>(change: (tx: Tx) => T | Promise<T>) => Promise<T>;
-
 /**
  * The one single-run write set: `launch()` and the script's `launch` tool both
  * call it, so neither duplicates the claim, the task, the document or the index.
  */
-export const claimSingle = async (
-  commit: ClaimCommit,
+export const claimSingle = (
+  committer: Committer,
   request: SingleClaimRequest,
-): Promise<SingleClaim> =>
-  commit(async (tx) => {
-    const seed = {
-      definition: request.input.definition.name,
-      lane: request.input.lane,
-      mode: request.mode,
-      ...(request.execution === undefined ? {} : { execution: request.execution }),
-      ...(request.parent === undefined ? {} : { parentRunId: request.parent.runId }),
-    };
-    const claimed = await claimLaunch(tx, {
-      requestId: request.input.requestId,
-      definition: request.input.definition.name,
-      lane: request.input.lane,
-      seed,
-    });
-    if (claimed.reuseTaskId !== undefined) {
-      return { runId: claimed.runId, attempt: claimed.attempt, taskId: claimed.reuseTaskId };
-    }
+): Effect.Effect<SingleClaim, HarnessClosed | HarnessFailure, CommitService> =>
+  Effect.gen(function* () {
+    const commit = yield* CommitService;
+    // The claim carries the caller's abort signal, so it is cancelled with the effect that asked.
+    const signal = yield* Effect.abortSignal;
+    const context = operationContext(signal);
+    return yield* commit.commit(
+      committer,
+      context,
+      Effect.fnUntraced(function* (tx) {
+        const seed = {
+          definition: request.input.definition.name,
+          lane: request.input.lane,
+          mode: request.mode,
+          ...(request.execution === undefined ? {} : { execution: request.execution }),
+          ...(request.parent === undefined ? {} : { parentRunId: request.parent.runId }),
+        };
+        const claimed = yield* Effect.promise(() =>
+          claimLaunch(tx.released, {
+            requestId: request.input.requestId,
+            definition: request.input.definition.name,
+            lane: request.input.lane,
+            seed,
+          }),
+        );
+        if (claimed.reuseTaskId !== undefined) {
+          return {
+            runId: claimed.runId,
+            attempt: claimed.attempt,
+            taskId: claimed.reuseTaskId,
+          };
+        }
 
-    const gateRunId = request.parent?.runId ?? claimed.runId;
-    const input: RunInput = {
-      ...request.input,
-      runId: claimed.runId,
-      gateRunId,
-      attempt: claimed.attempt,
-      submissionKey: `${claimed.runId}:task`,
-    };
-    const taskId = await tx.createTask(request.runTask, input, {
-      ownership: request.ownership,
-      conversationId: request.conversationId,
-    });
-    const doc = await tx.doc(RunDoc, claimed.runId, seed);
-    doc.requestedAgent = request.requestedAgent;
-    doc.task = input.task;
-    doc.requestId = input.requestId;
-    doc.attempt = claimed.attempt;
-    doc.taskId = taskId;
-    doc.gateRunId = gateRunId;
-    doc.maxTurns = input.maxTurns;
-    if (request.parent !== undefined) {
-      doc.parentRunId = request.parent.runId;
-      const parentDoc = await tx.doc(RunDoc, request.parent.runId, {
-        definition: request.parent.definition,
-        lane: request.parent.lane,
-        mode: request.parent.mode,
-      });
-      if (!parentDoc.childRunIds.includes(claimed.runId)) parentDoc.childRunIds.push(claimed.runId);
-    }
-    if (request.index) {
-      const index = await tx.doc(RunIndexDoc);
-      if (!index.runIds.includes(claimed.runId)) index.runIds.push(claimed.runId);
-    }
-    return { runId: claimed.runId, attempt: claimed.attempt, taskId };
-  });
+        const gateRunId = request.parent?.runId ?? claimed.runId;
+        const input: RunInput = {
+          ...request.input,
+          runId: claimed.runId,
+          gateRunId,
+          attempt: claimed.attempt,
+          submissionKey: `${claimed.runId}:task`,
+        };
+        const taskId = yield* tx.createTask(request.runTask, input, {
+          ownership: request.ownership,
+          conversationId: request.conversationId,
+        });
+        const doc = yield* tx.doc(RunDoc, claimed.runId, seed);
+        doc.requestedAgent = request.requestedAgent;
+        doc.task = input.task;
+        doc.requestId = input.requestId;
+        doc.attempt = claimed.attempt;
+        doc.taskId = taskId;
+        doc.gateRunId = gateRunId;
+        doc.maxTurns = input.maxTurns;
+        if (request.parent !== undefined) {
+          doc.parentRunId = request.parent.runId;
+          const parentDoc = yield* tx.doc(RunDoc, request.parent.runId, {
+            definition: request.parent.definition,
+            lane: request.parent.lane,
+            mode: request.parent.mode,
+          });
+          if (!parentDoc.childRunIds.includes(claimed.runId)) {
+            parentDoc.childRunIds.push(claimed.runId);
+          }
+        }
+        if (request.index) {
+          const index = yield* tx.doc(RunIndexDoc);
+          if (!index.runIds.includes(claimed.runId)) index.runIds.push(claimed.runId);
+        }
+        return { runId: claimed.runId, attempt: claimed.attempt, taskId };
+      }),
+    );
+  }).pipe(Effect.scoped);
 
-const launchSingle = async (
+const launchSingle = (
   request: SingleRequest,
   deps: LaunchDeps,
   options: { readonly lane: string; readonly mode: RunMode },
-): Promise<LaunchResult> => {
-  // Strip unknown fields and name the owner-only ones before planning or hashing the request.
-  const resolved: SingleRequest =
-    request.definition === undefined
-      ? request
-      : { ...request, definition: decodeInlineDefinition(request.definition) };
-  const plan = await planFor(resolved, deps);
-  if (options.mode === "workflow") {
-    assertWorkflowEnabled(request.agent, plan.definition);
-    assertScriptSize(request.task);
-  } else {
-    assertWorkflowOnly(request.agent, plan.definition);
-  }
-  await validateToolkit(plan.definition, deps);
-  const identity = requestId(deps.runtime.sessionId, requestForIdentity(resolved));
-  const lane = options.lane;
-  const maxTurns = resolveMaxTurns({
-    ...(resolved.maxTurns === undefined ? {} : { request: resolved.maxTurns }),
-    ...(plan.definition.maxTurns === undefined ? {} : { definition: plan.definition.maxTurns }),
-    configDefault: deps.runtime.config.maxTurns,
-    ceiling: deps.runtime.config.maxTurnsCeiling,
+): Effect.Effect<LaunchResult, never, DurableHarness | CommitService> =>
+  Effect.gen(function* () {
+    // Strip unknown fields and name the owner-only ones before planning or hashing the request.
+    const resolved: SingleRequest =
+      request.definition === undefined
+        ? request
+        : { ...request, definition: decodeInlineDefinition(request.definition) };
+    const plan = yield* planFor(resolved, deps);
+    if (options.mode === "workflow") {
+      assertWorkflowEnabled(request.agent, plan.definition);
+      assertScriptSize(request.task);
+    } else {
+      assertWorkflowOnly(request.agent, plan.definition);
+    }
+    yield* validateToolkit(plan.definition, deps);
+    const identity = requestId(deps.runtime.sessionId, requestForIdentity(resolved));
+    const lane = options.lane;
+    const maxTurns = resolveMaxTurns({
+      ...(resolved.maxTurns === undefined ? {} : { request: resolved.maxTurns }),
+      ...(plan.definition.maxTurns === undefined ? {} : { definition: plan.definition.maxTurns }),
+      configDefault: deps.runtime.config.maxTurns,
+      ceiling: deps.runtime.config.maxTurnsCeiling,
+    });
+
+    const claim = yield* Effect.orDie(
+      claimSingle(
+        // A delegating closure, never the borrowed member: `Harness.commit` reads `this`.
+        (change, context, commitOptions) =>
+          deps.runtime.harness.commit(change, deps.context ?? context, commitOptions),
+        {
+          runTask: deps.runtime.tasks.run,
+          input: {
+            requestId: identity,
+            definition: plan.definition,
+            task: request.task,
+            host: deps.host,
+            lane,
+            maxTurns,
+          },
+          requestedAgent: request.agent,
+          conversationId: deps.runtime.root.id,
+          ownership: { kind: "conversation" },
+          mode: options.mode,
+          ...(request.execution === undefined ? {} : { execution: request.execution }),
+          index: true,
+        },
+      ),
+    );
+
+    return yield* afterClaim(request.execution, claim.runId, deps);
   });
 
-  const claim = await deps.runtime.run((context) =>
-    claimSingle((change) => deps.runtime.harness.commit(change, deps.context ?? context), {
-      runTask: deps.runtime.tasks.run,
-      input: {
-        requestId: identity,
-        definition: plan.definition,
-        task: request.task,
-        host: deps.host,
-        lane,
-        maxTurns,
-      },
-      requestedAgent: request.agent,
-      conversationId: deps.runtime.root.id,
-      ownership: { kind: "conversation" },
-      mode: options.mode,
-      ...(request.execution === undefined ? {} : { execution: request.execution }),
-      index: true,
-    }),
-  );
-
-  return afterClaim(request.execution, claim.runId, deps);
-};
-
-const startGroup = async (
+const startGroup = (
   request: LaunchRequest,
   deps: LaunchDeps,
   group: {
@@ -592,120 +619,143 @@ const startGroup = async (
     readonly review: boolean;
     readonly label: string;
   },
-): Promise<LaunchResult> => {
-  const identity = requestId(
-    deps.runtime.sessionId,
-    requestForIdentity(request as LaunchRequest & { readonly execution?: Execution }),
-  );
-  const execution = "execution" in request ? request.execution : undefined;
-  const seed = {
-    definition: group.definition,
-    lane: group.lane,
-    mode: group.mode,
-    ...(execution === undefined ? {} : { execution }),
-  };
+): Effect.Effect<LaunchResult, never, DurableHarness | CommitService> =>
+  Effect.gen(function* () {
+    const commit = yield* CommitService;
+    const identity = requestId(
+      deps.runtime.sessionId,
+      requestForIdentity(request as LaunchRequest & { readonly execution?: Execution }),
+    );
+    const execution = "execution" in request ? request.execution : undefined;
+    const seed = {
+      definition: group.definition,
+      lane: group.lane,
+      mode: group.mode,
+      ...(execution === undefined ? {} : { execution }),
+    };
+    // The claim carries the caller's abort signal, so it is cancelled with the effect that asked.
+    const claim = yield* Effect.gen(function* () {
+      const signal = yield* Effect.abortSignal;
+      const context = operationContext(signal);
+      return yield* commit.commit(
+        // A delegating closure, never the borrowed member: `Harness.commit` reads `this`.
+        (change, commitContext, commitOptions) =>
+          deps.runtime.harness.commit(change, deps.context ?? commitContext, commitOptions),
+        context,
+        Effect.fnUntraced(function* (tx) {
+          const claimed = yield* Effect.promise(() =>
+            claimLaunch(tx.released, {
+              requestId: identity,
+              definition: group.definition,
+              lane: group.lane,
+              seed,
+            }),
+          );
+          if (claimed.reuseTaskId !== undefined) return claimed;
 
-  const claim = await deps.runtime.run((context) =>
-    deps.runtime.harness.commit(async (tx) => {
-      const claimed = await claimLaunch(tx, {
-        requestId: identity,
-        definition: group.definition,
-        lane: group.lane,
-        seed,
-      });
-      if (claimed.reuseTaskId !== undefined) return claimed;
+          const input: FanoutInput = {
+            runId: claimed.runId,
+            lane: group.lane,
+            children: group.children,
+            host: deps.host,
+            maxTurns: deps.runtime.config.maxTurns,
+            ...(execution === undefined ? {} : { execution }),
+            policy: group.policy,
+            review: group.review,
+          };
+          const taskId = yield* tx.createTask(deps.runtime.tasks.fanout, input, {
+            ownership: { kind: "conversation" },
+            conversationId: deps.runtime.root.id,
+          });
+          const doc = yield* tx.doc(RunDoc, claimed.runId, seed);
+          doc.execution = execution ?? "wait";
+          doc.requestedAgent = group.lane;
+          doc.task = `${group.label}: ${group.children.length} children`;
+          doc.requestId = identity;
+          doc.attempt = claimed.attempt;
+          doc.taskId = taskId;
+          doc.gateRunId = claimed.runId;
+          const index = yield* tx.doc(RunIndexDoc);
+          if (!index.runIds.includes(claimed.runId)) index.runIds.push(claimed.runId);
+          return claimed;
+        }),
+      );
+    }).pipe(Effect.scoped, Effect.orDie);
 
-      const input: FanoutInput = {
-        runId: claimed.runId,
-        lane: group.lane,
-        children: group.children,
-        host: deps.host,
-        maxTurns: deps.runtime.config.maxTurns,
-        ...(execution === undefined ? {} : { execution }),
-        policy: group.policy,
-        review: group.review,
-      };
-      const taskId = await tx.createTask(deps.runtime.tasks.fanout, input, {
-        ownership: { kind: "conversation" },
-        conversationId: deps.runtime.root.id,
-      });
-      const doc = await tx.doc(RunDoc, claimed.runId, seed);
-      doc.execution = execution ?? "wait";
-      doc.requestedAgent = group.lane;
-      doc.task = `${group.label}: ${group.children.length} children`;
-      doc.requestId = identity;
-      doc.attempt = claimed.attempt;
-      doc.taskId = taskId;
-      doc.gateRunId = claimed.runId;
-      const index = await tx.doc(RunIndexDoc);
-      if (!index.runIds.includes(claimed.runId)) index.runIds.push(claimed.runId);
-      return claimed;
-    }, deps.context ?? context),
-  );
-
-  return afterClaim(execution, claim.runId, deps, group.children.length);
-};
-
-const launchFanout = async (request: FanoutRequest, deps: LaunchDeps): Promise<LaunchResult> => {
-  const children: FanoutChild[] = [];
-  for (const entry of request.agents) {
-    const plan = await planFor({ kind: "single", agent: entry.agent, task: entry.task }, deps);
-    assertWorkflowOnly(entry.agent, plan.definition);
-    await validateToolkit(plan.definition, deps);
-    children.push({
-      agent: entry.agent,
-      task: entry.task,
-      definition: plan.definition,
-      maxTurns: budgetOf({
-        child: entry.maxTurns,
-        request: request.maxTurns,
-        definition: plan.definition,
-        deps,
-      }),
-    });
-  }
-  return startGroup(request, deps, {
-    lane: request.lane,
-    definition: "fanout",
-    mode: "fanout",
-    children,
-    policy: request.policy ?? "allSettled",
-    review: false,
-    label: "fanout",
+    return yield* afterClaim(execution, claim.runId, deps, group.children.length);
   });
-};
 
-const launchReview = async (request: ReviewRequest, deps: LaunchDeps): Promise<LaunchResult> => {
-  const children: FanoutChild[] = [];
-  for (const reviewer of request.reviewers) {
-    const plan = await planFor({ kind: "single", agent: reviewer.agent, task: request.task }, deps);
-    assertWorkflowOnly(reviewer.agent, plan.definition);
-    await validateToolkit(plan.definition, deps);
-    children.push({
-      agent: reviewer.agent,
-      task: request.task,
-      definition: {
-        ...plan.definition,
-        prompt: {
-          ...plan.definition.prompt,
-          role: `${plan.definition.prompt.role}\n\n${REVIEW_INSTRUCTION}`,
+const launchFanout = (
+  request: FanoutRequest,
+  deps: LaunchDeps,
+): Effect.Effect<LaunchResult, never, DurableHarness | CommitService> =>
+  Effect.gen(function* () {
+    const children: FanoutChild[] = [];
+    for (const entry of request.agents) {
+      const plan = yield* planFor({ kind: "single", agent: entry.agent, task: entry.task }, deps);
+      assertWorkflowOnly(entry.agent, plan.definition);
+      yield* validateToolkit(plan.definition, deps);
+      children.push({
+        agent: entry.agent,
+        task: entry.task,
+        definition: plan.definition,
+        maxTurns: budgetOf({
+          child: entry.maxTurns,
+          request: request.maxTurns,
+          definition: plan.definition,
+          deps,
+        }),
+      });
+    }
+    return yield* startGroup(request, deps, {
+      lane: request.lane,
+      definition: "fanout",
+      mode: "fanout",
+      children,
+      policy: request.policy ?? "allSettled",
+      review: false,
+      label: "fanout",
+    });
+  });
+
+const launchReview = (
+  request: ReviewRequest,
+  deps: LaunchDeps,
+): Effect.Effect<LaunchResult, never, DurableHarness | CommitService> =>
+  Effect.gen(function* () {
+    const children: FanoutChild[] = [];
+    for (const reviewer of request.reviewers) {
+      const plan = yield* planFor(
+        { kind: "single", agent: reviewer.agent, task: request.task },
+        deps,
+      );
+      assertWorkflowOnly(reviewer.agent, plan.definition);
+      yield* validateToolkit(plan.definition, deps);
+      children.push({
+        agent: reviewer.agent,
+        task: request.task,
+        definition: {
+          ...plan.definition,
+          prompt: {
+            ...plan.definition.prompt,
+            role: `${plan.definition.prompt.role}\n\n${REVIEW_INSTRUCTION}`,
+          },
         },
-      },
-      maxTurns: budgetOf({
-        child: reviewer.maxTurns,
-        request: request.maxTurns,
-        definition: plan.definition,
-        deps,
-      }),
+        maxTurns: budgetOf({
+          child: reviewer.maxTurns,
+          request: request.maxTurns,
+          definition: plan.definition,
+          deps,
+        }),
+      });
+    }
+    return yield* startGroup(request, deps, {
+      lane: request.lane ?? "review",
+      definition: "review",
+      mode: "review",
+      children,
+      policy: "allSettled",
+      review: true,
+      label: "review",
     });
-  }
-  return startGroup(request, deps, {
-    lane: request.lane ?? "review",
-    definition: "review",
-    mode: "review",
-    children,
-    policy: "allSettled",
-    review: true,
-    label: "review",
   });
-};

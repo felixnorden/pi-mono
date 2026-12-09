@@ -12,10 +12,9 @@ import { RunDoc } from "../domain/run-records.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
 import type { LogFields, LogLevel, LogSink } from "../runtime/log.ts";
 import type { Timers } from "../runtime/clock.ts";
-import { type SessionRuntime } from "../runtime/session.ts";
 
 import { runInspectorAction } from "./actions.ts";
-import { openTestSession, type TestSession } from "../../test-support/seams.ts";
+import { openTestSession, runIn, type TestSession } from "../../test-support/seams.ts";
 
 const host: HostDefaults = {
   model: { provider: "stub", modelId: "stub-1" },
@@ -85,10 +84,13 @@ const openRuntime = async (clock: Recorder, log?: LogSink): Promise<TestSession>
   });
 };
 
-const parkedRun = async (runtime: SessionRuntime): Promise<string> => {
-  const result = await launch(
-    { kind: "single", agent: "deployer", task: "deploy it" },
-    { runtime, catalogue, host, waitMs: 10_000 },
+const parkedRun = async (runtime: TestSession): Promise<string> => {
+  const result = await runIn(
+    runtime,
+    launch(
+      { kind: "single", agent: "deployer", task: "deploy it" },
+      { runtime, catalogue, host, waitMs: 10_000 },
+    ),
   );
   return result.view.runId;
 };

@@ -224,9 +224,9 @@ it("a workflow launch runs the script and returns its result", async () => {
   });
   const runtime = await open({ source });
   try {
-    const result = await launch(
-      { kind: "workflow", agent: "composer", script: "return 6 * 7" },
-      deps(runtime),
+    const result = await runIn(
+      runtime,
+      launch({ kind: "workflow", agent: "composer", script: "return 6 * 7" }, deps(runtime)),
     );
     assert.strictEqual(result.view.status, "answered");
     assert.strictEqual(result.view.answer, "42");
@@ -253,7 +253,10 @@ it("a definition without code mode refuses a workflow launch", async () => {
   });
   try {
     await rejects(
-      launch({ kind: "workflow", agent: "scout", script: "return 1" }, deps(runtime)),
+      runIn(
+        runtime,
+        launch({ kind: "workflow", agent: "scout", script: "return 1" }, deps(runtime)),
+      ),
       (error: unknown) =>
         Schema.is(WorkflowNotEnabled)(error) &&
         EffectString.includes(error.message, "scout") &&
@@ -285,9 +288,9 @@ it("an inline definition cannot enable code mode", () => {
 it("the model sees codemode and not the run tools", async () => {
   const runtime = await open({ source: workflowSource() });
   try {
-    const result = await launch(
-      { kind: "workflow", agent: "composer", script: "return 6 * 7" },
-      deps(runtime),
+    const result = await runIn(
+      runtime,
+      launch({ kind: "workflow", agent: "composer", script: "return 6 * 7" }, deps(runtime)),
     );
     const doc = await runtime.snapshot(RunDoc, result.view.runId);
     const conversation = await runtime.run((context) =>
@@ -308,7 +311,7 @@ it("a codemode definition refuses a single launch", async () => {
   const runtime = await open({ source: stubHostSource({ text: "ok" }) });
   try {
     await rejects(
-      launch({ kind: "single", agent: "composer", task: "hello" }, deps(runtime)),
+      runIn(runtime, launch({ kind: "single", agent: "composer", task: "hello" }, deps(runtime))),
       (error: unknown) =>
         Schema.is(WorkflowOnly)(error) &&
         EffectString.includes(error.message, "composer") &&
@@ -324,15 +327,21 @@ it("a codemode definition refuses a fanout and a review launch", async () => {
   const runtime = await open({ source: stubHostSource({ text: "ok" }) });
   try {
     await rejects(
-      launch(
-        { kind: "fanout", lane: "workflow", agents: [{ agent: "composer", task: "a" }] },
-        deps(runtime),
+      runIn(
+        runtime,
+        launch(
+          { kind: "fanout", lane: "workflow", agents: [{ agent: "composer", task: "a" }] },
+          deps(runtime),
+        ),
       ),
       (error: unknown) =>
         Schema.is(WorkflowOnly)(error) && EffectString.includes(error.message, "composer"),
     );
     await rejects(
-      launch({ kind: "review", task: "a", reviewers: [{ agent: "composer" }] }, deps(runtime)),
+      runIn(
+        runtime,
+        launch({ kind: "review", task: "a", reviewers: [{ agent: "composer" }] }, deps(runtime)),
+      ),
       (error: unknown) =>
         Schema.is(WorkflowOnly)(error) && EffectString.includes(error.message, "composer"),
     );
@@ -346,9 +355,12 @@ it("a script over 64 KiB is refused", async () => {
   const runtime = await open({ source: workflowSource() });
   try {
     await rejects(
-      launch(
-        { kind: "workflow", agent: "composer", script: EffectString.repeat("x", 65_537) },
-        deps(runtime),
+      runIn(
+        runtime,
+        launch(
+          { kind: "workflow", agent: "composer", script: EffectString.repeat("x", 65_537) },
+          deps(runtime),
+        ),
       ),
       (error: unknown) =>
         Schema.is(WorkflowTooLarge)(error) && EffectString.includes(error.message, "65536"),
@@ -387,7 +399,10 @@ it("the workflow section tells the model to pass the script", async () => {
   const source = workflowSource();
   const runtime = await open({ source });
   try {
-    await launch({ kind: "workflow", agent: "composer", script: "return 6 * 7" }, deps(runtime));
+    await runIn(
+      runtime,
+      launch({ kind: "workflow", agent: "composer", script: "return 6 * 7" }, deps(runtime)),
+    );
     const prompt = source.requests[0]?.systemPrompt ?? "";
     assert.ok(EffectString.includes(prompt, "verbatim"), prompt);
     assert.ok(EffectString.includes(prompt, "codemode"), prompt);
@@ -403,9 +418,9 @@ it("a read-only runtime starts no worker", async () => {
   const runtime = await open({ source, store: true });
   let runId: string | undefined;
   try {
-    const result = await launch(
-      { kind: "workflow", agent: "composer", script: "return 6 * 7" },
-      deps(runtime),
+    const result = await runIn(
+      runtime,
+      launch({ kind: "workflow", agent: "composer", script: "return 6 * 7" }, deps(runtime)),
     );
     runId = result.view.runId;
   } finally {
@@ -435,7 +450,10 @@ it("closing a runtime closes its sandbox", async () => {
   const source = workflowSource();
   const runtime = await open({ source, sandbox });
   void runtime.harness.closed.then(() => order.push("harness-close"));
-  await launch({ kind: "workflow", agent: "composer", script: "return 6 * 7" }, deps(runtime));
+  await runIn(
+    runtime,
+    launch({ kind: "workflow", agent: "composer", script: "return 6 * 7" }, deps(runtime)),
+  );
   await runtime.close();
   assert.deepStrictEqual(sandbox.events, ["start", "close"]);
   assert.deepStrictEqual(order, ["start", "harness-close", "close"]);
@@ -459,7 +477,10 @@ it("a script launches two children and returns both answers", async () => {
     "return [a.answer, b.answer].join('|');";
   const runtime = await open({ source: scriptedSource(script, (task) => `answer ${task}`) });
   try {
-    const result = await launch({ kind: "workflow", agent: "composer", script }, deps(runtime));
+    const result = await runIn(
+      runtime,
+      launch({ kind: "workflow", agent: "composer", script }, deps(runtime)),
+    );
     assert.strictEqual(result.view.status, "answered", result.view.diagnostic ?? "");
     // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(result.view.answer?.includes("answer a"), result.view.answer ?? "");
@@ -484,7 +505,10 @@ it("two identical scripted launches create two children", async () => {
     'await tools.launch({ agent: "scout", task: "same" }); return "both";';
   const runtime = await open({ source: scriptedSource(script, (task) => `answer ${task}`) });
   try {
-    const result = await launch({ kind: "workflow", agent: "composer", script }, deps(runtime));
+    const result = await runIn(
+      runtime,
+      launch({ kind: "workflow", agent: "composer", script }, deps(runtime)),
+    );
     assert.strictEqual(result.view.status, "answered", result.view.diagnostic ?? "");
     const parent = await workflowRun(runtime);
     assert.strictEqual(parent.childRunIds.length, 2);
@@ -506,7 +530,7 @@ it("a child run is owned by the workflow run and inherits its lane", async () =>
     'await tools.launch({ agent: "scout", task: "b" }); return "done";';
   const runtime = await open({ source: scriptedSource(script, (task) => `answer ${task}`) });
   try {
-    await launch({ kind: "workflow", agent: "composer", script }, deps(runtime));
+    await runIn(runtime, launch({ kind: "workflow", agent: "composer", script }, deps(runtime)));
     const parent = await workflowRun(runtime);
     assert.strictEqual(parent.childRunIds.length, 2);
     for (const { doc } of await children(runtime, parent)) {
@@ -551,7 +575,10 @@ it("a script reads a lane and a status", async () => {
     'Object.keys(status.runs[0]).sort().join(",")].join("|");';
   const runtime = await open({ source: scriptedSource(script, (task) => `answer ${task}`) });
   try {
-    const result = await launch({ kind: "workflow", agent: "composer", script }, deps(runtime));
+    const result = await runIn(
+      runtime,
+      launch({ kind: "workflow", agent: "composer", script }, deps(runtime)),
+    );
     assert.strictEqual(result.view.status, "answered", result.view.diagnostic ?? "");
     assert.ok(
       // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
@@ -570,7 +597,10 @@ it("status narrows to one run", async () => {
     'return [one.runs.length, one.runs[0].run === mine.run].join("|");';
   const runtime = await open({ source: scriptedSource(script, (task) => task) });
   try {
-    const result = await launch({ kind: "workflow", agent: "composer", script }, deps(runtime));
+    const result = await runIn(
+      runtime,
+      launch({ kind: "workflow", agent: "composer", script }, deps(runtime)),
+    );
     assert.strictEqual(result.view.status, "answered", result.view.diagnostic ?? "");
     // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(result.view.answer?.includes("1|true"), result.view.answer ?? "");
@@ -585,7 +615,10 @@ it("status refuses an unknown run", async () => {
     "catch (error) { return String(error && error.message ? error.message : error); }";
   const runtime = await open({ source: scriptedSource(script, (task) => task) });
   try {
-    const result = await launch({ kind: "workflow", agent: "composer", script }, deps(runtime));
+    const result = await runIn(
+      runtime,
+      launch({ kind: "workflow", agent: "composer", script }, deps(runtime)),
+    );
     assert.strictEqual(result.view.status, "answered", result.view.diagnostic ?? "");
     // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(result.view.answer?.includes("run:missing#1"), result.view.answer ?? "");
@@ -604,7 +637,10 @@ it("ref returns the run's conversation and gate run", async () => {
     'return [r.run === mine.run, typeof r.conversationId, r.gateRunId === mine.run].join("|");';
   const runtime = await open({ source: scriptedSource(script, (task) => task) });
   try {
-    const result = await launch({ kind: "workflow", agent: "composer", script }, deps(runtime));
+    const result = await runIn(
+      runtime,
+      launch({ kind: "workflow", agent: "composer", script }, deps(runtime)),
+    );
     assert.strictEqual(result.view.status, "answered", result.view.diagnostic ?? "");
     // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(result.view.answer?.includes("true|number|true"), result.view.answer ?? "");
@@ -620,7 +656,10 @@ it("launch_many starts a group and returns one entry per child", async () => {
     'return g.runs.map((run) => run.status).join(",");';
   const runtime = await open({ source: scriptedSource(script, (task) => `answer ${task}`) });
   try {
-    const result = await launch({ kind: "workflow", agent: "composer", script }, deps(runtime));
+    const result = await runIn(
+      runtime,
+      launch({ kind: "workflow", agent: "composer", script }, deps(runtime)),
+    );
     assert.strictEqual(result.view.status, "answered", result.view.diagnostic ?? "");
     // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(result.view.answer?.includes("answered,answered"), result.view.answer ?? "");
@@ -680,9 +719,10 @@ it("a gated child of a group parks under the workflow", async () => {
   });
   const runtime = await open({ source, catalogue: createCatalogue([composer, deployer]) });
   try {
-    void launch({ kind: "workflow", agent: "composer", script }, deps(runtime, 500)).catch(
-      () => undefined,
-    );
+    void runIn(
+      runtime,
+      launch({ kind: "workflow", agent: "composer", script }, deps(runtime, 500)),
+    ).catch(() => undefined);
     const parent = await waitFor(async () => {
       try {
         return await workflowRun(runtime);
@@ -745,9 +785,10 @@ it("stopping a workflow mid-group keeps its child nested", async () => {
   });
   const runtime = await open({ source });
   try {
-    void launch({ kind: "workflow", agent: "composer", script }, deps(runtime, 500)).catch(
-      () => undefined,
-    );
+    void runIn(
+      runtime,
+      launch({ kind: "workflow", agent: "composer", script }, deps(runtime, 500)),
+    ).catch(() => undefined);
     const parent = await waitFor(async () => {
       try {
         const run = await workflowRun(runtime);
@@ -780,7 +821,10 @@ it("a script cannot stop its own run", async () => {
     'try { await tools.stop({ run: mine.run }); return "stopped"; } catch { return "refused"; }';
   const runtime = await open({ source: scriptedSource(script, (task) => task) });
   try {
-    const result = await launch({ kind: "workflow", agent: "composer", script }, deps(runtime));
+    const result = await runIn(
+      runtime,
+      launch({ kind: "workflow", agent: "composer", script }, deps(runtime)),
+    );
     assert.strictEqual(result.view.status, "answered", result.view.diagnostic ?? "");
     // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(result.view.answer?.includes("refused"), result.view.answer ?? "");
@@ -810,7 +854,10 @@ it("stopping the workflow stops its running children", async () => {
   });
   const runtime = await open({ source });
   try {
-    const pending = launch({ kind: "workflow", agent: "composer", script }, deps(runtime, 30_000));
+    const pending = runIn(
+      runtime,
+      launch({ kind: "workflow", agent: "composer", script }, deps(runtime, 30_000)),
+    );
     // Stop only once both children were claimed; the second one is held mid-generation.
     const parent = await waitFor(async () => {
       try {
@@ -847,7 +894,7 @@ it("the session view nests scripted children", async () => {
     'await tools.launch({ agent: "scout", task: "b" }); return "done";';
   const runtime = await open({ source: scriptedSource(script, (task) => `answer ${task}`) });
   try {
-    await launch({ kind: "workflow", agent: "composer", script }, deps(runtime));
+    await runIn(runtime, launch({ kind: "workflow", agent: "composer", script }, deps(runtime)));
     const parent = await workflowRun(runtime);
     const view = await runIn(runtime, viewSession(runtime));
     const workflow = Option.getOrUndefined(
@@ -964,9 +1011,9 @@ it("a restart mid-script reattaches without duplicating or re-claiming children"
   let firstA: { readonly runId: string; readonly taskId: unknown } | undefined;
   const first = await openWith();
   try {
-    void launch(
-      { kind: "workflow", agent: "composer", script },
-      { ...deps(first), runtime: first },
+    void runIn(
+      first,
+      launch({ kind: "workflow", agent: "composer", script }, { ...deps(first), runtime: first }),
     ).catch(() => undefined);
     const parent = await waitFor(async () => {
       try {
@@ -1037,7 +1084,10 @@ it("a sandbox that cannot start fails the script call with a diagnostic", async 
   const script = 'return "never";';
   const runtime = await open({ source: scriptedSource(script, (task) => task), sandbox });
   try {
-    const result = await launch({ kind: "workflow", agent: "composer", script }, deps(runtime));
+    const result = await runIn(
+      runtime,
+      launch({ kind: "workflow", agent: "composer", script }, deps(runtime)),
+    );
     // A throwing tool is an error result the model sees; the run then answers the error text.
     assert.strictEqual(result.view.status, "answered", result.view.diagnostic ?? "");
     // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
@@ -1069,9 +1119,9 @@ it("a sandbox that cannot start fails the script call with a diagnostic", async 
 it("resuming a workflow is refused", async () => {
   const runtime = await open({ source: stubHostSource({ hang: true }) });
   try {
-    const result = await launch(
-      { kind: "workflow", agent: "composer", script: "return 1" },
-      deps(runtime, 100),
+    const result = await runIn(
+      runtime,
+      launch({ kind: "workflow", agent: "composer", script: "return 1" }, deps(runtime, 100)),
     );
     assert.strictEqual(result.view.status, "running");
     await control(
@@ -1097,9 +1147,9 @@ it("resuming a workflow is refused", async () => {
 it("resuming a stopped single run is unchanged", async () => {
   const runtime = await open({ source: stubHostSource({ hang: true }) });
   try {
-    const result = await launch(
-      { kind: "single", agent: "scout", task: "look" },
-      deps(runtime, 100),
+    const result = await runIn(
+      runtime,
+      launch({ kind: "single", agent: "scout", task: "look" }, deps(runtime, 100)),
     );
     assert.strictEqual(result.view.status, "running");
     await control(
@@ -1126,9 +1176,9 @@ const gateScript =
 it("a gate created by a script parks the workflow", async () => {
   const runtime = await open({ source: scriptedSource(gateScript, (task) => `answer ${task}`) });
   try {
-    const result = await launch(
-      { kind: "workflow", agent: "composer", script: gateScript },
-      deps(runtime, 20_000),
+    const result = await runIn(
+      runtime,
+      launch({ kind: "workflow", agent: "composer", script: gateScript }, deps(runtime, 20_000)),
     );
     assert.strictEqual(result.view.status, "waiting");
     assert.deepStrictEqual(result.view.gates, ["script:ship"]);
@@ -1144,9 +1194,9 @@ it("a gate created by a script parks the workflow", async () => {
 it("approving the gate releases the script", async () => {
   const runtime = await open({ source: scriptedSource(gateScript, (task) => `answer ${task}`) });
   try {
-    const parked = await launch(
-      { kind: "workflow", agent: "composer", script: gateScript },
-      deps(runtime, 20_000),
+    const parked = await runIn(
+      runtime,
+      launch({ kind: "workflow", agent: "composer", script: gateScript }, deps(runtime, 20_000)),
     );
     const parent = await workflowRun(runtime);
     const decided = await control(
@@ -1167,9 +1217,9 @@ it("approving the gate releases the script", async () => {
 it("denying the gate lets the script branch", async () => {
   const runtime = await open({ source: scriptedSource(gateScript, (task) => `answer ${task}`) });
   try {
-    const parked = await launch(
-      { kind: "workflow", agent: "composer", script: gateScript },
-      deps(runtime, 20_000),
+    const parked = await runIn(
+      runtime,
+      launch({ kind: "workflow", agent: "composer", script: gateScript }, deps(runtime, 20_000)),
     );
     const decided = await control(
       { action: "deny", run: parked.view.runId, gate: "script:ship" },
@@ -1202,9 +1252,9 @@ it("a script gate survives a restart without a duplicate", async () => {
   let key = "";
   let taskIds: readonly number[] = [];
   try {
-    const parked = await launch(
-      { kind: "workflow", agent: "composer", script: gateScript },
-      deps(first, 20_000),
+    const parked = await runIn(
+      first,
+      launch({ kind: "workflow", agent: "composer", script: gateScript }, deps(first, 20_000)),
     );
     assert.strictEqual(parked.view.status, "waiting");
     runId = parked.view.runId;
@@ -1246,9 +1296,9 @@ it("a repeated gate name in one script is refused", async () => {
     'return "twice"; } catch { return "refused"; }';
   const runtime = await open({ source: scriptedSource(script, (task) => `answer ${task}`) });
   try {
-    const parked = await launch(
-      { kind: "workflow", agent: "composer", script },
-      deps(runtime, 20_000),
+    const parked = await runIn(
+      runtime,
+      launch({ kind: "workflow", agent: "composer", script }, deps(runtime, 20_000)),
     );
     const decided = await control(
       { action: "approve", run: parked.view.runId, gate: "script:ship" },
@@ -1267,9 +1317,9 @@ it("a script gate does not collide with an approval rule of the same name", asyn
   const script = 'const g = await tools.gate({ name: "ship" }); return g.decision;';
   const runtime = await open({ source: scriptedSource(script, (task) => `answer ${task}`) });
   try {
-    const parked = await launch(
-      { kind: "workflow", agent: "composer", script },
-      deps(runtime, 20_000),
+    const parked = await runIn(
+      runtime,
+      launch({ kind: "workflow", agent: "composer", script }, deps(runtime, 20_000)),
     );
     const parent = await workflowRun(runtime);
     const ruleKey = gateKeyOf(parent.runId, "ship");
@@ -1337,9 +1387,9 @@ it("a script steers and stops a child", async () => {
   });
   const runtime = await open({ source });
   try {
-    const work = await launch(
-      { kind: "single", agent: "scout", task: "long" },
-      { ...deps(runtime), waitMs: 100 },
+    const work = await runIn(
+      runtime,
+      launch({ kind: "single", agent: "scout", task: "long" }, { ...deps(runtime), waitMs: 100 }),
     );
     assert.strictEqual(work.view.status, "running");
     const api = {
@@ -1377,9 +1427,9 @@ it("a script steers and stops a child", async () => {
       userText(transcript.messages),
     );
 
-    const second = await launch(
-      { kind: "single", agent: "scout", task: "long-2" },
-      { ...deps(runtime), waitMs: 100 },
+    const second = await runIn(
+      runtime,
+      launch({ kind: "single", agent: "scout", task: "long-2" }, { ...deps(runtime), waitMs: 100 }),
     );
     assert.strictEqual(second.view.status, "running");
     await runService((service) =>
@@ -1423,7 +1473,10 @@ it("a failed child comes back as a value the script branches on", async () => {
   });
   const runtime = await open({ source });
   try {
-    const result = await launch({ kind: "workflow", agent: "composer", script }, deps(runtime));
+    const result = await runIn(
+      runtime,
+      launch({ kind: "workflow", agent: "composer", script }, deps(runtime)),
+    );
     assert.strictEqual(result.view.status, "answered", result.view.diagnostic ?? "");
     // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(result.view.answer?.includes("failed|empty|string"), result.view.answer ?? "");
@@ -1442,7 +1495,10 @@ it("a scripted launch records the lane it names", async () => {
     "return a.status;";
   const runtime = await open({ source: scriptedSource(script, (task) => `answer ${task}`) });
   try {
-    const result = await launch({ kind: "workflow", agent: "composer", script }, deps(runtime));
+    const result = await runIn(
+      runtime,
+      launch({ kind: "workflow", agent: "composer", script }, deps(runtime)),
+    );
     assert.strictEqual(result.view.status, "answered", result.view.diagnostic ?? "");
     const parent = await workflowRun(runtime);
     assert.strictEqual(parent.childRunIds.length, 1);
@@ -1470,9 +1526,9 @@ it("stopping an already stopped run answers success", async () => {
   });
   const runtime = await open({ source });
   try {
-    const stopped = await launch(
-      { kind: "single", agent: "scout", task: "long" },
-      { ...deps(runtime), waitMs: 100 },
+    const stopped = await runIn(
+      runtime,
+      launch({ kind: "single", agent: "scout", task: "long" }, { ...deps(runtime), waitMs: 100 }),
     );
     assert.strictEqual(stopped.view.status, "running");
     await control(
@@ -1485,9 +1541,12 @@ it("stopping an already stopped run answers success", async () => {
     );
 
     script = `const r = await tools.stop({ run: "${stopped.view.runId}" }); return "again";`;
-    const workflow = await launch(
-      { kind: "workflow", agent: "composer", script },
-      { runtime, catalogue, host, waitMs: 20_000 },
+    const workflow = await runIn(
+      runtime,
+      launch(
+        { kind: "workflow", agent: "composer", script },
+        { runtime, catalogue, host, waitMs: 20_000 },
+      ),
     );
     assert.strictEqual(workflow.view.status, "answered", workflow.view.diagnostic ?? "");
     // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
@@ -1550,7 +1609,10 @@ it("a detached script launch returns the run id, status and an empty answer", as
   const { source, release } = heldChildrenSource(script);
   const runtime = await open({ source });
   try {
-    const launched = launch({ kind: "workflow", agent: "composer", script }, deps(runtime));
+    const launched = runIn(
+      runtime,
+      launch({ kind: "workflow", agent: "composer", script }, deps(runtime)),
+    );
     // The script reached its next effect while the child's generation is held: the run exists.
     const parent = await waitFor(async () => {
       try {
@@ -1582,7 +1644,10 @@ it("a detached script group returns one empty-answer entry per child", async () 
   const { source, release } = heldChildrenSource(script);
   const runtime = await open({ source });
   try {
-    const launched = launch({ kind: "workflow", agent: "composer", script }, deps(runtime));
+    const launched = runIn(
+      runtime,
+      launch({ kind: "workflow", agent: "composer", script }, deps(runtime)),
+    );
     const parent = await waitFor(async () => {
       try {
         const run = await workflowRun(runtime);
@@ -1613,7 +1678,10 @@ it("a script launch budgets per child", async () => {
     '{ agent: "scout", task: "b" }] }); return "done";';
   const runtime = await open({ source: scriptedSource(script, (task) => `answer ${task}`) });
   try {
-    const result = await launch({ kind: "workflow", agent: "composer", script }, deps(runtime));
+    const result = await runIn(
+      runtime,
+      launch({ kind: "workflow", agent: "composer", script }, deps(runtime)),
+    );
     assert.strictEqual(result.view.status, "answered", result.view.diagnostic ?? "");
     const parent = await workflowRun(runtime);
     const docs = await children(runtime, parent);

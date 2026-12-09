@@ -10,7 +10,7 @@ import { recordAnnouncement, RunDoc } from "../domain/run-records.ts";
 import { SETTLE_MAX_ROWS, type SettleNotice } from "../presentation/wording.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
 import type { LogFields, LogLevel, LogSink } from "../runtime/log.ts";
-import { openTestSession, type TestSession } from "../../test-support/seams.ts";
+import { openTestSession, runIn, type TestSession } from "../../test-support/seams.ts";
 import {
   MARKER_RETRY_LIMIT,
   SETTLE_COALESCE_MS,
@@ -679,9 +679,12 @@ it("a detached run that settled while the host was closed is announced at start"
   let runId: string;
   let taskId: number;
   try {
-    const result = await launch(
-      { kind: "single", agent: "scout", task: "look", execution: "detached" },
-      { runtime: first, catalogue: createCatalogue(), host, waitMs: 0 },
+    const result = await runIn(
+      first,
+      launch(
+        { kind: "single", agent: "scout", task: "look", execution: "detached" },
+        { runtime: first, catalogue: createCatalogue(), host, waitMs: 0 },
+      ),
     );
     runId = result.view.runId;
     await waitFor(
@@ -745,17 +748,20 @@ it("a detached fanout is announced with its group and each child's parent", asyn
     intervalMs: 10,
   });
   try {
-    const result = await launch(
-      {
-        kind: "fanout",
-        lane: "review",
-        agents: [
-          { agent: "scout", task: "first" },
-          { agent: "scout", task: "second" },
-        ],
-        execution: "detached",
-      },
-      { runtime, catalogue: createCatalogue(), host, waitMs: 5_000 },
+    const result = await runIn(
+      runtime,
+      launch(
+        {
+          kind: "fanout",
+          lane: "review",
+          agents: [
+            { agent: "scout", task: "first" },
+            { agent: "scout", task: "second" },
+          ],
+          execution: "detached",
+        },
+        { runtime, catalogue: createCatalogue(), host, waitMs: 5_000 },
+      ),
     );
     const group = result.view.runId;
     const children = EffectArray.map(result.view.children, (child) => child.runId);

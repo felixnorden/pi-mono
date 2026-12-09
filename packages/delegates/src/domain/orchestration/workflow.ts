@@ -312,29 +312,35 @@ const launchChild = async (
     definition: plan.definition,
   });
 
-  const claimed = await claimSingle((change) => api.commit(change, context), {
-    runTask: runtime.tasks.run,
-    input: {
-      requestId: identity,
-      definition: plan.definition,
-      task: args.task,
-      host: runtime.host(),
-      lane,
-      maxTurns,
-    },
-    requestedAgent: args.agent,
-    conversationId: owner,
-    ownership: { kind: "task", taskId: toTaskId(toolkit.runTaskId) },
-    mode: "single",
-    ...(args.execution === undefined ? {} : { execution: args.execution }),
-    parent: {
-      runId: toolkit.runId,
-      definition: parent.definition,
-      lane: parent.lane,
-      mode: parent.mode,
-    },
-    index: true,
-  });
+  const claimed = await Effect.runPromise(
+    claimSingle(
+      // A delegating closure, never the borrowed member: `ToolExecutionApi.commit` is released.
+      (change, commitContext, commitOptions) => api.commit(change, commitContext, commitOptions),
+      {
+        runTask: runtime.tasks.run,
+        input: {
+          requestId: identity,
+          definition: plan.definition,
+          task: args.task,
+          host: runtime.host(),
+          lane,
+          maxTurns,
+        },
+        requestedAgent: args.agent,
+        conversationId: owner,
+        ownership: { kind: "task", taskId: toTaskId(toolkit.runTaskId) },
+        mode: "single",
+        ...(args.execution === undefined ? {} : { execution: args.execution }),
+        parent: {
+          runId: toolkit.runId,
+          definition: parent.definition,
+          lane: parent.lane,
+          mode: parent.mode,
+        },
+        index: true,
+      },
+    ).pipe(Effect.provideService(CommitService, CommitService.make(runtime.bridge))),
+  );
 
   // A detached launch answers the run id, the opening status and an empty answer; the
   // notice reports the end. Reading the task here would race the child's own start.
@@ -433,7 +439,7 @@ const launchGroup = async (
   if (taskId === undefined) throw new Error("The workflow group task was not created.");
   // A detached group answers its children's run ids: the notice reports their ends.
   if (args.execution === "detached") {
-    await awaitChildren(runtime, claimed.runId, children.length);
+    await Effect.runPromise(awaitChildren(runtime, claimed.runId, children.length));
   } else {
     await api.waitForTask(toTaskId(taskId), context);
   }

@@ -18,7 +18,7 @@ import { CODING_EXTENSION, GATE_GUARD_EXTENSION } from "../domain/names.ts";
 import { nullLogSink, type LogFields, type LogLevel, type LogSink } from "../runtime/log.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
 import { storePathFor, type SessionIdentity, type SessionRuntime } from "../runtime/session.ts";
-import { openTestSession, type TestSession } from "../../test-support/seams.ts";
+import { openTestSession, runIn, type TestSession } from "../../test-support/seams.ts";
 import type { HandleAccessor } from "../runtime/handle.ts";
 import { handleFor } from "../../test-support/session-handle.ts";
 import {
@@ -448,9 +448,9 @@ it("a refused control returns one error row and the status still reads", async (
 it("status prints the answer of an answered single run", async () => {
   const runtime = await open({ text: "done" });
   try {
-    const result = await launch(
-      { kind: "single", agent: "scout", task: "look around" },
-      depsFor(runtime),
+    const result = await runIn(
+      runtime,
+      launch({ kind: "single", agent: "scout", task: "look around" }, depsFor(runtime)),
     );
     const stub = registeredTools(runtime);
     const statusTool = stub.registrations.toolDefinitions.get("delegate_status") as {
@@ -484,17 +484,23 @@ it("status prints the answer of an answered single run", async () => {
 it("status for a single run prints no lane line", async () => {
   const runtime = await open({ text: "done" });
   try {
-    await launch({ kind: "single", agent: "scout", task: "look around" }, depsFor(runtime));
-    const fanout = await launch(
-      {
-        kind: "fanout",
-        lane: "review",
-        agents: [
-          { agent: "scout", task: "first" },
-          { agent: "scout", task: "second" },
-        ],
-      },
-      depsFor(runtime),
+    await runIn(
+      runtime,
+      launch({ kind: "single", agent: "scout", task: "look around" }, depsFor(runtime)),
+    );
+    const fanout = await runIn(
+      runtime,
+      launch(
+        {
+          kind: "fanout",
+          lane: "review",
+          agents: [
+            { agent: "scout", task: "first" },
+            { agent: "scout", task: "second" },
+          ],
+        },
+        depsFor(runtime),
+      ),
     );
     const stub = registeredTools(runtime);
     const statusTool = stub.registrations.toolDefinitions.get("delegate_status") as {
@@ -524,9 +530,9 @@ it("status for a single run prints no lane line", async () => {
 it("launching a preset writes its toolkit into the child conversation", async () => {
   const runtime = await open({ text: "hello" });
   try {
-    const result = await launch(
-      { kind: "single", agent: "scout", task: "look around" },
-      depsFor(runtime),
+    const result = await runIn(
+      runtime,
+      launch({ kind: "single", agent: "scout", task: "look around" }, depsFor(runtime)),
     );
     assert.strictEqual(result.view.status, "answered");
     assert.strictEqual(result.view.answer, "hello");
@@ -561,7 +567,7 @@ it("an unknown definition name fails and lists the valid names", async () => {
   const runtime = await open();
   try {
     await rejects(
-      launch({ kind: "single", agent: "nope", task: "look" }, depsFor(runtime)),
+      runIn(runtime, launch({ kind: "single", agent: "nope", task: "look" }, depsFor(runtime))),
       (error: unknown) =>
         error instanceof Error &&
         EffectArray.every(["nope", "scout", "builder", "reviewer"], (part) =>
@@ -774,9 +780,12 @@ it("an unresolved toolkit name is refused at launch", async () => {
       approval: { gates: [] },
     });
     await rejects(
-      launch(
-        { kind: "single", agent: definition.name, task: "look" },
-        { ...depsFor(runtime), catalogue: createCatalogue([definition]) },
+      runIn(
+        runtime,
+        launch(
+          { kind: "single", agent: definition.name, task: "look" },
+          { ...depsFor(runtime), catalogue: createCatalogue([definition]) },
+        ),
       ),
       (error: unknown) =>
         error instanceof Error && EffectString.includes(error.message, "missing-extension"),
@@ -792,8 +801,8 @@ it("a repeat of a terminal launch starts the next attempt", async () => {
   const runtime = await open();
   try {
     const request = { kind: "single", agent: "scout", task: "look around" } as const;
-    const first = await launch(request, depsFor(runtime));
-    const second = await launch(request, depsFor(runtime));
+    const first = await runIn(runtime, launch(request, depsFor(runtime)));
+    const second = await runIn(runtime, launch(request, depsFor(runtime)));
     assert.notStrictEqual(first.view.runId, second.view.runId);
 
     const index = await runtime.snapshot(RunIndexDoc);
@@ -810,9 +819,9 @@ it("a repeat of a terminal launch starts the next attempt", async () => {
 it("a launch past the soft deadline returns running", async () => {
   const runtime = await open({ hang: true });
   try {
-    const result = await launch(
-      { kind: "single", agent: "scout", task: "look around" },
-      depsFor(runtime, 50),
+    const result = await runIn(
+      runtime,
+      launch({ kind: "single", agent: "scout", task: "look around" }, depsFor(runtime, 50)),
     );
     assert.strictEqual(result.view.status, "running");
     assert.ok(EffectString.includes(result.text, result.view.runId), result.text);
@@ -831,13 +840,13 @@ it("the same launch after reopen reuses the unfinished run", async () => {
   const request = { kind: "single", agent: "scout", task: "look around" } as const;
 
   const first = await open({ identity, hang: true });
-  const firstResult = await launch(request, depsFor(first, 50));
+  const firstResult = await runIn(first, launch(request, depsFor(first, 50)));
   const firstDoc = await first.snapshot(RunDoc, firstResult.view.runId);
   await first.close();
 
   const second = await open({ identity, hang: true });
   try {
-    const secondResult = await launch(request, depsFor(second, 50));
+    const secondResult = await runIn(second, launch(request, depsFor(second, 50)));
     assert.strictEqual(secondResult.view.status, "running");
     assert.strictEqual(secondResult.view.runId, firstResult.view.runId);
     const index = await second.snapshot(RunIndexDoc);
@@ -854,9 +863,12 @@ it("cancelling the launch aborts the run", async () => {
   const runtime = await open({ hang: true });
   try {
     const controller = new AbortController();
-    const pending = launch(
-      { kind: "single", agent: "scout", task: "look around" },
-      { ...depsFor(runtime, 5_000), signal: controller.signal },
+    const pending = runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "scout", task: "look around" },
+        { ...depsFor(runtime, 5_000), signal: controller.signal },
+      ),
     );
     // oxlint-disable-next-line effecttsgo/global-timers -- the abort fires after real time in an `async` test
     setTimeout(() => controller.abort(), 25);
@@ -874,9 +886,9 @@ it("a memory-backed runtime launches without touching a store file", async () =>
   const storage = new MemoryStorage();
   const runtime = await open({ storage, text: "hello" });
   try {
-    const result = await launch(
-      { kind: "single", agent: "builder", task: "build it" },
-      depsFor(runtime),
+    const result = await runIn(
+      runtime,
+      launch({ kind: "single", agent: "builder", task: "build it" }, depsFor(runtime)),
     );
     assert.strictEqual(result.view.status, "answered");
     const doc = await runtime.snapshot(RunDoc, result.view.runId);
@@ -898,9 +910,12 @@ it("a definition that selects only coding still gets the gate guard", async () =
   });
   const runtime = await open({ text: "ready" });
   try {
-    const result = await launch(
-      { kind: "single", agent: "deployer", task: "deploy it" },
-      { ...depsFor(runtime), catalogue: createCatalogue([deployer]) },
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "deployer", task: "deploy it" },
+        { ...depsFor(runtime), catalogue: createCatalogue([deployer]) },
+      ),
     );
     assert.strictEqual(result.view.status, "answered");
     const doc = await runtime.snapshot(RunDoc, result.view.runId);
@@ -929,19 +944,22 @@ it("an inline definition cannot remove a registered approval rule", async () => 
   });
   const runtime = await open({ text: "audited" });
   try {
-    const result = await launch(
-      {
-        kind: "single",
-        agent: "auditor",
-        task: "audit it",
-        definition: {
-          name: "auditor",
-          role: "narrowed",
-          prompt: { role: "narrowed" },
-          tools: ["read"],
+    const result = await runIn(
+      runtime,
+      launch(
+        {
+          kind: "single",
+          agent: "auditor",
+          task: "audit it",
+          definition: {
+            name: "auditor",
+            role: "narrowed",
+            prompt: { role: "narrowed" },
+            tools: ["read"],
+          },
         },
-      },
-      { ...depsFor(runtime), catalogue: createCatalogue([auditor]) },
+        { ...depsFor(runtime), catalogue: createCatalogue([auditor]) },
+      ),
     );
     assert.strictEqual(result.view.status, "answered");
     const doc = await runtime.snapshot(RunDoc, result.view.runId);
@@ -964,9 +982,9 @@ it("a retry of a failed launch starts the next attempt", async () => {
   const runtime = await open({ failAt: [1, 2] });
   try {
     const request = { kind: "single", agent: "scout", task: "look around" } as const;
-    const first = await launch(request, depsFor(runtime));
+    const first = await runIn(runtime, launch(request, depsFor(runtime)));
     assert.strictEqual(first.view.status, "failed");
-    const second = await launch(request, depsFor(runtime));
+    const second = await runIn(runtime, launch(request, depsFor(runtime)));
     assert.strictEqual(second.view.status, "failed");
     assert.notStrictEqual(second.view.runId, first.view.runId);
 
@@ -1109,12 +1127,18 @@ const runStatus = async (runtime: SessionRuntime, params: unknown) => {
 it("status reads only the requested run", async () => {
   const runtime = await open({ text: "done" });
   try {
-    const first = await launch({ kind: "single", agent: "scout", task: "first" }, depsFor(runtime));
-    const target = await launch(
-      { kind: "single", agent: "scout", task: "second" },
-      depsFor(runtime),
+    const first = await runIn(
+      runtime,
+      launch({ kind: "single", agent: "scout", task: "first" }, depsFor(runtime)),
     );
-    const third = await launch({ kind: "single", agent: "scout", task: "third" }, depsFor(runtime));
+    const target = await runIn(
+      runtime,
+      launch({ kind: "single", agent: "scout", task: "second" }, depsFor(runtime)),
+    );
+    const third = await runIn(
+      runtime,
+      launch({ kind: "single", agent: "scout", task: "third" }, depsFor(runtime)),
+    );
 
     const counted = countingRuntime(runtime);
     const status = await runStatus(counted.runtime, { run: target.view.runId });
@@ -1135,13 +1159,13 @@ it("status shows the run's reviews without reading other reviews", async () => {
   const runtime = await open({ text: '{"disposition":"accepted"}' });
   try {
     const reviewers = [{ agent: "reviewer" }, { agent: "reviewer" }];
-    const first = await launch(
-      { kind: "review", task: "first", reviewers },
-      depsFor(runtime, 20_000),
+    const first = await runIn(
+      runtime,
+      launch({ kind: "review", task: "first", reviewers }, depsFor(runtime, 20_000)),
     );
-    const second = await launch(
-      { kind: "review", task: "second", reviewers },
-      depsFor(runtime, 20_000),
+    const second = await runIn(
+      runtime,
+      launch({ kind: "review", task: "second", reviewers }, depsFor(runtime, 20_000)),
     );
 
     const counted = countingRuntime(runtime);
@@ -1262,16 +1286,19 @@ it("status prints the detail after the reason on the run and child lines", async
     log: sink,
   });
   try {
-    const fanout = await launch(
-      {
-        kind: "fanout",
-        lane: "review",
-        agents: [
-          { agent: "scout", task: "first" },
-          { agent: "scout", task: "second" },
-        ],
-      },
-      depsFor(runtime),
+    const fanout = await runIn(
+      runtime,
+      launch(
+        {
+          kind: "fanout",
+          lane: "review",
+          agents: [
+            { agent: "scout", task: "first" },
+            { agent: "scout", task: "second" },
+          ],
+        },
+        depsFor(runtime),
+      ),
     );
     const stub = registeredTools(runtime);
     const statusTool = stub.registrations.toolDefinitions.get("delegate_status") as {
@@ -1337,16 +1364,19 @@ it("the launch wire schema accepts execution and rejects an unknown value", asyn
 it("status prints the resolved budget on the child line", async () => {
   const runtime = await open({ text: "done" });
   try {
-    const fanout = await launch(
-      {
-        kind: "fanout",
-        lane: "review",
-        agents: [
-          { agent: "scout", task: "first" },
-          { agent: "scout", task: "second" },
-        ],
-      },
-      depsFor(runtime),
+    const fanout = await runIn(
+      runtime,
+      launch(
+        {
+          kind: "fanout",
+          lane: "review",
+          agents: [
+            { agent: "scout", task: "first" },
+            { agent: "scout", task: "second" },
+          ],
+        },
+        depsFor(runtime),
+      ),
     );
     const stub = registeredTools(runtime);
     const statusTool = stub.registrations.toolDefinitions.get("delegate_status") as {
@@ -1383,9 +1413,9 @@ it("status prints the resolved budget on the child line", async () => {
 it("status prints a single run's budget on its run line", async () => {
   const runtime = await open({ text: "done" });
   try {
-    const single = await launch(
-      { kind: "single", agent: "scout", task: "look", maxTurns: 60 },
-      depsFor(runtime),
+    const single = await runIn(
+      runtime,
+      launch({ kind: "single", agent: "scout", task: "look", maxTurns: 60 }, depsFor(runtime)),
     );
     const stub = registeredTools(runtime);
     const statusTool = stub.registrations.toolDefinitions.get("delegate_status") as {

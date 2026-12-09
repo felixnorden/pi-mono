@@ -1095,7 +1095,10 @@ it("an unknown namespace fails the launch", async () => {
   });
   try {
     await rejects(
-      launch({ kind: "single", agent: "absentees", task: "go" }, validHost(runtime)),
+      runIn(
+        runtime,
+        launch({ kind: "single", agent: "absentees", task: "go" }, validHost(runtime)),
+      ),
       (error: unknown) =>
         Schema.is(ToolkitUnresolved)(error) &&
         EffectString.includes(error.message, "mcp__absent__") &&
@@ -1118,7 +1121,7 @@ it("a pattern that matches no tool of a known server fails", async () => {
   });
   try {
     await rejects(
-      launch({ kind: "single", agent: "echoer", task: "go" }, validHost(runtime)),
+      runIn(runtime, launch({ kind: "single", agent: "echoer", task: "go" }, validHost(runtime))),
       (error: unknown) =>
         Schema.is(ToolkitUnresolved)(error) &&
         EffectString.includes(error.message, "mcp__demo__zzz*") &&
@@ -1144,7 +1147,7 @@ it("a cross-server pattern is refused", async () => {
   try {
     for (const agent of ["every", "partial", "plain"]) {
       await rejects(
-        launch({ kind: "single", agent, task: "go" }, validHost(runtime)),
+        runIn(runtime, launch({ kind: "single", agent, task: "go" }, validHost(runtime))),
         (error: unknown) =>
           Schema.is(ToolkitUnresolved)(error) &&
           EffectString.includes(error.message, "mcp__<server>__*") &&
@@ -1216,9 +1219,9 @@ const launchWithMcp = async () => {
     servers: { demo: { command: "node" } },
     factory: fakeFactory(async () => fake.client).factory,
   });
-  const result = await launch(
-    { kind: "single", agent: "echoer", task: "say hi" },
-    validHost(opened.runtime),
+  const result = await runIn(
+    opened.runtime,
+    launch({ kind: "single", agent: "echoer", task: "say hi" }, validHost(opened.runtime)),
   );
   return { ...opened, result };
 };

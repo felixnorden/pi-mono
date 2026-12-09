@@ -104,9 +104,12 @@ it("a fanout of six runs at most four generations at once", async () => {
     models: new HostModelAdapter(source),
   });
   try {
-    const result = await launch(
-      { kind: "fanout", lane: "review", agents: six },
-      { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "fanout", lane: "review", agents: six },
+        { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+      ),
     );
     assert.strictEqual(result.view.status, "answered");
     assert.strictEqual(result.view.children.length, 6);
@@ -130,8 +133,8 @@ it("the session ceiling throttles two concurrent fanouts", async () => {
   try {
     const deps = { runtime, catalogue: createCatalogue(), host, waitMs: 30_000 };
     await Promise.all([
-      launch({ kind: "fanout", lane: "a", agents: six }, deps),
-      launch({ kind: "fanout", lane: "b", agents: six }, deps),
+      runIn(runtime, launch({ kind: "fanout", lane: "a", agents: six }, deps)),
+      runIn(runtime, launch({ kind: "fanout", lane: "b", agents: six }, deps)),
     ]);
     assert.ok(source.maxConcurrent <= 8, String(source.maxConcurrent));
   } finally {
@@ -148,9 +151,12 @@ it("fail-fast aborts the other children and reports the failing child", async ()
     models: new HostModelAdapter(source),
   });
   try {
-    const result = await launch(
-      { kind: "fanout", lane: "review", agents: six, policy: "failFast" },
-      { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "fanout", lane: "review", agents: six, policy: "failFast" },
+        { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+      ),
     );
     assert.strictEqual(result.view.status, "failed");
     assert.ok(result.view.children.length < 6, String(result.view.children.length));
@@ -178,9 +184,12 @@ it("caps come from delegates.json and survive a reopen", async () => {
   });
   try {
     assert.strictEqual(first.config.laneCap, 2);
-    await launch(
-      { kind: "fanout", lane: "review", agents: six },
-      { runtime: first, catalogue: createCatalogue(), host, waitMs: 20_000 },
+    await runIn(
+      first,
+      launch(
+        { kind: "fanout", lane: "review", agents: six },
+        { runtime: first, catalogue: createCatalogue(), host, waitMs: 20_000 },
+      ),
     );
     assert.ok(source.maxConcurrent <= 2, String(source.maxConcurrent));
   } finally {
@@ -189,9 +198,12 @@ it("caps come from delegates.json and survive a reopen", async () => {
   const second = await openTestSession({ identity, models: new HostModelAdapter(source) });
   try {
     assert.strictEqual(second.config.laneCap, 2);
-    await launch(
-      { kind: "fanout", lane: "review", agents: six },
-      { runtime: second, catalogue: createCatalogue(), host, waitMs: 20_000 },
+    await runIn(
+      second,
+      launch(
+        { kind: "fanout", lane: "review", agents: six },
+        { runtime: second, catalogue: createCatalogue(), host, waitMs: 20_000 },
+      ),
     );
     assert.ok(source.maxConcurrent <= 2, String(source.maxConcurrent));
   } finally {
@@ -207,9 +219,12 @@ it("fail-fast admits no child after the failing one", async () => {
     config: config({ laneCap: 1, sessionCeiling: 8 }),
   });
   try {
-    const result = await launch(
-      { kind: "fanout", lane: "review", agents: six, policy: "failFast" },
-      { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "fanout", lane: "review", agents: six, policy: "failFast" },
+        { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+      ),
     );
     assert.strictEqual(result.view.status, "failed");
     assert.strictEqual(result.view.children.length, 1);
@@ -228,9 +243,12 @@ it("the policy defaults to allSettled", async () => {
     models: new HostModelAdapter(source),
   });
   try {
-    const result = await launch(
-      { kind: "fanout", lane: "review", agents: six },
-      { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "fanout", lane: "review", agents: six },
+        { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+      ),
     );
     assert.strictEqual(result.view.children.length, 6);
     assert.strictEqual(result.view.children[1]?.status, "failed");
@@ -249,9 +267,12 @@ it("a single launch over the ceiling parks queued and is admitted later", async 
     config: config({ sessionCeiling: 1 }),
   });
   try {
-    const first = launch(
-      { kind: "single", agent: "scout", task: "first" },
-      { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+    const first = runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "scout", task: "first" },
+        { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+      ),
     );
     let firstRunId: string | undefined;
     for (let i = 0; i < 100; i += 1) {
@@ -264,9 +285,12 @@ it("a single launch over the ceiling parks queued and is admitted later", async 
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
     assert.ok(firstRunId !== undefined);
-    const second = await launch(
-      { kind: "single", agent: "scout", task: "second" },
-      { runtime, catalogue: createCatalogue(), host, waitMs: 100 },
+    const second = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "scout", task: "second" },
+        { runtime, catalogue: createCatalogue(), host, waitMs: 100 },
+      ),
     );
     assert.strictEqual(second.view.status, "queued");
     const queuedDoc = await runtime.snapshot(RunDoc, second.view.runId);
@@ -274,9 +298,12 @@ it("a single launch over the ceiling parks queued and is admitted later", async 
 
     hold.release();
     await first;
-    const settled = await launch(
-      { kind: "single", agent: "scout", task: "second" },
-      { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+    const settled = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "scout", task: "second" },
+        { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+      ),
     );
     assert.strictEqual(settled.view.status, "answered");
     assert.strictEqual(settled.view.runId, second.view.runId);
@@ -477,9 +504,12 @@ it("status reports one row per child and lane counts", async () => {
     models: new HostModelAdapter(stubHostSource()),
   });
   try {
-    const result = await launch(
-      { kind: "fanout", lane: "review", agents: six },
-      { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "fanout", lane: "review", agents: six },
+        { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+      ),
     );
     const run = await runIn(runtime, viewRun(result.view.runId, runtime));
     assert.deepStrictEqual(
@@ -500,9 +530,12 @@ it("a run with a missing toolkit name reports the diagnostic", async () => {
     models: new HostModelAdapter(stubHostSource()),
   });
   try {
-    const result = await launch(
-      { kind: "single", agent: "scout", task: "look" },
-      { runtime, catalogue: createCatalogue(), host, waitMs: 10_000 },
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "scout", task: "look" },
+        { runtime, catalogue: createCatalogue(), host, waitMs: 10_000 },
+      ),
     );
     const doc = await runtime.snapshot(RunDoc, result.view.runId);
     const childId = doc!.childConversationId as never;
@@ -528,17 +561,20 @@ it("a detached fanout returns one entry per child with an empty answer", async (
   const settled: string[] = [];
   runtime.settle.on((event) => settled.push(event.runId));
   try {
-    const result = await launch(
-      {
-        kind: "fanout",
-        lane: "review",
-        agents: [
-          { agent: "scout", task: "first" },
-          { agent: "scout", task: "second" },
-        ],
-        execution: "detached",
-      },
-      { runtime, catalogue: createCatalogue(), host, waitMs: 5_000 },
+    const result = await runIn(
+      runtime,
+      launch(
+        {
+          kind: "fanout",
+          lane: "review",
+          agents: [
+            { agent: "scout", task: "first" },
+            { agent: "scout", task: "second" },
+          ],
+          execution: "detached",
+        },
+        { runtime, catalogue: createCatalogue(), host, waitMs: 5_000 },
+      ),
     );
     assert.ok(
       result.view.status === "queued" ||
@@ -586,17 +622,20 @@ it("per-child budgets resolve per child inside one group", async () => {
     config: config({ maxTurnsCeiling: 150 }),
   });
   try {
-    const result = await launch(
-      {
-        kind: "fanout",
-        lane: "review",
-        maxTurns: 200,
-        agents: [
-          { agent: "scout", task: "first", maxTurns: 60 },
-          { agent: "scout", task: "second" },
-        ],
-      },
-      { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+    const result = await runIn(
+      runtime,
+      launch(
+        {
+          kind: "fanout",
+          lane: "review",
+          maxTurns: 200,
+          agents: [
+            { agent: "scout", task: "first", maxTurns: 60 },
+            { agent: "scout", task: "second" },
+          ],
+        },
+        { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
+      ),
     );
     const parent = await runtime.snapshot(RunDoc, result.view.runId);
     const docs = [];

@@ -61,6 +61,12 @@ export type Committer = <T>(
 export class TxService extends EffectContext.Service<
   TxService,
   {
+    /**
+     * The released transaction this value wraps. One reader: `launch.ts`'s claim,
+     * which stays promise-shaped until `claimLaunch` converts; nothing else may
+     * reach for it, and it leaves with that conversion.
+     */
+    readonly released: Tx;
     readonly conversation: (id: ConversationId) => Effect.Effect<ConversationRecord | undefined>;
     readonly entry: {
       (id: EntryId): Effect.Effect<EntryRecord | undefined>;
@@ -295,6 +301,7 @@ const txService = (tx: Tx): TxService["Service"] => {
   }
 
   return TxService.of({
+    released: tx,
     conversation: Effect.fn("TxService.conversation")((id: ConversationId) =>
       Effect.promise(() => tx.conversation(id)),
     ),

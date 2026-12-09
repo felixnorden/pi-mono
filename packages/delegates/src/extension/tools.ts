@@ -4,6 +4,7 @@ import { arr, lit, num, obj, oneOf, opt, str, union, type Static } from "@earend
 import { Array as EffectArray, Effect, Option, Predicate, Ref, Result, Schema } from "effect";
 import type { SessionRuntime } from "../runtime/session.ts";
 import { DurableHarness } from "../runtime/harness.ts";
+import { CommitService } from "../runtime/commit.ts";
 import type { HandleAccessor } from "../runtime/handle.ts";
 import {
   detachedPart,
@@ -23,6 +24,7 @@ import {
   launch,
   LaunchRequestSchema,
   type HostDefaults,
+  type LaunchResult,
   type SingleRequest,
 } from "../domain/orchestration/launch.ts";
 import {
@@ -381,6 +383,18 @@ const readThrough = <A>(
     ),
   );
 
+/** The launch tool's one crossing: a launch commits, so it needs both graph services. */
+const launchThrough = (
+  runtime: SessionRuntime,
+  effect: Effect.Effect<LaunchResult, never, DurableHarness | CommitService>,
+): Promise<LaunchResult> =>
+  Effect.runPromise(
+    effect.pipe(
+      Effect.provideService(DurableHarness, DurableHarness.make(runtime.harness, runtime.bridge)),
+      Effect.provideService(CommitService, CommitService.make(runtime.bridge)),
+    ),
+  );
+
 export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void => {
   pi.registerTool({
     name: "delegate_launch",
@@ -412,13 +426,16 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
         }
         const { request } = Result.getOrThrow(Schema.decodeUnknownResult(LaunchParams)(rawParams));
         const runtime = currentRuntime(deps);
-        const result = await launch(request, {
+        const result = await launchThrough(
           runtime,
-          catalogue: deps.catalogue,
-          host: hostFrom(ctx, deps.host),
-          waitMs: deps.launchWaitMs(),
-          ...(signal === undefined ? {} : { signal }),
-        });
+          launch(request, {
+            runtime,
+            catalogue: deps.catalogue,
+            host: hostFrom(ctx, deps.host),
+            waitMs: deps.launchWaitMs(),
+            ...(signal === undefined ? {} : { signal }),
+          }),
+        );
         if (deps.onRunCreated !== undefined) {
           try {
             await deps.onRunCreated(ctx);
