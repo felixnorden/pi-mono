@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/async-function -- the ask tool's execute and cancel are ToolRegistration members */
 import type { Context } from "@earendil-works/chord/context";
 import {
   defineDoc,
@@ -11,10 +12,21 @@ import {
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
 import { obj, str } from "@earendil-works/pi-schema";
-import { Array as EffectArray, Effect, Schema, String as EffectString, Option } from "effect";
-import type { SessionRuntime } from "../../runtime/session.ts";
-import { errorFields, type LogSink } from "../../runtime/log.ts";
+import {
+  Array as EffectArray,
+  Cause,
+  Effect,
+  Schema,
+  String as EffectString,
+  Option,
+} from "effect";
+import type { SessionAccess } from "../../runtime/access.ts";
+import type { HarnessClosed, HarnessFailure } from "../../runtime/bridge.ts";
+import { CommitService, type Committer } from "../../runtime/commit.ts";
+import { operationContext } from "../../runtime/context.ts";
 import { DurableHarness } from "../../runtime/harness.ts";
+import { errorFields, type LogSink } from "../../runtime/log.ts";
+import type { SessionRuntime } from "../../runtime/session.ts";
 import { taskId as toTaskId } from "../ids.ts";
 import { ToolkitDoc } from "../toolkit.ts";
 import { declared, decode } from "../tool-schema.ts";
@@ -300,21 +312,30 @@ const normalizedQuestion = (input: {
 };
 
 /** One commit expires the record and its row; the caller reports the refusal. */
-export const expireRequest = async (
+export const expireRequest = Effect.fn("expireRequest")(function* (
   api: ToolExecutionApi,
   key: string,
   context: Context,
-): Promise<void> => {
-  await api.commit(async (tx) => {
-    const doc = await tx.doc(RequestDoc, key, { requestId: key });
-    if (doc.status === "pending") {
-      doc.status = "expired";
-      doc.reason = "deadline";
-    }
-    const index = await tx.doc(RequestIndexDoc);
-    upsertRow(index, key, recordOf(doc));
-  }, context);
-};
+): Effect.fn.Return<void, HarnessClosed | HarnessFailure, CommitService> {
+  const commit = yield* CommitService;
+  // A delegating closure, never the borrowed member: `ToolExecutionApi.commit` is a
+  // released method, so its reference is unbound as far as the type checker sees.
+  const committer: Committer = (change, commitContext, options) =>
+    api.commit(change, commitContext, options);
+  yield* commit.commit(
+    committer,
+    context,
+    Effect.fnUntraced(function* (tx) {
+      const doc = yield* tx.doc(RequestDoc, key, { requestId: key });
+      if (doc.status === "pending") {
+        doc.status = "expired";
+        doc.reason = "deadline";
+      }
+      const index = yield* tx.doc(RequestIndexDoc);
+      upsertRow(index, key, recordOf(doc));
+    }),
+  );
+});
 
 export interface QuestionRequest {
   readonly key: string;
@@ -336,38 +357,47 @@ export interface QuestionRequest {
  * record it returns is the one the tool must act on: an answer may have landed
  * between the tool's read and this commit.
  */
-export const requestQuestion = async (
+export const requestQuestion = Effect.fn("requestQuestion")(function* (
   api: ToolExecutionApi,
   request: QuestionRequest,
   context: Context,
-): Promise<RequestRecord> => {
+): Effect.fn.Return<RequestRecord, HarnessClosed | HarnessFailure, CommitService> {
   const question = normalizedQuestion(request);
-  return api.commit(async (tx) => {
-    const doc = await tx.doc(RequestDoc, request.key, { requestId: request.key });
-    if (doc.status !== "pending") return recordOf(doc);
-    if (doc.requestedAt === 0) {
-      doc.runId = request.runId;
-      doc.childRunId = request.childRunId;
-      doc.requestId = request.key;
-      doc.conversationId = request.conversationId;
-      doc.prompt = question.prompt;
-      doc.options = EffectArray.map(question.options, (option) => ({
-        label: option.label,
-        description: option.description,
-        recommended: option.recommended,
-      }));
-      doc.allowOther = question.allowOther;
-      doc.requestedAt = api.now();
-      doc.deadline = request.until;
-    }
-    const taskIds = doc.taskIds ?? [];
-    if (!taskIds.includes(api.taskId)) taskIds.push(api.taskId);
-    doc.taskIds = taskIds;
-    const index = await tx.doc(RequestIndexDoc);
-    upsertRow(index, request.key, recordOf(doc));
-    return recordOf(doc);
-  }, context);
-};
+  const commit = yield* CommitService;
+  // A delegating closure, never the borrowed member: `ToolExecutionApi.commit` is a
+  // released method, so its reference is unbound as far as the type checker sees.
+  const committer: Committer = (change, commitContext, options) =>
+    api.commit(change, commitContext, options);
+  return yield* commit.commit(
+    committer,
+    context,
+    Effect.fnUntraced(function* (tx) {
+      const doc = yield* tx.doc(RequestDoc, request.key, { requestId: request.key });
+      if (doc.status !== "pending") return recordOf(doc);
+      if (doc.requestedAt === 0) {
+        doc.runId = request.runId;
+        doc.childRunId = request.childRunId;
+        doc.requestId = request.key;
+        doc.conversationId = request.conversationId;
+        doc.prompt = question.prompt;
+        doc.options = EffectArray.map(question.options, (option) => ({
+          label: option.label,
+          description: option.description,
+          recommended: option.recommended,
+        }));
+        doc.allowOther = question.allowOther;
+        doc.requestedAt = api.now();
+        doc.deadline = request.until;
+      }
+      const taskIds = doc.taskIds ?? [];
+      if (!taskIds.includes(api.taskId)) taskIds.push(api.taskId);
+      doc.taskIds = taskIds;
+      const index = yield* tx.doc(RequestIndexDoc);
+      upsertRow(index, request.key, recordOf(doc));
+      return recordOf(doc);
+    }),
+  );
+});
 
 const answerResult = (answer: string): ToolExecutionResult => ({
   output: [{ type: "text", text: `The user answered: ${answer}` }],
@@ -393,7 +423,7 @@ const AskResult = declared(AskOutput);
  * The child-facing question. It writes one pending request, then parks on the
  * decision; a replay reads the committed record instead of asking twice.
  */
-export const askTool = (log: LogSink): ToolRegistration =>
+export const askTool = (log: LogSink, access: SessionAccess["Service"]): ToolRegistration =>
   defineTool({
     name: "ask",
     description:
@@ -411,7 +441,7 @@ export const askTool = (log: LogSink): ToolRegistration =>
       const record = await api.snapshot(RequestDoc, key, context);
       if (record?.status === "answered") return answerResult(record.answer ?? "");
       if (record?.status === "pending" && requestState(record, api.now()) === "expired") {
-        await expireRequest(api, key, context);
+        await Effect.runPromise(access.run(expireRequest(api, key, context)));
         return blockedResult(
           `Request ${key} expired before an answer; its deadline was ${record.deadline}.`,
         );
@@ -428,19 +458,23 @@ export const askTool = (log: LogSink): ToolRegistration =>
           : await api.memo(`request.deadline.${key}`, api.now() + DAY_MS, context);
       let committed: RequestRecord;
       try {
-        committed = await requestQuestion(
-          api,
-          {
-            key,
-            runId: toolkit.runId,
-            childRunId: toolkit.childRunId,
-            conversationId: api.conversationId,
-            prompt,
-            ...(options === undefined ? {} : { options }),
-            ...(allowOther === undefined ? {} : { allowOther }),
-            until,
-          },
-          context,
+        committed = await Effect.runPromise(
+          access.run(
+            requestQuestion(
+              api,
+              {
+                key,
+                runId: toolkit.runId,
+                childRunId: toolkit.childRunId,
+                conversationId: api.conversationId,
+                prompt,
+                ...(options === undefined ? {} : { options }),
+                ...(allowOther === undefined ? {} : { allowOther }),
+                until,
+              },
+              context,
+            ),
+          ),
         );
       } catch (error) {
         if (Schema.is(InvalidRequestQuestion)(error)) return blockedResult(error.message);
@@ -462,15 +496,25 @@ export const askTool = (log: LogSink): ToolRegistration =>
     // Durable's only cleanup hook: an aborted parked call must not leave a pending request behind.
     cancel: async (_args, api, context) => {
       const key = requestKey(api.conversationId, api.callId);
-      const cancelled = await api.commit(async (tx) => {
-        const doc = await tx.doc(RequestDoc, key, { requestId: key });
-        if (doc.status !== "pending") return undefined;
-        doc.status = "cancelled";
-        doc.reason = "stopped";
-        const index = await tx.doc(RequestIndexDoc);
-        upsertRow(index, key, recordOf(doc));
-        return { runId: doc.runId, requestId: key };
-      }, context);
+      const cancelled = await Effect.runPromise(
+        access.run(
+          Effect.flatMap(CommitService, (commit) =>
+            commit.commit(
+              (change, commitContext, options) => api.commit(change, commitContext, options),
+              context,
+              Effect.fnUntraced(function* (tx) {
+                const doc = yield* tx.doc(RequestDoc, key, { requestId: key });
+                if (doc.status !== "pending") return undefined;
+                doc.status = "cancelled";
+                doc.reason = "stopped";
+                const index = yield* tx.doc(RequestIndexDoc);
+                upsertRow(index, key, recordOf(doc));
+                return { runId: doc.runId, requestId: key };
+              }),
+            ),
+          ),
+        ),
+      );
       if (cancelled !== undefined) log.write("info", "request.cancelled", cancelled);
     },
   });
@@ -567,28 +611,23 @@ export interface RequestDecisionOutcome {
 }
 
 /** One signal per parked task; `closed` and `not_found` end it, everything else is delivered. */
-const deliver = async (
+const deliver = Effect.fnUntraced(function* (
   runtime: SessionRuntime,
   key: string,
   record: RequestRecord,
-): Promise<RequestDecisionOutcome> => {
+): Effect.fn.Return<RequestDecisionOutcome, HarnessClosed | HarnessFailure, DurableHarness> {
+  const harness = yield* DurableHarness;
   const deliveredTaskIds: number[] = [];
   const endedTaskIds: number[] = [];
   for (const taskId of new Set(record.taskIds)) {
-    const delivery = await runtime.run((context) =>
-      runtime.harness.signal(
-        toTaskId(taskId),
-        RequestDecided,
-        key,
-        { sessionId: runtime.sessionId },
-        context,
-      ),
-    );
+    const delivery = yield* harness.signal(toTaskId(taskId), RequestDecided, key, {
+      sessionId: runtime.sessionId,
+    });
     if (delivery === "closed" || delivery === "not_found") endedTaskIds.push(taskId);
     else deliveredTaskIds.push(taskId);
   }
   return { record, deliveredTaskIds, endedTaskIds };
-};
+});
 
 const decidedRefusal = (record: RequestRecord): RequestAlreadyDecided => {
   const reason = record.reason === null ? record.status : `${record.status}: ${record.reason}`;
@@ -603,106 +642,145 @@ const answeredRefusal = (record: RequestRecord): RequestAlreadyAnswered =>
   });
 
 /** The record a control write addresses, or a refusal for an unknown request or another run. */
-const loadRequest = async (
+const loadRequest = Effect.fnUntraced(function* (
   input: RequestDecisionInput,
-  runtime: SessionRuntime,
-): Promise<RequestRecord> => {
-  const current = await runtime.snapshot(RequestDoc, input.request);
+): Effect.fn.Return<RequestRecord, never, DurableHarness> {
+  const harness = yield* DurableHarness;
+  const current = yield* Effect.orDie(harness.snapshot(RequestDoc, input.request));
   if (current === undefined || (current.runId !== input.run && current.childRunId !== input.run)) {
     throw RequestNotFound.make({
       message: `Request ${input.request} of run ${input.run} not found.`,
     });
   }
   return current;
-};
+});
 
 /** A pending record past its deadline is committed expired before anything else is read. */
-const expireBeforeDeciding = async (
+const expireBeforeDeciding = Effect.fnUntraced(function* (
   record: RequestRecord,
   runtime: SessionRuntime,
-): Promise<void> => {
-  if (record.status !== "pending" || requestState(record, runtime.now()) !== "expired") return;
-  await runtime.run((context) =>
-    runtime.harness.commit(async (tx) => {
-      const doc = await tx.doc(RequestDoc, record.requestId, { requestId: record.requestId });
-      if (doc.status === "pending") {
-        doc.status = "expired";
-        doc.reason = "deadline";
-      }
-      const index = await tx.doc(RequestIndexDoc);
-      upsertRow(index, record.requestId, recordOf(doc));
-    }, context),
+): Effect.fn.Return<void, HarnessClosed | HarnessFailure, DurableHarness | CommitService> {
+  if (record.status !== "pending" || requestState(record, runtime.now()) !== "expired")
+    return yield* Effect.void;
+  const harness = yield* DurableHarness;
+  const commit = yield* CommitService;
+  return yield* Effect.scoped(
+    Effect.gen(function* () {
+      const signal = yield* Effect.abortSignal;
+      const context = operationContext(signal);
+      yield* commit.commit(
+        harness.commit,
+        context,
+        Effect.fnUntraced(function* (tx) {
+          const doc = yield* tx.doc(RequestDoc, record.requestId, { requestId: record.requestId });
+          if (doc.status === "pending") {
+            doc.status = "expired";
+            doc.reason = "deadline";
+          }
+          const index = yield* tx.doc(RequestIndexDoc);
+          upsertRow(index, record.requestId, recordOf(doc));
+        }),
+      );
+      throw RequestAlreadyDecided.make({
+        message: `Request ${record.requestId} expired before an answer.`,
+      });
+    }),
   );
-  throw RequestAlreadyDecided.make({
-    message: `Request ${record.requestId} expired before an answer.`,
-  });
-};
+});
 
 /**
  * One commit wins the answer and updates its index row; only the winner signals
  * the parked tasks. A second answer, a wrong run, an expired or declined request
  * and an answer outside the options are refused without a commit.
  */
-export const answerRequest = async (
+export const answerRequest = Effect.fn("answerRequest")(function* (
   input: RequestDecisionInput & { readonly answer: string },
   runtime: SessionRuntime,
-): Promise<RequestDecisionOutcome> => {
-  const current = await loadRequest(input, runtime);
-  await expireBeforeDeciding(current, runtime);
+): Effect.fn.Return<
+  RequestDecisionOutcome,
+  HarnessClosed | HarnessFailure,
+  DurableHarness | CommitService
+> {
+  const harness = yield* DurableHarness;
+  const commit = yield* CommitService;
+  const current = yield* loadRequest(input);
+  yield* expireBeforeDeciding(current, runtime);
   if (current.status === "answered") throw answeredRefusal(current);
   if (current.status !== "pending") throw decidedRefusal(current);
   const answer = normalizeAnswer(current, input.answer);
   const key = current.requestId;
-  const committed = await runtime.run((context) =>
-    runtime.harness.commit(async (tx) => {
-      const doc = await tx.doc(RequestDoc, key, { requestId: key });
-      const won = doc.status === "pending";
-      if (won) {
-        doc.status = "answered";
-        doc.answer = answer;
-        doc.answeredBy = { sessionId: input.sessionId };
-        doc.reason = null;
+  return yield* Effect.scoped(
+    Effect.gen(function* () {
+      const signal = yield* Effect.abortSignal;
+      const context = operationContext(signal);
+      const committed = yield* commit.commit(
+        harness.commit,
+        context,
+        Effect.fnUntraced(function* (tx) {
+          const doc = yield* tx.doc(RequestDoc, key, { requestId: key });
+          const won = doc.status === "pending";
+          if (won) {
+            doc.status = "answered";
+            doc.answer = answer;
+            doc.answeredBy = { sessionId: input.sessionId };
+            doc.reason = null;
+          }
+          const index = yield* tx.doc(RequestIndexDoc);
+          upsertRow(index, key, recordOf(doc));
+          return { won, record: recordOf(doc) };
+        }),
+      );
+      if (!committed.won) {
+        throw committed.record.status === "answered"
+          ? answeredRefusal(committed.record)
+          : decidedRefusal(committed.record);
       }
-      const index = await tx.doc(RequestIndexDoc);
-      upsertRow(index, key, recordOf(doc));
-      return { won, record: recordOf(doc) };
-    }, context),
+      return yield* deliver(runtime, key, committed.record);
+    }),
   );
-  if (!committed.won) {
-    throw committed.record.status === "answered"
-      ? answeredRefusal(committed.record)
-      : decidedRefusal(committed.record);
-  }
-  return deliver(runtime, key, committed.record);
-};
+});
 
 /** One commit cancels the request with reason `declined`, then wakes the parked calls. */
-export const declineRequest = async (
+export const declineRequest = Effect.fn("declineRequest")(function* (
   input: RequestDecisionInput,
   runtime: SessionRuntime,
-): Promise<RequestDecisionOutcome> => {
-  const current = await loadRequest(input, runtime);
-  await expireBeforeDeciding(current, runtime);
+): Effect.fn.Return<
+  RequestDecisionOutcome,
+  HarnessClosed | HarnessFailure,
+  DurableHarness | CommitService
+> {
+  const harness = yield* DurableHarness;
+  const commit = yield* CommitService;
+  const current = yield* loadRequest(input);
+  yield* expireBeforeDeciding(current, runtime);
   if (current.status === "answered") throw answeredRefusal(current);
   if (current.status !== "pending") throw decidedRefusal(current);
   const key = current.requestId;
-  const committed = await runtime.run((context) =>
-    runtime.harness.commit(async (tx) => {
-      const doc = await tx.doc(RequestDoc, key, { requestId: key });
-      const won = doc.status === "pending";
-      if (won) {
-        doc.status = "cancelled";
-        doc.reason = "declined";
-        doc.answeredBy = { sessionId: input.sessionId };
-      }
-      const index = await tx.doc(RequestIndexDoc);
-      upsertRow(index, key, recordOf(doc));
-      return { won, record: recordOf(doc) };
-    }, context),
+  return yield* Effect.scoped(
+    Effect.gen(function* () {
+      const signal = yield* Effect.abortSignal;
+      const context = operationContext(signal);
+      const committed = yield* commit.commit(
+        harness.commit,
+        context,
+        Effect.fnUntraced(function* (tx) {
+          const doc = yield* tx.doc(RequestDoc, key, { requestId: key });
+          const won = doc.status === "pending";
+          if (won) {
+            doc.status = "cancelled";
+            doc.reason = "declined";
+            doc.answeredBy = { sessionId: input.sessionId };
+          }
+          const index = yield* tx.doc(RequestIndexDoc);
+          upsertRow(index, key, recordOf(doc));
+          return { won, record: recordOf(doc) };
+        }),
+      );
+      if (!committed.won) throw decidedRefusal(committed.record);
+      return yield* deliver(runtime, key, committed.record);
+    }),
   );
-  if (!committed.won) throw decidedRefusal(committed.record);
-  return deliver(runtime, key, committed.record);
-};
+});
 
 /** Every decided request is retired this long after it was requested. */
 export const PRUNE_AFTER_MS = 7 * DAY_MS;
@@ -711,8 +789,13 @@ export const PRUNE_AFTER_MS = 7 * DAY_MS;
  * Stop cancels every pending request of the run in one commit, then wakes the
  * parked calls with no answer. It runs after the abort, before the settling read.
  */
-export const cancelRequests = async (runId: string, runtime: SessionRuntime): Promise<void> => {
-  const index = await runtime.snapshot(RequestIndexDoc);
+export const cancelRequests = Effect.fn("cancelRequests")(function* (
+  runId: string,
+  runtime: SessionRuntime,
+): Effect.fn.Return<void, HarnessClosed | HarnessFailure, DurableHarness | CommitService> {
+  const harness = yield* DurableHarness;
+  const commit = yield* CommitService;
+  const index = yield* Effect.orDie(harness.snapshot(RequestIndexDoc));
   const now = runtime.now();
   const keys = EffectArray.map(
     EffectArray.filter(
@@ -722,30 +805,38 @@ export const cancelRequests = async (runId: string, runtime: SessionRuntime): Pr
     (row) => row.key,
   );
   if (keys.length === 0) return;
-  const committed = await runtime.run((context) =>
-    runtime.harness.commit(async (tx) => {
-      const records: RequestRecord[] = [];
-      const next = await tx.doc(RequestIndexDoc);
-      for (const key of keys) {
-        const doc = await tx.doc(RequestDoc, key, { requestId: key });
-        if (doc.status !== "pending") continue;
-        doc.status = "cancelled";
-        doc.reason = "stopped";
-        const record = recordOf(doc);
-        upsertRow(next, key, record);
-        records.push(record);
-      }
-      return records;
-    }, context),
+  const committed = yield* Effect.scoped(
+    Effect.gen(function* () {
+      const signal = yield* Effect.abortSignal;
+      const context = operationContext(signal);
+      return yield* commit.commit(
+        harness.commit,
+        context,
+        Effect.fnUntraced(function* (tx) {
+          const records: RequestRecord[] = [];
+          const next = yield* tx.doc(RequestIndexDoc);
+          for (const key of keys) {
+            const doc = yield* tx.doc(RequestDoc, key, { requestId: key });
+            if (doc.status !== "pending") continue;
+            doc.status = "cancelled";
+            doc.reason = "stopped";
+            const record = recordOf(doc);
+            upsertRow(next, key, record);
+            records.push(record);
+          }
+          return records;
+        }),
+      );
+    }),
   );
   for (const record of committed) {
     runtime.log.write("info", "request.cancelled", {
       runId: record.runId,
       requestId: record.requestId,
     });
-    await deliver(runtime, record.requestId, record);
+    yield* deliver(runtime, record.requestId, record);
   }
-};
+});
 
 /**
  * One commit retires every decided request older than `PRUNE_AFTER_MS` and drops
@@ -753,13 +844,17 @@ export const cancelRequests = async (runId: string, runtime: SessionRuntime): Pr
  * runtime calls it once at start, so a session without the watcher still bounds
  * its store; a read-only viewer never calls it.
  */
-export const pruneRequests = async (runtime: SessionRuntime): Promise<number> => {
-  const index = await runtime.snapshot(RequestIndexDoc);
+export const pruneRequests = Effect.fn("pruneRequests")(function* (
+  runtime: SessionRuntime,
+): Effect.fn.Return<number, HarnessClosed | HarnessFailure, DurableHarness | CommitService> {
+  const harness = yield* DurableHarness;
+  const commit = yield* CommitService;
+  const index = yield* Effect.orDie(harness.snapshot(RequestIndexDoc));
   const now = runtime.now();
   const stale: string[] = [];
   const missing: string[] = [];
   for (const row of index?.rows ?? []) {
-    const record = await runtime.snapshot(RequestDoc, row.key);
+    const record = yield* Effect.orDie(harness.snapshot(RequestDoc, row.key));
     if (record === undefined) {
       missing.push(row.key);
       continue;
@@ -769,25 +864,41 @@ export const pruneRequests = async (runtime: SessionRuntime): Promise<number> =>
   }
   if (stale.length === 0 && missing.length === 0) return 0;
   const drop = new Set([...stale, ...missing]);
-  return runtime.run((context) =>
-    runtime.harness.commit(async (tx) => {
-      const next = await tx.doc(RequestIndexDoc);
-      next.rows = EffectArray.filter(next.rows, (row) => !drop.has(row.key));
-      for (const key of stale) await tx.retireDoc(RequestDoc, key);
-      return stale.length;
-    }, context),
+  return yield* Effect.scoped(
+    Effect.gen(function* () {
+      const signal = yield* Effect.abortSignal;
+      const context = operationContext(signal);
+      return yield* commit.commit(
+        harness.commit,
+        context,
+        Effect.fnUntraced(function* (tx) {
+          const next = yield* tx.doc(RequestIndexDoc);
+          next.rows = EffectArray.filter(next.rows, (row) => !drop.has(row.key));
+          for (const key of stale) yield* tx.retireDoc(RequestDoc, key);
+          return stale.length;
+        }),
+      );
+    }),
   );
-};
+});
 
 /**
  * The start-up sweep: prune, report the count, and never fail the session. A
  * failed sweep is one warning; the next start retries it.
  */
-export const sweepRequests = async (runtime: SessionRuntime): Promise<void> => {
-  try {
-    const pruned = await pruneRequests(runtime);
-    if (pruned > 0) runtime.log.write("info", "requests.pruned", { retired: pruned });
-  } catch (error) {
-    runtime.log.write("warn", "requests.prune_failed", errorFields(error));
-  }
-};
+export const sweepRequests = Effect.fn("sweepRequests")(function* (
+  runtime: SessionRuntime,
+): Effect.fn.Return<void, never, DurableHarness | CommitService> {
+  yield* pruneRequests(runtime).pipe(
+    Effect.tap((pruned) =>
+      Effect.sync(() => {
+        if (pruned > 0) runtime.log.write("info", "requests.pruned", { retired: pruned });
+      }),
+    ),
+    Effect.catchCause((cause) =>
+      Effect.sync(() => {
+        runtime.log.write("warn", "requests.prune_failed", errorFields(cause.pipe(Cause.squash)));
+      }),
+    ),
+  );
+});

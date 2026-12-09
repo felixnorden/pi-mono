@@ -339,7 +339,12 @@ export const control = async (input: unknown, deps: ControlDeps): Promise<Contro
     }
     // The cancel hook and the sweep are idempotent; cancel before the settling read so no
     // request stays pending after the abort.
-    await cancelRequests(request.run, runtime);
+    await Effect.runPromise(
+      cancelRequests(request.run, runtime).pipe(
+        Effect.provideService(DurableHarness, DurableHarness.make(runtime.harness, runtime.bridge)),
+        Effect.provideService(CommitService, CommitService.make(runtime.bridge)),
+      ),
+    );
     if (doc.taskId !== null) await awaitSettled(request.run, doc.taskId, deps);
     return resultOf(request.run, deps);
   };
@@ -371,14 +376,19 @@ export const control = async (input: unknown, deps: ControlDeps): Promise<Contro
   };
 
   const answerBranch = async (request: AnswerRequest): Promise<ControlResult> => {
-    const decided = await answerRequest(
-      {
-        run: request.run,
-        request: request.request,
-        answer: request.answer,
-        sessionId: runtime.sessionId,
-      },
-      runtime,
+    const decided = await Effect.runPromise(
+      answerRequest(
+        {
+          run: request.run,
+          request: request.request,
+          answer: request.answer,
+          sessionId: runtime.sessionId,
+        },
+        runtime,
+      ).pipe(
+        Effect.provideService(DurableHarness, DurableHarness.make(runtime.harness, runtime.bridge)),
+        Effect.provideService(CommitService, CommitService.make(runtime.bridge)),
+      ),
     );
     // The commit policy performs no post-write read; the caller builds its own text.
     if (deps.wait.policy === "commit") return {};
@@ -414,9 +424,14 @@ export const control = async (input: unknown, deps: ControlDeps): Promise<Contro
   };
 
   const declineBranch = async (request: DeclineRequest): Promise<ControlResult> => {
-    await declineRequest(
-      { run: request.run, request: request.request, sessionId: runtime.sessionId },
-      runtime,
+    await Effect.runPromise(
+      declineRequest(
+        { run: request.run, request: request.request, sessionId: runtime.sessionId },
+        runtime,
+      ).pipe(
+        Effect.provideService(DurableHarness, DurableHarness.make(runtime.harness, runtime.bridge)),
+        Effect.provideService(CommitService, CommitService.make(runtime.bridge)),
+      ),
     );
     return { text: `decline ${request.run}: cancelled` };
   };

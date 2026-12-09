@@ -14,6 +14,7 @@ import { detachedPart, laneLine, runStatusLine } from "../presentation/wording.t
 import { errorFields, fileLogSink, type LogSink } from "../runtime/log.ts";
 import type { HandleAccessor } from "../runtime/handle.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
+import { CommitService } from "../runtime/commit.ts";
 import { DurableHarness } from "../runtime/harness.ts";
 import { Array as EffectArray, DateTime, Effect, Ref, String as EffectString } from "effect";
 import { noticeFor, type RefusedVerdict } from "./revocation.ts";
@@ -79,6 +80,18 @@ const readThrough = <A>(
     ),
   );
 
+/** One crossing for the command surface's writes: the harness and the commit service both. */
+const writeThrough = <A, E>(
+  runtime: SessionRuntime,
+  effect: Effect.Effect<A, E, DurableHarness | CommitService>,
+): Promise<A> =>
+  Effect.runPromise(
+    effect.pipe(
+      Effect.provideService(DurableHarness, DurableHarness.make(runtime.harness, runtime.bridge)),
+      Effect.provideService(CommitService, CommitService.make(runtime.bridge)),
+    ),
+  );
+
 /** Both paths call the same write: an answer, or a decline when the dialog is cancelled. */
 const answerFromCommand = async (
   ctx: ExtensionContext,
@@ -94,7 +107,7 @@ const answerFromCommand = async (
   const parsed = parseAnswerArgs(text);
   if (parsed !== undefined) {
     try {
-      await answerRequest({ ...parsed, sessionId }, runtime);
+      await writeThrough(runtime, answerRequest({ ...parsed, sessionId }, runtime));
       ctx.ui.notify(`answer ${parsed.run}: answered`, "info");
     } catch (error) {
       deps.log().write("warn", "command.answer_failed", errorFields(error));
@@ -118,13 +131,16 @@ const answerFromCommand = async (
     if (record === undefined) return;
     const answer = await pickAnswer(ctx, record);
     if (answer === undefined) {
-      await declineRequest({ run: record.runId, request: record.requestId, sessionId }, runtime);
+      await writeThrough(
+        runtime,
+        declineRequest({ run: record.runId, request: record.requestId, sessionId }, runtime),
+      );
       ctx.ui.notify(`decline ${record.runId}: cancelled`, "info");
       return;
     }
-    await answerRequest(
-      { run: record.runId, request: record.requestId, answer, sessionId },
+    await writeThrough(
       runtime,
+      answerRequest({ run: record.runId, request: record.requestId, answer, sessionId }, runtime),
     );
     ctx.ui.notify(`answer ${record.runId}: answered`, "info");
   } catch (error) {

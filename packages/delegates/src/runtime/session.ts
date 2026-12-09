@@ -14,6 +14,8 @@ import { Effect, Schema } from "effect";
 /* oxlint-disable-next-line effecttsgo/node-builtin-import -- a session path is joined on a sync path with no Effect runtime */
 import { join } from "node:path";
 import { DurableBridge, type HarnessCalls } from "./bridge.ts";
+import { CommitService } from "./commit.ts";
+import { DurableHarness } from "./harness.ts";
 import { type DelegatesConfig } from "./config.ts";
 import { RetryAttemptFailed, retryPromise, type RetryPolicy } from "./retry.ts";
 import type { DelegatesTasks } from "./extensions.ts";
@@ -205,7 +207,12 @@ export const buildSessionRuntime = async (
   };
   core.holder.runtime = runtime;
   // The start-up sweep never fails the session; see `sweepRequests`.
-  await sweepRequests(runtime);
+  await Effect.runPromise(
+    sweepRequests(runtime).pipe(
+      Effect.provideService(DurableHarness, DurableHarness.make(runtime.harness, runtime.bridge)),
+      Effect.provideService(CommitService, CommitService.make(runtime.bridge)),
+    ),
+  );
   return runtime;
 };
 

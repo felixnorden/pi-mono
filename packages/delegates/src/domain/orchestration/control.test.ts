@@ -981,14 +981,20 @@ it("a second answer is refused", async () => {
       { runtime, catalogue: askCatalogue, host, waitMs: 5_000 },
     );
     const request = launched.view.requests[0] as string;
-    await answerRequest(
-      { run: launched.view.runId, request, answer: "staging", sessionId: runtime.sessionId },
+    await runIn(
       runtime,
+      answerRequest(
+        { run: launched.view.runId, request, answer: "staging", sessionId: runtime.sessionId },
+        runtime,
+      ),
     );
     await rejects(
-      answerRequest(
-        { run: launched.view.runId, request, answer: "production", sessionId: runtime.sessionId },
+      runIn(
         runtime,
+        answerRequest(
+          { run: launched.view.runId, request, answer: "production", sessionId: runtime.sessionId },
+          runtime,
+        ),
       ),
       (error) => Schema.is(RequestAlreadyAnswered)(error),
     );
@@ -1041,9 +1047,12 @@ it("an unknown request is refused", async () => {
   const runtime = await openAsker(askOnce);
   try {
     await rejects(
-      answerRequest(
-        { run: "run:9", request: "99:x", answer: "a", sessionId: runtime.sessionId },
+      runIn(
         runtime,
+        answerRequest(
+          { run: "run:9", request: "99:x", answer: "a", sessionId: runtime.sessionId },
+          runtime,
+        ),
       ),
       (error) => Schema.is(RequestNotFound)(error),
     );
@@ -1103,23 +1112,32 @@ it("a run id or a child run id is accepted", async () => {
       childRunId: "run:1:child:2",
       allowOther: false,
     });
-    const first = await answerRequest(
-      { run: "run:1:child:2", request: "12:child", answer: "1", sessionId: runtime.sessionId },
+    const first = await runIn(
       runtime,
+      answerRequest(
+        { run: "run:1:child:2", request: "12:child", answer: "1", sessionId: runtime.sessionId },
+        runtime,
+      ),
     );
     assert.strictEqual(first.record.answer, "staging");
 
     await seedRequest(runtime, { key: "12:parent", runId: "run:1", childRunId: "run:1:child:2" });
-    const second = await answerRequest(
-      { run: "run:1", request: "12:parent", answer: "production", sessionId: runtime.sessionId },
+    const second = await runIn(
       runtime,
+      answerRequest(
+        { run: "run:1", request: "12:parent", answer: "production", sessionId: runtime.sessionId },
+        runtime,
+      ),
     );
     assert.strictEqual(second.record.answer, "production");
 
     await rejects(
-      answerRequest(
-        { run: "run:9", request: "12:parent", answer: "staging", sessionId: runtime.sessionId },
+      runIn(
         runtime,
+        answerRequest(
+          { run: "run:9", request: "12:parent", answer: "staging", sessionId: runtime.sessionId },
+          runtime,
+        ),
       ),
       (error) => Schema.is(RequestNotFound)(error),
     );
@@ -1137,9 +1155,12 @@ it("a pending record past its deadline is refused and recorded expired", async (
       deadline: 999_000,
     });
     await rejects(
-      answerRequest(
-        { run: "run:1", request: "12:late", answer: "staging", sessionId: runtime.sessionId },
+      runIn(
         runtime,
+        answerRequest(
+          { run: "run:1", request: "12:late", answer: "staging", sessionId: runtime.sessionId },
+          runtime,
+        ),
       ),
       (error) => Schema.is(RequestAlreadyDecided)(error),
     );
@@ -1161,14 +1182,17 @@ it("a declined request refuses the answer", async () => {
       reason: "declined",
     });
     await rejects(
-      answerRequest(
-        {
-          run: "run:1",
-          request: "12:declined",
-          answer: "staging",
-          sessionId: runtime.sessionId,
-        },
+      runIn(
         runtime,
+        answerRequest(
+          {
+            run: "run:1",
+            request: "12:declined",
+            answer: "staging",
+            sessionId: runtime.sessionId,
+          },
+          runtime,
+        ),
       ),
       (error) =>
         Schema.is(RequestAlreadyDecided)(error) &&
@@ -1205,9 +1229,12 @@ it("an answer outside the options leaves the request pending", async () => {
     assert.ok(request !== undefined, jsonText(launched.view));
 
     await rejects(
-      answerRequest(
-        { run: launched.view.runId, request, answer: "qa", sessionId: runtime.sessionId },
+      runIn(
         runtime,
+        answerRequest(
+          { run: launched.view.runId, request, answer: "qa", sessionId: runtime.sessionId },
+          runtime,
+        ),
       ),
       (error) =>
         Schema.is(InvalidRequestAnswer)(error) &&

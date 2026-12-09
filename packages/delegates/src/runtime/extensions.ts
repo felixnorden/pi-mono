@@ -150,7 +150,10 @@ export const createDelegatesRegistry = (deps: RegistryDeps): DelegatesInstallati
   registry.install(createRunsExtension(deps.session));
   registry.install(defineExtension({ name: RUN_TASK_EXTENSION, tasks: [run, fanout] }));
   registry.install(
-    defineExtension({ name: QUESTIONS_EXTENSION, tools: [askTool(deps.log ?? nullLogSink)] }),
+    defineExtension({
+      name: QUESTIONS_EXTENSION,
+      tools: [askTool(deps.log ?? nullLogSink, access)],
+    }),
   );
   return { registry, tasks: { run, fanout }, sandbox };
 };
