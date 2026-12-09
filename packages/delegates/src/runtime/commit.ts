@@ -62,9 +62,10 @@ export class TxService extends EffectContext.Service<
   TxService,
   {
     /**
-     * The released transaction this value wraps. Two readers: `launch.ts`'s claim and
-     * `control.ts`'s resume, which passes it to the released `configure(tx, …)`; nothing
-     * else may reach for it, and it leaves with the last of those conversions.
+     * The released transaction this value wraps. Three readers: `launch.ts`'s and
+     * `workflow.ts`'s claims, which stay promise-shaped until they convert, and
+     * `control.ts`'s resume, which passes it to the released `configure(tx, …)`;
+     * nothing else may reach for it, and it leaves with the last of those conversions.
      */
     readonly released: Tx;
     readonly conversation: (id: ConversationId) => Effect.Effect<ConversationRecord | undefined>;

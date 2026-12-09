@@ -27,8 +27,10 @@ import { GateDoc, GateIndexDoc } from "./gates.ts";
 import { ToolkitDoc, ToolkitUnresolved, bindToolkit, type ToolkitResolver } from "../toolkit.ts";
 import { HostModelAdapter } from "../../runtime/models.ts";
 import { SessionRuntimeTag, type SessionRuntime } from "../../runtime/session.ts";
-import { openReadOnlyRuntime } from "../../layers.ts";
+import { openReadOnlyRuntime, type GraphOverlay } from "../../layers.ts";
 import { DurableHarness } from "../../runtime/harness.ts";
+import { HarnessFailure } from "../../runtime/bridge.ts";
+import { CommitService } from "../../runtime/commit.ts";
 import { viewRun, viewSession } from "../view.ts";
 import { control, RunNotFound, RunNotRunning } from "./control.ts";
 import {
@@ -46,11 +48,22 @@ import {
   type WorkflowError,
 } from "./workflow.ts";
 import { openTestSession, runIn, type TestSession } from "../../../test-support/seams.ts";
+import { failingCommitHarness } from "../../../test-support/counting-runtime.ts";
 import type { HandleAccessor } from "../../runtime/handle.ts";
 
-/** The layer the session graph provides, with this test's runtime standing in. */
+/**
+ * The layers the session graph provides, with this test's runtime standing in: the
+ * workflow service, and the two graph tags its layer reads.
+ */
+const graphTagsFor = (runtime: SessionRuntime) =>
+  Layer.mergeAll(
+    Layer.succeed(SessionRuntimeTag, runtime),
+    Layer.succeed(DurableHarness, DurableHarness.make(runtime.harness, runtime.bridge)),
+    Layer.succeed(CommitService, CommitService.make(runtime.bridge)),
+  );
+
 const workflowLayerFor = (runtime: SessionRuntime) =>
-  WorkflowService.layer.pipe(Layer.provide(Layer.succeed(SessionRuntimeTag, runtime)));
+  WorkflowService.layer.pipe(Layer.provide(graphTagsFor(runtime)));
 
 const host: HostDefaults = {
   model: { provider: "stub", modelId: "stub-1" },
@@ -81,15 +94,20 @@ const open = async (options: {
   readonly catalogue?: typeof catalogue;
   readonly sandbox?: CodemodeSandboxBase;
   readonly store?: boolean;
+  /** The graph overlay a case needs, such as a harness whose commit rejects. */
+  readonly overlay?: GraphOverlay;
 }): Promise<TestSession> =>
-  openTestSession({
-    identity: await identityFor(options.sessionId ?? "s-1"),
-    models: new HostModelAdapter(options.source),
-    ...((options.store ?? false) ? {} : { storage: options.storage ?? new MemoryStorage() }),
-    catalogue: options.catalogue ?? catalogue,
-    host: () => host,
-    ...(options.sandbox === undefined ? {} : { sandbox: options.sandbox }),
-  });
+  openTestSession(
+    {
+      identity: await identityFor(options.sessionId ?? "s-1"),
+      models: new HostModelAdapter(options.source),
+      ...((options.store ?? false) ? {} : { storage: options.storage ?? new MemoryStorage() }),
+      catalogue: options.catalogue ?? catalogue,
+      host: () => host,
+      ...(options.sandbox === undefined ? {} : { sandbox: options.sandbox }),
+    },
+    options.overlay,
+  );
 
 const deps = (runtime: SessionRuntime, waitMs = 20_000) => ({
   runtime,
@@ -1413,6 +1431,59 @@ it("a gate is refused when the conversation has no toolkit", async () => {
     await runtime.close();
   }
 });
+
+it("a script's gate commit failure settles the script, not the session", async () => {
+  const script = 'const g = await tools.gate({ name: "ship" }); return "ran " + g.decision;';
+  // The overlay replaces the harness service's committer: the gate write rejects, the store survives.
+  const runtime = await open({
+    source: scriptedSource(script, (task) => `answer ${task}`),
+    overlay: { harness: failingCommitHarness().layer },
+  });
+  try {
+    const result = await runIn(
+      runtime,
+      launch({ kind: "workflow", agent: "composer", script }, deps(runtime)),
+    );
+    // The script's own call failed where it stood: the run settled with that failure text.
+    const answer = result.view.answer ?? "";
+    assert.strictEqual(result.view.status, "answered", result.view.diagnostic ?? "");
+    assert.ok(EffectString.includes(answer, "Tool gate failed"), answer);
+    assert.ok(EffectString.includes(answer, "gate (error)"), answer);
+    // One call failed; the session itself never did.
+    assert.strictEqual(runtime.state.kind, "ready");
+    const parent = await workflowRun(runtime);
+    assert.strictEqual(
+      await runtime.snapshot(GateDoc, gateKeyOf(parent.runId, "script:ship")),
+      undefined,
+    );
+    assert.strictEqual(await runtime.snapshot(GateIndexDoc), undefined);
+
+    // The typed failure the write produced: one HarnessFailure on the gate's own channel.
+    const api = {
+      conversationId: runtime.root.id,
+      taskId: runtime.root.id,
+      now: () => runtime.now(),
+      snapshot: async (token: unknown) =>
+        token === ToolkitDoc ? { runId: parent.runId, runTaskId: parent.taskId } : undefined,
+      memo: async (_name: string, candidate: number) => candidate,
+    };
+    const failure = await Effect.runPromise(
+      runtime.handle
+        .run(
+          Effect.flatMap(WorkflowService, (service) =>
+            service.gate({ name: "ship" }, api as never, BACKGROUND_CONTEXT),
+          ),
+        )
+        .pipe(Effect.flip),
+    );
+    if (!Schema.is(HarnessFailure)(failure)) {
+      assert.fail(`expected HarnessFailure, got ${String(failure)}`);
+    }
+    assert.strictEqual(failure.reason, "disk");
+  } finally {
+    await runtime.close();
+  }
+}, 60_000);
 
 it("a script steers and stops a child", async () => {
   const holds: Array<() => void> = [];

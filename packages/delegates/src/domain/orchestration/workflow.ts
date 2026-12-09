@@ -1,8 +1,10 @@
+/* oxlint-disable effecttsgo/async-function -- the two tool execute members are ToolRegistration members, and settleOutcome/settle/settleText are the promise seam they run through */
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import {
   defineExtension,
   defineTool,
+  type ConversationId,
   type Extension,
   type ToolExecutionApi,
   type ToolExecutionResult,
@@ -24,10 +26,17 @@ import { SessionRuntimeTag } from "../../runtime/session-tag.ts";
 import type { SessionRuntime } from "../../runtime/session.ts";
 import { DurableHarness } from "../../runtime/harness.ts";
 import { CommitService } from "../../runtime/commit.ts";
-import { requestId } from "../../runtime/bridge.ts";
+import { type HarnessClosed, type HarnessFailure, requestId } from "../../runtime/bridge.ts";
 import { DefinitionNotFound, type AgentDefinition } from "../definitions.ts";
 import { RUN_TOOL_NAMES, RUNS_EXTENSION } from "../names.ts";
-import { claimLaunch, resolverFor, RunDoc, RunIndexDoc, type LaunchClaim } from "../run-records.ts";
+import {
+  claimLaunch,
+  resolverFor,
+  RunDoc,
+  RunIndexDoc,
+  type LaunchClaim,
+  type RunMetadata,
+} from "../run-records.ts";
 import { bindToolkit, ToolkitDoc } from "../toolkit.ts";
 import { statusOf, viewRun, viewSession, LaneView, RunStatus } from "../view.ts";
 import { taskId as toTaskId } from "../ids.ts";
@@ -41,6 +50,7 @@ import {
   claimSingle,
   planLaunch,
   WorkflowOnly,
+  type RunPlan,
 } from "./launch.ts";
 import { resolveMaxTurns } from "../turn-budget.ts";
 import { Execution } from "../failure.ts";
@@ -145,6 +155,15 @@ const step = <A>(operation: () => Promise<A>): Effect.Effect<A, WorkflowError> =
   });
 
 /**
+ * A converted callee refuses the way the promise form rejected: `control` throws its
+ * refusals, so one becomes a value on this call's channel and a mistake stays a defect.
+ */
+const asRefusal = <A, R>(effect: Effect.Effect<A, never, R>): Effect.Effect<A, WorkflowError, R> =>
+  effect.pipe(
+    Effect.catchDefect((defect) => (isRefusal(defect) ? Effect.fail(defect) : Effect.die(defect))),
+  );
+
+/**
  * The script surface as a service. The session graph builds it once per handle:
  * it reads the runtime from context, so the methods hold no state of their own.
  */
@@ -179,65 +198,103 @@ export class WorkflowService extends EffectContext.Service<
     /**
      * Commits a pending gate and hands it back: the tool parks on it and answers the
      * decision, so the service never waits. A gate of another workflow is refused.
+     * The gate write keeps the harness channel, so a failed commit arrives typed.
      */
     gate(
       args: typeof GateArgs.Type,
       api: ToolExecutionApi,
       context: Context,
-    ): Effect.Effect<GateOutcome, WorkflowError>;
+    ): Effect.Effect<GateOutcome, WorkflowError | HarnessClosed | HarnessFailure>;
   }
 >()("@ftrdotdev/pi-delegates/domain/orchestration/workflow/WorkflowService") {
   static layer = Layer.effect(
     WorkflowService,
-    Effect.map(SessionRuntimeTag, (runtime) => WorkflowService.of(workflowMethods(runtime))),
+    Effect.gen(function* () {
+      const runtime = yield* SessionRuntimeTag;
+      // Both tags are graph nodes: the layer resolves them once and hands them to each
+      // call, so the service's own type stays its purpose and not its dependencies.
+      const harness = yield* DurableHarness;
+      const commit = yield* CommitService;
+      return WorkflowService.of(workflowMethods(runtime, { harness, commit }));
+    }),
   );
 }
+
+/** The two graph services a script method reads, resolved once by the layer. */
+type WorkflowServices = {
+  readonly harness: DurableHarness["Service"];
+  readonly commit: CommitService["Service"];
+};
+
+/** One call's effect, with the two services the layer resolved for it. */
+const withServices = <A, E>(
+  effect: Effect.Effect<A, E, DurableHarness | CommitService>,
+  services: WorkflowServices,
+): Effect.Effect<A, E> =>
+  effect.pipe(
+    Effect.provideService(DurableHarness, services.harness),
+    Effect.provideService(CommitService, services.commit),
+  );
 
 type WorkflowToolkit = {
   readonly runId: string;
   readonly runTaskId: number;
 };
 
-const toolkitOf = async (
+const toolkitOf = Effect.fnUntraced(function* (
   api: ToolExecutionApi,
   context: Context,
   reason: "not-running" | "unknown-gate" = "not-running",
-): Promise<WorkflowToolkit> => {
-  const toolkit = await api.snapshot(ToolkitDoc, api.conversationId, context);
+): Effect.fn.Return<WorkflowToolkit, WorkflowError> {
+  const toolkit = yield* Effect.promise(() =>
+    api.snapshot(ToolkitDoc, api.conversationId, context),
+  );
   if (toolkit === undefined || toolkit.runId === "" || toolkit.runTaskId === 0) {
-    throw WorkflowRefused.make({
+    return yield* WorkflowRefused.make({
       reason,
       message:
         "This conversation is not a workflow run; the run tools need a workflow's child conversation.",
     });
   }
   return { runId: toolkit.runId, runTaskId: toolkit.runTaskId };
-};
+});
 
-const workflowDocOf = async (runtime: SessionRuntime, runId: string) => {
-  const doc = await runtime.snapshot(RunDoc, runId);
+const workflowDocOf = Effect.fnUntraced(function* (
+  runtime: SessionRuntime,
+  runId: string,
+): Effect.fn.Return<Readonly<RunMetadata>, WorkflowError> {
+  const doc = yield* Effect.promise(() => runtime.snapshot(RunDoc, runId));
   if (doc === undefined) {
-    throw RunNotFound.make({ message: `Run ${runId} not found.` });
+    return yield* RunNotFound.make({ message: `Run ${runId} not found.` });
   }
   return doc;
-};
+});
 
 /** Resolves and binds one scripted child; a mistake here fails the call, not a value. */
-const planChild = async (
+const planChild = Effect.fnUntraced(function* (
   runtime: SessionRuntime,
   api: ToolExecutionApi,
   agent: string,
   task: string,
-) => {
-  const plan = await Effect.runPromise(
-    planLaunch({ kind: "single", agent, task }, runtime.catalogue, runtime.host()),
+): Effect.fn.Return<RunPlan, WorkflowError> {
+  const plan = yield* planLaunch(
+    { kind: "single", agent, task },
+    runtime.catalogue,
+    runtime.host(),
+  ).pipe(
+    // A widened definition needs an inline one, which a script never passes: it stays
+    // a defect, as the promise seam's rethrow made it.
+    Effect.catchTag("DefinitionWidened", (error) => Effect.die(error)),
   );
   if (plan.definition.codemode === "runs") {
-    throw WorkflowOnly.make({
-      message: `Definition "${agent}" runs workflows only; a script cannot start another workflow.`,
-    });
+    // Not a refusal: a script cannot recover from naming a workflow-only definition.
+    return yield* Effect.die(
+      WorkflowOnly.make({
+        message: `Definition "${agent}" runs workflows only; a script cannot start another workflow.`,
+      }),
+    );
   }
-  await Effect.runPromise(
+  yield* Effect.orDie(
     bindToolkit(
       plan.definition,
       resolverFor({
@@ -248,7 +305,7 @@ const planChild = async (
     ),
   );
   return plan;
-};
+});
 
 /** One child's budget: child level, request level, definition, then the config default. */
 const budgetFor = (
@@ -267,38 +324,41 @@ const budgetFor = (
     ceiling: runtime.config.maxTurnsCeiling,
   });
 
-const childOutcome = async (runtime: SessionRuntime, runId: string): Promise<ChildOutcome> => {
-  const view = await Effect.runPromise(
-    viewRun(runId, runtime).pipe(
-      Effect.provideService(DurableHarness, DurableHarness.make(runtime.harness, runtime.bridge)),
-    ),
-  );
+const childOutcome = Effect.fnUntraced(function* (
+  runtime: SessionRuntime,
+  runId: string,
+): Effect.fn.Return<ChildOutcome, never, DurableHarness> {
+  const view = yield* viewRun(runId, runtime);
   return { run: runId, answer: view.answer ?? "", status: view.status };
-};
+});
 
 /** The conversation that owns the workflow run task: a task-owned child must live in it. */
-const ownerConversation = async (api: ToolExecutionApi, runTaskId: number, context: Context) => {
-  const owner = await api.getTask(toTaskId(runTaskId), context);
+const ownerConversation = Effect.fnUntraced(function* (
+  api: ToolExecutionApi,
+  runTaskId: number,
+  context: Context,
+): Effect.fn.Return<ConversationId, WorkflowError> {
+  const owner = yield* step(() => api.getTask(toTaskId(runTaskId), context));
   if (owner === undefined) {
-    throw WorkflowRefused.make({
+    return yield* WorkflowRefused.make({
       reason: "not-running",
       message: "The workflow run task is not open; this script cannot start a child.",
     });
   }
   return owner.conversationId;
-};
+});
 
-const launchChild = async (
+const launchChild = Effect.fnUntraced(function* (
   runtime: SessionRuntime,
   args: typeof LaunchArgs.Type,
   api: ToolExecutionApi,
   context: Context,
-): Promise<ChildOutcome> => {
-  const toolkit = await toolkitOf(api, context);
-  const parent = await workflowDocOf(runtime, toolkit.runId);
-  const plan = await planChild(runtime, api, args.agent, args.task);
+): Effect.fn.Return<ChildOutcome, WorkflowError, DurableHarness | CommitService> {
+  const toolkit = yield* toolkitOf(api, context);
+  const parent = yield* workflowDocOf(runtime, toolkit.runId);
+  const plan = yield* planChild(runtime, api, args.agent, args.task);
   const lane = args.lane ?? parent.lane;
-  const owner = await ownerConversation(api, toolkit.runTaskId, context);
+  const owner = yield* ownerConversation(api, toolkit.runTaskId, context);
   const identity = requestId(runtime.sessionId, {
     kind: "single",
     agent: args.agent,
@@ -312,7 +372,7 @@ const launchChild = async (
     definition: plan.definition,
   });
 
-  const claimed = await Effect.runPromise(
+  const claimed = yield* Effect.orDie(
     claimSingle(
       // A delegating closure, never the borrowed member: `ToolExecutionApi.commit` is released.
       (change, commitContext, commitOptions) => api.commit(change, commitContext, commitOptions),
@@ -339,7 +399,7 @@ const launchChild = async (
         },
         index: true,
       },
-    ).pipe(Effect.provideService(CommitService, CommitService.make(runtime.bridge))),
+    ),
   );
 
   // A detached launch answers the run id, the opening status and an empty answer; the
@@ -347,22 +407,27 @@ const launchChild = async (
   if (args.execution === "detached") {
     return { run: claimed.runId, answer: "", status: "queued" };
   }
-  await api.waitForTask(toTaskId(claimed.taskId), context);
-  return childOutcome(runtime, claimed.runId);
-};
+  yield* step(() => api.waitForTask(toTaskId(claimed.taskId), context));
+  return yield* childOutcome(runtime, claimed.runId);
+});
 
 type ClaimedChild = LaunchClaim & { readonly createdTaskId?: number };
 
-const launchGroup = async (
+const launchGroup = Effect.fnUntraced(function* (
   runtime: SessionRuntime,
   args: typeof ManyArgs.Type,
   api: ToolExecutionApi,
   context: Context,
-): Promise<{ readonly childRunIds: readonly string[] }> => {
-  const toolkit = await toolkitOf(api, context);
-  const parent = await workflowDocOf(runtime, toolkit.runId);
+): Effect.fn.Return<
+  { readonly childRunIds: readonly string[] },
+  WorkflowError,
+  DurableHarness | CommitService
+> {
+  const toolkit = yield* toolkitOf(api, context);
+  const parent = yield* workflowDocOf(runtime, toolkit.runId);
   const lane = args.lane ?? parent.lane;
-  const owner = await ownerConversation(api, toolkit.runTaskId, context);
+  const owner = yield* ownerConversation(api, toolkit.runTaskId, context);
+  const commit = yield* CommitService;
   const children: {
     agent: string;
     task: string;
@@ -370,7 +435,7 @@ const launchGroup = async (
     maxTurns: number;
   }[] = [];
   for (const child of args.children) {
-    const plan = await planChild(runtime, api, child.agent, child.task);
+    const plan = yield* planChild(runtime, api, child.agent, child.task);
     children.push({
       agent: child.agent,
       task: child.task,
@@ -390,81 +455,97 @@ const launchGroup = async (
     ...(args.execution === "detached" ? { execution: "detached" as const } : {}),
   });
 
-  const claimed: ClaimedChild = await api.commit(async (tx) => {
-    const seed = {
-      definition: "fanout",
-      lane,
-      mode: "fanout" as const,
-      ...(args.execution === undefined ? {} : { execution: args.execution }),
-      parentRunId: toolkit.runId,
-    };
-    const claim = await claimLaunch(tx, {
-      requestId: identity,
-      definition: "fanout",
-      lane,
-      seed,
-    });
-    if (claim.reuseTaskId !== undefined) return claim;
+  const claimed: ClaimedChild = yield* Effect.orDie(
+    commit.commit(
+      // A delegating closure, never the borrowed member: `ToolExecutionApi.commit` is released.
+      (change, commitContext, commitOptions) => api.commit(change, commitContext, commitOptions),
+      context,
+      Effect.fnUntraced(function* (tx) {
+        const seed = {
+          definition: "fanout",
+          lane,
+          mode: "fanout" as const,
+          ...(args.execution === undefined ? {} : { execution: args.execution }),
+          parentRunId: toolkit.runId,
+        };
+        // The claim stays promise-shaped until it converts; it reads the released transaction.
+        const claim = yield* step(() =>
+          claimLaunch(tx.released, {
+            requestId: identity,
+            definition: "fanout",
+            lane,
+            seed,
+          }),
+        );
+        if (claim.reuseTaskId !== undefined) return claim;
 
-    const input: FanoutInput = {
-      runId: claim.runId,
-      lane,
-      children,
-      host: runtime.host(),
-      maxTurns: runtime.config.maxTurns,
-      ...(args.execution === undefined ? {} : { execution: args.execution }),
-      policy: "allSettled",
-      review: false,
-      parentRunId: toolkit.runId,
-      parentDefinition: parent.definition,
-    };
-    const taskId = await tx.createTask(runtime.tasks.fanout, input, {
-      ownership: { kind: "task", taskId: toTaskId(toolkit.runTaskId) },
-      conversationId: owner,
-    });
-    const doc = await tx.doc(RunDoc, claim.runId, seed);
-    doc.requestedAgent = "fanout";
-    doc.task = `fanout: ${children.length} children`;
-    doc.requestId = identity;
-    doc.attempt = claim.attempt;
-    doc.taskId = taskId;
-    doc.gateRunId = toolkit.runId;
-    doc.parentRunId = toolkit.runId;
-    const index = await tx.doc(RunIndexDoc);
-    if (!index.runIds.includes(claim.runId)) index.runIds.push(claim.runId);
-    return { ...claim, createdTaskId: taskId };
-  }, context);
+        const input: FanoutInput = {
+          runId: claim.runId,
+          lane,
+          children,
+          host: runtime.host(),
+          maxTurns: runtime.config.maxTurns,
+          ...(args.execution === undefined ? {} : { execution: args.execution }),
+          policy: "allSettled",
+          review: false,
+          parentRunId: toolkit.runId,
+          parentDefinition: parent.definition,
+        };
+        const taskId = yield* tx.createTask(runtime.tasks.fanout, input, {
+          ownership: { kind: "task", taskId: toTaskId(toolkit.runTaskId) },
+          conversationId: owner,
+        });
+        const doc = yield* tx.doc(RunDoc, claim.runId, seed);
+        doc.requestedAgent = "fanout";
+        doc.task = `fanout: ${children.length} children`;
+        doc.requestId = identity;
+        doc.attempt = claim.attempt;
+        doc.taskId = taskId;
+        doc.gateRunId = toolkit.runId;
+        doc.parentRunId = toolkit.runId;
+        const index = yield* tx.doc(RunIndexDoc);
+        if (!index.runIds.includes(claim.runId)) index.runIds.push(claim.runId);
+        return { ...claim, createdTaskId: taskId };
+      }),
+    ),
+  );
 
   const taskId = claimed.reuseTaskId ?? claimed.createdTaskId;
   if (taskId === undefined) throw new Error("The workflow group task was not created.");
   // A detached group answers its children's run ids: the notice reports their ends.
   if (args.execution === "detached") {
-    await Effect.runPromise(awaitChildren(runtime, claimed.runId, children.length));
+    yield* awaitChildren(runtime, claimed.runId, children.length);
   } else {
-    await api.waitForTask(toTaskId(taskId), context);
+    yield* step(() => api.waitForTask(toTaskId(taskId), context));
   }
-  const group = await workflowDocOf(runtime, claimed.runId);
+  const group = yield* workflowDocOf(runtime, claimed.runId);
   const childRunIds = [...group.childRunIds];
   // The workflow nests the group's children: one list the stop path and the view read.
-  await api.commit(async (tx) => {
-    const doc = await tx.doc(RunDoc, toolkit.runId, {
-      definition: parent.definition,
-      lane: parent.lane,
-      mode: parent.mode,
-    });
-    for (const runId of childRunIds) {
-      if (!doc.childRunIds.includes(runId)) doc.childRunIds.push(runId);
-    }
-  }, context);
-  return { childRunIds };
-};
-
-const laneView = async (runtime: SessionRuntime, name: string) => {
-  const view = await Effect.runPromise(
-    viewSession(runtime).pipe(
-      Effect.provideService(DurableHarness, DurableHarness.make(runtime.harness, runtime.bridge)),
+  yield* Effect.orDie(
+    commit.commit(
+      // A delegating closure, never the borrowed member: `ToolExecutionApi.commit` is released.
+      (change, commitContext, commitOptions) => api.commit(change, commitContext, commitOptions),
+      context,
+      Effect.fnUntraced(function* (tx) {
+        const doc = yield* tx.doc(RunDoc, toolkit.runId, {
+          definition: parent.definition,
+          lane: parent.lane,
+          mode: parent.mode,
+        });
+        for (const runId of childRunIds) {
+          if (!doc.childRunIds.includes(runId)) doc.childRunIds.push(runId);
+        }
+      }),
     ),
   );
+  return { childRunIds };
+});
+
+const laneView = Effect.fnUntraced(function* (
+  runtime: SessionRuntime,
+  name: string,
+): Effect.fn.Return<LaneView, never, DurableHarness> {
+  const view = yield* viewSession(runtime);
   return (
     Option.getOrUndefined(EffectArray.findFirst(view.lanes, (lane) => lane.name === name)) ?? {
       name,
@@ -473,40 +554,45 @@ const laneView = async (runtime: SessionRuntime, name: string) => {
       answered: 0,
     }
   );
-};
+});
 
-const statusProjection = async (
+const statusProjection = Effect.fnUntraced(function* (
   runtime: SessionRuntime,
   run: string | undefined,
-): Promise<typeof StatusProjection.Type> => {
-  const index = await runtime.snapshot(RunIndexDoc);
+): Effect.fn.Return<typeof StatusProjection.Type, WorkflowError, DurableHarness> {
+  const index = yield* Effect.promise(() => runtime.snapshot(RunIndexDoc));
   const runIds = run === undefined ? (index?.runIds ?? []) : [run];
   const runs: { run: string; definition: string; lane: string; status: RunStatus }[] = [];
   for (const runId of runIds) {
     // A named run must exist: an unknown id is a refusal, not an empty list.
     const doc =
       run === undefined
-        ? await runtime.snapshot(RunDoc, runId)
-        : await workflowDocOf(runtime, runId);
+        ? yield* Effect.promise(() => runtime.snapshot(RunDoc, runId))
+        : yield* workflowDocOf(runtime, runId);
     if (doc === undefined) continue;
     const taskNumber = doc.taskId;
     const task =
       taskNumber === null
         ? undefined
-        : await runtime.run((context) => runtime.harness.getTask(toTaskId(taskNumber), context));
+        : yield* Effect.promise(() =>
+            runtime.run((context) => runtime.harness.getTask(toTaskId(taskNumber), context)),
+          );
     runs.push({ run: runId, definition: doc.definition, lane: doc.lane, status: statusOf(task) });
   }
   return { runs };
-};
+});
 
-const runRef = async (runtime: SessionRuntime, run: string): Promise<typeof RunRef.Type> => {
-  const doc = await workflowDocOf(runtime, run);
+const runRef = Effect.fnUntraced(function* (
+  runtime: SessionRuntime,
+  run: string,
+): Effect.fn.Return<typeof RunRef.Type, WorkflowError> {
+  const doc = yield* workflowDocOf(runtime, run);
   return {
     run,
     conversationId: doc.childConversationId,
     gateRunId: doc.gateRunId === "" ? run : doc.gateRunId,
   };
-};
+});
 
 const refuseOwnRun = (toolkit: WorkflowToolkit, run: string, verb: string): void => {
   if (toolkit.runId === run) {
@@ -521,22 +607,27 @@ const scriptGateName = (name: string): string => `script:${name}`;
 
 /**
  * Commits a pending gate for the workflow run and reports whether to park. A
- * repeated name from another call of the same run is refused.
+ * repeated name from another call of the same run is refused. The write goes
+ * through the graph's harness service, so a failed commit arrives as one typed
+ * `HarnessFailure` on this call's channel instead of escaping the script unnamed.
  */
-const gateOfWorkflow = async (
+const gateOfWorkflow = Effect.fnUntraced(function* (
   args: typeof GateArgs.Type,
   api: ToolExecutionApi,
   context: Context,
-  runtime: SessionRuntime,
-): Promise<GateOutcome> => {
-  const toolkit = await toolkitOf(api, context, "unknown-gate");
+): Effect.fn.Return<
+  GateOutcome,
+  WorkflowError | HarnessClosed | HarnessFailure,
+  DurableHarness | CommitService
+> {
+  const toolkit = yield* toolkitOf(api, context, "unknown-gate");
   const name = scriptGateName(args.name);
   const key = gateKey(toolkit.runId, name);
   const ownTaskId = api.taskId;
-  const existing = await api.snapshot(GateDoc, key, context);
+  const existing = yield* Effect.promise(() => api.snapshot(GateDoc, key, context));
   if (existing !== undefined && existing.status !== "expired") {
     if (!existing.taskIds.includes(ownTaskId)) {
-      throw WorkflowRefused.make({
+      return yield* WorkflowRefused.make({
         reason: "duplicate-gate",
         message: `Gate ${name} already exists for run ${toolkit.runId}.`,
       });
@@ -546,88 +637,100 @@ const gateOfWorkflow = async (
       : { kind: "decided", decision: decisionOf(existing) };
   }
 
-  const until = await api.memo(`gate.deadline.${key}`, api.now() + DAY_MS, context);
-  await Effect.runPromise(
-    requestGate(api, { key, runId: toolkit.runId, gate: name, tool: "gate", until }, context).pipe(
-      Effect.provideService(CommitService, CommitService.make(runtime.bridge)),
-    ),
+  const until = yield* Effect.promise(() =>
+    api.memo(`gate.deadline.${key}`, api.now() + DAY_MS, context),
   );
-  const record = await api.snapshot(GateDoc, key, context);
+  const harness = yield* DurableHarness;
+  yield* requestGate(
+    api,
+    { key, runId: toolkit.runId, gate: name, tool: "gate", until },
+    context,
+    // A delegating closure over the session harness's committer, never the borrowed member.
+    (change, commitContext, options) => harness.commit(change, commitContext, options),
+  );
+  const record = yield* Effect.promise(() => api.snapshot(GateDoc, key, context));
   if (record?.status === "pending") return { kind: "pending", key, until };
   return { kind: "decided", decision: decisionOf(record) };
-};
+});
 
-const workflowMethods = (runtime: SessionRuntime): WorkflowService["Service"] => ({
-  launch: (args, api, context) => step(() => launchChild(runtime, args, api, context)),
-  launchMany: Effect.fnUntraced(function* (args, api, context) {
-    const started = yield* step(() => launchGroup(runtime, args, api, context));
-    // A detached group answers one opening entry per child without reading a task.
-    if (args.execution === "detached") {
-      return {
-        runs: EffectArray.map(started.childRunIds, (runId) => ({
-          run: runId,
-          answer: "",
-          status: "queued" as const,
-        })),
-      };
-    }
-    const runs = yield* Effect.forEach(
-      started.childRunIds,
-      (runId) => step(() => childOutcome(runtime, runId)),
-      { concurrency: "unbounded" },
-    );
-    return { runs };
-  }),
-  lane: (args) => step(() => laneView(runtime, args.name)),
-  status: (args) => step(() => statusProjection(runtime, args.run)),
-  ref: (args) => step(() => runRef(runtime, args.run)),
-  steer: (args, api, context) =>
-    step(async () => {
-      const toolkit = await toolkitOf(api, context);
-      refuseOwnRun(toolkit, args.run, "steer");
-      // The control action is an effect; this promise seam crosses it once until Slice 8.
-      await Effect.runPromise(
-        control(
-          { action: "steer", run: args.run, message: args.message },
-          { runtime, wait: { policy: "settle", waitMs: 0 } },
-        ).pipe(
-          Effect.provideService(
-            DurableHarness,
-            DurableHarness.make(runtime.harness, runtime.bridge),
-          ),
-          Effect.provideService(CommitService, CommitService.make(runtime.bridge)),
-        ),
-      );
-    }),
-  stop: (args, api, context) =>
-    step(async () => {
-      const toolkit = await toolkitOf(api, context);
-      refuseOwnRun(toolkit, args.run, "stop");
-      // The control action is an effect; this promise seam crosses it once until Slice 8.
-      await Effect.runPromise(
-        control(
-          { action: "stop", run: args.run },
-          { runtime, wait: { policy: "settle", waitMs: 0 } },
-        ).pipe(
-          Effect.provideService(
-            DurableHarness,
-            DurableHarness.make(runtime.harness, runtime.bridge),
-          ),
-          Effect.provideService(CommitService, CommitService.make(runtime.bridge)),
-        ),
-      );
-    }),
-  gate: (args, api, context) => step(() => gateOfWorkflow(args, api, context, runtime)),
+const launchManyOf = Effect.fnUntraced(function* (
+  runtime: SessionRuntime,
+  args: typeof ManyArgs.Type,
+  api: ToolExecutionApi,
+  context: Context,
+): Effect.fn.Return<typeof ChildOutcomes.Type, WorkflowError, DurableHarness | CommitService> {
+  const started = yield* launchGroup(runtime, args, api, context);
+  // A detached group answers one opening entry per child without reading a task.
+  if (args.execution === "detached") {
+    return {
+      runs: EffectArray.map(started.childRunIds, (runId) => ({
+        run: runId,
+        answer: "",
+        status: "queued" as const,
+      })),
+    };
+  }
+  const runs = yield* Effect.forEach(started.childRunIds, (runId) => childOutcome(runtime, runId), {
+    concurrency: "unbounded",
+  });
+  return { runs };
+});
+
+/** Steer one child of the run; a refused control action stays a value the script can read. */
+const steerOf = Effect.fnUntraced(function* (
+  runtime: SessionRuntime,
+  args: typeof SteerArgs.Type,
+  api: ToolExecutionApi,
+  context: Context,
+): Effect.fn.Return<void, WorkflowError, DurableHarness | CommitService> {
+  const toolkit = yield* toolkitOf(api, context);
+  refuseOwnRun(toolkit, args.run, "steer");
+  yield* asRefusal(
+    control(
+      { action: "steer", run: args.run, message: args.message },
+      { runtime, wait: { policy: "settle", waitMs: 0 } },
+    ),
+  );
+});
+
+/** Stop one child of the run; a script never stops or steers its own run. */
+const stopOf = Effect.fnUntraced(function* (
+  runtime: SessionRuntime,
+  args: typeof StopArgs.Type,
+  api: ToolExecutionApi,
+  context: Context,
+): Effect.fn.Return<void, WorkflowError, DurableHarness | CommitService> {
+  const toolkit = yield* toolkitOf(api, context);
+  refuseOwnRun(toolkit, args.run, "stop");
+  yield* asRefusal(
+    control({ action: "stop", run: args.run }, { runtime, wait: { policy: "settle", waitMs: 0 } }),
+  );
+});
+
+/** The eight methods, each one call with the graph's two services provided for it. */
+const workflowMethods = (
+  runtime: SessionRuntime,
+  services: WorkflowServices,
+): WorkflowService["Service"] => ({
+  launch: (args, api, context) => withServices(launchChild(runtime, args, api, context), services),
+  launchMany: (args, api, context) =>
+    withServices(launchManyOf(runtime, args, api, context), services),
+  lane: (args) => withServices(laneView(runtime, args.name), services),
+  status: (args) => withServices(statusProjection(runtime, args.run), services),
+  ref: (args) => withServices(runRef(runtime, args.run), services),
+  steer: (args, api, context) => withServices(steerOf(runtime, args, api, context), services),
+  stop: (args, api, context) => withServices(stopOf(runtime, args, api, context), services),
+  gate: (args, api, context) => withServices(gateOfWorkflow(args, api, context), services),
 });
 
 /**
  * The service as one program inside the live handle's graph. This is the tool
  * entry point: the graph already built the layer, so a call only yields it.
  */
-const call = <A>(
+const call = <A, E>(
   current: Ref.Ref<HandleAccessor | undefined>,
-  use: (service: WorkflowService["Service"]) => Effect.Effect<A, WorkflowError>,
-): Effect.Effect<A, WorkflowError> => {
+  use: (service: WorkflowService["Service"]) => Effect.Effect<A, E>,
+): Effect.Effect<A, E> => {
   // The same failure as before: a synchronous throw with the identical message,
   // so the tool payload stays byte-identical.
   const handle = Ref.getUnsafe(current);
@@ -645,9 +748,13 @@ const refusalResult = (error: unknown): ToolExecutionResult => {
   throw error;
 };
 
-/** Runs one command; a refusal comes back as a failure result, anything else throws. */
-export const settleOutcome = async <A>(
-  effect: Effect.Effect<A, WorkflowError>,
+/**
+ * Runs one command; a refusal comes back as a failure result, anything else throws.
+ * This is the file's one `Effect.runPromise`: the tool seam, where a script's call
+ * becomes a promise the released `ToolRegistration.execute` accepts.
+ */
+export const settleOutcome = async <A, E>(
+  effect: Effect.Effect<A, E>,
 ): Promise<Result.Result<A, ToolExecutionResult>> => {
   try {
     return Result.succeed(await Effect.runPromise(effect));
@@ -660,8 +767,8 @@ export const settleOutcome = async <A>(
 const jsonOf = (value: unknown): JsonValue =>
   Result.getOrThrow(Schema.encodeUnknownResult(Schema.MutableJson)(value));
 
-const settle = async <A>(
-  effect: Effect.Effect<A, WorkflowError>,
+const settle = async <A, E>(
+  effect: Effect.Effect<A, E>,
   present: (value: A) => unknown,
 ): Promise<ToolExecutionResult> => {
   const settled = await settleOutcome(effect);
@@ -670,8 +777,8 @@ const settle = async <A>(
 };
 
 /** A command with no structured value: answer with text, and a refusal as an error result. */
-const settleText = async (
-  effect: Effect.Effect<void, WorkflowError>,
+const settleText = async <E>(
+  effect: Effect.Effect<void, E>,
   text: string,
 ): Promise<ToolExecutionResult> => {
   const settled = await settleOutcome(effect);

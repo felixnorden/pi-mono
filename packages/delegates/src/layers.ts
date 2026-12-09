@@ -310,8 +310,15 @@ const HarnessLayer = (config: SessionConfig, current: Ref.Ref<HandleAccessor | u
  * bindings would open the real store twice.
  */
 export interface GraphOverlay {
-  /** The workflow service layer unless a test counts its construction. */
-  readonly workflow?: Layer.Layer<WorkflowService, never, SessionRuntimeTag>;
+  /**
+   * The workflow service layer unless a test counts its construction. It reads the
+   * runtime and, since the script methods converted, the two graph-internal tags.
+   */
+  readonly workflow?: Layer.Layer<
+    WorkflowService,
+    never,
+    SessionRuntimeTag | DurableHarness | CommitService
+  >;
   /** Replaces the production `DurableHarness` binding; built after the bridge. */
   readonly harness?: Layer.Layer<DurableHarness, never, SessionCore | DurableBridge>;
 }

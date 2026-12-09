@@ -143,19 +143,23 @@ export interface GateRequest {
   readonly childRunId?: string;
 }
 
-/** One commit writes the pending gate, its parked task and its index key. */
+/**
+ * One commit writes the pending gate, its parked task and its index key. The
+ * committer defaults to the calling tool's own commit; a script's gate passes the
+ * session harness's, so its write is the one the graph's harness service owns.
+ */
 export const requestGate = Effect.fn("requestGate")(function* (
   api: ToolExecutionApi,
   request: GateRequest,
   context: Context,
+  write: Committer = (change, commitContext, options) =>
+    // A delegating closure, never the borrowed member: `ToolExecutionApi.commit` is a
+    // released method, so its reference is unbound as far as the type checker sees.
+    api.commit(change, commitContext, options),
 ): Effect.fn.Return<void, HarnessClosed | HarnessFailure, CommitService> {
   const commit = yield* CommitService;
-  // A delegating closure, never the borrowed member: `ToolExecutionApi.commit` is a
-  // released method, so its reference is unbound as far as the type checker sees.
-  const committer: Committer = (change, commitContext, options) =>
-    api.commit(change, commitContext, options);
   yield* commit.commit(
-    committer,
+    write,
     context,
     Effect.fnUntraced(function* (tx) {
       const doc = yield* tx.doc(GateDoc, request.key, {
