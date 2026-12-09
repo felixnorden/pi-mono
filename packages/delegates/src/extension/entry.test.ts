@@ -6,7 +6,7 @@ import { join, makeDir, makeTempDir, readText, writeText } from "../../test-supp
 import { Array as EffectArray, Ref, String as EffectString } from "effect";
 import { rejects, throws } from "../../test-support/assertions.ts";
 import { GateDoc, GateIndexDoc, gateKey } from "../domain/orchestration/gates.ts";
-import { RunIndexDoc } from "../domain/run-records.ts";
+import { RunDoc, RunIndexDoc } from "../domain/run-records.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
 import { waitFor } from "../../test-support/wait.ts";
 import { openReadOnlyRuntime, type SessionRuntime } from "../runtime/session.ts";
@@ -27,6 +27,7 @@ import { CODING_EXTENSION } from "../domain/names.ts";
 import { openTestSession } from "../../test-support/seams.ts";
 import type { SessionHandle } from "../runtime/handle.ts";
 import { handleFor } from "../../test-support/session-handle.ts";
+import { UsageDoc } from "@earendil-works/pi-durable";
 
 /** A scratch agent directory, so a session start never scans the developer's `~/.pi/agent`. */
 const tempAgentDir = (): Promise<string> => makeTempDir("delegates-agent-");
@@ -185,6 +186,62 @@ it("a clear start activates the tools it registers", async () => {
       "delegate_status",
     ]);
     assert.strictEqual(stub.calls.setActiveTools, 0);
+  } finally {
+    await stub.fire("session_shutdown", { type: "session_shutdown" });
+  }
+});
+
+it("a start reports a stored terminal run's usage through the host", async () => {
+  const sessionDir = await makeTempDir("delegates-entry-");
+  const agentDir = await tempAgentDir();
+  const identity = { sessionId: "s-usage", sessionDir, cwd: sessionDir, agentDir };
+  const seed = await openTestSession({
+    identity,
+    models: new HostModelAdapter(stubHostSource()),
+  });
+  try {
+    await seed.run((context) =>
+      seed.harness.commit(async (tx) => {
+        const index = await tx.doc(RunIndexDoc);
+        index.runIds.push("r#1");
+        const run = await tx.doc(RunDoc, "r#1", { definition: "scout", lane: "default" });
+        run.childConversationId = seed.root.id;
+        run.taskId = 7;
+        run.resolution = "answered";
+        const ledger = await tx.doc(UsageDoc, seed.root.id);
+        ledger.models["stub/stub-1"] = {
+          input: 10,
+          output: 5,
+          cacheRead: 2,
+          cacheWrite: 1,
+          totalTokens: 18,
+          cost: { input: 0.1, output: 0.2, cacheRead: 0.02, cacheWrite: 0.01, total: 0.33 },
+        };
+      }, context),
+    );
+  } finally {
+    await seed.close();
+  }
+
+  const stub = makeStubPi({
+    sessionId: identity.sessionId,
+    sessionDir,
+    cwd: sessionDir,
+    settings: { packages: [] },
+    modelRegistry: new HostModelAdapter(stubHostSource()),
+  });
+  createDelegatesExtension({ agentDir })(stub.api);
+  try {
+    await stub.fire("session_start", { type: "session_start", reason: "startup" });
+    await waitFor(
+      () => stub.usageRecords.length === 1,
+      "the entry reported the stored run's usage",
+    );
+    assert.strictEqual(stub.usageRecords[0]?.kind, "subagent");
+    assert.strictEqual(stub.usageRecords[0]?.provider, "stub");
+    assert.strictEqual(stub.usageRecords[0]?.model, "stub-1");
+    assert.strictEqual(stub.usageRecords[0]?.usage.input, 10);
+    assert.strictEqual(stub.usageRecords[0]?.note, "scout");
   } finally {
     await stub.fire("session_shutdown", { type: "session_shutdown" });
   }

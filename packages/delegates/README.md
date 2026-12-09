@@ -21,7 +21,7 @@ pi install npm:@ftrdotdev/pi-delegates
 
 ## Requirements
 
-- Pi `1.6.0` with a matching `@earendil-works/pi-ai`, the version `pi-durable`
+- Pi `1.8.0` with a matching `@earendil-works/pi-ai`, the version `pi-durable`
   pins. On load the package compares the two; when they differ it refuses to
   start and prints both versions.
 - Node `22.19.0` or newer. The store uses `node:sqlite`.
@@ -128,8 +128,9 @@ continue its plan; it names the next step and the agent ends the turn when
 nothing is scheduled. Rows that settle inside one second arrive as one message.
 A `settledTaskId` marker on the run keeps one settlement from being announced
 twice, and a control result that already carried a settlement commits the same
-marker, so that settlement is not announced again. A v3 store opens as v4: a
-detached run keeps its notice, and a `wait` run that was awaited gains none.
+marker, so that settlement is not announced again. A store written before
+version 4 migrates: a detached run keeps its notice, and a `wait` run that was
+awaited gains none.
 
 ## MCP servers
 
@@ -469,6 +470,13 @@ See [OPERATIONS.md](./OPERATIONS.md) for the fields and stable codes.
 The Pi process that owns a session is its only writer. Do not open its SQLite
 store yourself. See [OPERATIONS.md](./OPERATIONS.md) for the path and read-only
 rules.
+
+A terminal run reports its child conversation's model usage to Pi's session
+totals, so the footer and `/session` include subagent cost. The report uses
+Durable's per-conversation usage ledger, which keeps pre-compaction spend. A
+resume reports only the usage added since the previous task. Runs written by an
+older package report once at the next start; the run document records the task
+and totals each report covers.
 
 ## Development
 

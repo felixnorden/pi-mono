@@ -441,6 +441,9 @@ export const control = async (input: unknown, deps: ControlDeps): Promise<Contro
           const created = await create(tx);
           const run = await tx.doc(RunDoc, request.run, seed);
           run.taskId = created;
+          // The previous task's outcome no longer describes this run while the new task runs.
+          run.resolution = null;
+          run.failure = null;
           if (maxTurns !== undefined) {
             run.maxTurns = maxTurns;
             // The child id is read inside this transaction, not from the pre-commit `doc`.

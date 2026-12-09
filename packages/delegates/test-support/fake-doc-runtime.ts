@@ -1,6 +1,7 @@
 /* oxlint-disable effecttsgo/async-function, effecttsgo/new-promise, effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-record -- imports no Effect module, so the Effect-native form is unavailable */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { JsonObject, Observer, WatchCall } from "@earendil-works/pi-durable";
+import type { Message } from "@earendil-works/pi-ai";
 import type { SessionRuntime } from "../src/runtime/session.ts";
 import type { RetryPolicy } from "../src/runtime/retry.ts";
 import { nullLogSink, type LogSink } from "../src/runtime/log.ts";
@@ -63,6 +64,7 @@ export const fakeDocRuntime = (
   options: {
     readonly now?: () => number;
     readonly docs?: Readonly<Record<string, Record<string, unknown>>>;
+    readonly conversations?: Readonly<Record<number, { readonly messages: readonly Message[] }>>;
     readonly log?: LogSink;
   } = {},
 ): FakeDocRuntime => {
@@ -114,6 +116,13 @@ export const fakeDocRuntime = (
   };
 
   const harness = {
+    conversation: async (id: number) => {
+      const found = options.conversations?.[Number(id)];
+      return found === undefined
+        ? undefined
+        : { context: async () => ({ messages: found.messages }) };
+    },
+    snapshot: async (token: DocToken, key?: string | number) => snapshot(token, key),
     observeDoc: async (
       token: DocToken,
       keyOrObserver: string | number | Observer<Readonly<JsonObject>>,

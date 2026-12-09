@@ -36,6 +36,7 @@ Each entry has `ts`, `level`, `code` and primitive fields. `level` is `debug`,
 - `run.retry`, `run.failed` and `run.settled` for a run's lifecycle.
 - `settle.notify_failed`, `retry.observer_failed` and `settle.scan_truncated`
   for the observers' own narrow failures.
+- `usage.report_failed` for a child-usage report that failed.
 
 ### Run lifecycle codes
 
@@ -59,6 +60,11 @@ Each entry has `ts`, `level`, `code` and primitive fields. `level` is `debug`,
   is counted in that session.
 - `settle.scan_truncated` — `info`: the start scan looked at the newest 200 run
   ids only, and `omitted` names how many it skipped.
+- `usage.report_failed` — `warn`: the usage reporter could not start, scan, read
+  a child ledger or commit its marker, or the host refused one record. A failed
+  read or commit leaves the run for the next start; a refused record is logged
+  once and skipped. Fields: `runId` when a run is known, plus `error` and
+  `detail`.
 
 `detail` holds the error message, at most 200 characters. It is for a person to
 read. No code path parses it or classifies state from it. A failure detail keeps

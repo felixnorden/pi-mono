@@ -1,5 +1,10 @@
 /* oxlint-disable effecttsgo/async-function, effecttsgo/new-promise, effecttsgo/prefer-effect-array -- imports no Effect module, so the Effect-native form is unavailable */
-import type { ExtensionAPI, ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
+import type {
+  ExtensionAPI,
+  ExtensionContext,
+  SessionEntry,
+  UsageRecord,
+} from "@earendil-works/pi-coding-agent";
 
 export interface StubToolInfo {
   readonly name: string;
@@ -75,6 +80,7 @@ export interface StubPi {
   readonly statusCalls: StubStatusCall[];
   readonly customCalls: StubCustomCall[];
   readonly entries: SessionEntry[];
+  readonly usageRecords: UsageRecord[];
   readonly activeTools: string[];
   readonly calls: { setActiveTools: number };
   readonly context: unknown;
@@ -104,6 +110,7 @@ export const makeStubPi = (options: StubPiOptions = {}): StubPi => {
   const statusCalls: StubStatusCall[] = [];
   const customCalls: StubCustomCall[] = [];
   const entries: SessionEntry[] = [];
+  const usageRecords: UsageRecord[] = [];
   const activeTools = [...(options.activeTools ?? [])];
   const toolInfos: StubToolInfo[] = [...(options.tools ?? [])];
   const commandInfos = options.commands ?? [];
@@ -212,6 +219,9 @@ export const makeStubPi = (options: StubPiOptions = {}): StubPi => {
     sendMessage: (message: unknown, options?: unknown) => {
       messages.push({ message, options });
     },
+    appendUsage: (record: UsageRecord) => {
+      usageRecords.push(record);
+    },
     getActiveTools: () => afterLoad(() => [...activeTools]),
     setActiveTools: (names: string[]) => {
       calls.setActiveTools += 1;
@@ -263,6 +273,7 @@ export const makeStubPi = (options: StubPiOptions = {}): StubPi => {
     statusCalls,
     customCalls,
     entries,
+    usageRecords,
     activeTools,
     calls,
     context,

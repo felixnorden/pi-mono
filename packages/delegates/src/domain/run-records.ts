@@ -44,6 +44,26 @@ import { Execution, FailureFact, Resolution } from "./failure.ts";
 export const RunMode = Schema.Literals(["single", "fanout", "review", "workflow"]);
 export type RunMode = typeof RunMode.Type;
 
+/** One provider/model total already reported to Pi, kept so a resume reports only the delta. */
+export const UsageTotalsSchema = Schema.Struct({
+  input: Schema.Finite,
+  output: Schema.Finite,
+  cacheRead: Schema.Finite,
+  cacheWrite: Schema.Finite,
+  totalTokens: Schema.Finite,
+  cacheWrite1h: Schema.Finite,
+  reasoning: Schema.Finite,
+  imageOutput: Schema.Finite,
+  cost: Schema.Struct({
+    input: Schema.Finite,
+    output: Schema.Finite,
+    cacheRead: Schema.Finite,
+    cacheWrite: Schema.Finite,
+    total: Schema.Finite,
+  }),
+});
+export type UsageTotals = typeof UsageTotalsSchema.Type;
+
 export const RunMetadata = Schema.Struct({
   definition: Schema.String,
   mode: RunMode,
@@ -71,6 +91,10 @@ export const RunMetadata = Schema.Struct({
   failure: Schema.NullOr(FailureFact),
   /** The task whose settlement was announced; `null` until a notice is delivered. */
   settledTaskId: Schema.NullOr(Schema.Finite),
+  /** The task whose child usage was reported; a resume records a new task. */
+  usageReportedTaskId: Schema.NullOr(Schema.Finite),
+  /** The child usage totals already reported, keyed `provider/model`. */
+  reportedUsage: Schema.Record(Schema.String, UsageTotalsSchema),
   /** Durable retries observed on the child conversation. */
   retryCount: Schema.Finite,
 });
@@ -90,11 +114,14 @@ export interface RunDocSeed {
 const VERSION_WITH_MODE = 2;
 const VERSION_WITH_TERMINAL_FACTS = 3;
 const VERSION_WITH_NOTICE_PENDING = 4;
+const VERSION_WITH_USAGE_DELTAS = 6;
 
 /**
- * Three migrations: version 1 may predate the run mode and the parent run id, or
+ * Migrations: version 1 may predate the run mode and the parent run id, or
  * already carry them; a version 2 document predates every terminal fact; a
- * version 3 document announced its detached runs and no wait run.
+ * version 3 document announced its detached runs and no wait run; a version 4
+ * document does not record whether its child usage reached Pi's totals; a
+ * version 5 document records one boolean and cannot reconstruct a resume delta.
  */
 export const migrateRun = (value: JsonObject, fromVersion: number): RunMetadata & JsonObject => {
   const execution = (value.execution ?? "wait") as Execution;
@@ -116,12 +143,15 @@ export const migrateRun = (value: JsonObject, fromVersion: number): RunMetadata 
     ...(fromVersion < VERSION_WITH_NOTICE_PENDING
       ? { noticePending: value.noticePending ?? execution === "detached" }
       : {}),
+    ...(fromVersion < VERSION_WITH_USAGE_DELTAS
+      ? { usageReportedTaskId: null, reportedUsage: {} }
+      : {}),
   } as unknown as RunMetadata & JsonObject;
 };
 
 export const RunDoc = defineDocFamily<RunMetadata & JsonObject, RunDocSeed & JsonObject>({
   kind: "delegates.run",
-  version: VERSION_WITH_NOTICE_PENDING,
+  version: VERSION_WITH_USAGE_DELTAS,
   scope: "session",
   family: true,
   initial: (seed) => ({
@@ -144,6 +174,8 @@ export const RunDoc = defineDocFamily<RunMetadata & JsonObject, RunDocSeed & Jso
     resolution: null,
     failure: null,
     settledTaskId: null,
+    usageReportedTaskId: null,
+    reportedUsage: {},
     retryCount: 0,
   }),
   migrate: migrateRun,
@@ -472,7 +504,7 @@ const settle = async (
   let result: RunResult;
   let failureReason: FailureReason | undefined;
   let rawDetail: string | undefined;
-  if (signal === undefined || "expired" in signal) {
+  if (signal === undefined || signal.kind === "expired") {
     result = failed("missing_settlement");
   } else {
     const record = signal.value;

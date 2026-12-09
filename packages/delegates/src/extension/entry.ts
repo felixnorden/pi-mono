@@ -18,6 +18,7 @@ import { startGateAlerts, type GateAlertWatch } from "./gate-alerts.ts";
 import { requestHostFor, startRequestAlerts, type RequestAlertWatch } from "./request-alerts.ts";
 import { startRetryObserver, type RetryObserverWatch } from "./retry-observer.ts";
 import { settleHostFor, startSettleAlerts, type SettleAlertWatch } from "./settle-alerts.ts";
+import { startUsageReporter, type UsageReporterWatch } from "./usage-reporter.ts";
 import { recordAnnouncement } from "../domain/run-records.ts";
 import {
   ensureInspector,
@@ -107,6 +108,7 @@ export const createDelegatesExtension =
     let requestAlerts: RequestAlertWatch | undefined;
     let retryObserver: RetryObserverWatch | undefined;
     let settleAlerts: SettleAlertWatch | undefined;
+    let usageReporter: UsageReporterWatch | undefined;
     const state: RevocationState = {};
     let surface: "none" | "commands" | "full" = "none";
     /** Runtimes whose close outlived the bound; `session_shutdown` drains them. */
@@ -140,6 +142,12 @@ export const createDelegatesExtension =
     const stopSettleAlerts = async (): Promise<void> => {
       const current = settleAlerts;
       settleAlerts = undefined;
+      await current?.close();
+    };
+
+    const stopUsageReporter = async (): Promise<void> => {
+      const current = usageReporter;
+      usageReporter = undefined;
       await current?.close();
     };
 
@@ -226,6 +234,7 @@ export const createDelegatesExtension =
       await stopRequestAlerts();
       await stopRetryObserver();
       await stopSettleAlerts();
+      await stopUsageReporter();
       await teardownInspector({ markOff: false });
       const previous = handle;
       handle = undefined;
@@ -267,6 +276,7 @@ export const createDelegatesExtension =
       await stopRequestAlerts();
       await stopRetryObserver();
       await stopSettleAlerts();
+      await stopUsageReporter();
       await teardownInspector({ markOff: false });
       currentHost = hostFrom(ctx, fallbackHost);
       const previous = handle;
@@ -351,6 +361,17 @@ export const createDelegatesExtension =
           detail: error instanceof Error ? error.message : String(error),
         });
       }
+      try {
+        usageReporter = startUsageReporter({
+          runtime,
+          appendUsage: (record) => pi.appendUsage(record),
+          log: runtime.log,
+        });
+      } catch (error) {
+        runtime.log.write("warn", "usage.report_failed", {
+          detail: error instanceof Error ? error.message : String(error),
+        });
+      }
       await restoreInspector(inspectorDeps(), ctx, {
         reason: event.reason,
       });
@@ -373,6 +394,7 @@ export const createDelegatesExtension =
       await stopRequestAlerts();
       await stopRetryObserver();
       await stopSettleAlerts();
+      await stopUsageReporter();
       await teardownInspector({ markOff: false });
       await handle?.close();
       handle = undefined;
