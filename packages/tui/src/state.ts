@@ -32,6 +32,30 @@ export interface UsageCache {
   readonly invalidate: () => void;
 }
 
+/** One usage record's contribution; only assistant messages move the cache-hit rate. */
+const addUsage = (
+  totals: UsageTotals,
+  usage: {
+    readonly input?: number;
+    readonly output?: number;
+    readonly cacheRead?: number;
+    readonly cacheWrite?: number;
+    readonly cost?: { readonly total?: number };
+  },
+  tracksCacheHitRate: boolean,
+): void => {
+  totals.input += usage.input ?? 0;
+  totals.output += usage.output ?? 0;
+  totals.cacheRead += usage.cacheRead ?? 0;
+  totals.cacheWrite += usage.cacheWrite ?? 0;
+  totals.cost += usage.cost?.total ?? 0;
+  if (!tracksCacheHitRate) return;
+  const promptTokens = (usage.input ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);
+  if (promptTokens > 0) {
+    totals.latestCacheHitRate = ((usage.cacheRead ?? 0) / promptTokens) * 100;
+  }
+};
+
 /** The pure fold over session entries (characterisation: `state.test.ts`). */
 export const foldUsageTotals = (entries: readonly SessionEntry[]): UsageTotals => {
   const totals: UsageTotals = {
@@ -46,15 +70,11 @@ export const foldUsageTotals = (entries: readonly SessionEntry[]): UsageTotals =
     if (entry.type === "message" && entry.message?.role === "assistant") {
       const u = entry.message.usage;
       if (u === undefined) continue;
-      totals.input += u.input ?? 0;
-      totals.output += u.output ?? 0;
-      totals.cacheRead += u.cacheRead ?? 0;
-      totals.cacheWrite += u.cacheWrite ?? 0;
-      totals.cost += u.cost?.total ?? 0;
-      const promptTokens = (u.input ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0);
-      if (promptTokens > 0) {
-        totals.latestCacheHitRate = ((u.cacheRead ?? 0) / promptTokens) * 100;
-      }
+      addUsage(totals, u, true);
+    } else if (entry.type === "usage") {
+      // Usage entries carry spend that no assistant message does: cache warming,
+      // or a subagent run an extension recorded with `pi.appendUsage()`.
+      addUsage(totals, entry.usage, false);
     }
   }
   return totals;

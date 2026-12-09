@@ -62,6 +62,25 @@ const user = (id: string): SessionEntry =>
     message: { role: "user", content: [] },
   });
 
+const recordedUsage = (id: string, usage: ScriptedUsage): SessionEntry =>
+  entry({
+    type: "usage",
+    id,
+    parentId: null,
+    timestamp: `t-${id}`,
+    kind: "subagent",
+    provider: "stub",
+    model: "stub-1",
+    usage: {
+      input: usage.input,
+      output: usage.output,
+      cacheRead: usage.cacheRead,
+      cacheWrite: usage.cacheWrite,
+      totalTokens: usage.input + usage.output + usage.cacheRead + usage.cacheWrite,
+      cost: { total: usage.cost },
+    },
+  });
+
 const ctxOver = (entries: () => readonly SessionEntry[]) =>
   footerCtxDouble({
     model: {},
@@ -95,6 +114,25 @@ it("the totals fold assistant usage and ignore other roles", () => {
 
   // Act/Assert: the user entry contributes nothing.
   assert.deepStrictEqual(getUsageTotals(ctx), EXPECTED);
+});
+
+it("recorded usage entries count toward totals but not the cache-hit rate", () => {
+  // Arrange: Pi writes cache-warming and subagent usage as `usage` entries.
+  const ctx = ctxOver(() => [
+    ...fixture(),
+    recordedUsage("g1", { input: 0, output: 2, cacheRead: 500, cacheWrite: 0, cost: 0.5 }),
+  ]);
+
+  // Act
+  const totals = getUsageTotals(ctx);
+
+  // Assert: tokens and cost add, the hit rate stays the assistant messages'.
+  assert.deepStrictEqual(totals, {
+    ...EXPECTED,
+    output: 52,
+    cacheRead: 530,
+    cost: 0.53,
+  });
 });
 
 it("a repeated read with the same entries returns the same object", () => {
