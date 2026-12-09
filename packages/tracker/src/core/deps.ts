@@ -42,7 +42,7 @@ export const isGroupMember = (item: { readonly groups?: readonly string[] | unde
 
 /** True when any item declares a group partner, so the list shows group marks. */
 export const hasGroupEdge = (items: readonly DependencyItem[]): boolean =>
-  items.some(isGroupMember);
+  EffectArray.some(items, isGroupMember);
 
 /** A parsed `listName:id` reference. */
 export interface ItemRef {

@@ -619,17 +619,17 @@ it("collects the group's members in a rounded gutter", () => {
   assert.match(text, /╭1 item 2/);
   assert.match(text, /╰1 item 4/);
   // The widget carries the group in the gutter, not in the `‹n›` tag.
-  assert.equal(text.includes("‹"), false);
+  assert.equal(EffectString.includes(text, "‹"), false);
 });
 
 it("leaves a row outside the group out of the bar", () => {
   const lines = renderTrackerWidget(stateWith(joinedList()), identityTheme, 40);
-  const outsider = lines.find((line) => line.includes("item 1"));
+  const outsider = EffectArray.findFirst(lines, (line) => EffectString.includes(line, "item 1"));
+  const row = Option.getOrThrow(outsider);
 
-  assert.isDefined(outsider);
-  assert.equal(outsider!.includes("╭"), false);
-  assert.equal(outsider!.includes("╰"), false);
-  assert.equal(outsider!.includes("│1"), false);
+  assert.equal(EffectString.includes(row, "╭"), false);
+  assert.equal(EffectString.includes(row, "╰"), false);
+  assert.equal(EffectString.includes(row, "│1"), false);
 });
 
 it("omits the gutter for a list without a group edge", () => {
@@ -888,7 +888,7 @@ const gutterState = (): TrackerState =>
 
 it("widget collects a group's members in a rounded gutter", () => {
   const lines = renderTrackerWidget(gutterState(), identityTheme, 60);
-  const text = lines.join("\n");
+  const text = EffectArray.join(lines, "\n");
 
   assert.match(text, /╭1 design/);
   assert.match(text, /╰1 plan/);
@@ -898,26 +898,28 @@ it("widget collects a group's members in a rounded gutter", () => {
 
 it("widget leaves a row that is not a group member outside the bar", () => {
   const lines = renderTrackerWidget(gutterState(), identityTheme, 60);
-  const spare = lines.find((line) => line.includes("spare"));
+  const spare = Option.getOrThrow(
+    EffectArray.findFirst(lines, (line) => EffectString.includes(line, "spare")),
+  );
 
-  assert.isDefined(spare);
-  assert.equal(spare!.includes("╭"), false);
-  assert.equal(spare!.includes("╰"), false);
-  assert.equal(spare!.includes("│1"), false);
+  assert.equal(EffectString.includes(spare, "╭"), false);
+  assert.equal(EffectString.includes(spare, "╰"), false);
+  assert.equal(EffectString.includes(spare, "│1"), false);
 });
 
 it("widget indents a grouped row's description past the gutter", () => {
   const lines = renderTrackerWidget(gutterState(), identityTheme, 60);
-  const detail = lines.find((line) => line.includes("the longer detail"));
+  const detail = Option.getOrThrow(
+    EffectArray.findFirst(lines, (line) => EffectString.includes(line, "the longer detail")),
+  );
 
-  assert.isDefined(detail);
   // The box border, one pad column, then the row indent and the gutter.
-  assert.match(detail!, /^│ {8}the longer detail/);
+  assert.match(detail, /^│ {8}the longer detail/);
 });
 
 it("overlay collects a group's members in the same gutter", () => {
   const harness = makeOverlay(gutterState());
-  const text = harness.overlay.render(80).join("\n");
+  const text = EffectArray.join(harness.overlay.render(80), "\n");
 
   assert.match(text, /╭1 design/);
   assert.match(text, /╰1 plan/);
@@ -926,8 +928,9 @@ it("overlay collects a group's members in the same gutter", () => {
 it("overlay indents a grouped row's description past the gutter", () => {
   const harness = makeOverlay(gutterState());
   const lines = harness.overlay.render(80);
-  const detail = lines.find((line) => line.includes("the longer detail"));
+  const detail = Option.getOrThrow(
+    EffectArray.findFirst(lines, (line) => EffectString.includes(line, "the longer detail")),
+  );
 
-  assert.isDefined(detail);
-  assert.match(detail!, /^ {7}the longer detail/);
+  assert.match(detail, /^ {7}the longer detail/);
 });

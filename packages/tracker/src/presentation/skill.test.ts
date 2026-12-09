@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/global-json, effecttsgo/node-builtin-import, effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-string -- imports no Effect module, so the Effect-native form is unavailable */
 /**
  * The skill's guard. One file, shipped, advertised, and still carrying the facts it
  * exists to teach. The ban list is read out of the vocabulary suite's own text:

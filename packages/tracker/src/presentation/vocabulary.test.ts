@@ -334,11 +334,14 @@ describe("the user-facing vocabulary", () => {
   it("instructional copy writes update only inside update_items", async () => {
     const harness = await makeHarness();
     const strings = await renderedStrings(harness);
-    const offenders = strings
-      .filter((entry) => entry.kind === "instruction")
-      .filter((entry) =>
-        entry.text.toLowerCase().replaceAll("update_items", "").includes("update"),
-      );
+    const offenders = EffectArray.filter(
+      EffectArray.filter(strings, (entry) => entry.kind === "instruction"),
+      (entry) =>
+        EffectString.includes(
+          EffectString.replaceAll(EffectString.toLowerCase(entry.text), "update_items", ""),
+          "update",
+        ),
+    );
     expect(offenders).toEqual([]);
   });
 
@@ -363,9 +366,10 @@ describe("the user-facing vocabulary", () => {
 
   it("every error is one fact sentence and at most one action sentence", async () => {
     const harness = await makeHarness();
-    for (const error of (await refusals(harness))
-      .filter((entry) => entry.kind === "instruction")
-      .map((entry) => entry.text)) {
+    for (const error of EffectArray.map(
+      EffectArray.filter(await refusals(harness), (entry) => entry.kind === "instruction"),
+      (entry) => entry.text,
+    )) {
       expect(error, error).not.toBe("");
       expect(sentences(error).length, error).toBeLessThanOrEqual(2);
     }

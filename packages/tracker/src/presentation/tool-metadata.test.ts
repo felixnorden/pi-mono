@@ -1,5 +1,6 @@
 import {
   Array as EffectArray,
+  Option,
   Result,
   Record as EffectRecord,
   String as EffectString,
@@ -619,10 +620,10 @@ describe("the copy names what the tool has", () => {
 
   it("says change where the sense is the verb", () => {
     expect(TRACKER_TOOL_METADATA.promptSnippet).toContain("then add, change, remove");
-    const batch = TRACKER_TOOL_METADATA.promptGuidelines.find((text) =>
-      text.includes("add_items with items"),
+    const batch = EffectArray.findFirst(TRACKER_TOOL_METADATA.promptGuidelines, (text) =>
+      EffectString.includes(text, "add_items with items"),
     );
-    expect(batch).toContain("Add and change related tracker items");
+    expect(Option.getOrUndefined(batch)).toContain("Add and change related tracker items");
     const refusals = [
       refusal(
         validateTrackerCall({ action: "update_items", items: [{ item_id: "Work:1", done: true }] }),
@@ -630,7 +631,9 @@ describe("the copy names what the tool has", () => {
       refusal(validateTrackerCall({ action: "update_items", item_id: "Work:1", title: 42 })),
     ];
     for (const error of refusals) {
-      expect(error.toLowerCase().replaceAll("update_items", "")).not.toContain("update");
+      expect(
+        EffectString.replaceAll(EffectString.toLowerCase(error), "update_items", ""),
+      ).not.toContain("update");
     }
   });
 });
@@ -850,7 +853,8 @@ describe("blockedDoneNote (advisory done-blocked guard)", () => {
 describe("tracker tool prompt metadata", () => {
   it("closes the description with the instruction to load the skill", () => {
     expect(
-      TRACKER_TOOL_METADATA.description.endsWith(
+      EffectString.endsWith(
+        TRACKER_TOOL_METADATA.description,
         "Before you plan a body of work, load the tracker-workflow skill.",
       ),
     ).toBe(true);
@@ -861,7 +865,9 @@ describe("tracker tool prompt metadata", () => {
       "Plan work with the tracker by loading the tracker-workflow skill.",
     );
     expect(
-      TRACKER_TOOL_METADATA.promptGuidelines.filter((text) => text.includes("tracker-workflow")),
+      EffectArray.filter(TRACKER_TOOL_METADATA.promptGuidelines, (text) =>
+        EffectString.includes(text, "tracker-workflow"),
+      ),
     ).toHaveLength(1);
   });
 

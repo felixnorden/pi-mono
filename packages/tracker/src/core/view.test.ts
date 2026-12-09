@@ -1,12 +1,12 @@
 import { assert, it } from "@effect/vitest";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { visibleWidth } from "@earendil-works/pi-tui";
+import { Array as EffectArray, Option, String as EffectString } from "effect";
 import { groupedListArbitrary } from "../../test-support/generators.ts";
 import { at } from "./at.ts";
 import { isGroupMember } from "./deps.ts";
 import { TodoItem, TodoList } from "./domain.ts";
 import { buildView } from "./view.ts";
-import { Array as EffectArray, Option } from "effect";
 
 /**
  * A list whose items have ids 1..n in order and the given dependency sets. The
@@ -216,15 +216,15 @@ it.prop(
     assert.lengthOf(view.gutter.byIndex, view.ordered.length);
 
     const corners = new Map<number, { open: number; close: number; openedAt: number }>();
-    view.gutter.byIndex.forEach((bar, position) => {
-      assert.strictEqual(visibleWidth(bar), width, `row ${position} ${JSON.stringify(bar)}`);
+    EffectArray.forEach(view.gutter.byIndex, (bar, position) => {
+      assert.strictEqual(visibleWidth(bar), width, `row ${position} ${bar}`);
       const item = view.ordered[position];
       const member = item !== undefined && isGroupMember(item);
       // A row outside every group is blank; a member row carries a bar.
-      assert.strictEqual(bar.trim() === "", !member, `row ${position} ${JSON.stringify(bar)}`);
+      assert.strictEqual(EffectString.trim(bar) === "", !member, `row ${position} ${bar}`);
       if (!member) return;
-      const corner = bar.slice(0, 1);
-      const ordinal = Number(bar.trim().slice(1));
+      const corner = EffectString.slice(bar, 0, 1);
+      const ordinal = Number(EffectString.slice(EffectString.trim(bar), 1));
       // The bar names the component the view assigned, not a numbering of its
       // own; the stored index is what `componentByIndex` is keyed by.
       const storedIndex = at(view.readinessByIndex, position).index;

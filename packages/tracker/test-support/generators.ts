@@ -1,4 +1,4 @@
-import { Array as EffectArray, Arbitrary, Schema } from "effect";
+import { Array as EffectArray, Arbitrary, Order, Schema } from "effect";
 import type { PendingCompletion } from "../src/compaction/completion.ts";
 import type { DeclaredReference } from "../src/core/domain.ts";
 import { TodoItem, TodoList, TrackerState } from "../src/core/domain.ts";
@@ -318,19 +318,19 @@ const groupPartners = (
   groupMasks: readonly (readonly boolean[])[],
 ): readonly (readonly number[])[] => {
   const partners = Array.from({ length: count }, () => new Set<number>());
-  groupMasks.forEach((mask, index) => {
+  EffectArray.forEach(groupMasks, (mask, index) => {
     if (index >= count) return;
-    mask.forEach((wanted, other) => {
+    EffectArray.forEach(mask, (wanted, other) => {
       if (!wanted || other === index || other >= count) return;
       partners[index]?.add(other);
       partners[other]?.add(index);
     });
   });
-  if (count >= 2 && partners.every((set) => set.size === 0)) {
+  if (count >= 2 && EffectArray.every(partners, (set) => set.size === 0)) {
     partners[0]?.add(1);
     partners[1]?.add(0);
   }
-  return partners.map((set) => [...set].toSorted((a, b) => a - b));
+  return EffectArray.map(partners, (set) => EffectArray.sort(Array.from(set), Order.Number));
 };
 
 /** A list whose dependencies and group edges may point at any other item. */
@@ -348,9 +348,9 @@ export const groupedListArbitrary: Arbitrary.Arbitrary<TodoList> = Arbitrary.map
     const partners = groupPartners(count, groupMasks);
     return makeList(
       "Work",
-      graphSpecs({ ...shape, count }).map((spec, index) => ({
+      EffectArray.map(graphSpecs({ ...shape, count }), (spec, index) => ({
         ...spec,
-        groups: (partners[index] ?? []).map((other) => formatItemRef("Work", other + 1)),
+        groups: EffectArray.map(partners[index] ?? [], (other) => formatItemRef("Work", other + 1)),
       })),
     );
   },
