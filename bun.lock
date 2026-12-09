@@ -52,7 +52,7 @@
     },
     "packages/inquiry": {
       "name": "@ftrdotdev/pi-inquiry",
-      "version": "0.10.0",
+      "version": "0.11.0",
       "dependencies": {
         "@ftrdotdev/pi-tui": "^0.10.0",
         "effect": "catalog:effect",
@@ -110,7 +110,7 @@
     },
     "packages/tracker": {
       "name": "@ftrdotdev/pi-tracker",
-      "version": "0.10.0",
+      "version": "0.11.0",
       "dependencies": {
         "@earendil-works/pi-schema": "catalog:pi",
         "@effect/platform-node": "catalog:effect",
@@ -139,7 +139,7 @@
     },
     "packages/tui": {
       "name": "@ftrdotdev/pi-tui",
-      "version": "0.10.0",
+      "version": "0.11.0",
       "dependencies": {
         "@earendil-works/pi-schema": "catalog:pi",
         "@effect/platform-node": "catalog:effect",

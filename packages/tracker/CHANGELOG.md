@@ -1,5 +1,51 @@
 # @ftrdotdev/pi-tracker
 
+## 0.11.0
+
+### Minor Changes
+
+- ef07ea8: Draw a group gutter in the widget and the `/tracker` items pane. A group's
+  first member carries `╭1`, its last `╰1`, and the members between `│1`; a row
+  outside every group keeps blank columns. The corners mark the true ends, so a
+  scrolled or truncated window still shows the bar, and a group split by unrelated
+  rows keeps one ordinal on every member. A done member keeps its bar, so a
+  half-finished group stays visible.
+
+  The number is the component ordinal: the same number the `list` action prints as
+  `‹1›` and a strict refusal names. A component with no group still takes a
+  number, so a gutter can skip from 1 to 3. The `list` action keeps its compact
+  tag, so no tool output changes, and a list with no group edge renders exactly as
+  before.
+
+- 9558f6d: Ship the `tracker-workflow` skill. It is advertised by the package and loaded before
+  planning a body of work: five actions first, then the model that explains them — a
+  group is the unit `strict` enforces and the one compaction waits for, a compaction
+  leaves a summary while titles and descriptions survive, and references and products
+  keep the record — then how a plan, a design or an outline is recorded as a product of
+  the item that writes it. The always-loaded copy now names the skill, and the copy
+  errors it carried are fixed.
+
+  The release group is fixed, so `@ftrdotdev/pi-tui` and `@ftrdotdev/pi-inquiry`
+  version with `@ftrdotdev/pi-tracker` on this change.
+
+### Patch Changes
+
+- 7f84884: Turn on the `effectNative` preset and convert the tree, so `bun run lint` reports
+  nothing under it. No public API change.
+
+  The code now reaches for the Effect helper the rule asks for: `effect/Array`,
+  `effect/String` and `effect/Record` instead of the platform's methods, `Schema`
+  for a decode and an encode, `DateTime` and `Clock` for a timestamp, and `Console`
+  for a line. A synchronous `Schema` decode that could not leave an Effect body uses
+  the `*Result` form with `Result.getOrThrow`. `String.repeat` with a negative count
+  returns an empty string where it used to throw, and `Array.join` takes an explicit
+  separator.
+
+  Dependency bump: oxlint 1.95, `@effect/tsgo` 0.74.2, effect 4.2.0, vitest 5.1.2.
+
+- Updated dependencies [7f84884]
+  - @ftrdotdev/pi-tui@0.11.0
+
 ## 0.10.0
 
 ### Minor Changes

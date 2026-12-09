@@ -59,7 +59,7 @@
     "@earendil-works/pi-durable": "1.6.0",
     "@earendil-works/pi-mcp": "catalog:pi",
     "@earendil-works/pi-schema": "catalog:pi",
-    "@ftrdotdev/pi-tui": "^0.10.0",
+    "@ftrdotdev/pi-tui": "^0.11.0",
     "effect": "catalog:effect"
   },
   "devDependencies": {
