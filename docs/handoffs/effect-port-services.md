@@ -12,7 +12,7 @@ what landed; the four services it names are the whole design.
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `harness.ts` `DurableHarness` | The domain's read side of the durable port: `snapshot` (both session overloads and the conversation-id form), `getTask`, `conversation`, `abortTask`, `signal`, `waitForTask`, `inspect`, each `Effect<…, HarnessClosed \| HarnessFailure>`, plus `commit: Harness["commit"]` carried as a value. | `static layer(harness)` requiring `DurableBridge`; `static make(harness, bridge)` for promise-land callers. |
 | `commit.ts` `CommitService`   | The transaction boundary: `commit(committer, context, change)` takes the released committer and runs the domain Effect inside one commit, providing `TxService` for that call and unwinding the callback's own `E` unchanged through a private marker.                                            | `static layer` requiring `DurableBridge`; `static make(bridge)`.                                            |
-| `commit.ts` `TxService`       | The released `Tx` for the duration of exactly one commit: one Effect member per promise member, the `doc`/`retireDoc` overloads keeping their discriminants, the two `void` mutators synchronous.                                                                                                 | No layer — `Effect.provideService` inside the commit that created it.                                       |
+| `commit.ts` `TxService`       | The released `Tx` for the duration of exactly one commit: one Effect member per promise member, the `doc`/`retireDoc` overloads keeping their discriminants, the two `void` mutators synchronous, and `configure` for the released helper that needs the transaction.                             | No layer — `Effect.provideService` inside the commit that created it.                                       |
 | `models.ts` `ModelsService`   | The host facade's three async reads, `checkAuth`, `getAvailable`, `getAllAvailable`, with `E = never` so a facade rejection stays the host's own value.                                                                                                                                           | `static make(host)` only, for `HostModelAdapter`; no layer.                                                 |
 
 `DurableHarness` and `CommitService` are graph-internal nodes between the bridge
@@ -33,10 +33,11 @@ runtime passes a closure, as `launch.ts` does. The package lint's type-aware
 
 `CommitService.layer` requires `DurableBridge` and performs the crossing inside
 itself, so every commit keeps the bridge's abort signal and its closed-session
-guard instead of losing them at the service boundary. All thirteen commit sites
-— `requests.ts` 5, `control.ts` 2, `gates.ts` 2, `launch.ts` 2, `run-records.ts`
-2 — cross the bridge exactly as they did through the runtime envelopes they used
-to build, and a commit issued after close fails with `HarnessClosed`.
+guard instead of losing them at the service boundary. Every commit site crosses
+that way: `requests.ts` (8), `run-records.ts` (8), `fanout.ts` (7), `gates.ts`
+(4), `control.ts` (2), `launch.ts` (2) and `workflow.ts` (2). The thirteen that
+already crossed keep doing so; `workflow.ts`'s two gained the abort signal and the
+guard they never had. A commit issued after close fails with `HarnessClosed`.
 `bridge.ts` exports no classifier: the bridge mints `HarnessClosed`/`HarnessFailure`
 itself and `CommitService` re-raises the callback's exit.
 
@@ -52,9 +53,15 @@ call's bridge and no other.
 
 `buildSessionRuntime` is an `Effect.fn` that reads `DurableBridge` and
 `DurableHarness` from the graph and runs the start-up `sweepRequests` inside the
-assembly. `SessionRuntime`'s promise accessors — `run`, `retry` and both
-`snapshot` overloads — keep their shapes for the promise-land callers the
-extension and the presentation surfaces are.
+assembly; the sweep builds its `CommitService` from the same bridge value, so the
+assembly's requirement stays those two tags. `SessionRuntime`'s promise accessors
+— `run`, `retry` and both `snapshot` overloads — keep their shapes for the
+promise-land callers the extension and the presentation surfaces are.
+
+A read inside a converted Effect goes through `DurableHarness`. The one
+exception is a task phase: its runtime is the released `TaskRuntime`, whose
+`snapshot`/`readSignal`/`context` members are invocation-bound promises, so the
+phase wraps them in `Effect.promise` like any other released member crossing.
 
 ## Surviving suppressions
 

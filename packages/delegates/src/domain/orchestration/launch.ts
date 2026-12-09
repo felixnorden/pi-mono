@@ -302,7 +302,9 @@ const finish = (
 ): Effect.Effect<LaunchResult, never, DurableHarness | CommitService> =>
   Effect.gen(function* () {
     const harness = yield* DurableHarness;
-    const runDoc = yield* Effect.promise(() => deps.runtime.snapshot(RunDoc, runId));
+    // The read crosses the bridge like every other one; a refusal stays a defect, as the
+    // promise accessor's rejection did.
+    const runDoc = yield* harness.snapshot(RunDoc, runId).pipe(Effect.orDie);
     if (runDoc?.taskId === undefined || runDoc.taskId === null) {
       throw new Error(`Run ${runId} did not record its task.`);
     }
@@ -355,11 +357,12 @@ export const awaitChildren = (
   runId: string,
   count: number,
   boundMs: number = DETACHED_ADMIT_MS,
-): Effect.Effect<void> =>
+): Effect.Effect<void, never, DurableHarness> =>
   Effect.gen(function* () {
+    const harness = yield* DurableHarness;
     const deadline = runtime.now() + boundMs;
     while (runtime.now() < deadline) {
-      const doc = yield* Effect.promise(() => runtime.snapshot(RunDoc, runId));
+      const doc = yield* harness.snapshot(RunDoc, runId).pipe(Effect.orDie);
       if ((doc?.childRunIds.length ?? 0) >= count) return;
       // The wait arms the injected timer, so the loop sees the same clock the
       // rest of the domain does; interrupting the fiber clears it.

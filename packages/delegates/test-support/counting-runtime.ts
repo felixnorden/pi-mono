@@ -33,14 +33,38 @@ const isSessionFamilyToken = <T extends JsonObject, I extends JsonValue>(
 /** Records one read by kind and, when a family names it, by key. */
 const recordRead = (
   reads: SnapshotRead[],
-  token: { readonly definition: { readonly kind: string } },
+  definition: { readonly kind: string },
   key?: string | number,
 ): void => {
-  reads.push(
-    typeof key === "string"
-      ? { kind: token.definition.kind, key }
-      : { kind: token.definition.kind },
-  );
+  reads.push(typeof key === "string" ? { kind: definition.kind, key } : { kind: definition.kind });
+};
+
+/** The definition a document token carries, read without narrowing the caller's type. */
+const definitionOf = (value: unknown): { readonly kind: string } | undefined => {
+  if (!Predicate.isObject(value)) return undefined;
+  const definition: unknown = Reflect.get(value, "definition");
+  if (!Predicate.isObject(definition)) return undefined;
+  const kind: unknown = Reflect.get(definition, "kind");
+  return typeof kind === "string" ? { kind } : undefined;
+};
+
+/**
+ * One proxy read: a method keeps its receiver, a value passes through. `Function.apply`
+ * forwards the released overloads unchanged, so no cast reintroduces an `any`.
+ */
+const readMember = (target: object, property: PropertyKey): unknown => {
+  const value: unknown = Reflect.get(target, property);
+  return typeof value === "function"
+    ? (...args: readonly unknown[]) => Reflect.apply(value, target, args)
+    : value;
+};
+
+/** The released snapshot overloads, forwarded as one call. */
+const callSnapshot = (target: object, args: readonly unknown[]): Promise<unknown> => {
+  const snapshot: unknown = Reflect.get(target, "snapshot");
+  return typeof snapshot === "function"
+    ? Promise.resolve(Reflect.apply(snapshot, target, args))
+    : Promise.reject(new Error("The double has no snapshot method."));
 };
 
 const countOf =
@@ -83,7 +107,8 @@ export const countingHarness = (): CountingHarness => {
         token: SessionDocToken<T> | SessionDocFamilyToken<T, I> | ConversationDocToken<T>,
         keyOrConversation?: string | ConversationId,
       ): Effect.Effect<Readonly<T> | undefined, HarnessError> {
-        recordRead(reads, token, keyOrConversation);
+        const definition = definitionOf(token);
+        if (definition !== undefined) recordRead(reads, definition, keyOrConversation);
         if (isConversationToken(token)) {
           const conversationId =
             typeof keyOrConversation === "number" ? keyOrConversation : undefined;
@@ -147,10 +172,7 @@ const countedTx = (tx: Tx, record: (requestId: string | undefined) => void): Tx 
         };
         return createTask;
       }
-      const value = Reflect.get(target, property, target) as unknown;
-      return typeof value === "function"
-        ? (value as (...args: readonly unknown[]) => unknown).bind(target)
-        : value;
+      return readMember(target, property);
     },
   });
 
@@ -191,19 +213,13 @@ export const countingCommitRuntime = <R extends SessionRuntime>(
   const harness = new Proxy(runtime.harness, {
     get(target, property) {
       if (property === "commit") return commit;
-      const value = Reflect.get(target, property, target) as unknown;
-      return typeof value === "function"
-        ? (value as (...args: readonly unknown[]) => unknown).bind(target)
-        : value;
+      return readMember(target, property);
     },
   });
   const proxied = new Proxy(runtime, {
     get(target, property) {
       if (property === "harness") return harness;
-      const value = Reflect.get(target, property, target) as unknown;
-      return typeof value === "function"
-        ? (value as (...args: readonly unknown[]) => unknown).bind(target)
-        : value;
+      return readMember(target, property);
     },
   });
   return {
@@ -220,9 +236,6 @@ export interface CountingRuntime {
   count(kind: string, key?: string): number;
 }
 
-/** The raw `Harness.snapshot` overloads, as one call the proxy can forward. */
-type SnapshotCall = (...args: readonly unknown[]) => Promise<unknown>;
-
 /**
  * A runtime whose harness and promise accessor record every snapshot read, for
  * the fixtures that drive promise-land production code (a tool, the inspector,
@@ -236,33 +249,33 @@ export const countingRuntime = (runtime: SessionRuntime): CountingRuntime => {
     get(target, property) {
       if (property === "snapshot") {
         return (...args: readonly unknown[]) => {
-          recordRead(
-            reads,
-            args[0] as { readonly definition: { readonly kind: string } },
-            typeof args[1] === "string" ? args[1] : undefined,
-          );
-          return (target.snapshot as SnapshotCall)(...args);
+          const definition = definitionOf(args[0]);
+          if (definition !== undefined) {
+            recordRead(reads, definition, typeof args[1] === "string" ? args[1] : undefined);
+          }
+          return callSnapshot(target, args);
         };
       }
-      const value = Reflect.get(target, property, target) as unknown;
-      return typeof value === "function" ? value.bind(target) : value;
+      return readMember(target, property);
     },
   });
   const proxied = new Proxy(runtime, {
     get(target, property) {
       if (property === "harness") return harness;
       if (property === "snapshot") {
-        return (token: { readonly definition: { readonly kind: string } }, key?: unknown) => {
-          recordRead(
-            reads,
-            token,
-            typeof key === "string" || typeof key === "number" ? key : undefined,
-          );
-          return (target.snapshot as SnapshotCall)(token, key);
+        return (token: unknown, key?: unknown) => {
+          const definition = definitionOf(token);
+          if (definition !== undefined) {
+            recordRead(
+              reads,
+              definition,
+              typeof key === "string" || typeof key === "number" ? key : undefined,
+            );
+          }
+          return callSnapshot(target, [token, key]);
         };
       }
-      const value = Reflect.get(target, property, target) as unknown;
-      return typeof value === "function" ? value.bind(target) : value;
+      return readMember(target, property);
     },
   });
   return { runtime: proxied, reads, count: countOf(reads) };

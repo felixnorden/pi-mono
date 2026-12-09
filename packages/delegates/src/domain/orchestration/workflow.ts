@@ -260,10 +260,11 @@ const toolkitOf = Effect.fnUntraced(function* (
 });
 
 const workflowDocOf = Effect.fnUntraced(function* (
-  runtime: SessionRuntime,
   runId: string,
-): Effect.fn.Return<Readonly<RunMetadata>, WorkflowError> {
-  const doc = yield* Effect.promise(() => runtime.snapshot(RunDoc, runId));
+): Effect.fn.Return<Readonly<RunMetadata>, WorkflowError, DurableHarness> {
+  const harness = yield* DurableHarness;
+  // A harness refusal stays a defect here, as the promise accessor's rejection did.
+  const doc = yield* harness.snapshot(RunDoc, runId).pipe(Effect.orDie);
   if (doc === undefined) {
     return yield* RunNotFound.make({ message: `Run ${runId} not found.` });
   }
@@ -355,7 +356,7 @@ const launchChild = Effect.fnUntraced(function* (
   context: Context,
 ): Effect.fn.Return<ChildOutcome, WorkflowError, DurableHarness | CommitService> {
   const toolkit = yield* toolkitOf(api, context);
-  const parent = yield* workflowDocOf(runtime, toolkit.runId);
+  const parent = yield* workflowDocOf(toolkit.runId);
   const plan = yield* planChild(runtime, api, args.agent, args.task);
   const lane = args.lane ?? parent.lane;
   const owner = yield* ownerConversation(api, toolkit.runTaskId, context);
@@ -424,7 +425,7 @@ const launchGroup = Effect.fnUntraced(function* (
   DurableHarness | CommitService
 > {
   const toolkit = yield* toolkitOf(api, context);
-  const parent = yield* workflowDocOf(runtime, toolkit.runId);
+  const parent = yield* workflowDocOf(toolkit.runId);
   const lane = args.lane ?? parent.lane;
   const owner = yield* ownerConversation(api, toolkit.runTaskId, context);
   const commit = yield* CommitService;
@@ -515,7 +516,7 @@ const launchGroup = Effect.fnUntraced(function* (
   } else {
     yield* step(() => api.waitForTask(toTaskId(taskId), context));
   }
-  const group = yield* workflowDocOf(runtime, claimed.runId);
+  const group = yield* workflowDocOf(claimed.runId);
   const childRunIds = [...group.childRunIds];
   // The workflow nests the group's children: one list the stop path and the view read.
   yield* Effect.orDie(
@@ -554,36 +555,33 @@ const laneView = Effect.fnUntraced(function* (
 });
 
 const statusProjection = Effect.fnUntraced(function* (
-  runtime: SessionRuntime,
   run: string | undefined,
 ): Effect.fn.Return<typeof StatusProjection.Type, WorkflowError, DurableHarness> {
-  const index = yield* Effect.promise(() => runtime.snapshot(RunIndexDoc));
+  const harness = yield* DurableHarness;
+  const index = yield* harness.snapshot(RunIndexDoc).pipe(Effect.orDie);
   const runIds = run === undefined ? (index?.runIds ?? []) : [run];
   const runs: { run: string; definition: string; lane: string; status: RunStatus }[] = [];
   for (const runId of runIds) {
     // A named run must exist: an unknown id is a refusal, not an empty list.
     const doc =
       run === undefined
-        ? yield* Effect.promise(() => runtime.snapshot(RunDoc, runId))
-        : yield* workflowDocOf(runtime, runId);
+        ? yield* harness.snapshot(RunDoc, runId).pipe(Effect.orDie)
+        : yield* workflowDocOf(runId);
     if (doc === undefined) continue;
     const taskNumber = doc.taskId;
     const task =
       taskNumber === null
         ? undefined
-        : yield* Effect.promise(() =>
-            runtime.run((context) => runtime.harness.getTask(toTaskId(taskNumber), context)),
-          );
+        : yield* harness.getTask(toTaskId(taskNumber)).pipe(Effect.orDie);
     runs.push({ run: runId, definition: doc.definition, lane: doc.lane, status: statusOf(task) });
   }
   return { runs };
 });
 
 const runRef = Effect.fnUntraced(function* (
-  runtime: SessionRuntime,
   run: string,
-): Effect.fn.Return<typeof RunRef.Type, WorkflowError> {
-  const doc = yield* workflowDocOf(runtime, run);
+): Effect.fn.Return<typeof RunRef.Type, WorkflowError, DurableHarness> {
+  const doc = yield* workflowDocOf(run);
   return {
     run,
     conversationId: doc.childConversationId,
@@ -713,8 +711,8 @@ const workflowMethods = (
   launchMany: (args, api, context) =>
     withServices(launchManyOf(runtime, args, api, context), services),
   lane: (args) => withServices(laneView(runtime, args.name), services),
-  status: (args) => withServices(statusProjection(runtime, args.run), services),
-  ref: (args) => withServices(runRef(runtime, args.run), services),
+  status: (args) => withServices(statusProjection(args.run), services),
+  ref: (args) => withServices(runRef(args.run), services),
   steer: (args, api, context) => withServices(steerOf(runtime, args, api, context), services),
   stop: (args, api, context) => withServices(stopOf(runtime, args, api, context), services),
   gate: (args, api, context) => withServices(gateOfWorkflow(args, api, context), services),
