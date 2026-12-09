@@ -244,10 +244,12 @@ When a list declares a group edge, the group's members carry a bar between the
 glyph and the title. `╭1` marks the first member, `╰1` the last, and `│1` the
 members between. A row outside every group shows blank columns. The corners
 mark the true first and last member, so a window that hides one end still shows
-the bar. The number is the component ordinal: the same number the `list` action
-prints as `‹1›` and a strict refusal names. A component with no group still
-takes a number, so the bars can skip from 1 to 3. A list with no group edge
-shows neither a bar nor a tag. The `/tracker` items pane draws the same bar.
+the bar. The number is the component ordinal: the same one a strict refusal
+names. The `list` action prints it as `‹1›` on every open row of a grouped list,
+member or not, so a tag does not mean membership. A component with no group
+still takes a number, so the bars can skip from 1 to 3. A list with no group
+edge shows neither a bar nor a tag. The `/tracker` items pane draws the same
+bar.
 
 The glyph field is two columns wide for every glyph and the gutter adds its own
 columns, so the text stays flush.
@@ -277,7 +279,7 @@ The feature reads nine keys from `tui.json`, under `smartCompaction`:
 | `classifier`                       | string or null   | `null`   | A `provider/modelId` classifier. `null` uses the preference order: Clef Flash, then TypeSafe Jev, then OpenCode Jev. |
 | `needsContextProbabilityThreshold` | number in (0, 1) | `0.5`    | The `needs-context` probability at or above which the context is kept.                                               |
 | `minAnswerConfidence`              | number in (0, 1) | `0.5`    | The answer's self-reported confidence below which the context is kept.                                               |
-| `maxCandidates`                    | integer 1..20    | `8`      | How many ready items one classification judges.                                                                      |
+| `maxCandidates`                    | integer 1..20    | `8`      | The cap on the ready items one classification judges, and on a closed chunk it may summarise.                        |
 | `minContextTokens`                 | positive integer | `100000` | The token cap for the compaction minimum.                                                                            |
 | `minContextFraction`               | number in (0, 1) | `0.2`    | The window fraction for the compaction minimum.                                                                      |
 | `nudgeContextTokens`               | positive integer | `450000` | The token cap for the context warning.                                                                               |
@@ -303,7 +305,9 @@ adds keeping, so it can never cause a premature compaction. Both keys still
 accept their pre-rename names (`keepContextThreshold`, `keepContextMinConfidence`)
 as aliases; the current key wins when both are present. `maxCandidates` bounds the
 classifier input; when more items are ready than the cap, the first
-`maxCandidates` are judged, dependents first.
+`maxCandidates` are judged, dependents first. The same cap bounds a closed chunk:
+a finished group with more members is never partly summarised, so the context is
+kept and the notice reports the member count and the cap.
 
 A value outside the range in the table falls back to the default. The feature
 fails open. A disabled feature, no credential-available classifier, a classifier

@@ -78,6 +78,13 @@ describe("the README eval table", () => {
     assert.match(readme, /named follow-up/);
     assert.match(readme, /10 or more labeled firings/);
   });
+
+  it("states both caps of maxCandidates", () => {
+    const readme = read("README.md");
+    assert.match(readme, /maxCandidates` bounds the\s+classifier input/);
+    assert.match(readme, /The same cap bounds a closed chunk/);
+    assert.match(readme, /never partly\s+summarised/);
+  });
 });
 
 describe("the README matches the schema and the renderer", () => {
@@ -107,6 +114,7 @@ describe("the README matches the schema and the renderer", () => {
     assert.match(readme, /`│1` the\s+members between/, "README is missing the middle bar");
     assert.match(readme, /`╭1` marks the\s+first member/);
     assert.match(readme, /`╰1` the\s+last/);
-    assert.ok(readme.includes("the same bar"), "README does not name the overlay");
+    assert.match(readme, /the same\s+bar/, "README does not name the overlay");
+    assert.match(readme, /on every open row of a grouped list,\s+member or not/);
   });
 });
