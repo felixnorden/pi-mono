@@ -1,6 +1,7 @@
 import { Array as EffectArray, Effect, Match, Option, Predicate, Result, Schema } from "effect";
 import type { SessionRuntime } from "../../runtime/session.ts";
 import { DurableHarness } from "../../runtime/harness.ts";
+import { CommitService } from "../../runtime/commit.ts";
 import {
   announceOrLog,
   RunDoc,
@@ -344,14 +345,19 @@ export const control = async (input: unknown, deps: ControlDeps): Promise<Contro
   };
 
   const gateBranch = async (request: GateRequest): Promise<ControlResult> => {
-    const decided = await decideGate(
-      {
-        run: request.run,
-        gate: request.gate,
-        decision: request.action,
-        ...(request.note === undefined ? {} : { note: request.note }),
-      },
-      runtime,
+    const decided = await Effect.runPromise(
+      decideGate(
+        {
+          run: request.run,
+          gate: request.gate,
+          decision: request.action,
+          ...(request.note === undefined ? {} : { note: request.note }),
+        },
+        runtime,
+      ).pipe(
+        Effect.provideService(DurableHarness, DurableHarness.make(runtime.harness, runtime.bridge)),
+        Effect.provideService(CommitService, CommitService.make(runtime.bridge)),
+      ),
     );
     if (doc.taskId !== null) {
       await awaitSettled(request.run, doc.taskId, deps);

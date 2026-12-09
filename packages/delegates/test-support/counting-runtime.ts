@@ -107,6 +107,28 @@ export const countingHarness = (): CountingHarness => {
   return { layer, reads, count: countOf(reads) };
 };
 
+export interface FailingCommitHarness {
+  /** Replaces the graph's harness binding; built after `SessionCore` and the bridge. */
+  readonly layer: Layer.Layer<DurableHarness, never, SessionCore | DurableBridge>;
+}
+
+/**
+ * A stub layer: every read delegates to the real service and only `commit`
+ * rejects, so a commit's typed channel is the thing under test.
+ */
+export const failingCommitHarness = (error: unknown = new Error("disk")): FailingCommitHarness => ({
+  layer: Layer.effect(
+    DurableHarness,
+    Effect.gen(function* () {
+      const core = yield* SessionCore;
+      const bridge = yield* DurableBridge;
+      const real = DurableHarness.make(core.harness, bridge);
+      const commit: DurableHarness["Service"]["commit"] = () => Promise.reject(error);
+      return DurableHarness.of({ ...real, commit });
+    }),
+  ),
+});
+
 export interface CountingRuntime {
   readonly runtime: SessionRuntime;
   readonly reads: readonly SnapshotRead[];

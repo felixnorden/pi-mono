@@ -23,6 +23,7 @@ import type { HandleAccessor } from "../../runtime/handle.ts";
 import { SessionRuntimeTag } from "../../runtime/session-tag.ts";
 import type { SessionRuntime } from "../../runtime/session.ts";
 import { DurableHarness } from "../../runtime/harness.ts";
+import { CommitService } from "../../runtime/commit.ts";
 import { requestId } from "../../runtime/bridge.ts";
 import { DefinitionNotFound, type AgentDefinition } from "../definitions.ts";
 import { RUN_TOOL_NAMES, RUNS_EXTENSION } from "../names.ts";
@@ -520,6 +521,7 @@ const gateOfWorkflow = async (
   args: typeof GateArgs.Type,
   api: ToolExecutionApi,
   context: Context,
+  runtime: SessionRuntime,
 ): Promise<GateOutcome> => {
   const toolkit = await toolkitOf(api, context, "unknown-gate");
   const name = scriptGateName(args.name);
@@ -539,7 +541,11 @@ const gateOfWorkflow = async (
   }
 
   const until = await api.memo(`gate.deadline.${key}`, api.now() + DAY_MS, context);
-  await requestGate(api, { key, runId: toolkit.runId, gate: name, tool: "gate", until }, context);
+  await Effect.runPromise(
+    requestGate(api, { key, runId: toolkit.runId, gate: name, tool: "gate", until }, context).pipe(
+      Effect.provideService(CommitService, CommitService.make(runtime.bridge)),
+    ),
+  );
   const record = await api.snapshot(GateDoc, key, context);
   if (record?.status === "pending") return { kind: "pending", key, until };
   return { kind: "decided", decision: decisionOf(record) };
@@ -587,7 +593,7 @@ const workflowMethods = (runtime: SessionRuntime): WorkflowService["Service"] =>
         { runtime, wait: { policy: "settle", waitMs: 0 } },
       );
     }),
-  gate: (args, api, context) => step(() => gateOfWorkflow(args, api, context)),
+  gate: (args, api, context) => step(() => gateOfWorkflow(args, api, context, runtime)),
 });
 
 /**

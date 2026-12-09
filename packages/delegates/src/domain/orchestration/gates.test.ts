@@ -4,7 +4,15 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { assert, it } from "@effect/vitest";
 import { jsonText, PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
-import { Array as EffectArray, DateTime, Schema, String as EffectString, Option } from "effect";
+import {
+  Array as EffectArray,
+  DateTime,
+  Effect,
+  Ref,
+  Schema,
+  String as EffectString,
+  Option,
+} from "effect";
 import { makeTempDir } from "../../../test-support/platform.ts";
 import { rejects } from "../../../test-support/assertions.ts";
 import { ruleCallArbitrary, ruleListArbitrary } from "../../../test-support/arbitraries.ts";
@@ -15,6 +23,7 @@ import { launch, type HostDefaults } from "./launch.ts";
 import { control } from "./control.ts";
 import {
   DAY_MS,
+  decideGate,
   GateAlreadyDecided,
   GateDoc,
   GateIndexDoc,
@@ -28,7 +37,10 @@ import {
 import { RunDoc } from "../run-records.ts";
 import { viewRun } from "../view.ts";
 import { HostModelAdapter } from "../../runtime/models.ts";
-import { countingHarness } from "../../../test-support/counting-runtime.ts";
+import { SessionAccess } from "../../runtime/access.ts";
+import { HarnessFailure } from "../../runtime/bridge.ts";
+import type { HandleAccessor } from "../../runtime/handle.ts";
+import { countingHarness, failingCommitHarness } from "../../../test-support/counting-runtime.ts";
 import { type SessionIdentity } from "../../runtime/session.ts";
 import { openTestSession, runIn } from "../../../test-support/seams.ts";
 
@@ -359,6 +371,11 @@ it.prop(
 
 it("expiry ends the call blocked", async () => {
   const committed: GateRecord[] = [];
+  const runtime = await openTestSession({
+    identity: await identityFor(),
+    models: new HostModelAdapter(stubHostSource()),
+  });
+  const access = SessionAccess.make(Ref.makeUnsafe<HandleAccessor | undefined>(runtime.handle));
   const fakeTool = {
     name: "bash",
     parameters: {},
@@ -394,16 +411,94 @@ it("expiry ends the call blocked", async () => {
       committed.push(doc as GateRecord);
     },
   };
-  const result = await (
-    gatedTool(fakeTool).execute as unknown as (
-      args: unknown,
-      api: unknown,
-      context: unknown,
-    ) => Promise<{ readonly output: readonly { readonly text?: string }[] }>
-  )({ command: "echo deploy" }, api, BACKGROUND_CONTEXT);
-  // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
-  assert.ok(result.output[0]?.text?.includes("expired"), result.output[0]?.text ?? "");
-  assert.strictEqual(committed[0]?.status, "expired");
+  try {
+    const result = await (
+      gatedTool(fakeTool, access).execute as unknown as (
+        args: unknown,
+        api: unknown,
+        context: unknown,
+      ) => Promise<{ readonly output: readonly { readonly text?: string }[] }>
+    )({ command: "echo deploy" }, api, BACKGROUND_CONTEXT);
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
+    assert.ok(result.output[0]?.text?.includes("expired"), result.output[0]?.text ?? "");
+    assert.strictEqual(committed[0]?.status, "expired");
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("an approval through the handle commits one decision and the second is refused", async () => {
+  const runtime = await openRuntime(true);
+  try {
+    const view = await parkedRun(runtime);
+    const approved = await runIn(
+      runtime,
+      decideGate({ run: view.runId, gate: "deploy", decision: "approve" }, runtime),
+    );
+    assert.strictEqual(approved.record.status, "approved");
+    assert.strictEqual(approved.deliveredTaskIds.length, 1);
+    assert.strictEqual(approved.endedTaskIds.length, 0);
+
+    await rejects(
+      runIn(runtime, decideGate({ run: view.runId, gate: "deploy", decision: "approve" }, runtime)),
+      (error: unknown) => Schema.is(GateAlreadyDecided)(error),
+    );
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("the decision commit writes the document its callback read", async () => {
+  const runtime = await openTestSession({
+    identity: await identityFor(),
+    models: new HostModelAdapter(stubHostSource()),
+  });
+  try {
+    const key = gateKey("run:committed", "deploy");
+    await runtime.harness.commit(async (tx) => {
+      const doc = await tx.doc(GateDoc, key, { runId: "run:committed", gate: "deploy" });
+      doc.status = "pending";
+    }, BACKGROUND_CONTEXT);
+
+    const decided = await runIn(
+      runtime,
+      decideGate({ run: "run:committed", gate: "deploy", decision: "approve" }, runtime),
+    );
+    assert.strictEqual(decided.record.decision, "approve");
+
+    const record = await runtime.snapshot(GateDoc, key);
+    assert.strictEqual(record?.status, "approved");
+    assert.strictEqual(record?.decision, "approve");
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("a rejected gate commit arrives as HarnessFailure on the effect channel", async () => {
+  const runtime = await openTestSession(
+    {
+      identity: await identityFor(),
+      models: new HostModelAdapter(stubHostSource()),
+    },
+    { harness: failingCommitHarness().layer },
+  );
+  try {
+    const key = gateKey("run:rejected", "deploy");
+    await runtime.harness.commit(async (tx) => {
+      const doc = await tx.doc(GateDoc, key, { runId: "run:rejected", gate: "deploy" });
+      doc.status = "pending";
+    }, BACKGROUND_CONTEXT);
+
+    const failure = await Effect.runPromise(
+      runtime.handle
+        .run(decideGate({ run: "run:rejected", gate: "deploy", decision: "approve" }, runtime))
+        .pipe(Effect.flip),
+    );
+    assert.ok(Schema.is(HarnessFailure)(failure), `expected HarnessFailure, got ${failure._tag}`);
+    assert.strictEqual(failure._tag, "HarnessFailure");
+  } finally {
+    await runtime.close();
+  }
 });
 
 it("pending gates are visible from the view", async () => {

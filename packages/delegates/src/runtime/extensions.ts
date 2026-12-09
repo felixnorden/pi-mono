@@ -37,6 +37,7 @@ import {
 import type { AdmissionHost } from "../domain/orchestration/admission.ts";
 import type { Ref } from "effect";
 import type { HandleAccessor } from "../runtime/handle.ts";
+import { SessionAccess } from "./access.ts";
 import { nullLogSink, type LogSink } from "./log.ts";
 import type { SettleSignal } from "../domain/settlement.ts";
 import { systemTimers, type Timers } from "./clock.ts";
@@ -107,6 +108,8 @@ export const createDelegatesRegistry = (deps: RegistryDeps): DelegatesInstallati
   );
   const fanout = createFanoutTask(deps.admission, run, deps.settle);
   const sandbox = diagnosticSandbox(deps.sandbox ?? new CodemodeSandbox());
+  // Tools are built before the graph exists; this reads the session at call time.
+  const access = SessionAccess.make(deps.session);
   const registry = createRegistry();
   registry.install(CodingTools);
   registry.install(
@@ -135,7 +138,7 @@ export const createDelegatesRegistry = (deps: RegistryDeps): DelegatesInstallati
   registry.install(
     defineExtension({
       name: GATE_GUARD_EXTENSION,
-      tools: EffectArray.map(CodingTools.tools ?? [], (tool) => gatedTool(tool)),
+      tools: EffectArray.map(CodingTools.tools ?? [], (tool) => gatedTool(tool, access)),
     }),
   );
   registry.install(

@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/async-function -- the gate tool's execute and cancel are ToolRegistration members */
 import type { Context } from "@earendil-works/chord/context";
 import {
   defineDoc,
@@ -8,7 +9,6 @@ import {
   type ToolExecutionResult,
   type ToolPark,
   type ToolRegistration,
-  type Tx,
 } from "@earendil-works/pi-durable";
 import { obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import {
@@ -20,7 +20,11 @@ import {
   Option,
 } from "effect";
 import type { SessionRuntime } from "../../runtime/session.ts";
+import type { SessionAccess } from "../../runtime/access.ts";
+import { CommitService, type Committer } from "../../runtime/commit.ts";
+import { operationContext } from "../../runtime/context.ts";
 import { DurableHarness } from "../../runtime/harness.ts";
+import type { HarnessClosed, HarnessFailure } from "../../runtime/bridge.ts";
 import { ToolkitDoc, type ApprovalRule } from "../toolkit.ts";
 import { taskId as toTaskId } from "../ids.ts";
 
@@ -140,37 +144,46 @@ export interface GateRequest {
 }
 
 /** One commit writes the pending gate, its parked task and its index key. */
-export const requestGate = async (
+export const requestGate = Effect.fn("requestGate")(function* (
   api: ToolExecutionApi,
   request: GateRequest,
   context: Context,
-): Promise<void> => {
-  await api.commit(async (tx) => {
-    const doc = await tx.doc(GateDoc, request.key, {
-      runId: request.runId,
-      gate: request.gate,
-    });
-    if (doc.status !== "pending") return;
-    const taskId = api.taskId;
-    if (doc.taskId === null) {
-      doc.tool = request.tool;
-      doc.taskId = taskId;
-      doc.requestedAt = api.now();
-      doc.deadline = request.until;
-    }
-    const taskIds = doc.taskIds ?? [];
-    if (!taskIds.includes(taskId)) taskIds.push(taskId);
-    doc.taskIds = taskIds;
-    const childRunId = request.childRunId ?? "";
-    const childRunIds = doc.childRunIds ?? [];
-    if (childRunId.length > 0 && !childRunIds.includes(childRunId)) {
-      childRunIds.push(childRunId);
-    }
-    doc.childRunIds = childRunIds;
-    const index = await tx.doc(GateIndexDoc);
-    if (!index.keys.includes(request.key)) index.keys.push(request.key);
-  }, context);
-};
+): Effect.fn.Return<void, HarnessClosed | HarnessFailure, CommitService> {
+  const commit = yield* CommitService;
+  // A delegating closure, never the borrowed member: `ToolExecutionApi.commit` is a
+  // released method, so its reference is unbound as far as the type checker sees.
+  const committer: Committer = (change, commitContext, options) =>
+    api.commit(change, commitContext, options);
+  yield* commit.commit(
+    committer,
+    context,
+    Effect.fnUntraced(function* (tx) {
+      const doc = yield* tx.doc(GateDoc, request.key, {
+        runId: request.runId,
+        gate: request.gate,
+      });
+      if (doc.status !== "pending") return;
+      const taskId = api.taskId;
+      if (doc.taskId === null) {
+        doc.tool = request.tool;
+        doc.taskId = taskId;
+        doc.requestedAt = api.now();
+        doc.deadline = request.until;
+      }
+      const taskIds = doc.taskIds ?? [];
+      if (!taskIds.includes(taskId)) taskIds.push(taskId);
+      doc.taskIds = taskIds;
+      const childRunId = request.childRunId ?? "";
+      const childRunIds = doc.childRunIds ?? [];
+      if (childRunId.length > 0 && !childRunIds.includes(childRunId)) {
+        childRunIds.push(childRunId);
+      }
+      doc.childRunIds = childRunIds;
+      const index = yield* tx.doc(GateIndexDoc);
+      if (!index.keys.includes(request.key)) index.keys.push(request.key);
+    }),
+  );
+});
 
 /** The decision a decided record carries; a missing or pending record reads as expired. */
 export const decisionOf = (
@@ -185,7 +198,10 @@ export const decisionOf = (
  * A same-name override: it commits `GateDoc`, then parks on `GateDecision`.
  * Only a tool can commit and park; a wrapper and a hook each have one power.
  */
-export const gatedTool = (base: ToolRegistration): ToolRegistration => ({
+export const gatedTool = (
+  base: ToolRegistration,
+  access: SessionAccess["Service"],
+): ToolRegistration => ({
   ...base,
   execute: async (
     args: JsonObject,
@@ -209,25 +225,42 @@ export const gatedTool = (base: ToolRegistration): ToolRegistration => ({
 
     const until = await api.memo(`gate.deadline.${key}`, api.now() + DAY_MS, context);
     if (record !== undefined && record.status === "pending" && api.now() >= until) {
-      await api.commit(async (tx) => {
-        const doc = await tx.doc(GateDoc, key, { runId: toolkit.runId, gate: rule.name });
-        doc.status = "expired";
-        doc.reason = "deadline";
-      }, context);
+      await Effect.runPromise(
+        access.run(
+          Effect.flatMap(CommitService, (commit) =>
+            commit.commit(
+              (change, commitContext, options) => api.commit(change, commitContext, options),
+              context,
+              Effect.fnUntraced(function* (tx) {
+                const doc = yield* tx.doc(GateDoc, key, {
+                  runId: toolkit.runId,
+                  gate: rule.name,
+                });
+                doc.status = "expired";
+                doc.reason = "deadline";
+              }),
+            ),
+          ),
+        ),
+      );
       return blockedResult(`Gate ${rule.name} expired; ${base.name} did not run.`);
     }
 
-    await requestGate(
-      api,
-      {
-        key,
-        runId: toolkit.runId,
-        gate: rule.name,
-        tool: base.name,
-        until,
-        childRunId: toolkit.childRunId,
-      },
-      context,
+    await Effect.runPromise(
+      access.run(
+        requestGate(
+          api,
+          {
+            key,
+            runId: toolkit.runId,
+            gate: rule.name,
+            tool: base.name,
+            until,
+            childRunId: toolkit.childRunId,
+          },
+          context,
+        ),
+      ),
     );
 
     return {
@@ -252,7 +285,7 @@ export interface GateDecisionOutcome {
 }
 
 /** One commit writes the decision; the delivery wakes the parked call. */
-export const decideGate = async (
+export const decideGate = Effect.fn("decideGate")(function* (
   request: {
     readonly run: string;
     readonly gate: string;
@@ -260,89 +293,113 @@ export const decideGate = async (
     readonly note?: string;
   },
   runtime: SessionRuntime,
-): Promise<GateDecisionOutcome> => {
+): Effect.fn.Return<
+  GateDecisionOutcome,
+  HarnessClosed | HarnessFailure,
+  DurableHarness | CommitService
+> {
+  const harness = yield* DurableHarness;
+  const commit = yield* CommitService;
   const key = gateKey(request.run, request.gate);
-  const current = await runtime.snapshot(GateDoc, key);
+  const current = yield* Effect.orDie(harness.snapshot(GateDoc, key));
   if (current === undefined) {
     throw GateNotFound.make({
       message: `Gate ${request.gate} of run ${request.run} not found.`,
     });
   }
-  if (current.status === "pending" && current.deadline > 0 && runtime.now() >= current.deadline) {
-    await runtime.run((context) =>
-      runtime.harness.commit(async (tx) => {
-        const doc = await tx.doc(GateDoc, key, { runId: request.run, gate: request.gate });
-        if (doc.status === "pending") {
-          doc.status = "expired";
-          doc.reason = "deadline";
-        }
-        return doc;
-      }, context),
-    );
-    throw GateAlreadyDecided.make({
-      message: `Gate ${request.gate} of run ${request.run} expired before a decision.`,
-    });
-  }
-
-  const committed = await runtime.run((context) =>
-    runtime.harness.commit(async (tx: Tx) => {
-      const doc = await tx.doc(GateDoc, key, { runId: request.run, gate: request.gate });
-      const won = doc.status === "pending";
-      if (won) {
-        doc.status = request.decision === "approve" ? "approved" : "denied";
-        doc.decision = request.decision;
-        doc.decidedBy = { sessionId: runtime.sessionId };
-        doc.reason = request.note ?? null;
+  // One scope owns the caller's signal for both commits and the delivery loop, so
+  // the decision is cancelled with the effect that asked for it.
+  return yield* Effect.scoped(
+    Effect.gen(function* () {
+      const signal = yield* Effect.abortSignal;
+      const context = operationContext(signal);
+      if (
+        current.status === "pending" &&
+        current.deadline > 0 &&
+        runtime.now() >= current.deadline
+      ) {
+        yield* commit.commit(
+          harness.commit,
+          context,
+          Effect.fnUntraced(function* (tx) {
+            const doc = yield* tx.doc(GateDoc, key, { runId: request.run, gate: request.gate });
+            if (doc.status === "pending") {
+              doc.status = "expired";
+              doc.reason = "deadline";
+            }
+            return doc;
+          }),
+        );
+        throw GateAlreadyDecided.make({
+          message: `Gate ${request.gate} of run ${request.run} expired before a decision.`,
+        });
       }
-      const record: GateRecord = {
-        runId: doc.runId,
-        gate: doc.gate,
-        status: doc.status,
-        tool: doc.tool,
-        taskId: doc.taskId,
-        taskIds: [...doc.taskIds],
-        childRunIds: [...doc.childRunIds],
-        requestedAt: doc.requestedAt,
-        deadline: doc.deadline,
-        decision: doc.decision,
-        decidedBy: doc.decidedBy === null ? null : { sessionId: doc.decidedBy.sessionId },
-        reason: doc.reason,
-      };
-      return { won, status: doc.status, record };
-    }, context),
-  );
 
-  if (!committed.won) {
-    throw GateAlreadyDecided.make({
-      message: `Gate ${request.gate} of run ${request.run} is already ${committed.status}.`,
-    });
-  }
-
-  const record = committed.record;
-  const taskIds = [
-    ...new Set([...(record.taskIds ?? []), ...(record.taskId === null ? [] : [record.taskId])]),
-  ];
-  const deliveredTaskIds: number[] = [];
-  const endedTaskIds: number[] = [];
-  for (const taskId of taskIds) {
-    const delivery = await runtime.run((context) =>
-      runtime.harness.signal(
-        toTaskId(taskId),
-        GateDecision,
-        key,
-        {
-          decision: request.decision,
-          ...(request.note === undefined ? {} : { note: request.note }),
-          sessionId: runtime.sessionId,
-        },
+      const committed = yield* commit.commit(
+        harness.commit,
         context,
-      ),
-    );
-    if (delivery === "closed" || delivery === "not_found") endedTaskIds.push(taskId);
-    else deliveredTaskIds.push(taskId);
-  }
-  return { record, deliveredTaskIds, endedTaskIds };
-};
+        Effect.fnUntraced(function* (tx) {
+          const doc = yield* tx.doc(GateDoc, key, { runId: request.run, gate: request.gate });
+          const won = doc.status === "pending";
+          if (won) {
+            doc.status = request.decision === "approve" ? "approved" : "denied";
+            doc.decision = request.decision;
+            doc.decidedBy = { sessionId: runtime.sessionId };
+            doc.reason = request.note ?? null;
+          }
+          const record: GateRecord = {
+            runId: doc.runId,
+            gate: doc.gate,
+            status: doc.status,
+            tool: doc.tool,
+            taskId: doc.taskId,
+            taskIds: [...doc.taskIds],
+            childRunIds: [...doc.childRunIds],
+            requestedAt: doc.requestedAt,
+            deadline: doc.deadline,
+            decision: doc.decision,
+            decidedBy: doc.decidedBy === null ? null : { sessionId: doc.decidedBy.sessionId },
+            reason: doc.reason,
+          };
+          return { won, status: doc.status, record };
+        }),
+      );
+
+      if (!committed.won) {
+        throw GateAlreadyDecided.make({
+          message: `Gate ${request.gate} of run ${request.run} is already ${committed.status}.`,
+        });
+      }
+
+      const record = committed.record;
+      const taskIds = [
+        ...new Set([...(record.taskIds ?? []), ...(record.taskId === null ? [] : [record.taskId])]),
+      ];
+      const deliveredTaskIds: number[] = [];
+      const endedTaskIds: number[] = [];
+      for (const taskId of taskIds) {
+        const delivery = yield* Effect.promise(() =>
+          runtime.run((context) =>
+            runtime.harness.signal(
+              toTaskId(taskId),
+              GateDecision,
+              key,
+              {
+                decision: request.decision,
+                ...(request.note === undefined ? {} : { note: request.note }),
+                sessionId: runtime.sessionId,
+              },
+              context,
+            ),
+          ),
+        );
+        if (delivery === "closed" || delivery === "not_found") endedTaskIds.push(taskId);
+        else deliveredTaskIds.push(taskId);
+      }
+      return { record, deliveredTaskIds, endedTaskIds };
+    }),
+  );
+});
 
 /** Every gate record of one run, or of the whole session. */
 export const gateRecords = Effect.fn("gateRecords")(function* (
