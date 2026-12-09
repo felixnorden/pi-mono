@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/async-function -- drives the promise assertion helper, `rejects` */
 import { assert, it } from "@effect/vitest";
 import { Schema } from "effect";
 import { rejects, throws } from "./assertions.ts";

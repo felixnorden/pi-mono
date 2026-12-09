@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/async-function -- reads `LiveDoc`'s promise members through the document double */
 import { LiveDoc } from "@earendil-works/pi-durable";
 import { assert, it } from "@effect/vitest";
 import { RunIndexDoc } from "../src/domain/run-records.ts";

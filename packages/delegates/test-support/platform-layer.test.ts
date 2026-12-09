@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/async-function -- `ManagedRuntime`'s promise API is the shape under test */
 import { assert, it } from "@effect/vitest";
 import { Context, Effect, Layer, ManagedRuntime } from "effect";
 

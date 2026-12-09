@@ -18,7 +18,10 @@ import { DurableBridge, HarnessClosed } from "./bridge.ts";
 import { DurableHarness } from "./harness.ts";
 import { HostModelAdapter } from "./models.ts";
 import type { LogFields, LogLevel, LogSink } from "./log.ts";
-import { storePathFor, type SessionIdentity } from "./session.ts";
+import { buildSessionRuntime, storePathFor } from "./session.ts";
+import type { HarnessParts, SessionIdentity, SessionRuntime } from "./session.ts";
+import { DAY_MS } from "../domain/orchestration/gates.ts";
+import { PRUNE_AFTER_MS, RequestDoc, RequestIndexDoc } from "../domain/orchestration/requests.ts";
 import { openReadOnlyRuntime } from "../layers.ts";
 import { openTestSession, runIn } from "../../test-support/seams.ts";
 import { existsPath, join, makeTempDir, readDir, writeText } from "../../test-support/platform.ts";
@@ -101,6 +104,54 @@ it("reopening the same identity resumes committed state", async () => {
   try {
     assert.deepStrictEqual(await second.snapshot(ProbeDoc), { counter: 1 });
     assert.strictEqual(second.state.kind, "ready");
+  } finally {
+    await second.close();
+  }
+});
+
+it("the start-up sweep runs inside the assembly, before the handle exists", async () => {
+  // The assembly carries no error channel: a failed prune is one warning, never a
+  // failed open, so the open cannot reject because of it.
+  const assembly: (
+    parts: HarnessParts,
+  ) => Effect.Effect<SessionRuntime, never, DurableBridge | DurableHarness> = buildSessionRuntime;
+  assert.strictEqual(typeof assembly, "function");
+
+  const identity = await identityFor("s-sweep");
+  const now = 1_800_000_000_000;
+  const clock = () => now;
+  const first = await openTestSession({ identity, models: models(), now: clock });
+  await first.run((context) =>
+    first.harness.commit(async (tx) => {
+      const record = await tx.doc(RequestDoc, "12:stale", { requestId: "12:stale" });
+      record.runId = "run:1";
+      record.childRunId = "run:1";
+      record.conversationId = 12;
+      record.prompt = "Which environment?";
+      record.status = "answered";
+      record.requestedAt = now - 8 * DAY_MS;
+      record.deadline = now - 7 * DAY_MS;
+      const index = await tx.doc(RequestIndexDoc);
+      index.rows.push({
+        key: "12:stale",
+        runId: "run:1",
+        requestId: "12:stale",
+        requestedAt: now - 8 * DAY_MS,
+        deadline: now - 7 * DAY_MS,
+        status: "answered",
+      });
+    }, context),
+  );
+  assert.ok((await first.snapshot(RequestDoc, "12:stale")) !== undefined);
+  await first.close();
+
+  // Nothing runs `sweepRequests` between the open and these assertions: the second
+  // session's assembly already pruned, so the handle exists over a swept store.
+  const second = await openTestSession({ identity, models: models(), now: clock });
+  try {
+    assert.ok(PRUNE_AFTER_MS < 8 * DAY_MS);
+    assert.strictEqual(await second.snapshot(RequestDoc, "12:stale"), undefined);
+    assert.deepStrictEqual(await second.snapshot(RequestIndexDoc), { rows: [] });
   } finally {
     await second.close();
   }

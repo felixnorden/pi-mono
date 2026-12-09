@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/async-function -- `openTestSession` stands in for the promise-shaped session entry, `openSessionRuntime` */
 import { Effect } from "effect";
 import type { SessionGraph, SessionHandle } from "../src/runtime/handle.ts";
 import type { SessionRuntime } from "../src/runtime/session.ts";

@@ -1,6 +1,7 @@
 // Each test builds its own harness double and bridge, so the harness layer is
 // provided at the test boundary; there is no shared layer to hoist.
 // oxlint-disable effecttsgo/strict-effect-provide
+/* oxlint-disable effecttsgo/async-function -- the `HarnessCalls` and `Harness` doubles stand in for the Promise-shaped released port */
 import type { Context } from "@earendil-works/chord/context";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {

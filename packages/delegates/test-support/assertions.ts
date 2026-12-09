@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/async-function -- the promise assertion helper awaits the promise its caller hands it */
 import { assert } from "@effect/vitest";
 
 /** A rejection or throw the caller accepts; `false` fails with the actual failure. */

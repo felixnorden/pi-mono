@@ -1,4 +1,5 @@
 /* oxlint-disable effecttsgo/node-builtin-import -- a synchronous helper or host callback, with no Effect runtime to take Path or FileSystem from */
+/* oxlint-disable effecttsgo/async-function -- `ToolRegistration.execute`, `McpClientFactory.connect`, `McpClientPort` and `McpOutputSaver` are the released promise members this periphery wraps, and its four ordinary helpers hand their values on */
 import type { Context } from "@earendil-works/chord/context";
 import { Array as EffectArray, String as EffectString } from "effect";
 import type { McpExposure, McpServerConfig, McpServerEntry } from "@earendil-works/pi-coding-agent";

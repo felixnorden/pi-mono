@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/async-function -- these example bodies await one `Effect.runPromise` crossing over the released `ToolRegistration` toolkit */
 import type { AgentChange, Extension, ToolRegistration } from "@earendil-works/pi-durable";
 import { assert, it } from "@effect/vitest";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";

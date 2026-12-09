@@ -1,109 +1,98 @@
-# Wrap the delegates ports in services
+# The delegates ports as services
 
-The `effectNative` migration left `async-function` switched off for
-`packages/delegates/src/{domain,runtime}/**`, `src/layers.ts` and
-`test-support/**`. `oxlint.config.ts` holds the override. This note records why,
-and what closes it.
+The `effectNative` migration once left `async-function` switched off for
+`packages/delegates/src/domain/**`, `src/runtime/**`, `src/layers.ts` and
+`test-support/**`. That override is gone. Every promise in the package is now met
+at a module that owns a released interface, and nowhere deeper. This note records
+what landed; the four services it names are the whole design.
 
-## Why the rule stops there
+## The four tags
 
-The delegates domain is the Promise side of one port boundary. Every port it
-calls resolves a promise, and the ports are released third-party interfaces:
+| Tag (`src/runtime/…`)         | Owns                                                                                                                                                                                                                                                                                              | Binding                                                                                                     |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `harness.ts` `DurableHarness` | The domain's read side of the durable port: `snapshot` (both session overloads and the conversation-id form), `getTask`, `conversation`, `abortTask`, `signal`, `waitForTask`, `inspect`, each `Effect<…, HarnessClosed \| HarnessFailure>`, plus `commit: Harness["commit"]` carried as a value. | `static layer(harness)` requiring `DurableBridge`; `static make(harness, bridge)` for promise-land callers. |
+| `commit.ts` `CommitService`   | The transaction boundary: `commit(committer, context, change)` takes the released committer and runs the domain Effect inside one commit, providing `TxService` for that call and unwinding the callback's own `E` unchanged through a private marker.                                            | `static layer` requiring `DurableBridge`; `static make(bridge)`.                                            |
+| `commit.ts` `TxService`       | The released `Tx` for the duration of exactly one commit: one Effect member per promise member, the `doc`/`retireDoc` overloads keeping their discriminants, the two `void` mutators synchronous.                                                                                                 | No layer — `Effect.provideService` inside the commit that created it.                                       |
+| `models.ts` `ModelsService`   | The host facade's three async reads, `checkAuth`, `getAvailable`, `getAllAvailable`, with `E = never` so a facade rejection stays the host's own value.                                                                                                                                           | `static make(host)` only, for `HostModelAdapter`; no layer.                                                 |
 
-| Port                       | Where                                       | Shape                                                                   |
-| -------------------------- | ------------------------------------------- | ----------------------------------------------------------------------- |
-| `Session.commit`           | `@earendil-works/pi-durable`                | `commit<T>(change: (tx: Tx) => T \| Promise<T>, context): Promise<T>`   |
-| `Tx`                       | `@earendil-works/pi-durable`                | `createConversation`, `doc`, `getTask`, … return `Promise`              |
-| `Harness`                  | `@earendil-works/pi-durable`                | `snapshot`, `entry`, `entries`, `waitForTask`, … return `Promise`       |
-| `ToolRegistration.execute` | `@earendil-works/pi-durable`                | `execute(args, api, context): Promise<ToolExecutionResult \| ToolPark>` |
-| `Models`                   | `@earendil-works/pi-ai/models`              | `getAvailableOfType`, `refresh`, … return `Promise`                     |
-| `ViewPort`                 | `packages/delegates/src/domain/view.ts`     | mirrors `Harness` on purpose                                            |
-| `SessionRuntime`           | `packages/delegates/src/runtime/session.ts` | `run(operation): Promise<A>`, built on `Effect.runPromise`              |
+`DurableHarness` and `CommitService` are graph-internal nodes between the bridge
+and the runtime, so `SessionSeams` gained nothing.
 
-`runtime/session.ts` already bridges with `Effect.runPromise`, so the Effects
-live inside the port and the domain drives them with `await`, exactly as the
-extension does. Converting a domain function to `Effect.fn` today would put
-`yield* Effect.tryPromise(() => port.call())` at every port call, with no error
-channel and no interruption the released APIs accept.
+## The borrowed committer
 
-## The target
+`Harness.commit` is the released `SessionImpl` prototype method: its body reads
+private fields through `this`, so an extracted `harness.commit` value throws when
+called unbound. `DurableHarness`'s `commit` member is therefore a delegating
+closure over the opened harness (`(change, context, options) =>
+harness.commit(change, context, options)`), never a method reference, and no
+commit site hoists `harness.commit` into a variable — a site that holds only a
+runtime passes a closure, as `launch.ts` does. The package lint's type-aware
+`typescript/unbound-method` run enforces this.
 
-One service per port. The domain takes the service from its context and returns
-an `Effect`; the port's promise is wrapped once, in the layer that provides the
-service, not at every call site.
+## The layer edge
 
-```ts
-export class DurableHarness extends Context.Service<
-  DurableHarness,
-  {
-    readonly commit: <A>(change: (tx: Tx) => A | Promise<A>) => Effect.Effect<A, PortError>;
-    readonly snapshot: <T extends JsonObject>(
-      token: SessionDocToken<T>,
-    ) => Effect.Effect<Readonly<T> | undefined, PortError>;
-    readonly getTask: <R>(
-      id: TaskId<R>,
-    ) => Effect.Effect<TaskRecord<JsonValue, JsonValue, R> | undefined, PortError>;
-  }
->()("@ftrdotdev/pi-delegates/runtime/harness-service/DurableHarness") {}
-```
+`CommitService.layer` requires `DurableBridge` and performs the crossing inside
+itself, so every commit keeps the bridge's abort signal and its closed-session
+guard instead of losing them at the service boundary. All thirteen commit sites
+— `requests.ts` 5, `control.ts` 2, `gates.ts` 2, `launch.ts` 2, `run-records.ts`
+2 — cross the bridge exactly as they did through the runtime envelopes they used
+to build, and a commit issued after close fails with `HarnessClosed`.
+`bridge.ts` exports no classifier: the bridge mints `HarnessClosed`/`HarnessFailure`
+itself and `CommitService` re-raises the callback's exit.
 
-`commit` keeps its callback Promise-shaped: the transaction it hands out is a
-`Tx` whose methods return promises, so the callback body stays `async` and the
-header moves from the caller to the service layer's one file.
+## The shrunk view port
 
-`ToolRegistration.execute` stays Promise-shaped, because the harness calls it.
-The tool implementation builds an Effect and ends with `Effect.runPromise`, the
-same edge `src/extension/**` uses.
+`ViewPort` holds values only — `registry`, `skills`, an optional `mcpPresence` and
+an optional `now` — with no `harness`, no `run` and no `snapshot`. `viewSession`,
+`viewRun` and `declaredSkills` are Effects over `DurableHarness`, and a missing run
+stays a defect. The read-only viewer's builder lives in `src/layers.ts`, the one
+file allowed to build a layer, and mirrors `SessionHandle.run` by providing
+`DurableHarness` from a fresh bridge per call, so a refused write closes its own
+call's bridge and no other.
 
-## Steps
+`buildSessionRuntime` is an `Effect.fn` that reads `DurableBridge` and
+`DurableHarness` from the graph and runs the start-up `sweepRequests` inside the
+assembly. `SessionRuntime`'s promise accessors — `run`, `retry` and both
+`snapshot` overloads — keep their shapes for the promise-land callers the
+extension and the presentation surfaces are.
 
-1. `packages/delegates/src/runtime/harness-service.ts`: `DurableHarness` over
-   the open `Harness`, with a `Layer` that takes the harness. Proof:
-   `runtime/session.test.ts` passes with the layer provided instead of the raw
-   harness.
-2. `packages/delegates/src/runtime/tx-service.ts`: the same for `Tx`, provided
-   inside a commit callback. Proof: one `domain/orchestration` commit site reads
-   through the service and its test passes.
-3. `packages/delegates/src/runtime/models-service.ts`: `Models` as a service for
-   `runtime/models.ts` to implement on. Proof: `runtime/models.test.ts` passes.
-   The class's three `async` methods stay: they satisfy the released `Models`
-   interface, so the class carries a header instead.
-4. `domain/view.ts` and its `ViewPort` become Effect-returning. Proof:
-   `domain/view.test.ts`, plus `domain/orchestration/review.test.ts` and
-   `gates.test.ts`, which read through it. The same commit replaces the
-   `packages/delegates/src/domain/**` glob with the eleven paths that still hold
-   sites — the six orchestration modules, `run-records.ts`, `settlement.ts`,
-   `toolkit.ts`, `toolkit.test.ts` and `workflow-section.test.ts` — so each later
-   commit drops one path instead of narrowing a directory.
-5. The six `domain/orchestration` modules, one commit each, largest first:
-   `requests.ts` 22, `workflow.ts` 20, `control.ts` 15, `launch.ts` 11,
-   `gates.ts` 9, `fanout.ts` 8. The counts include the commit callbacks step 7
-   names, which stay `async`.
-6. `domain/run-records.ts` 18, then `domain/settlement.ts` 1 and
-   `domain/toolkit.ts` 1.
-7. The sites that cannot convert, one header naming its interface, then delete
-   the override block in the same commit:
-   - the 29 `commit(async (tx) => …)` callbacks, which take a Promise-only `Tx`:
-     `requests.ts` 8, `run-records.ts` 6, `fanout.ts` 5, `gates.ts` 4,
-     `workflow.ts` 2, `launch.ts` 2, `control.ts` 2 — one header per file;
-   - `runtime/mcp.ts` and `runtime/extensions.ts`, whose `execute`, `connect` and
-     `section` callbacks are the harness's own;
-   - `test-support/**`, which holds the promise-shaped doubles and seams, and the
-     three test files under `domain/` and `runtime/`;
-   - `src/layers.ts`, the composition root that opens the graph and hands a
-     promise-shaped handle to the extension.
+## Surviving suppressions
 
-Steps 4-7 end with `bun run check` at exit 0 and one fewer exempt path. Steps 1-3
-add a service and leave the override as it is: nothing converts until a domain
-file takes the service.
+Each names the interface that forces the promise. Production periphery:
 
-Leave the block until its last site is named. A commit that converts a site while
-the block still covers it is harmless, but the commit that names the last site and
-deletes the block must land together: a rule that reports on a path with no
-exemption fails `bun run lint`, which denies warnings.
+| File                                                              | Released interface                                                                                      |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `src/domain/orchestration/requests.ts`, `workflow.ts`, `gates.ts` | `ToolRegistration.execute`/`cancel`                                                                     |
+| `src/domain/orchestration/fanout.ts`, `src/domain/run-records.ts` | `TaskDefinition` phases and `abort`                                                                     |
+| `src/domain/orchestration/run-wait.ts`                            | the host-driven wait loop                                                                               |
+| `src/domain/orchestration/workflow-section.ts`                    | `PromptSection.render` and the sandbox's promise members                                                |
+| `src/runtime/extensions.ts`                                       | `PromptSection.render`, one line-scoped comment at the skills section                                   |
+| `src/runtime/mcp.ts`                                              | `ToolRegistration.execute`, `McpClientFactory.connect`, `McpClientPort`, `McpOutputSaver`               |
+| `src/runtime/observe.ts`                                          | no Effect dependency, so the header owns the `effectNative` set                                         |
+| `src/layers.ts`                                                   | `openSessionRuntime`, `openReadOnlyRuntime` and the viewer's `close` — the promise-shaped session entry |
 
-## Cost
+Doubles and seams:
 
-154 sites: 128 in 18 source files and 26 in test files, over 175 import edges
-from `src/extension/**` and `src/presentation/**`. Steps 1–3 change no domain
-file, so they can land before the domain work starts.
+| File                                                         | Shape it stands in for                      |
+| ------------------------------------------------------------ | ------------------------------------------- |
+| `test-support/seams.ts`                                      | the promise-shaped session entry            |
+| `test-support/assertions.ts`                                 | the promise assertion helper                |
+| `test-support/fake-doc-runtime.ts`                           | the document API and `LiveDoc`              |
+| `test-support/fake-observations.ts`                          | the observation API                         |
+| `test-support/stub-model-source.ts`, `stub-pi.ts`, `wait.ts` | the `Models` facade and the host's promises |
+
+Test files: every file that drives one of those doubles carries one header naming
+it — the `src/domain/**` and `src/runtime/**` suites (`control`, `fanout`, `gates`,
+`launch`, `requests`, `review`, `run-wait`, `workflow`, `workflow-section`,
+`run-records`, `settlement`, `skills`, `toolkit`, `view`, `bridge`, `commit`,
+`config`, `execution-env`, `harness`, `log`, `mcp`, `models`, `models-service`,
+`session`) and `test-support/{assertions,assertions,fake-doc-runtime,platform-layer,stub-model-source}.test.ts`.
+
+## Follow-on
+
+Effect 4.2.0 ships `effect/ai` with `McpClient` as a `Context.Service`,
+`McpClient.stdio`/`http` with `layerStdio`/`layerHttp`, `McpClient.toolkit`, and
+`McpServer` plus `McpSchema`. A later session could reimplement
+`McpClientFactory`/`McpClientPort` as that service and delete `mcp.ts`'s header.
+`mcp.ts` is left structurally ready for it — port and factory kept as interfaces,
+tools built off them — but nothing here prepares, widens or tests that seam.

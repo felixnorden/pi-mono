@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/async-function -- `PromptSection.render` and the sandbox's promise members are the released shapes these tests drive */
 import { assert, it } from "@effect/vitest";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { rejects, throws } from "../../../test-support/assertions.ts";

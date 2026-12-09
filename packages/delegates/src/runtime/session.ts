@@ -15,7 +15,7 @@ import { Effect, Schema } from "effect";
 import { join } from "node:path";
 import { DurableBridge, type HarnessCalls } from "./bridge.ts";
 import { CommitService } from "./commit.ts";
-import { DurableHarness } from "./harness.ts";
+import type { DurableHarness } from "./harness.ts";
 import { type DelegatesConfig } from "./config.ts";
 import { RetryAttemptFailed, retryPromise, type RetryPolicy } from "./retry.ts";
 import type { DelegatesTasks } from "./extensions.ts";
@@ -150,29 +150,42 @@ export interface HarnessParts extends RuntimeStateMachine {
   readonly timers: Timers;
   readonly settle: SettleSignal;
   readonly snapshot: SessionSnapshot;
-  readonly close: () => Promise<void>;
+  /** The three closes, in order: the graph's scope runs this effect once. */
+  readonly close: Effect.Effect<void>;
   readonly holder: RuntimeHolder;
 }
 
 /**
- * Assembles the public runtime from the opened session and the bridge. It
- * receives both, so it cannot create a scope and owns no close of its own:
- * `close` arrives from the graph's finalizer.
+ * The promise accessor `SessionRuntime.run`: one harness call, run for a caller
+ * that holds a promise. It is a module-level function so the assembly carries no
+ * promise re-entry of its own.
  */
-export const buildSessionRuntime = async (
-  core: HarnessParts,
-  bridge: DurableBridge["Service"],
-): Promise<SessionRuntime> => {
-  const run = <A>(operation: (context: Context) => Promise<A>, signal?: AbortSignal): Promise<A> =>
+const runOnBridge =
+  (bridge: DurableBridge["Service"]) =>
+  <A>(operation: (context: Context) => Promise<A>, signal?: AbortSignal): Promise<A> =>
     Effect.runPromise(bridge.call(operation), signal === undefined ? undefined : { signal });
 
-  // The retry policy lives on the session's clock, so the domain never arms a
-  // second timer for a failed attempt.
-  const retry = <A>(operation: () => Promise<A>, policy: RetryPolicy): Promise<A> =>
-    Effect.runPromise(retryPromise(operation, policy)).catch((error: unknown): never => {
-      // A promise boundary keeps the operation's own error, as `run` does.
-      throw Schema.is(RetryAttemptFailed)(error) ? error.cause : error;
-    });
+/**
+ * The promise accessor `SessionRuntime.retry`. The retry policy lives on the
+ * session's clock, so the domain never arms a second timer for a failed attempt.
+ */
+const retryOnClock = <A>(operation: () => Promise<A>, policy: RetryPolicy): Promise<A> =>
+  Effect.runPromise(retryPromise(operation, policy)).catch((error: unknown): never => {
+    // A promise boundary keeps the operation's own error, as `run` does.
+    throw Schema.is(RetryAttemptFailed)(error) ? error.cause : error;
+  });
+
+/**
+ * Assembles the public runtime from the opened session, reading the graph's
+ * bridge and harness service. It creates no scope and owns no close of its own:
+ * `close` arrives from the graph's finalizer. The start-up sweep runs here, so a
+ * session whose handle exists has already pruned its stale requests.
+ */
+export const buildSessionRuntime = Effect.fn("buildSessionRuntime")(function* (
+  core: HarnessParts,
+): Effect.fn.Return<SessionRuntime, never, DurableBridge | DurableHarness> {
+  const bridge = yield* DurableBridge;
+  const run = runOnBridge(bridge);
 
   core.setState({ kind: "ready" });
   core.harness.resume();
@@ -200,21 +213,18 @@ export const buildSessionRuntime = async (
     ...shared,
     bridge,
     run,
-    retry,
+    retry: retryOnClock,
     get state() {
       return state();
     },
   };
   core.holder.runtime = runtime;
   // The start-up sweep never fails the session; see `sweepRequests`.
-  await Effect.runPromise(
-    sweepRequests(runtime).pipe(
-      Effect.provideService(DurableHarness, DurableHarness.make(runtime.harness, runtime.bridge)),
-      Effect.provideService(CommitService, CommitService.make(runtime.bridge)),
-    ),
+  yield* sweepRequests(runtime).pipe(
+    Effect.provideService(CommitService, CommitService.make(bridge)),
   );
   return runtime;
-};
+});
 
 /** A conversation id as the harness records it. */
 export type { ConversationId };

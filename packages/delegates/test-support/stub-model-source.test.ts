@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/async-function -- drives the `Models` facade's promise members through the stubbed host source */
 import type { Context, Message } from "@earendil-works/pi-ai";
 import { Array as EffectArray, String as EffectString } from "effect";
 import { assert, it } from "@effect/vitest";

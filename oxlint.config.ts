@@ -21,8 +21,9 @@ import {
 // - every `effecttsgo` rule reports, except `missing-pipeable-signature`, which
 //   is switched off below for the reason stated there. A rule that stops at a
 //   path sits in `overrides`, with its reason beside it: a path with no Effect
-//   dependency, the pi host's Promise boundary, and the released Promise ports
-//   under `packages/delegates` (`docs/handoffs/effect-port-services.md`).
+//   dependency and the pi host's Promise boundary. A released Promise interface
+//   in `packages/delegates` is named by one header in the file that wraps it,
+//   never by a path here (`docs/handoffs/effect-port-services.md`).
 // - a package with no Effect dependency cannot satisfy those rules. `packages/qrspi`
 //   and the repository tooling (`**/scripts/**`, `**/*.mjs`) switch the whole set
 //   off in an override; a single file that imports no Effect module switches it
@@ -157,31 +158,6 @@ export default defineConfig({
         "effecttsgo/async-function": "off",
         "effecttsgo/new-promise": "off",
       },
-    },
-    {
-      // The whole delegates domain is the Promise side of one port boundary.
-      // Its ports are released third-party interfaces that resolve promises:
-      // `Harness.commit(change: (tx: Tx) => T | Promise<T>)`, `Tx`'s methods,
-      // and `ToolRegistration.execute()` in `@earendil-works/pi-durable`.
-      // `runtime/session.ts` mirrors them on purpose and bridges with
-      // `Effect.runPromise`, so the Effects live inside the port and the domain
-      // drives them with `await`, as the extension does.
-      //
-      // An `Effect.fn` here would wrap every port call in `Effect.tryPromise`
-      // without gaining an error channel or an interruption the released APIs
-      // accept. The proper boundary is a service per port, noted in
-      // `docs/handoffs/effect-port-services.md`.
-      //
-      // Only `async-function` stops at these paths. `new-promise` still applies:
-      // a hand-built promise is a choice, a port's promise is not.
-      files: [
-        "packages/delegates/src/domain/toolkit.test.ts",
-        "packages/delegates/src/domain/orchestration/workflow-section.test.ts",
-        "packages/delegates/src/runtime/**",
-        "packages/delegates/src/layers.ts",
-        "packages/delegates/test-support/**",
-      ],
-      rules: { "effecttsgo/async-function": "off" },
     },
   ],
 });

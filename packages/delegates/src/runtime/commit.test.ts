@@ -1,6 +1,7 @@
 // The commit service requires the bridge, so each test provides both layers at
 // its own boundary; there is no shared layer to hoist.
 // oxlint-disable effecttsgo/strict-effect-provide
+/* oxlint-disable effecttsgo/async-function -- the `HarnessCalls` and `Tx` doubles stand in for the Promise-shaped released port */
 import type { Context } from "@earendil-works/chord/context";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { SessionFailed, type Tx } from "@earendil-works/pi-durable";

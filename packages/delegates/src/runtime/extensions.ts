@@ -84,6 +84,7 @@ export interface DelegatesInstallation {
 
 /** The one skills renderer: it reads the committed document, never a live copy. */
 const skillsSection = (skills: SkillsCatalogue["Service"]) =>
+  // oxlint-disable-next-line effecttsgo/async-function -- `PromptSection.render` returns a promise
   section("skills", async (input, context) => {
     const doc = await input.read.snapshot(ToolkitDoc, input.conversationId, context);
     const names = doc?.skills ?? [];

@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/async-function -- `openSessionRuntime`, `openReadOnlyRuntime` and the viewer's `close` are the promise-shaped session entry the host and the extension call */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { Models } from "@earendil-works/pi-ai/models";
@@ -227,11 +228,15 @@ const openParts = (
       ),
       // Both the harness and the registry's sandbox must stop when the open fails.
       Effect.onError(() =>
-        Effect.promise(async () => {
-          if (opened === undefined) await storage.close(BACKGROUND_CONTEXT).catch(() => undefined);
-          else await opened.close(BACKGROUND_CONTEXT).catch(() => undefined);
-          await installed.sandbox.close().catch(() => undefined);
-        }),
+        Effect.flatMap(
+          Effect.promise(() =>
+            (opened === undefined
+              ? storage.close(BACKGROUND_CONTEXT)
+              : opened.close(BACKGROUND_CONTEXT)
+            ).catch(() => undefined),
+          ),
+          () => Effect.promise(() => installed.sandbox.close().catch(() => undefined)),
+        ),
       ),
       Effect.orDie,
     );
@@ -260,14 +265,13 @@ const openParts = (
       return openedHarness.snapshot(token, BACKGROUND_CONTEXT);
     };
 
-    let closed: Promise<void> | undefined;
-    const close = (): Promise<void> =>
-      (closed ??= (async () => {
-        // `close` above already closed the store. The MCP host belongs to the seam
-        // layer, which disposes after this layer.
-        await openedHarness.close(BACKGROUND_CONTEXT);
-        await installed.sandbox.close().catch(() => undefined);
-      })());
+    // The three closes, in order, as one effect: the graph's scope runs it once.
+    // It runs after the store's own close; the MCP host belongs to the seam
+    // layer, which disposes after this layer.
+    const close: Effect.Effect<void> = Effect.flatMap(
+      Effect.promise(() => openedHarness.close(BACKGROUND_CONTEXT)),
+      () => Effect.promise(() => installed.sandbox.close().catch(() => undefined)),
+    );
 
     return {
       storePath: storePathFor(config.identity),
@@ -300,8 +304,8 @@ const openParts = (
 const HarnessLayer = (config: SessionConfig, current: Ref.Ref<HandleAccessor | undefined>) =>
   Layer.effect(
     SessionCore,
-    // Layer.effect runs this in the layer's scope, so dispose owns the three closes.
-    Effect.acquireRelease(openParts(config, current), (core) => Effect.promise(() => core.close())),
+    // Layer.effect runs this in the layer's scope, so dispose runs the close effect.
+    Effect.acquireRelease(openParts(config, current), (core) => core.close),
   );
 
 /**
@@ -351,11 +355,8 @@ export const makeSessionGraph = (
   );
   const RuntimeLayer = Layer.effect(
     SessionRuntimeTag,
-    Effect.gen(function* () {
-      const core = yield* SessionCore;
-      const bridge = yield* DurableBridge;
-      return yield* Effect.promise(() => buildSessionRuntime(core, bridge));
-    }),
+    // The assembly reads the bridge and the harness service from the graph.
+    Effect.flatMap(SessionCore, (core) => buildSessionRuntime(core)),
   );
   return Layer.merge(
     RuntimeLayer,
