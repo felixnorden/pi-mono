@@ -45,6 +45,7 @@ import { laneViews, viewRun, type RunStatus } from "../view.ts";
 import { renderStatusText } from "../../extension/tools.ts";
 import type { LogFields, LogLevel, LogSink } from "../../runtime/log.ts";
 import { countingRuntime } from "../../../test-support/counting-runtime.ts";
+import { DurableHarness } from "../../runtime/harness.ts";
 import { HostModelAdapter } from "../../runtime/models.ts";
 import { type SessionIdentity, type SessionRuntime } from "../../runtime/session.ts";
 import { openTestSession, runIn, type TestSession } from "../../../test-support/seams.ts";
@@ -103,12 +104,15 @@ it("steering a running child delivers the message", async () => {
       ),
     );
     assert.strictEqual(result.view.status, "running");
-    await control(
-      { action: "steer", run: result.view.runId, message: "use pnpm" },
-      {
-        runtime,
-        wait: { policy: "settle", waitMs: 10_000 },
-      },
+    await runIn(
+      runtime,
+      control(
+        { action: "steer", run: result.view.runId, message: "use pnpm" },
+        {
+          runtime,
+          wait: { policy: "settle", waitMs: 10_000 },
+        },
+      ),
     );
     hold.release();
     await waitForStatus(runtime, result.view.runId, "answered");
@@ -152,10 +156,13 @@ it("a steer without a message is refused and the session still reads", async () 
       ),
     );
     await rejects(
-      control({ action: "steer", run: result.view.runId } as never, {
+      runIn(
         runtime,
-        wait: { policy: "settle", waitMs: 1_000 },
-      }),
+        control({ action: "steer", run: result.view.runId } as never, {
+          runtime,
+          wait: { policy: "settle", waitMs: 1_000 },
+        }),
+      ),
       (error: unknown) =>
         Schema.is(InvalidControlRequest)(error) &&
         EffectString.includes(error.message, "steer") &&
@@ -182,12 +189,15 @@ it("stopping ends the run as stopped and keeps its record", async () => {
         { ...deps(runtime), waitMs: 50 },
       ),
     );
-    const stopped = await control(
-      { action: "stop", run: result.view.runId },
-      {
-        runtime,
-        wait: { policy: "settle", waitMs: 10_000 },
-      },
+    const stopped = await runIn(
+      runtime,
+      control(
+        { action: "stop", run: result.view.runId },
+        {
+          runtime,
+          wait: { policy: "settle", waitMs: 10_000 },
+        },
+      ),
     );
     assert.strictEqual(stopped.view!.status, "stopped");
     assert.ok((await runtime.snapshot(RunDoc, result.view.runId)) !== undefined);
@@ -195,12 +205,15 @@ it("stopping ends the run as stopped and keeps its record", async () => {
     const doc = await runtime.snapshot(RunDoc, result.view.runId);
     assert.strictEqual(doc?.settledTaskId, doc?.taskId);
     await rejects(
-      control(
-        { action: "steer", run: result.view.runId, message: "go on" },
-        {
-          runtime,
-          wait: { policy: "settle", waitMs: 1_000 },
-        },
+      runIn(
+        runtime,
+        control(
+          { action: "steer", run: result.view.runId, message: "go on" },
+          {
+            runtime,
+            wait: { policy: "settle", waitMs: 1_000 },
+          },
+        ),
       ),
       (error: unknown) => error instanceof Error && EffectString.includes(error.message, "stopped"),
     );
@@ -219,9 +232,12 @@ it("a stopped run is not restarted by reopen", async () => {
     first,
     launch({ kind: "single", agent: "scout", task: "look around" }, { ...deps(first), waitMs: 50 }),
   );
-  await control(
-    { action: "stop", run: result.view.runId },
-    { runtime: first, wait: { policy: "settle", waitMs: 10_000 } },
+  await runIn(
+    first,
+    control(
+      { action: "stop", run: result.view.runId },
+      { runtime: first, wait: { policy: "settle", waitMs: 10_000 } },
+    ),
   );
   await first.close();
 
@@ -262,15 +278,21 @@ it("resume restarts a stopped fanout and signals every child", async () => {
       ),
     );
     assert.strictEqual(result.view.children.length, 2);
-    await control(
-      { action: "stop", run: result.view.runId },
-      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    await runIn(
+      runtime,
+      control(
+        { action: "stop", run: result.view.runId },
+        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      ),
     );
     hold.release();
 
-    const resumed = await control(
-      { action: "resume", run: result.view.runId },
-      { runtime, wait: { policy: "settle", waitMs: 20_000 } },
+    const resumed = await runIn(
+      runtime,
+      control(
+        { action: "resume", run: result.view.runId },
+        { runtime, wait: { policy: "settle", waitMs: 20_000 } },
+      ),
     );
     assert.strictEqual(resumed.view!.status, "answered");
     assert.strictEqual(resumed.view!.children.length, 2);
@@ -316,16 +338,22 @@ it("resume keeps answered fanout children and restarts the rest", async () => {
         break;
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
-    await control(
-      { action: "stop", run: result.view.runId },
-      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    await runIn(
+      runtime,
+      control(
+        { action: "stop", run: result.view.runId },
+        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      ),
     );
     hold.release();
 
     const callsBefore = source.calls.length;
-    const resumed = await control(
-      { action: "resume", run: result.view.runId },
-      { runtime, wait: { policy: "settle", waitMs: 20_000 } },
+    const resumed = await runIn(
+      runtime,
+      control(
+        { action: "resume", run: result.view.runId },
+        { runtime, wait: { policy: "settle", waitMs: 20_000 } },
+      ),
     );
     assert.strictEqual(source.calls.length, callsBefore + 1);
     assert.deepStrictEqual(
@@ -362,15 +390,21 @@ it("resume restarts a stopped review and rebuilds its dispositions", async () =>
         { ...deps(runtime), waitMs: 50 },
       ),
     );
-    await control(
-      { action: "stop", run: result.view.runId },
-      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    await runIn(
+      runtime,
+      control(
+        { action: "stop", run: result.view.runId },
+        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      ),
     );
     hold.release();
 
-    const resumed = await control(
-      { action: "resume", run: result.view.runId },
-      { runtime, wait: { policy: "settle", waitMs: 20_000 } },
+    const resumed = await runIn(
+      runtime,
+      control(
+        { action: "resume", run: result.view.runId },
+        { runtime, wait: { policy: "settle", waitMs: 20_000 } },
+      ),
     );
     assert.strictEqual(resumed.view!.status, "answered");
     assert.strictEqual(resumed.view!.answer, "accepted");
@@ -444,17 +478,23 @@ it("resume continues a run stopped in this session", async () => {
     );
     const doc = await runtime.snapshot(RunDoc, result.view.runId);
     const childId = doc!.childConversationId;
-    await control(
-      { action: "stop", run: result.view.runId },
-      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    await runIn(
+      runtime,
+      control(
+        { action: "stop", run: result.view.runId },
+        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      ),
     );
     hold.release();
-    const resumed = await control(
-      { action: "resume", run: result.view.runId },
-      {
-        runtime,
-        wait: { policy: "settle", waitMs: 10_000 },
-      },
+    const resumed = await runIn(
+      runtime,
+      control(
+        { action: "resume", run: result.view.runId },
+        {
+          runtime,
+          wait: { policy: "settle", waitMs: 10_000 },
+        },
+      ),
     );
     assert.strictEqual(resumed.view!.status, "answered");
     const after = await runtime.snapshot(RunDoc, result.view.runId);
@@ -483,9 +523,12 @@ it("resume refuses a live run without waiting", async () => {
     assert.strictEqual(result.view.status, "running");
     entries.length = 0;
     await rejects(
-      control(
-        { action: "resume", run: result.view.runId },
-        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      runIn(
+        runtime,
+        control(
+          { action: "resume", run: result.view.runId },
+          { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+        ),
       ),
       (error: unknown) =>
         Schema.is(RunNotResumable)(error) && EffectString.includes(error.message, "running"),
@@ -516,9 +559,12 @@ it("resume refuses a finished run naming its status", async () => {
       ),
     );
     await rejects(
-      control(
-        { action: "resume", run: result.view.runId },
-        { runtime, wait: { policy: "settle", waitMs: 1_000 } },
+      runIn(
+        runtime,
+        control(
+          { action: "resume", run: result.view.runId },
+          { runtime, wait: { policy: "settle", waitMs: 1_000 } },
+        ),
       ),
       (error: unknown) =>
         error instanceof Error && EffectString.includes(error.message, "answered"),
@@ -553,9 +599,12 @@ it("steering one fanout child uses its child run id", async () => {
     assert.ok(childRunId !== undefined);
     assert.notStrictEqual(childRunId, result.view.runId);
 
-    await control(
-      { action: "steer", run: childRunId, message: "use pnpm" },
-      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    await runIn(
+      runtime,
+      control(
+        { action: "steer", run: childRunId, message: "use pnpm" },
+        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      ),
     );
     hold.release();
     await waitForStatus(runtime, result.view.runId, "answered");
@@ -608,9 +657,12 @@ it("steering a run with a missing toolkit name names the alternatives", async ()
       agent.extensions = ["gone-extension"];
     }, BACKGROUND_CONTEXT);
     await rejects(
-      control(
-        { action: "steer", run: result.view.runId, message: "go on" },
-        { runtime, wait: { policy: "settle", waitMs: 1_000 } },
+      runIn(
+        runtime,
+        control(
+          { action: "steer", run: result.view.runId, message: "go on" },
+          { runtime, wait: { policy: "settle", waitMs: 1_000 } },
+        ),
       ),
       (error: unknown) =>
         error instanceof Error &&
@@ -642,9 +694,12 @@ it("a refused resume records the names that no longer resolve", async () => {
         { ...deps(runtime), waitMs: 50 },
       ),
     );
-    await control(
-      { action: "stop", run: result.view.runId },
-      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    await runIn(
+      runtime,
+      control(
+        { action: "stop", run: result.view.runId },
+        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      ),
     );
 
     const doc = await runtime.snapshot(RunDoc, result.view.runId);
@@ -655,9 +710,12 @@ it("a refused resume records the names that no longer resolve", async () => {
 
     const refuse = () =>
       rejects(
-        control(
-          { action: "resume", run: result.view.runId },
-          { runtime, wait: { policy: "settle", waitMs: 1_000 } },
+        runIn(
+          runtime,
+          control(
+            { action: "resume", run: result.view.runId },
+            { runtime, wait: { policy: "settle", waitMs: 1_000 } },
+          ),
         ),
         (error: unknown) =>
           Schema.is(RunNotResumable)(error) && EffectString.includes(error.message, "gone-tool"),
@@ -703,9 +761,19 @@ it("control missing check reads no child runs", async () => {
     assert.ok(first !== undefined && second !== undefined);
 
     const counted = countingRuntime(runtime);
-    await control(
-      { action: "steer", run: first, message: "focus" },
-      { runtime: counted.runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    // The recording sits on the harness value this crossing builds its service from, so the
+    // read count is the action's own.
+    await runIn(
+      runtime,
+      control(
+        { action: "steer", run: first, message: "focus" },
+        { runtime: counted.runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      ).pipe(
+        Effect.provideService(
+          DurableHarness,
+          DurableHarness.make(counted.runtime.harness, counted.runtime.bridge),
+        ),
+      ),
     );
     assert.strictEqual(counted.count("delegates.run", second), 0);
 
@@ -760,18 +828,21 @@ it("a control wait timeout is logged and a settled wait is not", async () => {
     const runId = result.view.runId;
     entries.length = 0;
 
-    await control(
-      { action: "stop", run: runId },
-      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    await runIn(
+      runtime,
+      control(
+        { action: "stop", run: runId },
+        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      ),
     );
     assert.deepStrictEqual(
       EffectArray.filter(entries, (entry) => EffectString.startsWith(entry.code, "wait.")),
       [],
     );
 
-    const resumed = await control(
-      { action: "resume", run: runId },
-      { runtime, wait: { policy: "settle", waitMs: 1 } },
+    const resumed = await runIn(
+      runtime,
+      control({ action: "resume", run: runId }, { runtime, wait: { policy: "settle", waitMs: 1 } }),
     );
     assert.strictEqual(resumed.view!.status, "running");
     assert.deepStrictEqual(
@@ -821,9 +892,12 @@ it("a steer refuses a run whose declared skill was deleted", async () => {
     await Effect.runPromise(runtime.skills.reload);
 
     await rejects(
-      control(
-        { action: "steer", run: result.view.runId, message: "again" },
-        { runtime, wait: { policy: "settle", waitMs: 1_000 } },
+      runIn(
+        runtime,
+        control(
+          { action: "steer", run: result.view.runId, message: "again" },
+          { runtime, wait: { policy: "settle", waitMs: 1_000 } },
+        ),
       ),
       (error: unknown) =>
         Schema.is(RunNotRunning)(error) && EffectString.includes(error.message, "alpha"),
@@ -907,9 +981,12 @@ it("answer commits the answer and wakes the parked call", async () => {
     const request = launched.view.requests[0];
     assert.ok(request !== undefined, jsonText(launched.view));
 
-    const result = await control(
-      { action: "answer", run: launched.view.runId, request, answer: "staging" },
-      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    const result = await runIn(
+      runtime,
+      control(
+        { action: "answer", run: launched.view.runId, request, answer: "staging" },
+        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      ),
     );
 
     assert.strictEqual(result.text, `answer ${launched.view.runId}: answered`);
@@ -943,9 +1020,12 @@ it("stop cancels the parked request and logs it once", async () => {
     const request = launched.view.requests[0];
     assert.ok(request !== undefined, jsonText(launched.view));
 
-    await control(
-      { action: "stop", run: launched.view.runId },
-      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    await runIn(
+      runtime,
+      control(
+        { action: "stop", run: launched.view.runId },
+        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      ),
     );
 
     const record = await runtime.snapshot(RequestDoc, request as string);
@@ -979,9 +1059,12 @@ it("the answer returns the child's next request", async () => {
     const first = launched.view.requests[0];
     assert.ok(first !== undefined);
 
-    const result = await control(
-      { action: "answer", run: launched.view.runId, request: first, answer: "staging" },
-      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    const result = await runIn(
+      runtime,
+      control(
+        { action: "answer", run: launched.view.runId, request: first, answer: "staging" },
+        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      ),
     );
 
     const next = result.view?.requests[0];
@@ -1008,9 +1091,12 @@ it("the answer addressed by a child run id returns at its next request", async (
     assert.ok(childRunId !== undefined, jsonText(launched.view));
     assert.ok(first !== undefined, jsonText(launched.view));
 
-    const result = await control(
-      { action: "answer", run: childRunId, request: first, answer: "staging" },
-      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    const result = await runIn(
+      runtime,
+      control(
+        { action: "answer", run: childRunId, request: first, answer: "staging" },
+        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      ),
     );
 
     const next = result.view?.requests[0];
@@ -1077,9 +1163,12 @@ it("decline cancels the request without waiting", async () => {
     );
     const request = launched.view.requests[0] as string;
 
-    const result = await control(
-      { action: "decline", run: launched.view.runId, request },
-      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    const result = await runIn(
+      runtime,
+      control(
+        { action: "decline", run: launched.view.runId, request },
+        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      ),
     );
 
     assert.strictEqual(result.view, undefined);
@@ -1376,9 +1465,12 @@ it("stop cancels the run's pending requests", async () => {
     );
     const request = launched.view.requests[0] as string;
 
-    await control(
-      { action: "stop", run: launched.view.runId },
-      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    await runIn(
+      runtime,
+      control(
+        { action: "stop", run: launched.view.runId },
+        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      ),
     );
 
     const record = await runtime.snapshot(RequestDoc, request);
@@ -1449,7 +1541,7 @@ it("control names the action's own missing field before run when both are absent
   });
   try {
     await rejects(
-      control({ action: "answer" }, { runtime, wait: { policy: "commit" } }),
+      runIn(runtime, control({ action: "answer" }, { runtime, wait: { policy: "commit" } })),
       (error: unknown) =>
         Schema.is(InvalidControlRequest)(error) &&
         error.message === 'Control action "answer" is invalid: request is required.',
@@ -1466,7 +1558,10 @@ it("control names run last when the action is complete but the run is absent", a
   });
   try {
     await rejects(
-      control({ action: "approve", gate: "deploy" }, { runtime, wait: { policy: "commit" } }),
+      runIn(
+        runtime,
+        control({ action: "approve", gate: "deploy" }, { runtime, wait: { policy: "commit" } }),
+      ),
       (error: unknown) =>
         Schema.is(InvalidControlRequest)(error) &&
         EffectString.endsWith(error.message, "run is required."),
@@ -1499,9 +1594,12 @@ it("resume refuses a budget that does not raise the recorded budget", async () =
     assert.strictEqual(before?.maxTurns, 1);
 
     await rejects(
-      control(
-        { action: "resume", run: result.view.runId, maxTurns: 1 },
-        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      runIn(
+        runtime,
+        control(
+          { action: "resume", run: result.view.runId, maxTurns: 1 },
+          { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+        ),
       ),
       (error: unknown) =>
         Schema.is(RunNotResumable)(error) &&
@@ -1543,17 +1641,23 @@ it("resume refuses a group that carries a budget", async () => {
         { ...deps(runtime), waitMs: 50 },
       ),
     );
-    await control(
-      { action: "stop", run: result.view.runId },
-      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    await runIn(
+      runtime,
+      control(
+        { action: "stop", run: result.view.runId },
+        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      ),
     );
     hold.release();
     const before = await runtime.snapshot(RunDoc, result.view.runId);
 
     await rejects(
-      control(
-        { action: "resume", run: result.view.runId, maxTurns: 5 },
-        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      runIn(
+        runtime,
+        control(
+          { action: "resume", run: result.view.runId, maxTurns: 5 },
+          { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+        ),
       ),
       (error: unknown) =>
         Schema.is(RunNotResumable)(error) &&
@@ -1586,9 +1690,12 @@ it("a resume that cannot add rounds is refused naming the ceiling", async () => 
         { ...deps(runtime), waitMs: 50 },
       ),
     );
-    await control(
-      { action: "stop", run: result.view.runId },
-      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    await runIn(
+      runtime,
+      control(
+        { action: "stop", run: result.view.runId },
+        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      ),
     );
     hold.release();
     const before = await runtime.snapshot(RunDoc, result.view.runId);
@@ -1600,9 +1707,12 @@ it("a resume that cannot add rounds is refused naming the ceiling", async () => 
     // Above the ceiling and exactly at it: no larger value exists either way.
     for (const budget of [9000, 400]) {
       await rejects(
-        control(
-          { action: "resume", run: result.view.runId, maxTurns: budget },
-          { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+        runIn(
+          runtime,
+          control(
+            { action: "resume", run: result.view.runId, maxTurns: budget },
+            { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+          ),
         ),
         (error: unknown) => Schema.is(RunNotResumable)(error) && error.message === refusal,
       );
@@ -1633,15 +1743,21 @@ it("a resume above the ceiling clamps when the run recorded less than the ceilin
         { ...deps(runtime), waitMs: 50 },
       ),
     );
-    await control(
-      { action: "stop", run: result.view.runId },
-      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    await runIn(
+      runtime,
+      control(
+        { action: "stop", run: result.view.runId },
+        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      ),
     );
     hold.release();
 
-    const resumed = await control(
-      { action: "resume", run: result.view.runId, maxTurns: 9000 },
-      { runtime, wait: { policy: "settle", waitMs: 20_000 } },
+    const resumed = await runIn(
+      runtime,
+      control(
+        { action: "resume", run: result.view.runId, maxTurns: 9000 },
+        { runtime, wait: { policy: "settle", waitMs: 20_000 } },
+      ),
     );
     assert.strictEqual(resumed.view?.status, "answered");
     const doc = await runtime.snapshot(RunDoc, result.view.runId);
@@ -1684,18 +1800,24 @@ it("a resume falls back to the stored input when the run document recorded no bu
     );
 
     await rejects(
-      control(
-        { action: "resume", run: runId, maxTurns: 1 },
-        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      runIn(
+        runtime,
+        control(
+          { action: "resume", run: runId, maxTurns: 1 },
+          { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+        ),
       ),
       (error: unknown) =>
         Schema.is(RunNotResumable)(error) &&
         error.message === `Run ${runId} ran with maxTurns 1; resume needs a larger maxTurns.`,
     );
 
-    const resumed = await control(
-      { action: "resume", run: runId, maxTurns: 2 },
-      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    const resumed = await runIn(
+      runtime,
+      control(
+        { action: "resume", run: runId, maxTurns: 2 },
+        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      ),
     );
     assert.strictEqual(resumed.view?.status, "answered");
     assert.strictEqual((await runtime.snapshot(RunDoc, runId))?.maxTurns, 2);
@@ -1722,15 +1844,21 @@ it("a resume without a budget leaves the reused child's agent document unchanged
     const childId = before?.childConversationId;
     assert.ok(childId !== null && childId !== undefined);
     const agentBefore = await childAgent(runtime, childId);
-    await control(
-      { action: "stop", run: result.view.runId },
-      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    await runIn(
+      runtime,
+      control(
+        { action: "stop", run: result.view.runId },
+        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      ),
     );
     hold.release();
 
-    const resumed = await control(
-      { action: "resume", run: result.view.runId },
-      { runtime, wait: { policy: "settle", waitMs: 20_000 } },
+    const resumed = await runIn(
+      runtime,
+      control(
+        { action: "resume", run: result.view.runId },
+        { runtime, wait: { policy: "settle", waitMs: 20_000 } },
+      ),
     );
     assert.strictEqual(resumed.view?.status, "answered");
     const after = await runtime.snapshot(RunDoc, result.view.runId);
@@ -1768,9 +1896,12 @@ it("a chained resume takes its baseline from the budget the previous resume wrot
     const childId = doc?.childConversationId;
     assert.ok(childId !== null && childId !== undefined);
 
-    const atFive = await control(
-      { action: "resume", run: runId, maxTurns: 5 },
-      { runtime, wait: { policy: "settle", waitMs: 20_000 } },
+    const atFive = await runIn(
+      runtime,
+      control(
+        { action: "resume", run: runId, maxTurns: 5 },
+        { runtime, wait: { policy: "settle", waitMs: 20_000 } },
+      ),
     );
     assert.strictEqual(atFive.view?.status, "failed");
     assert.strictEqual(atFive.view?.maxTurns, 5);
@@ -1779,18 +1910,24 @@ it("a chained resume takes its baseline from the budget the previous resume wrot
 
     // The baseline is the budget the first resume wrote, not the launch's 1.
     await rejects(
-      control(
-        { action: "resume", run: runId, maxTurns: 5 },
-        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      runIn(
+        runtime,
+        control(
+          { action: "resume", run: runId, maxTurns: 5 },
+          { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+        ),
       ),
       (error: unknown) =>
         Schema.is(RunNotResumable)(error) &&
         error.message === `Run ${runId} ran with maxTurns 5; resume needs a larger maxTurns.`,
     );
 
-    const atEight = await control(
-      { action: "resume", run: runId, maxTurns: 8 },
-      { runtime, wait: { policy: "settle", waitMs: 20_000 } },
+    const atEight = await runIn(
+      runtime,
+      control(
+        { action: "resume", run: runId, maxTurns: 8 },
+        { runtime, wait: { policy: "settle", waitMs: 20_000 } },
+      ),
     );
     assert.strictEqual(atEight.view?.status, "answered");
     assert.strictEqual(atEight.view?.answer, "answered after eight");

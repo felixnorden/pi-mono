@@ -1,5 +1,8 @@
-/* oxlint-disable effecttsgo/async-function -- imports no Effect module, so the Effect-native form is unavailable */
+/* oxlint-disable effecttsgo/async-function -- runInspectorAction is the inspector's promise seam */
+import { Effect } from "effect";
 import { control, type ControlRequest } from "../domain/orchestration/control.ts";
+import { CommitService } from "../runtime/commit.ts";
+import { DurableHarness } from "../runtime/harness.ts";
 import { errorFields, reasonOf } from "../runtime/log.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
 import type { OverlayVerb } from "./overlay.ts";
@@ -70,7 +73,16 @@ export const runInspectorAction = async (input: {
     };
   }
   try {
-    await control(request, { runtime: input.runtime, wait: { policy: "commit" } });
+    // The control action is an effect; this promise seam crosses it once, for the two tags.
+    await Effect.runPromise(
+      control(request, { runtime: input.runtime, wait: { policy: "commit" } }).pipe(
+        Effect.provideService(
+          DurableHarness,
+          DurableHarness.make(input.runtime.harness, input.runtime.bridge),
+        ),
+        Effect.provideService(CommitService, CommitService.make(input.runtime.bridge)),
+      ),
+    );
   } catch (error) {
     input.runtime.log.write("warn", "inspector.action_failed", {
       target: targetLabel(input.target),

@@ -81,9 +81,12 @@ const parkedRun = async (): Promise<ParkedRun> => {
 };
 
 const approve = async (run: ParkedRun): Promise<void> => {
-  await control(
-    { action: "approve", run: run.runId, gate: "deploy" },
-    { runtime: run.runtime, wait: { policy: "settle", waitMs: 10_000 } },
+  await runIn(
+    run.runtime,
+    control(
+      { action: "approve", run: run.runId, gate: "deploy" },
+      { runtime: run.runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    ),
   );
 };
 

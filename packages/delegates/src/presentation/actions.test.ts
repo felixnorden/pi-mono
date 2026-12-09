@@ -100,9 +100,9 @@ it("the commit policy arms no settlement wait and returns no view", async () => 
   const runtime = await openRuntime(clock);
   try {
     const runId = await parkedRun(runtime);
-    const result = await control(
-      { action: "stop", run: runId },
-      { runtime, wait: { policy: "commit" } },
+    const result = await runIn(
+      runtime,
+      control({ action: "stop", run: runId }, { runtime, wait: { policy: "commit" } }),
     );
     assert.ok(!("view" in result));
     assert.ok(
@@ -119,9 +119,12 @@ it("the settle policy still arms one wait and returns a view", async () => {
   const runtime = await openRuntime(clock);
   try {
     const runId = await parkedRun(runtime);
-    const result = await control(
-      { action: "stop", run: runId },
-      { runtime, wait: { policy: "settle", waitMs: 4_321 } },
+    const result = await runIn(
+      runtime,
+      control(
+        { action: "stop", run: runId },
+        { runtime, wait: { policy: "settle", waitMs: 4_321 } },
+      ),
     );
     assert.ok(
       clock.delays.includes(4_321),
@@ -163,9 +166,12 @@ it("an already-decided gate renders the pinned refusal naming gate and run", asy
   let refreshed = 0;
   try {
     const runId = await parkedRun(runtime);
-    await control(
-      { action: "approve", run: runId, gate: "deploy" },
-      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    await runIn(
+      runtime,
+      control(
+        { action: "approve", run: runId, gate: "deploy" },
+        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      ),
     );
     const result = await runInspectorAction({
       runtime,

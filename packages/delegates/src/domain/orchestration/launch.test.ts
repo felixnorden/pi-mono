@@ -163,9 +163,12 @@ it("a timeout and a gate are logged with the run id, and settled is not", async 
       EffectArray.map(waits, (entry) => [entry.code, entry.fields.runId]),
       [["wait.gate", parked.view.runId]],
     );
-    await control(
-      { action: "approve", run: parked.view.runId, gate: "deploy" },
-      { runtime: gatedRuntime, wait: { policy: "settle", waitMs: 10_000 } },
+    await runIn(
+      gatedRuntime,
+      control(
+        { action: "approve", run: parked.view.runId, gate: "deploy" },
+        { runtime: gatedRuntime, wait: { policy: "settle", waitMs: 10_000 } },
+      ),
     );
   } finally {
     await gatedRuntime.close();

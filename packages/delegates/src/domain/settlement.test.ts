@@ -152,9 +152,12 @@ it("a package-native failure keeps its diagnostic text under reason internal", a
     const result = await launchScout(runtime, 0);
     const runId = result.view.runId;
     const { control } = await import("./orchestration/control.ts");
-    await control(
-      { action: "stop", run: runId },
-      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    await runIn(
+      runtime,
+      control(
+        { action: "stop", run: runId },
+        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      ),
     );
     // The child conversation is gone before the settle phase reads it.
     await runtime.harness.commit(async (tx) => {
@@ -162,9 +165,12 @@ it("a package-native failure keeps its diagnostic text under reason internal", a
       doc.childConversationId = 9_999;
     }, BACKGROUND_CONTEXT);
     release();
-    await control(
-      { action: "resume", run: runId },
-      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    await runIn(
+      runtime,
+      control(
+        { action: "resume", run: runId },
+        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      ),
     );
     const doc = await runtime.snapshot(RunDoc, runId);
     assert.strictEqual(doc?.failure?.reason, "internal");

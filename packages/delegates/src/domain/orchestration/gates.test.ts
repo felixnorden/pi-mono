@@ -169,12 +169,15 @@ it("an approval commits once and the call runs", async () => {
   const runtime = await openRuntime(true);
   try {
     const view = await parkedRun(runtime);
-    const approved = await control(
-      { action: "approve", run: view.runId, gate: "deploy" },
-      {
-        runtime,
-        wait: { policy: "settle", waitMs: 10_000 },
-      },
+    const approved = await runIn(
+      runtime,
+      control(
+        { action: "approve", run: view.runId, gate: "deploy" },
+        {
+          runtime,
+          wait: { policy: "settle", waitMs: 10_000 },
+        },
+      ),
     );
     assert.strictEqual(approved.view!.status, "answered");
     assert.strictEqual(approved.view!.children[0]?.answer, "deployed");
@@ -184,9 +187,12 @@ it("an approval commits once and the call runs", async () => {
     assert.strictEqual(record?.decidedBy?.sessionId, "s-1");
 
     await rejects(
-      control(
-        { action: "approve", run: view.runId, gate: "deploy" },
-        { runtime, wait: { policy: "settle", waitMs: 1_000 } },
+      runIn(
+        runtime,
+        control(
+          { action: "approve", run: view.runId, gate: "deploy" },
+          { runtime, wait: { policy: "settle", waitMs: 1_000 } },
+        ),
       ),
       (error: unknown) =>
         error instanceof Error && EffectString.includes(error.message, "approved"),
@@ -201,13 +207,19 @@ it("two concurrent approvals commit one decision", async () => {
   try {
     const view = await parkedRun(runtime);
     const outcomes = await Promise.allSettled([
-      control(
-        { action: "approve", run: view.runId, gate: "deploy" },
-        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      runIn(
+        runtime,
+        control(
+          { action: "approve", run: view.runId, gate: "deploy" },
+          { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+        ),
       ),
-      control(
-        { action: "approve", run: view.runId, gate: "deploy" },
-        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      runIn(
+        runtime,
+        control(
+          { action: "approve", run: view.runId, gate: "deploy" },
+          { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+        ),
       ),
     ]);
     const fulfilled = EffectArray.filter(outcomes, (outcome) => outcome.status === "fulfilled");
@@ -229,13 +241,19 @@ it("a concurrent approval and denial keep exactly one decision", async () => {
   try {
     const view = await parkedRun(runtime);
     const outcomes = await Promise.allSettled([
-      control(
-        { action: "approve", run: view.runId, gate: "deploy" },
-        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      runIn(
+        runtime,
+        control(
+          { action: "approve", run: view.runId, gate: "deploy" },
+          { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+        ),
       ),
-      control(
-        { action: "deny", run: view.runId, gate: "deploy" },
-        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      runIn(
+        runtime,
+        control(
+          { action: "deny", run: view.runId, gate: "deploy" },
+          { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+        ),
       ),
     ]);
     const fulfilled = EffectArray.filter(outcomes, (outcome) => outcome.status === "fulfilled");
@@ -260,12 +278,15 @@ it("a denial ends the call blocked and does not run the tool", async () => {
   const runtime = await openRuntime(true);
   try {
     const view = await parkedRun(runtime);
-    const denied = await control(
-      { action: "deny", run: view.runId, gate: "deploy" },
-      {
-        runtime,
-        wait: { policy: "settle", waitMs: 10_000 },
-      },
+    const denied = await runIn(
+      runtime,
+      control(
+        { action: "deny", run: view.runId, gate: "deploy" },
+        {
+          runtime,
+          wait: { policy: "settle", waitMs: 10_000 },
+        },
+      ),
     );
     assert.strictEqual(denied.view!.status, "answered");
     const record = await runtime.snapshot(GateDoc, gateKey(view.runId, "deploy"));
@@ -321,14 +342,20 @@ it("a partial wake reports the ended task and wakes the rest", async () => {
 
     const stoppedRunId = result.view.children[0]?.runId;
     assert.ok(stoppedRunId !== undefined);
-    await control(
-      { action: "stop", run: stoppedRunId },
-      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    await runIn(
+      runtime,
+      control(
+        { action: "stop", run: stoppedRunId },
+        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      ),
     );
 
-    const approved = await control(
-      { action: "approve", run: result.view.runId, gate: "deploy" },
-      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    const approved = await runIn(
+      runtime,
+      control(
+        { action: "approve", run: result.view.runId, gate: "deploy" },
+        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      ),
     );
     assert.strictEqual(approved.gate?.gate, "deploy");
     assert.strictEqual(approved.gate?.decision, "approve");
@@ -561,9 +588,12 @@ it("only the child at a gate is reported waiting", async () => {
     );
 
     hold.release();
-    const approved = await control(
-      { action: "approve", run: result.view.runId, gate: "deploy" },
-      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    const approved = await runIn(
+      runtime,
+      control(
+        { action: "approve", run: result.view.runId, gate: "deploy" },
+        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      ),
     );
     assert.strictEqual(approved.view!.status, "answered");
   } finally {
@@ -605,9 +635,12 @@ it("every task parked on one gate is signaled", async () => {
       `${result.view.runId}:child:1`,
     ]);
 
-    const approved = await control(
-      { action: "approve", run: result.view.runId, gate: "deploy" },
-      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    const approved = await runIn(
+      runtime,
+      control(
+        { action: "approve", run: result.view.runId, gate: "deploy" },
+        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      ),
     );
     assert.strictEqual(approved.view!.status, "answered");
     assert.deepStrictEqual(
@@ -632,9 +665,12 @@ it("the gate deadline reads the injected clock", async () => {
 
     clock = start + DAY_MS;
     await rejects(
-      control(
-        { action: "approve", run: view.runId, gate: "deploy" },
-        { runtime, wait: { policy: "settle", waitMs: 1_000 } },
+      runIn(
+        runtime,
+        control(
+          { action: "approve", run: view.runId, gate: "deploy" },
+          { runtime, wait: { policy: "settle", waitMs: 1_000 } },
+        ),
       ),
       (error: unknown) => error instanceof Error && EffectString.includes(error.message, "expired"),
     );
@@ -657,9 +693,12 @@ it("a decision after the gate deadline is refused", async () => {
     }, BACKGROUND_CONTEXT);
 
     await rejects(
-      control(
-        { action: "approve", run: view.runId, gate: "deploy" },
-        { runtime, wait: { policy: "settle", waitMs: 1_000 } },
+      runIn(
+        runtime,
+        control(
+          { action: "approve", run: view.runId, gate: "deploy" },
+          { runtime, wait: { policy: "settle", waitMs: 1_000 } },
+        ),
       ),
       (error: unknown) => error instanceof Error && EffectString.includes(error.message, "expired"),
     );
@@ -688,9 +727,12 @@ it("a fanout child's gate belongs to the parent run and can be approved", async 
     const record = await runtime.snapshot(GateDoc, key);
     assert.strictEqual(record?.runId, result.view.runId);
 
-    const approved = await control(
-      { action: "approve", run: result.view.runId, gate: "deploy" },
-      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    const approved = await runIn(
+      runtime,
+      control(
+        { action: "approve", run: result.view.runId, gate: "deploy" },
+        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      ),
     );
     assert.strictEqual(approved.view!.status, "answered");
     assert.strictEqual(approved.view!.children[0]?.answer, "deployed");
@@ -752,13 +794,19 @@ it("each fanout child settles on its own gate", async () => {
 
     const laterName = later === deployGate ? "deploy" : "release";
     const earlierName = earlier === deployGate ? "deploy" : "release";
-    await control(
-      { action: "deny", run: parent, gate: laterName },
-      { runtime, wait: { policy: "settle", waitMs: 100 } },
+    await runIn(
+      runtime,
+      control(
+        { action: "deny", run: parent, gate: laterName },
+        { runtime, wait: { policy: "settle", waitMs: 100 } },
+      ),
     );
-    const approved = await control(
-      { action: "approve", run: parent, gate: earlierName },
-      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    const approved = await runIn(
+      runtime,
+      control(
+        { action: "approve", run: parent, gate: earlierName },
+        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      ),
     );
 
     const earlierChild = earlierName === "deploy" ? 0 : 1;
@@ -784,9 +832,12 @@ it("a denial without an answer ends the run denied", async () => {
   });
   try {
     const view = await parkedRun(runtime);
-    const denied = await control(
-      { action: "deny", run: view.runId, gate: "deploy" },
-      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    const denied = await runIn(
+      runtime,
+      control(
+        { action: "deny", run: view.runId, gate: "deploy" },
+        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      ),
     );
     assert.strictEqual(denied.view!.status, "denied");
     assert.strictEqual(denied.view!.answer, null);

@@ -40,7 +40,7 @@ import { resolverFor, RunDoc } from "../domain/run-records.ts";
 import { gateRecords } from "../domain/orchestration/gates.ts";
 import { requestRecords } from "../domain/orchestration/requests.ts";
 import { ReviewDoc } from "../domain/orchestration/review.ts";
-import { control, decodeControl } from "../domain/orchestration/control.ts";
+import { control, decodeControl, type ControlResult } from "../domain/orchestration/control.ts";
 
 export interface ToolDeps {
   /** The current handle: one read per call, so a reload's fresh runtime replaces the previous one. */
@@ -395,6 +395,18 @@ const launchThrough = (
     ),
   );
 
+/** The control tool's one crossing: every control verb reads and commits through both tags. */
+const controlThrough = (
+  runtime: SessionRuntime,
+  effect: Effect.Effect<ControlResult, never, DurableHarness | CommitService>,
+): Promise<ControlResult> =>
+  Effect.runPromise(
+    effect.pipe(
+      Effect.provideService(DurableHarness, DurableHarness.make(runtime.harness, runtime.bridge)),
+      Effect.provideService(CommitService, CommitService.make(runtime.bridge)),
+    ),
+  );
+
 export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void => {
   pi.registerTool({
     name: "delegate_launch",
@@ -480,11 +492,14 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
         const params = decodeControl(rawParams);
         action = params.action;
         const runtime = currentRuntime(deps);
-        const result = await control(params, {
+        const result = await controlThrough(
           runtime,
-          wait: { policy: "settle", waitMs: deps.launchWaitMs() },
-          ...(signal === undefined ? {} : { signal }),
-        });
+          control(params, {
+            runtime,
+            wait: { policy: "settle", waitMs: deps.launchWaitMs() },
+            ...(signal === undefined ? {} : { signal }),
+          }),
+        );
         if (result.view === undefined && params.action !== "decline") {
           throw new Error("the settle policy returned no view");
         }

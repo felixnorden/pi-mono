@@ -747,9 +747,12 @@ it("a gated child of a group parks under the workflow", async () => {
       jsonText(parkedView.children),
     );
 
-    await control(
-      { action: "approve", run: parent.runId, gate: "ship" },
-      { runtime, wait: { policy: "settle", waitMs: 20_000 } },
+    await runIn(
+      runtime,
+      control(
+        { action: "approve", run: parent.runId, gate: "ship" },
+        { runtime, wait: { policy: "settle", waitMs: 20_000 } },
+      ),
     );
     const done = await waitFor(async () => {
       const view = await runIn(runtime, viewRun(parent.runId, runtime));
@@ -798,9 +801,12 @@ it("stopping a workflow mid-group keeps its child nested", async () => {
       }
     });
     const childId = parent.childRunIds[0]!;
-    await control(
-      { action: "stop", run: parent.runId },
-      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    await runIn(
+      runtime,
+      control(
+        { action: "stop", run: parent.runId },
+        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      ),
     );
     const stopped = await runIn(runtime, viewRun(parent.runId, runtime));
     assert.strictEqual(stopped.status, "stopped");
@@ -867,9 +873,12 @@ it("stopping the workflow stops its running children", async () => {
         return undefined;
       }
     });
-    await control(
-      { action: "stop", run: parent.runId },
-      { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+    await runIn(
+      runtime,
+      control(
+        { action: "stop", run: parent.runId },
+        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
+      ),
     );
     const result = await pending;
     assert.strictEqual(result.view.status, "stopped");
@@ -1124,14 +1133,20 @@ it("resuming a workflow is refused", async () => {
       launch({ kind: "workflow", agent: "composer", script: "return 1" }, deps(runtime, 100)),
     );
     assert.strictEqual(result.view.status, "running");
-    await control(
-      { action: "stop", run: result.view.runId },
-      { runtime, wait: { policy: "settle", waitMs: 5_000 } },
+    await runIn(
+      runtime,
+      control(
+        { action: "stop", run: result.view.runId },
+        { runtime, wait: { policy: "settle", waitMs: 5_000 } },
+      ),
     );
     await rejects(
-      control(
-        { action: "resume", run: result.view.runId },
-        { runtime, wait: { policy: "settle", waitMs: 0 } },
+      runIn(
+        runtime,
+        control(
+          { action: "resume", run: result.view.runId },
+          { runtime, wait: { policy: "settle", waitMs: 0 } },
+        ),
       ),
       (error: unknown) =>
         error instanceof Error &&
@@ -1152,13 +1167,19 @@ it("resuming a stopped single run is unchanged", async () => {
       launch({ kind: "single", agent: "scout", task: "look" }, deps(runtime, 100)),
     );
     assert.strictEqual(result.view.status, "running");
-    await control(
-      { action: "stop", run: result.view.runId },
-      { runtime, wait: { policy: "settle", waitMs: 5_000 } },
+    await runIn(
+      runtime,
+      control(
+        { action: "stop", run: result.view.runId },
+        { runtime, wait: { policy: "settle", waitMs: 5_000 } },
+      ),
     );
-    const resumed = await control(
-      { action: "resume", run: result.view.runId },
-      { runtime, wait: { policy: "settle", waitMs: 100 } },
+    const resumed = await runIn(
+      runtime,
+      control(
+        { action: "resume", run: result.view.runId },
+        { runtime, wait: { policy: "settle", waitMs: 100 } },
+      ),
     );
     assert.notStrictEqual(resumed.view!.status, "stopped");
   } finally {
@@ -1199,9 +1220,12 @@ it("approving the gate releases the script", async () => {
       launch({ kind: "workflow", agent: "composer", script: gateScript }, deps(runtime, 20_000)),
     );
     const parent = await workflowRun(runtime);
-    const decided = await control(
-      { action: "approve", run: parent.runId, gate: "script:ship" },
-      { runtime, wait: { policy: "settle", waitMs: 20_000 } },
+    const decided = await runIn(
+      runtime,
+      control(
+        { action: "approve", run: parent.runId, gate: "script:ship" },
+        { runtime, wait: { policy: "settle", waitMs: 20_000 } },
+      ),
     );
     // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(decided.view!.answer?.includes("answer go"), decided.view!.answer ?? "");
@@ -1221,9 +1245,12 @@ it("denying the gate lets the script branch", async () => {
       runtime,
       launch({ kind: "workflow", agent: "composer", script: gateScript }, deps(runtime, 20_000)),
     );
-    const decided = await control(
-      { action: "deny", run: parked.view.runId, gate: "script:ship" },
-      { runtime, wait: { policy: "settle", waitMs: 20_000 } },
+    const decided = await runIn(
+      runtime,
+      control(
+        { action: "deny", run: parked.view.runId, gate: "script:ship" },
+        { runtime, wait: { policy: "settle", waitMs: 20_000 } },
+      ),
     );
     // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(decided.view!.answer?.includes("blocked"), decided.view!.answer ?? "");
@@ -1275,9 +1302,12 @@ it("a script gate survives a restart without a duplicate", async () => {
     const keys = (await second.snapshot(GateIndexDoc))?.keys ?? [];
     assert.deepStrictEqual(keys, [key]);
 
-    const decided = await control(
-      { action: "approve", run: runId, gate: "script:ship" },
-      { runtime: second, wait: { policy: "settle", waitMs: 20_000 } },
+    const decided = await runIn(
+      second,
+      control(
+        { action: "approve", run: runId, gate: "script:ship" },
+        { runtime: second, wait: { policy: "settle", waitMs: 20_000 } },
+      ),
     );
     // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(decided.view?.answer?.includes("answer go"), decided.view?.answer ?? "");
@@ -1300,9 +1330,12 @@ it("a repeated gate name in one script is refused", async () => {
       runtime,
       launch({ kind: "workflow", agent: "composer", script }, deps(runtime, 20_000)),
     );
-    const decided = await control(
-      { action: "approve", run: parked.view.runId, gate: "script:ship" },
-      { runtime, wait: { policy: "settle", waitMs: 20_000 } },
+    const decided = await runIn(
+      runtime,
+      control(
+        { action: "approve", run: parked.view.runId, gate: "script:ship" },
+        { runtime, wait: { policy: "settle", waitMs: 20_000 } },
+      ),
     );
     // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(decided.view!.answer?.includes("refused"), decided.view!.answer ?? "");
@@ -1335,9 +1368,12 @@ it("a script gate does not collide with an approval rule of the same name", asyn
       }, context),
     );
 
-    const decided = await control(
-      { action: "approve", run: parked.view.runId, gate: "script:ship" },
-      { runtime, wait: { policy: "settle", waitMs: 20_000 } },
+    const decided = await runIn(
+      runtime,
+      control(
+        { action: "approve", run: parked.view.runId, gate: "script:ship" },
+        { runtime, wait: { policy: "settle", waitMs: 20_000 } },
+      ),
     );
     // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(decided.view!.answer?.includes("approved"), decided.view!.answer ?? "");
@@ -1531,9 +1567,12 @@ it("stopping an already stopped run answers success", async () => {
       launch({ kind: "single", agent: "scout", task: "long" }, { ...deps(runtime), waitMs: 100 }),
     );
     assert.strictEqual(stopped.view.status, "running");
-    await control(
-      { action: "stop", run: stopped.view.runId },
-      { runtime, wait: { policy: "settle", waitMs: 5_000 } },
+    await runIn(
+      runtime,
+      control(
+        { action: "stop", run: stopped.view.runId },
+        { runtime, wait: { policy: "settle", waitMs: 5_000 } },
+      ),
     );
     assert.strictEqual(
       (await runIn(runtime, viewRun(stopped.view.runId, runtime))).status,

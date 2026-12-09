@@ -585,18 +585,36 @@ const workflowMethods = (runtime: SessionRuntime): WorkflowService["Service"] =>
     step(async () => {
       const toolkit = await toolkitOf(api, context);
       refuseOwnRun(toolkit, args.run, "steer");
-      await control(
-        { action: "steer", run: args.run, message: args.message },
-        { runtime, wait: { policy: "settle", waitMs: 0 } },
+      // The control action is an effect; this promise seam crosses it once until Slice 8.
+      await Effect.runPromise(
+        control(
+          { action: "steer", run: args.run, message: args.message },
+          { runtime, wait: { policy: "settle", waitMs: 0 } },
+        ).pipe(
+          Effect.provideService(
+            DurableHarness,
+            DurableHarness.make(runtime.harness, runtime.bridge),
+          ),
+          Effect.provideService(CommitService, CommitService.make(runtime.bridge)),
+        ),
       );
     }),
   stop: (args, api, context) =>
     step(async () => {
       const toolkit = await toolkitOf(api, context);
       refuseOwnRun(toolkit, args.run, "stop");
-      await control(
-        { action: "stop", run: args.run },
-        { runtime, wait: { policy: "settle", waitMs: 0 } },
+      // The control action is an effect; this promise seam crosses it once until Slice 8.
+      await Effect.runPromise(
+        control(
+          { action: "stop", run: args.run },
+          { runtime, wait: { policy: "settle", waitMs: 0 } },
+        ).pipe(
+          Effect.provideService(
+            DurableHarness,
+            DurableHarness.make(runtime.harness, runtime.bridge),
+          ),
+          Effect.provideService(CommitService, CommitService.make(runtime.bridge)),
+        ),
       );
     }),
   gate: (args, api, context) => step(() => gateOfWorkflow(args, api, context, runtime)),
