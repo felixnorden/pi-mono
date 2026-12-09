@@ -20,6 +20,8 @@ import { ClockService, systemTimers, TimersService, type Timers } from "./runtim
 import { LogSinkService, nullLogSink, type LogSink } from "./runtime/log.ts";
 import { McpHostService, type McpClientFactory, type McpHost } from "./runtime/mcp.ts";
 import { DurableBridge, type HarnessCalls } from "./runtime/bridge.ts";
+import { CommitService } from "./runtime/commit.ts";
+import { DurableHarness } from "./runtime/harness.ts";
 import { makeRuntimeState } from "./runtime/runtime-state.ts";
 import { operationContext } from "./runtime/context.ts";
 import { reasonOf } from "./runtime/log.ts";
@@ -299,7 +301,11 @@ const HarnessLayer = (config: SessionConfig, current: Ref.Ref<SessionHandle | un
     Effect.acquireRelease(openParts(config, current), (core) => Effect.promise(() => core.close())),
   );
 
-/** seams → harness → bridge → runtime → workflow: one scope, one owner, finalizers in the runtime's own scope. */
+/**
+ * seams → harness → bridge → runtime → workflow: one scope, one owner, finalizers in
+ * the runtime's own scope. The harness service and the commit service are
+ * graph-internal nodes between the bridge and the runtime.
+ */
 export const makeSessionGraph = (
   config: SessionConfig,
   current: Ref.Ref<SessionHandle | undefined>,
@@ -310,6 +316,18 @@ export const makeSessionGraph = (
   const BridgeLayer = Layer.unwrap(
     Effect.map(SessionCore, (core) => DurableBridge.layer(core.calls)),
   );
+  // The read service and the commit service are graph-internal: no seam field
+  // names them, and a test substitutes the harness binding through the overlay.
+  const HarnessServiceLayer = Layer.unwrap(
+    Effect.map(SessionCore, (core) => DurableHarness.layer(core.harness)),
+  );
+  const ServicesLayer = Layer.mergeAll(
+    BridgeLayer,
+    // Memoised per layer value: one `BridgeLayer`, one build, one bridge.
+    HarnessServiceLayer.pipe(Layer.provide(BridgeLayer)),
+    // Built after the bridge, composed beside the harness service.
+    CommitService.layer.pipe(Layer.provide(BridgeLayer)),
+  );
   const RuntimeLayer = Layer.effect(
     SessionRuntimeTag,
     Effect.gen(function* () {
@@ -319,7 +337,7 @@ export const makeSessionGraph = (
     }),
   );
   return Layer.merge(RuntimeLayer, workflowLayer.pipe(Layer.provide(RuntimeLayer))).pipe(
-    Layer.provideMerge(BridgeLayer),
+    Layer.provideMerge(ServicesLayer),
     Layer.provideMerge(HarnessLayer(config, current)),
     // replaced, never merged: `Layer.mergeAll` would build both sides and open the real store
     Layer.provideMerge(seams ?? makeSessionSeams(config)),

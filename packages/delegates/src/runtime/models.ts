@@ -26,7 +26,7 @@ import type {
   Provider,
 } from "@earendil-works/pi-ai";
 import type { Models } from "@earendil-works/pi-ai/models";
-import { Array as EffectArray, Schema } from "effect";
+import { Array as EffectArray, Context as EffectContext, Effect, Schema } from "effect";
 
 /**
  * The facade subset this adapter may read. A `Pick`, so `tsc` fails when the
@@ -93,13 +93,108 @@ const unsupported = (
 
 const MODEL_TYPES: readonly ModelType[] = ["chat", "image", "classifier"];
 
+/** Every catalogue model, optionally for one provider. */
+const modelsOf = (host: HostModelSource, provider?: string): readonly Model<Api>[] => {
+  const models = host.getAll();
+  return provider === undefined
+    ? models
+    : EffectArray.filter(models, (model) => model.provider === provider);
+};
+
+/** The three calls the facade makes for one provider list, in model-type order. */
+const availableOf = (
+  host: HostModelSource,
+  providerId?: string,
+  options?: AuthOperationOptions,
+): Promise<readonly (readonly ModelTypeMap[ModelType][])[]> =>
+  Promise.all(
+    EffectArray.map(MODEL_TYPES, (type) => host.getAvailableOfType(type, providerId, options)),
+  );
+
+const checkAuthOf = (
+  host: HostModelSource,
+  providerId: string,
+): { readonly source?: string; readonly type: "api_key" | "oauth" } | undefined => {
+  const status = host.getProviderAuthStatus(providerId);
+  if (!status.configured) return undefined;
+  const model = modelsOf(host, providerId)[0];
+  const type = model !== undefined && host.isUsingOAuth(model) ? "oauth" : "api_key";
+  return status.source === undefined ? { type } : { type, source: status.source };
+};
+
+const getAvailableOf = (
+  host: HostModelSource,
+  providerId?: string,
+  options?: AuthOperationOptions,
+): Promise<readonly Model<Api>[]> =>
+  availableOf(host, providerId, options).then((available) =>
+    EffectArray.filter(
+      available.flat() as readonly Model<Api>[],
+      (model) => providerId === undefined || model.provider === providerId,
+    ),
+  );
+
+const getAllAvailableOf = (
+  host: HostModelSource,
+  providerId?: string,
+  options?: AuthOperationOptions,
+): Promise<readonly AnyModel[]> =>
+  availableOf(host, providerId, options).then(
+    (available) => available.flat() as readonly AnyModel[],
+  );
+
+/**
+ * The host facade's three async reads, as one Effect service. `E = never`: a
+ * facade rejection is a defect, so it stays the host's own error value.
+ */
+export class ModelsService extends EffectContext.Service<
+  ModelsService,
+  {
+    readonly checkAuth: (
+      providerId: string,
+      options?: AuthOperationOptions,
+    ) => Effect.Effect<
+      { readonly source?: string; readonly type: "api_key" | "oauth" } | undefined
+    >;
+    readonly getAvailable: (
+      providerId?: string,
+      options?: AuthOperationOptions,
+    ) => Effect.Effect<readonly Model<Api>[]>;
+    readonly getAllAvailable: (
+      providerId?: string,
+      options?: AuthOperationOptions,
+    ) => Effect.Effect<readonly AnyModel[]>;
+  }
+>()("@ftrdotdev/pi-delegates/runtime/models/ModelsService") {
+  /** For `HostModelAdapter`, which promise-land code constructs with the host it was given. */
+  static make(host: HostModelSource): ModelsService["Service"] {
+    return ModelsService.of({
+      checkAuth: Effect.fn("ModelsService.checkAuth")((providerId: string) =>
+        Effect.sync(() => checkAuthOf(host, providerId)),
+      ),
+      getAvailable: Effect.fn("ModelsService.getAvailable")(
+        (providerId?: string, options?: AuthOperationOptions) =>
+          Effect.promise(() => getAvailableOf(host, providerId, options)),
+      ),
+      getAllAvailable: Effect.fn("ModelsService.getAllAvailable")(
+        (providerId?: string, options?: AuthOperationOptions) =>
+          Effect.promise(() => getAllAvailableOf(host, providerId, options)),
+      ),
+    });
+  }
+}
+
 /**
  * Presents the host session's `ModelRegistry` as the durable runtime's
  * `Models`. Catalogue and auth reads pass through; six capabilities the facade
  * cannot serve reject with a typed error naming the capability and provider.
  */
 export class HostModelAdapter implements Models {
-  constructor(private readonly host: HostModelSource) {}
+  private readonly models: ModelsService["Service"];
+
+  constructor(private readonly host: HostModelSource) {
+    this.models = ModelsService.make(host);
+  }
 
   getProviders(): readonly Provider[] {
     throw unsupported("providerEnumeration", undefined);
@@ -110,10 +205,7 @@ export class HostModelAdapter implements Models {
   }
 
   getModels(provider?: string): readonly Model<Api>[] {
-    const models = this.host.getAll();
-    return provider === undefined
-      ? models
-      : EffectArray.filter(models, (model) => model.provider === provider);
+    return modelsOf(this.host, provider);
   }
 
   getModel(provider: string, id: string): Model<Api> | undefined {
@@ -143,30 +235,18 @@ export class HostModelAdapter implements Models {
     return this.host.refresh(options);
   }
 
-  async checkAuth(
+  checkAuth(
     providerId: string,
-    _options?: AuthOperationOptions,
+    options?: AuthOperationOptions,
   ): Promise<{ readonly source?: string; readonly type: "api_key" | "oauth" } | undefined> {
-    const status = this.host.getProviderAuthStatus(providerId);
-    if (!status.configured) return undefined;
-    const model = this.getModels(providerId)[0];
-    const type = model !== undefined && this.host.isUsingOAuth(model) ? "oauth" : "api_key";
-    return status.source === undefined ? { type } : { type, source: status.source };
+    return Effect.runPromise(this.models.checkAuth(providerId, options));
   }
 
-  async getAvailable(
+  getAvailable(
     providerId?: string,
     options?: AuthOperationOptions,
   ): Promise<readonly Model<Api>[]> {
-    const available = await Promise.all(
-      EffectArray.map(MODEL_TYPES, (type) =>
-        this.host.getAvailableOfType(type, providerId, options),
-      ),
-    );
-    return EffectArray.filter(
-      available.flat() as readonly Model<Api>[],
-      (model) => providerId === undefined || model.provider === providerId,
-    );
+    return Effect.runPromise(this.models.getAvailable(providerId, options));
   }
 
   getAvailableOfType<TType extends ModelType>(
@@ -177,15 +257,11 @@ export class HostModelAdapter implements Models {
     return this.host.getAvailableOfType(type, providerId, options);
   }
 
-  async getAllAvailable(
+  getAllAvailable(
     providerId?: string,
     options?: AuthOperationOptions,
   ): Promise<readonly AnyModel[]> {
-    const available: AnyModel[] = [];
-    for (const type of MODEL_TYPES) {
-      available.push(...(await this.host.getAvailableOfType(type, providerId, options)));
-    }
-    return available;
+    return Effect.runPromise(this.models.getAllAvailable(providerId, options));
   }
 
   readonly getAuth: Models["getAuth"] = (modelOrProvider: string | AnyModel) => {

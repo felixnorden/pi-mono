@@ -94,7 +94,7 @@ second writer, retention and migration between package versions.
 
 One session is one Effect layer graph, built in one scope by
 [`src/layers.ts`](./src/layers.ts). The order is seams, then harness, then
-bridge, then runtime. `makeSessionSeams` provides the seven environment-specific
+bridge, then the harness and commit services, then runtime. `makeSessionSeams` provides the seven environment-specific
 services that `SessionSeams` ([`src/runtime/handle.ts`](./src/runtime/handle.ts))
 lists: `StorageService`, `ClockService`, `TimersService`, `LogSinkService`,
 `ModelSourceService`, `SkillsCatalogue` and `McpHostService`. A seam is a tag
@@ -115,6 +115,17 @@ is that runtime's `dispose`. `closeWithin`
 ([`src/extension/revocation.ts`](./src/extension/revocation.ts)) bounds the wait,
 and `close` can be awaited twice.
 
+Two tags live inside the graph and name no seam: `DurableHarness`
+([`src/runtime/harness.ts`](./src/runtime/harness.ts)) is the read half of the
+harness port plus the borrowed committer, and `CommitService`
+([`src/runtime/commit.ts`](./src/runtime/commit.ts)) is every commit, with
+`TxService` provided for one call. `CommitService.layer` requires
+`DurableBridge`, so each commit crosses the bridge inside that layer and keeps
+its abort signal and its closed-session guard. `SessionSeams` is unchanged: the
+harness and the bridge are not environment-specific bindings, and a test that
+instruments the harness replaces its graph binding through the graph overlay, not
+through a seam field.
+
 The inspector does not join the graph. `openInspectorActivation`
 ([`src/layers.ts`](./src/layers.ts)) builds `Inspector.layer` fresh in its own
 `Scope` through `handle.run`, so a keypress after a teardown gets a new instance
@@ -127,9 +138,10 @@ subscription, then closes the activation's scope.
 service construction of its own: each service defines its own layer as a static
 member (`ClockService.layer(now)`, `McpHostService.layer(options)`,
 `McpHostService.adopt(host)`). The file merges those layers with the
-graph-internal `SessionCore`, the bridge and the runtime layer, and it is the only
-production file that holds a `ManagedRuntime`. `test-support/platform.ts` holds
-its own for the platform helpers.
+graph-internal `SessionCore`, the bridge, the harness service, the commit service
+and the runtime layer, and it is the only production file that holds a
+`ManagedRuntime`. `test-support/platform.ts` holds its own for the platform
+helpers.
 
 A new seam costs seven edits under `src`, plus one in the test fixture. Add a
 member to `SessionSeams` ([`src/runtime/handle.ts`](./src/runtime/handle.ts)), a

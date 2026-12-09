@@ -4,6 +4,8 @@ import type { ModelSourceService } from "../domain/model-source.ts";
 import type { WorkflowService } from "../domain/orchestration/workflow.ts";
 import type { SkillsCatalogue } from "../domain/skills.ts";
 import type { DurableBridge } from "./bridge.ts";
+import type { CommitService } from "./commit.ts";
+import type { DurableHarness } from "./harness.ts";
 import type { ClockService, TimersService } from "./clock.ts";
 import type { LogSinkService } from "./log.ts";
 import type { McpHostService } from "./mcp.ts";
@@ -34,7 +36,13 @@ export class SessionCore extends EffectContext.Service<SessionCore, HarnessParts
 ) {}
 
 export type SessionGraphLayer = Layer.Layer<
-  SessionRuntimeTag | WorkflowService | DurableBridge | SessionCore | SessionSeams,
+  | SessionRuntimeTag
+  | WorkflowService
+  | DurableBridge
+  | DurableHarness
+  | CommitService
+  | SessionCore
+  | SessionSeams,
   StorageError
 >;
 
