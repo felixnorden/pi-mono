@@ -122,3 +122,66 @@ it("a component fused by a group edge reports the merge", () => {
 
   assert.strictEqual(component?.mergedByGroup, true);
 });
+
+it("a list without a group edge has no gutter", () => {
+  const view = buildView(listWith([[], ["Work:1"]], { groups: [[], []] }));
+
+  assert.deepStrictEqual(view.gutterByIndex, ["", ""]);
+  assert.strictEqual(view.gutterWidth, 0);
+});
+
+it("the gutter opens on the first member and closes on the last", () => {
+  const list = listWith([[], [], [], []], {
+    groups: [["Work:3"], [], ["Work:1"], []],
+  });
+
+  const view = buildView(list);
+
+  // Order is 1, 2, 3, 4: the group {1, 3} is split by item 2.
+  assert.deepStrictEqual(view.gutterByIndex, ["╭1 ", "   ", "╰1 ", "   "]);
+  assert.strictEqual(view.gutterWidth, 3);
+});
+
+it("the gutter keeps its corners when other items sit between the members", () => {
+  // Item 2 waits for item 1, so the order is 1, 3, 4, 2 and the group {1, 4}
+  // is split by items 3.
+  const list = listWith([[], ["Work:1"], [], []], {
+    groups: [["Work:4"], [], [], ["Work:1"]],
+  });
+
+  const view = buildView(list);
+
+  assert.deepStrictEqual(idsOf(view.ordered), [1, 3, 4, 2]);
+  assert.deepStrictEqual(view.gutterByIndex, ["╭1 ", "   ", "╰1 ", "   "]);
+});
+
+it("a done member keeps its bar so a half-finished group stays visible", () => {
+  const list = listWith([[], [], []], {
+    done: [0],
+    groups: [["Work:2"], ["Work:1"], []],
+  });
+
+  const view = buildView(list);
+
+  assert.deepStrictEqual(view.gutterByIndex, ["╭1 ", "╰1 ", "   "]);
+});
+
+it("each group opens and closes on its own members", () => {
+  const list = listWith([[], [], [], []], {
+    groups: [["Work:2"], ["Work:1"], ["Work:4"], ["Work:3"]],
+  });
+
+  const view = buildView(list);
+
+  assert.deepStrictEqual(view.gutterByIndex, ["╭1 ", "╰1 ", "╭2 ", "╰2 "]);
+});
+
+it("a single row that is both first and last member opens the bar", () => {
+  // A hand-edited snapshot can leave one side of a group edge: item 2 keeps a
+  // partner that does not name it back, so the component is only item 2.
+  const list = listWith([[], [], []], { groups: [[], ["Work:3"], []] });
+
+  const view = buildView(list);
+
+  assert.deepStrictEqual(view.gutterByIndex, ["   ", "╭2 ", "   "]);
+});

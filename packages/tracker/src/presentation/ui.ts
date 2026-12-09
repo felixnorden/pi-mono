@@ -214,18 +214,18 @@ const widgetRows =
       const blocked = (view.readiness[row.index]?.blockers.length ?? 0) > 0;
       const isCurrent = row.index === current;
       const marker = itemMarker(item, blocked, isCurrent, theme);
-      const tag = view.tagByIndex[row.index] ?? "";
+      const gutter = view.gutterByIndex[row.index] ?? "";
       const title = item.done
         ? theme.style(item.title, { fg: "muted", strikethrough: true })
         : item.title;
-      rows.push(`  ${marker}${tag}${title}${isCurrent ? origin : ""}`);
+      rows.push(`  ${marker}${gutter}${title}${isCurrent ? origin : ""}`);
       if (item.description.length > 0) {
         // The widget row is one line, so a multi-line description collapses
         // to single spaces before it is truncated.
         const description = item.description.replace(/\s+/g, " ").trim();
         rows.push(
           truncateToWidth(
-            `${" ".repeat(2 + MARKER_WIDTH)}${theme.fg("dim", description)}`,
+            `${" ".repeat(2 + MARKER_WIDTH + view.gutterWidth)}${theme.fg("dim", description)}`,
             Math.max(0, _width),
           ),
         );
@@ -493,16 +493,18 @@ export const makeTrackerOverlay = (options: TrackerOverlayOptions): TrackerOverl
         const prefix = selected ? theme.fg("accent", "→ ") : "  ";
         const blocker = readinessSuffix(item.done, view.readiness[index]?.blockers ?? []);
         const check = itemMarker(item, blocker !== "", marker?.index === index, theme);
+        const gutter = view.gutterByIndex[index] ?? "";
         const title = item.done
           ? theme.style(item.title, { fg: "muted", strikethrough: true })
           : item.title;
-        const row = truncateToWidth(`${prefix}${check}${title}${blocker}`, width);
+        const row = truncateToWidth(`${prefix}${check}${gutter}${title}${blocker}`, width);
         lines.push(selected ? theme.style(row, { bg: "selectedBg" }) : row);
         if (item.description.length > 0) {
           // The overlay shows the full description; each source line becomes
           // its own row so no embedded newline reaches the renderer.
+          const indent = `    ${" ".repeat(view.gutterWidth)}`;
           for (const descriptionLine of item.description.split("\n")) {
-            lines.push(truncateToWidth(`    ${theme.fg("dim", descriptionLine)}`, width));
+            lines.push(truncateToWidth(`${indent}${theme.fg("dim", descriptionLine)}`, width));
           }
         }
       }

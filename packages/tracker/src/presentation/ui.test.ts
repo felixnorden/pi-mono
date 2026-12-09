@@ -607,21 +607,31 @@ const joinedList = (): TodoList =>
     groups: [[], ["Work:3"], [], ["Work:2"]],
   });
 
-it("tags every open row with its group", () => {
+it("collects the group's members in a rounded gutter", () => {
   const text = EffectArray.join(
     renderTrackerWidget(stateWith(joinedList()), identityTheme, 40),
     "\n",
   );
 
-  // One component, so every open row carries the same ordinal; the tag sits
+  // One component, so both members carry the same ordinal; the bar sits
   // between the state glyph and the title.
-  for (const title of ["item 1", "item 2", "item 3", "item 4"]) {
-    assert.match(text, new RegExp(`‹1› ${title}`), title);
-  }
-  assert.match(text, /● ‹1› item 1/);
+  assert.match(text, /╭1 item 2/);
+  assert.match(text, /╰1 item 4/);
+  // The widget carries the group in the gutter, not in the `‹n›` tag.
+  assert.equal(text.includes("‹"), false);
 });
 
-it("omits the tag for a list without a group edge", () => {
+it("leaves a row outside the group out of the bar", () => {
+  const lines = renderTrackerWidget(stateWith(joinedList()), identityTheme, 40);
+  const outsider = lines.find((line) => line.includes("item 1"));
+
+  assert.isDefined(outsider);
+  assert.equal(outsider!.includes("╭"), false);
+  assert.equal(outsider!.includes("╰"), false);
+  assert.equal(outsider!.includes("│1"), false);
+});
+
+it("omits the gutter for a list without a group edge", () => {
   // A plain dependency-only list renders exactly as it did before groups.
   const text = EffectArray.join(
     renderTrackerWidget(stateWith(listWithDeps([[], ["Work:1"]])), identityTheme, 40),
@@ -629,15 +639,17 @@ it("omits the tag for a list without a group edge", () => {
   );
 
   assert.equal(EffectString.includes(text, "‹"), false);
+  // A gutter always puts a digit right after its bar or corner; the box border does not.
+  assert.equal(/[╭╰│]\d/.test(text), false);
 });
 
-it("the widget's tag agrees with the view's component ordinal", () => {
+it("the gutter's ordinal agrees with the view's component ordinal", () => {
   const list = joinedList();
   const view = buildView(list);
   const text = EffectArray.join(renderTrackerWidget(stateWith(list), identityTheme, 40), "\n");
 
-  const ordinal = view.componentByIndex[0]!;
-  assert.match(text, new RegExp(`‹${ordinal}› item 1`));
+  const ordinal = view.componentByIndex[1]!;
+  assert.match(text, new RegExp(`╭${ordinal} item 2`));
 });
 
 it("keeps the widget window centred on the marker", () => {
@@ -843,4 +855,78 @@ it("moves the selection on wheel events", () => {
     wheelDelta: 1,
   } as Parameters<TrackerOverlayHandle["handleMouse"]>[0]);
   assert.ok(EffectString.includes(EffectArray.join(h.overlay.render(80), "\n"), "→ Home"));
+});
+
+// --------------------------------------------------------------------------
+// Group gutter
+// --------------------------------------------------------------------------
+
+/** A list with one group {1, 3}, an ungrouped row 2, and a description on 3. */
+const gutterState = (): TrackerState =>
+  TrackerState.make({
+    lists: [
+      TodoList.make({
+        id: 1,
+        name: "Work",
+        items: [
+          TodoItem.make({ id: 1, title: "design", done: false, groups: ["Work:3"] }),
+          TodoItem.make({ id: 2, title: "spare", done: false }),
+          TodoItem.make({
+            id: 3,
+            title: "plan",
+            done: false,
+            groups: ["Work:1"],
+            description: "the longer detail",
+          }),
+        ],
+      }),
+    ],
+    activeListId: 1,
+    nextListId: 2,
+  });
+
+it("widget collects a group's members in a rounded gutter", () => {
+  const lines = renderTrackerWidget(gutterState(), identityTheme, 60);
+  const text = lines.join("\n");
+
+  assert.match(text, /╭1 design/);
+  assert.match(text, /╰1 plan/);
+  // The widget carries the group in the gutter, not in the `‹n›` tag.
+  notContain(text, "‹1›");
+});
+
+it("widget leaves a row that is not a group member outside the bar", () => {
+  const lines = renderTrackerWidget(gutterState(), identityTheme, 60);
+  const spare = lines.find((line) => line.includes("spare"));
+
+  assert.isDefined(spare);
+  assert.equal(spare!.includes("╭"), false);
+  assert.equal(spare!.includes("╰"), false);
+  assert.equal(spare!.includes("│1"), false);
+});
+
+it("widget indents a grouped row's description past the gutter", () => {
+  const lines = renderTrackerWidget(gutterState(), identityTheme, 60);
+  const detail = lines.find((line) => line.includes("the longer detail"));
+
+  assert.isDefined(detail);
+  // The box border, one pad column, then the row indent and the gutter.
+  assert.match(detail!, /^│ {8}the longer detail/);
+});
+
+it("overlay collects a group's members in the same gutter", () => {
+  const harness = makeOverlay(gutterState());
+  const text = harness.overlay.render(80).join("\n");
+
+  assert.match(text, /╭1 design/);
+  assert.match(text, /╰1 plan/);
+});
+
+it("overlay indents a grouped row's description past the gutter", () => {
+  const harness = makeOverlay(gutterState());
+  const lines = harness.overlay.render(80);
+  const detail = lines.find((line) => line.includes("the longer detail"));
+
+  assert.isDefined(detail);
+  assert.match(detail!, /^ {7}the longer detail/);
 });

@@ -3,6 +3,7 @@ import {
   componentsOf,
   orderedIndexes,
   readiness,
+  type ComponentInfo,
   type DependencyItem,
   type ItemReadiness,
 } from "./deps.ts";
@@ -50,7 +51,52 @@ export interface TrackerView<T extends DependencyItem = DependencyItem> {
   readonly tagByIndex: readonly string[];
   /** The component the marker points into; null when nothing is ready. */
   readonly activeComponent: ComponentView<T> | null;
+  /**
+   * The group gutter for each derived position: `╭n ` on a group's first member,
+   * `╰n ` on its last, `│n ` on the members between, and spaces elsewhere. Empty
+   * strings when the list declares no group edge.
+   */
+  readonly gutterByIndex: readonly string[];
+  /** The gutter's column width; 0 when the list declares no group edge. */
+  readonly gutterWidth: number;
 }
+
+/**
+ * The group gutter: one column of bars collecting each group's declared members.
+ * The corners mark a group's true first and last member in the full derived
+ * order, so a scrolled or truncated view never claims a group ends where the
+ * window cuts it. A group split by other rows keeps one ordinal on every member.
+ */
+const groupGutter = (
+  list: MarkerListView<DependencyItem>,
+  ordered: readonly number[],
+  info: ComponentInfo,
+): { readonly byIndex: readonly string[]; readonly width: number } => {
+  const tagged = list.items.some((item) => (item.groups ?? []).length > 0);
+  if (!tagged) return { byIndex: ordered.map(() => ""), width: 0 };
+  const digits = String(info.members.length).length;
+  const width = digits + 2;
+  const members = new Map<number, number[]>();
+  ordered.forEach((stored, position) => {
+    const item = list.items[stored];
+    if (item === undefined || (item.groups ?? []).length === 0) return;
+    const ordinal = info.byIndex[stored] ?? 0;
+    const positions = members.get(ordinal) ?? [];
+    positions.push(position);
+    members.set(ordinal, positions);
+  });
+  const byIndex = ordered.map(() => " ".repeat(width));
+  for (const [ordinal, positions] of members) {
+    const first = positions[0];
+    const last = positions[positions.length - 1];
+    const label = String(ordinal).padStart(digits);
+    for (const position of positions) {
+      const corner = position === first ? "╭" : position === last ? "╰" : "│";
+      byIndex[position] = `${corner}${label} `;
+    }
+  }
+  return { byIndex, width };
+};
 
 /** Build the one view of a list: derived order, readiness, marker, components. */
 export const buildView = <T extends DependencyItem>(list: MarkerListView<T>): TrackerView<T> => {
@@ -70,6 +116,7 @@ export const buildView = <T extends DependencyItem>(list: MarkerListView<T>): Tr
     };
   });
   const marker = effectiveMarkerOf(list, ordered, componentInfo);
+  const gutter = groupGutter(list, ordered, componentInfo);
   // Tags exist to tell groups apart, so they appear once a list declares a
   // group edge; a dependency-only or edge-free list renders as before.
   const tagged = list.items.some((item) => (item.groups ?? []).length > 0);
@@ -96,5 +143,7 @@ export const buildView = <T extends DependencyItem>(list: MarkerListView<T>): Tr
     componentByIndex: componentInfo.byIndex,
     tagByIndex,
     activeComponent,
+    gutterByIndex: gutter.byIndex,
+    gutterWidth: gutter.width,
   };
 };
