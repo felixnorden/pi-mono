@@ -66,10 +66,10 @@ export const recordResolution = (
  * store and the module graph stays acyclic. Returns the failure evidence for the
  * log line, or `undefined` when the run did not fail.
  */
-export const recordSettlement = async (
+export const recordSettlement = (
   doc: Draft<RunMetadata & JsonObject>,
   fact: SettlementFact,
-): Promise<RecordedSettlement | undefined> => {
+): RecordedSettlement | undefined => {
   recordResolution(doc, fact.resolution);
   if (fact.resolution !== "failed") return undefined;
   const failure: FailureFact = {

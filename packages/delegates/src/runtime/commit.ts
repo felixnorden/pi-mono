@@ -1,7 +1,9 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { Draft } from "@earendil-works/chord/delta";
 import type { JsonValue } from "@earendil-works/chord/json";
+import { configure } from "@earendil-works/pi-durable";
 import type {
+  AgentChange,
   CommitOptions,
   ConversationDocFamilyToken,
   ConversationDocToken,
@@ -40,7 +42,7 @@ import { Context as EffectContext, Effect, Exit, Layer, Predicate } from "effect
 import { DurableBridge, HarnessClosed, HarnessFailure } from "./bridge.ts";
 
 /**
- * The released commit shape. `Harness.commit`, `ToolExecutionApi.commit` and
+ * The port's commit shape. `Harness.commit`, `ToolExecutionApi.commit` and
  * `TaskRuntime.commit` are the three receivers; `launch.ts`'s two closures wrap
  * them. A site passes the receiver, never a hoisted member.
  */
@@ -51,8 +53,8 @@ export type Committer = <T>(
 ) => Promise<T>;
 
 /**
- * The transaction half of the released port. One value per commit, provided for
- * the callback and never a layer: a transaction outlives neither its commit nor
+ * The transaction half of the port. One value per commit, provided for the
+ * callback and never a layer: a transaction outlives neither its commit nor
  * its call.
  *
  * A rejected `tx` call dies; it surfaces through the commit's own promise, so
@@ -61,13 +63,6 @@ export type Committer = <T>(
 export class TxService extends EffectContext.Service<
   TxService,
   {
-    /**
-     * The released transaction this value wraps. Three readers: `launch.ts`'s and
-     * `workflow.ts`'s claims, which stay promise-shaped until they convert, and
-     * `control.ts`'s resume, which passes it to the released `configure(tx, …)`;
-     * nothing else may reach for it, and it leaves with the last of those conversions.
-     */
-    readonly released: Tx;
     readonly conversation: (id: ConversationId) => Effect.Effect<ConversationRecord | undefined>;
     readonly entry: {
       (id: EntryId): Effect.Effect<EntryRecord | undefined>;
@@ -103,6 +98,17 @@ export class TxService extends EffectContext.Service<
     readonly createConversation: (options: {
       readonly ownership: ConversationOwnership;
     }) => Effect.Effect<ConversationRecord>;
+    /**
+     * The port's `configure(tx, conversationId, change)` helper, which needs the
+     * transaction of its commit. A member, not a raw escape hatch: the helper is
+     * promise-shaped and takes the transaction, which is exactly what this value
+     * wraps for the call, so a site that configures writes through the same
+     * transaction it has been handed instead of reaching for a raw `Tx`.
+     */
+    readonly configure: (
+      conversationId: ConversationId,
+      change: AgentChange,
+    ) => Effect.Effect<void>;
     /** A history fork at one concrete visible entry with explicitly selected ownership. */
     readonly forkConversation: (
       parentConversationId: ConversationId,
@@ -123,7 +129,7 @@ export class TxService extends EffectContext.Service<
       options: TaskOptions,
     ) => Effect.Effect<TaskId<R>>;
     readonly createSubmission: (create: SubmissionCreate) => Effect.Effect<SubmissionRecord>;
-    /** Synchronous on the released port: it resolves against this transaction's records. */
+    /** Synchronous on the port: it resolves against this transaction's records. */
     readonly settleSubmission: (id: SubmissionId, settlement: SubmissionSettlement) => void;
     readonly placeSubmission: (id: SubmissionId, entry: EntryId) => void;
     readonly signal: <T>(
@@ -193,12 +199,12 @@ const markOf = <A, E>(error: unknown): Exit.Exit<A, E> | undefined => {
   if (!Predicate.isObject(error) || !(COMMIT_FAILURE in error)) return undefined;
   const exit: unknown = error[COMMIT_FAILURE];
   return Exit.isExit(exit)
-    ? // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the marker is written here with the callback's own exit; the released promise seam erases its type parameters
+    ? // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the marker is written here with the callback's own exit; the promise seam erases its type parameters
       (exit as Exit.Exit<A, E>)
     : undefined;
 };
 
-/** A document call spreads the released overloads; the public shape is the guard. */
+/** A document call spreads the port's overloads; the public shape is the guard. */
 type DocCall = (...args: readonly unknown[]) => Promise<Draft<JsonObject>>;
 type RetireCall = (...args: readonly unknown[]) => Promise<void>;
 
@@ -302,7 +308,6 @@ const txService = (tx: Tx): TxService["Service"] => {
   }
 
   return TxService.of({
-    released: tx,
     conversation: Effect.fn("TxService.conversation")((id: ConversationId) =>
       Effect.promise(() => tx.conversation(id)),
     ),
@@ -336,6 +341,10 @@ const txService = (tx: Tx): TxService["Service"] => {
     createConversation: Effect.fn("TxService.createConversation")(
       (options: { readonly ownership: ConversationOwnership }) =>
         Effect.promise(() => tx.createConversation(options)),
+    ),
+    configure: Effect.fn("TxService.configure")(
+      (conversationId: ConversationId, change: AgentChange) =>
+        Effect.promise(() => configure(tx, conversationId, change)),
     ),
     forkConversation: Effect.fn("TxService.forkConversation")(
       (
@@ -371,7 +380,7 @@ const txService = (tx: Tx): TxService["Service"] => {
 };
 
 /**
- * One released commit per call. The transaction is provided for the callback and
+ * One port commit per call. The transaction is provided for the callback and
  * never a layer, so two commits never share one `TxService`.
  *
  * Every commit crosses `DurableBridge` inside this layer, so it inherits the
@@ -410,7 +419,7 @@ export class CommitService extends EffectContext.Service<
               change(service).pipe(Effect.provideService(TxService, service)),
             ).then((exit) => {
               if (Exit.isSuccess(exit)) return exit.value;
-              // The released committer must see a rejection, or it stores a failed
+              // The committer must see a rejection, or it stores a failed
               // change. The marker carries the callback's exit back to this layer.
               throw { [COMMIT_FAILURE]: exit } satisfies MarkedFailure;
             });

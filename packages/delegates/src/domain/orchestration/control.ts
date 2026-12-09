@@ -18,7 +18,6 @@ import { resolverFor } from "../run-records.ts";
 import { resolveStoredToolkit } from "../toolkit.ts";
 import {
   AgentDoc,
-  configure,
   type JsonObject,
   type TaskId,
   type TaskRecord,
@@ -206,7 +205,7 @@ const resultOf = Effect.fnUntraced(function* (
   runId: string,
   deps: ControlDeps,
   gate?: GateOutcome,
-): Effect.fn.Return<ControlResult, never, DurableHarness> {
+): Effect.fn.Return<ControlResult, never, DurableHarness | CommitService> {
   const result: { view?: RunView; gate?: GateOutcome } = {};
   if (deps.wait.policy === "settle") {
     const view = yield* viewRun(runId, deps.runtime);
@@ -217,18 +216,18 @@ const resultOf = Effect.fnUntraced(function* (
       const doc = yield* Effect.orDie(harness.snapshot(RunDoc, runId));
       const settledTaskId = doc?.taskId ?? null;
       if (settledTaskId !== null) {
-        yield* Effect.promise(() => announceOrLog(deps.runtime, runId, settledTaskId));
+        yield* announceOrLog(deps.runtime, runId, settledTaskId);
       }
       // A group result lists every child's outcome, so their rows need no notice either.
       for (const child of view.children) {
         if (child.runId === runId) continue;
         const childTaskId = child.taskId;
         if (childTaskId === null || !isTerminalStatus(child.status)) continue;
-        yield* Effect.promise(() => announceOrLog(deps.runtime, child.runId, childTaskId));
+        yield* announceOrLog(deps.runtime, child.runId, childTaskId);
       }
     } else {
       // A run that is still unfinished when the action returns keeps its notice.
-      yield* Effect.promise(() => recordNoticePending(deps.runtime, runId));
+      yield* recordNoticePending(deps.runtime, runId);
     }
   }
   if (gate !== undefined) result.gate = gate;
@@ -539,11 +538,9 @@ export const control = Effect.fn("control")(function* (
                 // The child id is read inside this transaction, not from the pre-commit `doc`.
                 const childConversation = run.childConversationId;
                 if (childConversation !== null) {
-                  yield* Effect.promise(() =>
-                    configure(tx.released, conversationId(childConversation), {
-                      maxTurns: budget,
-                    }),
-                  );
+                  yield* tx.configure(conversationId(childConversation), {
+                    maxTurns: budget,
+                  });
                 }
               }
               return created;

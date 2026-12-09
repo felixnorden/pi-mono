@@ -1,7 +1,9 @@
 import { LiveDoc, type LiveState } from "@earendil-works/pi-durable";
+import { Effect } from "effect";
 import { listedRuns, RunDoc } from "../domain/run-records.ts";
 import { conversationId as toConversationId } from "../domain/ids.ts";
 import { errorFields, type LogSink } from "../runtime/log.ts";
+import { DurableHarness } from "../runtime/harness.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
 
 /** How often the observer looks for runs and child conversations it does not watch yet. */
@@ -106,7 +108,14 @@ export const startRetryObserver = (deps: RetryObserverDeps): RetryObserverWatch 
     // lines of an old live run, and the log promises one line per attempt. A
     // loaded document is served from the session's in-memory cache, so a tick
     // costs one lookup per run rather than one store read.
-    const { runIds, docs } = await listedRuns(deps.runtime);
+    const { runIds, docs } = await Effect.runPromise(
+      listedRuns().pipe(
+        Effect.provideService(
+          DurableHarness,
+          DurableHarness.make(deps.runtime.harness, deps.runtime.bridge),
+        ),
+      ),
+    );
     for (const runId of runIds) {
       if (closed) return;
       if (detaches.has(runId)) continue;

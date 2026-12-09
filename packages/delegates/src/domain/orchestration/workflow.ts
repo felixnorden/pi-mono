@@ -468,15 +468,12 @@ const launchGroup = Effect.fnUntraced(function* (
           ...(args.execution === undefined ? {} : { execution: args.execution }),
           parentRunId: toolkit.runId,
         };
-        // The claim stays promise-shaped until it converts; it reads the released transaction.
-        const claim = yield* step(() =>
-          claimLaunch(tx.released, {
-            requestId: identity,
-            definition: "fanout",
-            lane,
-            seed,
-          }),
-        );
+        const claim = yield* claimLaunch(tx, {
+          requestId: identity,
+          definition: "fanout",
+          lane,
+          seed,
+        });
         if (claim.reuseTaskId !== undefined) return claim;
 
         const input: FanoutInput = {

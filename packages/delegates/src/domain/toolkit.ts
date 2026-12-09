@@ -1,5 +1,4 @@
 import {
-  configure,
   defineDoc,
   type AgentChange,
   type AgentState,
@@ -9,7 +8,6 @@ import {
   type JsonObject,
   type TaskId,
   type ToolRegistration,
-  type Tx,
 } from "@earendil-works/pi-durable";
 import {
   Array as EffectArray,
@@ -30,6 +28,7 @@ import {
   TOOL_SEARCH_EXTENSION,
 } from "./names.ts";
 import type { AgentDefinition } from "./definitions.ts";
+import type { TxService } from "../runtime/commit.ts";
 
 /**
  * One gate rule. A gate parks the matching tool call before it runs, until a
@@ -335,32 +334,33 @@ export const instructionsFor = (definition: AgentDefinition): string =>
   );
 
 /** Both records in the commit that creates the conversation. */
-export const createBoundChild = async (
-  tx: Tx,
+export const createBoundChild = (
+  tx: TxService["Service"],
   runId: string,
   childRunId: string,
   taskId: TaskId,
   bound: BoundToolkit,
   definition: AgentDefinition,
   maxTurns: number,
-): Promise<ConversationRecord> => {
-  const record = await tx.createConversation({ ownership: { kind: "task", taskId } });
-  await configure(tx, record.id, { ...bound.change, maxTurns });
-  const doc = await tx.doc(ToolkitDoc, record.id);
-  doc.definition = definition.name;
-  doc.runId = runId;
-  doc.runTaskId = taskId;
-  doc.childRunId = childRunId;
-  doc.approval = {
-    gates: EffectArray.map(bound.approval.gates, (rule) => ({
-      name: rule.name,
-      tools: [...rule.tools],
-      ...(rule.match === undefined ? {} : { match: rule.match }),
-    })),
-  };
-  doc.skills = [...bound.names.skills];
-  return record;
-};
+): Effect.Effect<ConversationRecord> =>
+  Effect.gen(function* () {
+    const record = yield* tx.createConversation({ ownership: { kind: "task", taskId } });
+    yield* tx.configure(record.id, { ...bound.change, maxTurns });
+    const doc = yield* tx.doc(ToolkitDoc, record.id);
+    doc.definition = definition.name;
+    doc.runId = runId;
+    doc.runTaskId = taskId;
+    doc.childRunId = childRunId;
+    doc.approval = {
+      gates: EffectArray.map(bound.approval.gates, (rule) => ({
+        name: rule.name,
+        tools: [...rule.tools],
+        ...(rule.match === undefined ? {} : { match: rule.match }),
+      })),
+    };
+    doc.skills = [...bound.names.skills];
+    return record;
+  });
 
 /** The names a stored agent records that the current registry and catalogue cannot resolve. */
 export const resolveStoredToolkit = (

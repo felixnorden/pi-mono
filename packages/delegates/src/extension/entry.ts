@@ -4,7 +4,7 @@ import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { createCatalogue, type AgentDefinition } from "../domain/definitions.ts";
-import { Array as EffectArray, Ref } from "effect";
+import { Array as EffectArray, Effect, Ref } from "effect";
 import { viewSession, type SessionView } from "../domain/view.ts";
 import { fileLogSink, errorFields, nullLogSink, type LogSink } from "../runtime/log.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
@@ -25,6 +25,8 @@ import { startRetryObserver, type RetryObserverWatch } from "./retry-observer.ts
 import { settleHostFor, startSettleAlerts, type SettleAlertWatch } from "./settle-alerts.ts";
 import { startUsageReporter, type UsageReporterWatch } from "./usage-reporter.ts";
 import { recordAnnouncement } from "../domain/run-records.ts";
+import { DurableHarness } from "../runtime/harness.ts";
+import { CommitService } from "../runtime/commit.ts";
 import {
   ensureInspector,
   hostFor,
@@ -358,7 +360,16 @@ export const createDelegatesExtension =
         settleAlerts = startSettleAlerts({
           runtime,
           host: settleHostFor(ctx.mode, inspectorDeps().host(ctx), runtime.log),
-          announce: (runId, taskId) => recordAnnouncement(runtime, runId, taskId),
+          announce: (runId, taskId) =>
+            Effect.runPromise(
+              recordAnnouncement(runId, taskId).pipe(
+                Effect.provideService(
+                  DurableHarness,
+                  DurableHarness.make(runtime.harness, runtime.bridge),
+                ),
+                Effect.provideService(CommitService, CommitService.make(runtime.bridge)),
+              ),
+            ),
           log: runtime.log,
         });
       } catch (error) {

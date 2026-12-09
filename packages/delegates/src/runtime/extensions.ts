@@ -100,14 +100,6 @@ const skillsSection = (skills: SkillsCatalogue["Service"]) =>
  */
 export const createDelegatesRegistry = (deps: RegistryDeps): DelegatesInstallation => {
   const log = deps.log ?? nullLogSink;
-  const run = createRunTask(
-    deps.admission,
-    deps.skills,
-    deps.mcpPresence ?? (() => undefined),
-    log,
-    deps.settle,
-  );
-  const sandbox = diagnosticSandbox(deps.sandbox ?? new CodemodeSandbox());
   // Tools are built before the graph exists; this reads the session at call time.
   const access = SessionAccess.make(deps.session);
   // A task phase commits before the graph hands anything over, so it reads the one
@@ -119,6 +111,15 @@ export const createDelegatesRegistry = (deps: RegistryDeps): DelegatesInstallati
     }
     return CommitService.make(session.bridge);
   };
+  const run = createRunTask(
+    deps.admission,
+    deps.skills,
+    commitService,
+    deps.mcpPresence ?? (() => undefined),
+    log,
+    deps.settle,
+  );
+  const sandbox = diagnosticSandbox(deps.sandbox ?? new CodemodeSandbox());
   const fanout = createFanoutTask(deps.admission, run, commitService, deps.settle);
   const registry = createRegistry();
   registry.install(CodingTools);

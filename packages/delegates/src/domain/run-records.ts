@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/async-function -- the run task's abort is a TaskDefinition member */
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";
 import { MODEL_THINKING_LEVELS } from "@earendil-works/pi-ai/providers/model-schema";
 import {
@@ -6,14 +7,25 @@ import {
   defineTask,
   SubmissionSettled,
   type JsonObject,
+  type NextTaskState,
   type RegistrySnapshot,
   type RunningTask,
   type TaskRecord,
   type TaskRuntime,
-  type Tx,
 } from "@earendil-works/pi-durable";
-import { Array as EffectArray, Effect, Option, Schema, String as EffectString } from "effect";
+import {
+  Array as EffectArray,
+  Cause,
+  Effect,
+  Option,
+  Schema,
+  String as EffectString,
+} from "effect";
 import type { DelegatesConfig } from "../runtime/config.ts";
+import { CommitService, type Committer, type TxService } from "../runtime/commit.ts";
+import { DurableHarness } from "../runtime/harness.ts";
+import { operationContext } from "../runtime/context.ts";
+import { type HarnessClosed, type HarnessFailure } from "../runtime/bridge.ts";
 import { AgentDefinition } from "./definitions.ts";
 import type { SkillsCatalogue } from "./skills.ts";
 import { available, liveCounts, type AdmissionHost } from "./orchestration/admission.ts";
@@ -244,6 +256,22 @@ export type RunState =
 
 type RunHooks = Record<never, never>;
 
+type RunNext = NextTaskState<RunState, RunResult>;
+type RunTaskRuntime = TaskRuntime<RunInput, RunState, RunResult, RunHooks>;
+
+/**
+ * The task phase's committer as the port's `Committer`: the phase callback answers
+ * with the task's next state, which is the one place the two shapes meet.
+ * `CommitService.commit` keeps the callback's exit, so the committer resolves
+ * `never` and the state still reaches the task line.
+ */
+const taskCommitter =
+  (runtime: RunTaskRuntime): Committer =>
+  (change, context, options) =>
+    runtime
+      .commit((tx) => change(tx) as RunNext | undefined, context, options)
+      .then(() => undefined as never);
+
 /** The text of the last assistant answer in a context. */
 export const answerText = (messages: readonly Message[]): string => {
   const last = Option.getOrUndefined(
@@ -315,151 +343,174 @@ export const resolverFor = (deps: {
 const failed = (diagnostic: string): RunResult => ({ status: "failed", diagnostic });
 
 /** A package-native failure: one terminal commit, one fact and one log line. */
-const internalFailure = async (
+const internalFailure = (
   task: { readonly input: RunInput },
-  runtime: TaskRuntime<RunInput, RunState, RunResult, RunHooks>,
+  runtime: RunTaskRuntime,
   context: Context,
   diagnostic: string,
   log: LogSink,
   settleSignal: SettleSignal,
-): Promise<void> => {
-  let recorded: Awaited<ReturnType<typeof recordSettlement>>;
-  await runtime.commit(async (tx) => {
-    const doc = await tx.doc(RunDoc, task.input.runId, {
-      definition: task.input.definition.name,
-      lane: task.input.lane,
-    });
-    recorded = await recordSettlement(doc, {
-      resolution: "failed",
-      reason: "internal",
-      rawDetail: diagnostic,
-    });
-    return {
-      status: "terminal",
-      outcome: {
-        status: "failed",
-        error: { message: diagnostic },
-        result: failed(diagnostic),
-      },
-    };
-  }, context);
-  if (recorded !== undefined) {
-    logRunFailed(log, task.input.runId, recorded.failure, recorded.retryable);
-  }
-  settleSignal.emit({ runId: task.input.runId });
+): Effect.Effect<void, HarnessClosed | HarnessFailure, CommitService> => {
+  let recorded: ReturnType<typeof recordSettlement>;
+  return Effect.gen(function* () {
+    const commit = yield* CommitService;
+    yield* commit.commit(
+      taskCommitter(runtime),
+      context,
+      Effect.fnUntraced(function* (tx) {
+        const doc = yield* tx.doc(RunDoc, task.input.runId, {
+          definition: task.input.definition.name,
+          lane: task.input.lane,
+        });
+        recorded = recordSettlement(doc, {
+          resolution: "failed",
+          reason: "internal",
+          rawDetail: diagnostic,
+        });
+        return {
+          status: "terminal",
+          outcome: {
+            status: "failed",
+            error: { message: diagnostic },
+            result: failed(diagnostic),
+          },
+        };
+      }),
+    );
+    if (recorded !== undefined) {
+      logRunFailed(log, task.input.runId, recorded.failure, recorded.retryable);
+    }
+    settleSignal.emit({ runId: task.input.runId });
+  });
 };
 
-const bind = async (
+const bind = (
   task: RunningTask<RunInput, Extract<RunState, { phase: "bind" }>, RunResult>,
-  runtime: TaskRuntime<RunInput, RunState, RunResult, RunHooks>,
+  runtime: RunTaskRuntime,
   context: Context,
   admission: AdmissionHost,
   skills: SkillsCatalogue["Service"],
   mcpPresence: () => McpPresence | undefined,
   log: LogSink,
   settleSignal: SettleSignal,
-): Promise<void> => {
-  const inspection = await admission.inspect();
-  const ownedTasks = await runtime.ownedTasks(context);
-  const counts = liveCounts(inspection, task.input.lane, {
-    excludeTaskId: runtime.taskId,
-    ownedTasks,
-  });
-  const caps = admission.caps();
-  if (available(caps.laneCap, counts.laneLive, caps.sessionCeiling, counts.sessionLive) <= 0) {
-    await runtime.commit(
-      () => ({
-        status: "sleeping",
-        until: runtime.now() + admission.pollMs,
-        checkpoint: task.state.checkpoint,
-      }),
-      context,
-    );
-    return;
-  }
-
-  // Launch-time binding reads the live registry, not a snapshot: the task needs
-  // the phase's own view. A view builds one `registry.snapshot()` instead.
-  const presence = mcpPresence();
-  const resolver = resolverFor({
-    registry: runtime.registry,
-    skills,
-    ...(presence === undefined ? {} : { presence }),
-  });
-  let bound;
-  try {
-    bound = await Effect.runPromise(bindToolkit(task.input.definition, resolver));
-  } catch (error) {
-    await internalFailure(task, runtime, context, reasonOf(error), log, settleSignal);
-    return;
-  }
-
-  await runtime.commit(async (tx) => {
-    const seed = { definition: task.input.definition.name, lane: task.input.lane };
-    const doc = await tx.doc(RunDoc, task.input.runId, seed);
-    if (doc.childConversationId !== null) {
-      return {
-        status: "running",
-        checkpoint: { phase: "submit", input: task.input, childId: doc.childConversationId },
-      };
+): Effect.Effect<void, HarnessClosed | HarnessFailure, CommitService> =>
+  Effect.gen(function* () {
+    const commit = yield* CommitService;
+    const inspection = yield* Effect.promise(() => admission.inspect());
+    const ownedTasks = yield* Effect.promise(() => runtime.ownedTasks(context));
+    const counts = liveCounts(inspection, task.input.lane, {
+      excludeTaskId: runtime.taskId,
+      ownedTasks,
+    });
+    const caps = admission.caps();
+    if (available(caps.laneCap, counts.laneLive, caps.sessionCeiling, counts.sessionLive) <= 0) {
+      yield* commit.commit(taskCommitter(runtime), context, () =>
+        Effect.succeed({
+          status: "sleeping",
+          until: runtime.now() + admission.pollMs,
+          checkpoint: task.state.checkpoint,
+        }),
+      );
+      return;
     }
-    const child = await createBoundChild(
-      tx,
-      task.input.gateRunId,
-      task.input.runId,
-      runtime.taskId,
-      bound,
-      task.input.definition,
-      task.input.maxTurns,
-    );
-    doc.childConversationId = conversationNumber(child.id);
-    return {
-      status: "running",
-      checkpoint: { phase: "submit", input: task.input, childId: conversationNumber(child.id) },
-    };
-  }, context);
-};
 
-const submit = async (
+    // Launch-time binding reads the live registry, not a snapshot: the task needs
+    // the phase's own view. A view builds one `registry.snapshot()` instead.
+    const presence = mcpPresence();
+    const resolver = resolverFor({
+      registry: runtime.registry,
+      skills,
+      ...(presence === undefined ? {} : { presence }),
+    });
+    const bound = yield* bindToolkit(task.input.definition, resolver).pipe(
+      Effect.catchTag("ToolkitUnresolved", (error) =>
+        internalFailure(task, runtime, context, reasonOf(error), log, settleSignal).pipe(
+          Effect.as(undefined),
+        ),
+      ),
+    );
+    if (bound === undefined) return;
+
+    yield* commit.commit(
+      taskCommitter(runtime),
+      context,
+      Effect.fnUntraced(function* (tx) {
+        const seed = { definition: task.input.definition.name, lane: task.input.lane };
+        const doc = yield* tx.doc(RunDoc, task.input.runId, seed);
+        if (doc.childConversationId !== null) {
+          return {
+            status: "running",
+            checkpoint: { phase: "submit", input: task.input, childId: doc.childConversationId },
+          };
+        }
+        const child = yield* createBoundChild(
+          tx,
+          task.input.gateRunId,
+          task.input.runId,
+          runtime.taskId,
+          bound,
+          task.input.definition,
+          task.input.maxTurns,
+        );
+        doc.childConversationId = conversationNumber(child.id);
+        return {
+          status: "running",
+          checkpoint: {
+            phase: "submit",
+            input: task.input,
+            childId: conversationNumber(child.id),
+          },
+        };
+      }),
+    );
+  });
+
+const submit = (
   task: RunningTask<RunInput, Extract<RunState, { phase: "submit" }>, RunResult>,
-  runtime: TaskRuntime<RunInput, RunState, RunResult, RunHooks>,
+  runtime: RunTaskRuntime,
   context: Context,
   log: LogSink,
   settleSignal: SettleSignal,
-): Promise<void> => {
-  const conversation = await runtime.conversation(
-    conversationId(task.state.checkpoint.childId),
-    context,
-  );
-  if (conversation === undefined) {
-    await internalFailure(
-      task,
-      runtime,
-      context,
-      "child conversation is missing",
-      log,
-      settleSignal,
+): Effect.Effect<void, HarnessClosed | HarnessFailure, CommitService> =>
+  Effect.gen(function* () {
+    const commit = yield* CommitService;
+    const conversation = yield* Effect.promise(() =>
+      runtime.conversation(conversationId(task.state.checkpoint.childId), context),
     );
-    return;
-  }
-  await conversation.submit(
-    {
-      type: "input",
-      content: task.input.task,
-      requestId: task.input.submissionKey,
-      notify: { taskId: runtime.taskId, key: task.input.submissionKey },
-    },
-    context,
-  );
-  await runtime.commit(
-    () => ({
-      status: "sleeping",
-      signals: [SubmissionSettled.key(task.input.submissionKey)],
-      checkpoint: { phase: "settle", input: task.input, childId: task.state.checkpoint.childId },
-    }),
-    context,
-  );
-};
+    if (conversation === undefined) {
+      yield* internalFailure(
+        task,
+        runtime,
+        context,
+        "child conversation is missing",
+        log,
+        settleSignal,
+      );
+      return;
+    }
+    yield* Effect.promise(() =>
+      conversation.submit(
+        {
+          type: "input",
+          content: task.input.task,
+          requestId: task.input.submissionKey,
+          notify: { taskId: runtime.taskId, key: task.input.submissionKey },
+        },
+        context,
+      ),
+    );
+    yield* commit.commit(taskCommitter(runtime), context, () =>
+      Effect.succeed({
+        status: "sleeping",
+        signals: [SubmissionSettled.key(task.input.submissionKey)],
+        checkpoint: {
+          phase: "settle",
+          input: task.input,
+          childId: task.state.checkpoint.childId,
+        },
+      }),
+    );
+  });
 
 /**
  * The newest request of one run, from the index. The `ask` tool wakes on a
@@ -467,120 +518,134 @@ const submit = async (
  * and hide the refusal, so a run whose newest request is declined settles
  * `denied` with the request named, like a denied gate.
  */
-const newestRequest = async (
-  runtime: TaskRuntime<RunInput, RunState, RunResult, RunHooks>,
+const newestRequest = (
+  runtime: RunTaskRuntime,
   runId: string,
   context: Context,
-): Promise<RequestRecord | undefined> => {
-  const index = await runtime.snapshot(RequestIndexDoc, context);
-  let newest: RequestRecord | undefined;
-  for (const row of index?.rows ?? []) {
-    if (row.runId !== runId) continue;
-    const record = await runtime.snapshot(RequestDoc, row.key, context);
-    if (record === undefined) continue;
-    if (record.runId !== runId && record.childRunId !== runId) continue;
-    if (newest === undefined || record.requestedAt >= newest.requestedAt) newest = record;
-  }
-  return newest;
-};
+): Effect.Effect<RequestRecord | undefined> =>
+  Effect.gen(function* () {
+    const index = yield* Effect.promise(() => runtime.snapshot(RequestIndexDoc, context));
+    let newest: RequestRecord | undefined;
+    for (const row of index?.rows ?? []) {
+      if (row.runId !== runId) continue;
+      const record = yield* Effect.promise(() => runtime.snapshot(RequestDoc, row.key, context));
+      if (record === undefined) continue;
+      if (record.runId !== runId && record.childRunId !== runId) continue;
+      if (newest === undefined || record.requestedAt >= newest.requestedAt) newest = record;
+    }
+    return newest;
+  });
 
-const declinedAtSettle = async (
-  runtime: TaskRuntime<RunInput, RunState, RunResult, RunHooks>,
+const declinedAtSettle = (
+  runtime: RunTaskRuntime,
   runId: string,
   context: Context,
-): Promise<boolean> => {
-  const newest = await newestRequest(runtime, runId, context);
-  return newest?.status === "cancelled" && newest.reason === "declined";
-};
+): Effect.Effect<boolean> =>
+  Effect.gen(function* () {
+    const newest = yield* newestRequest(runtime, runId, context);
+    return newest?.status === "cancelled" && newest.reason === "declined";
+  });
 
-const settle = async (
+const settle = (
   task: RunningTask<RunInput, Extract<RunState, { phase: "settle" }>, RunResult>,
-  runtime: TaskRuntime<RunInput, RunState, RunResult, RunHooks>,
+  runtime: RunTaskRuntime,
   context: Context,
   log: LogSink,
   settleSignal: SettleSignal,
-): Promise<void> => {
-  const signal = await runtime.readSignal(SubmissionSettled, task.input.submissionKey, context);
-  let result: RunResult;
-  let failureReason: FailureReason | undefined;
-  let rawDetail: string | undefined;
-  if (signal === undefined || signal.kind === "expired") {
-    result = failed("missing_settlement");
-  } else {
-    const record = signal.value;
-    if (record.status === "done") {
-      if (await declinedAtSettle(runtime, task.input.runId, context)) {
-        const declined = await newestRequest(runtime, task.input.runId, context);
-        result = {
-          status: "denied",
-          ...(declined === undefined
-            ? {}
-            : { diagnostic: `request ${declined.requestId} was declined` }),
-        };
-      } else {
-        const view = await runtime.context(conversationId(task.state.checkpoint.childId), context);
-        result = { status: "answered", answer: answerText(view.messages) };
-      }
+): Effect.Effect<void, HarnessClosed | HarnessFailure, CommitService> =>
+  Effect.gen(function* () {
+    const commit = yield* CommitService;
+    const signal = yield* Effect.promise(() =>
+      runtime.readSignal(SubmissionSettled, task.input.submissionKey, context),
+    );
+    let result: RunResult;
+    let failureReason: FailureReason | undefined;
+    let rawDetail: string | undefined;
+    if (signal === undefined || signal.kind === "expired") {
+      result = failed("missing_settlement");
     } else {
-      const gateIndex = await runtime.snapshot(GateIndexDoc, context);
-      const gates: GateRecord[] = [];
-      for (const key of gateIndex?.keys ?? []) {
-        const gate = await runtime.snapshot(GateDoc, key, context);
-        if (
-          gate !== undefined &&
-          gate.runId === task.input.gateRunId &&
-          (gate.childRunIds ?? []).includes(task.input.runId)
-        ) {
-          gates.push(gate);
+      const record = signal.value;
+      if (record.status === "done") {
+        if (yield* declinedAtSettle(runtime, task.input.runId, context)) {
+          const declined = yield* newestRequest(runtime, task.input.runId, context);
+          result = {
+            status: "denied",
+            ...(declined === undefined
+              ? {}
+              : { diagnostic: `request ${declined.requestId} was declined` }),
+          };
+        } else {
+          const view = yield* Effect.promise(() =>
+            runtime.context(conversationId(task.state.checkpoint.childId), context),
+          );
+          result = { status: "answered", answer: answerText(view.messages) };
         }
-      }
-      // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
-      const last = EffectArray.reduce<GateRecord, GateRecord | undefined>(
-        gates,
-        undefined,
-        (latest, gate) =>
-          latest === undefined || gate.requestedAt >= latest.requestedAt ? gate : latest,
-      );
-      result =
-        last?.status === "denied" ? { status: "denied" } : failed(record.reason ?? "unanswered");
-      if (result.status === "failed") {
-        failureReason = reasonFor(record.reason);
-        rawDetail = typeof record.detail === "string" ? record.detail : undefined;
+      } else {
+        const gateIndex = yield* Effect.promise(() => runtime.snapshot(GateIndexDoc, context));
+        const gates: GateRecord[] = [];
+        for (const key of gateIndex?.keys ?? []) {
+          const gate = yield* Effect.promise(() => runtime.snapshot(GateDoc, key, context));
+          if (
+            gate !== undefined &&
+            gate.runId === task.input.gateRunId &&
+            (gate.childRunIds ?? []).includes(task.input.runId)
+          ) {
+            gates.push(gate);
+          }
+        }
+        // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
+        const last = EffectArray.reduce<GateRecord, GateRecord | undefined>(
+          gates,
+          undefined,
+          (latest, gate) =>
+            latest === undefined || gate.requestedAt >= latest.requestedAt ? gate : latest,
+        );
+        result =
+          last?.status === "denied" ? { status: "denied" } : failed(record.reason ?? "unanswered");
+        if (result.status === "failed") {
+          failureReason = reasonFor(record.reason);
+          rawDetail = typeof record.detail === "string" ? record.detail : undefined;
+        }
       }
     }
-  }
-  let recorded: Awaited<ReturnType<typeof recordSettlement>>;
-  await runtime.commit(async (tx) => {
-    const doc = await tx.doc(RunDoc, task.input.runId, {
-      definition: task.input.definition.name,
-      lane: task.input.lane,
-    });
-    recorded = await recordSettlement(doc, {
-      resolution: result.status,
-      ...(failureReason === undefined ? {} : { reason: failureReason }),
-      ...(rawDetail === undefined ? {} : { rawDetail }),
-    });
-    return result.status === "failed"
-      ? {
-          status: "terminal",
-          outcome: {
-            status: "failed",
-            error: { message: result.diagnostic },
-            result,
-          },
-        }
-      : { status: "terminal", outcome: { status: "completed", result } };
-  }, context);
-  // After the commit resolves: one line per failed run, then the settle event.
-  if (recorded !== undefined) {
-    logRunFailed(log, task.input.runId, recorded.failure, recorded.retryable);
-  }
-  settleSignal.emit({ runId: task.input.runId });
-};
+    let recorded: ReturnType<typeof recordSettlement>;
+    yield* commit.commit(
+      taskCommitter(runtime),
+      context,
+      Effect.fnUntraced(function* (tx) {
+        const doc = yield* tx.doc(RunDoc, task.input.runId, {
+          definition: task.input.definition.name,
+          lane: task.input.lane,
+        });
+        recorded = recordSettlement(doc, {
+          resolution: result.status,
+          ...(failureReason === undefined ? {} : { reason: failureReason }),
+          ...(rawDetail === undefined ? {} : { rawDetail }),
+        });
+        return result.status === "failed"
+          ? {
+              status: "terminal",
+              outcome: {
+                status: "failed",
+                error: { message: result.diagnostic },
+                result,
+              },
+            }
+          : { status: "terminal", outcome: { status: "completed", result } };
+      }),
+    );
+    // After the commit resolves: one line per failed run, then the settle event.
+    if (recorded !== undefined) {
+      logRunFailed(log, task.input.runId, recorded.failure, recorded.retryable);
+    }
+    settleSignal.emit({ runId: task.input.runId });
+  });
 
 export const createRunTask = (
   admission: AdmissionHost,
   skills: SkillsCatalogue["Service"],
+  /** The commit service, read at commit time: the phase runs before the graph is asked for it. */
+  commitService: () => CommitService["Service"],
   /** The runtime's MCP presence, read at each bind; absent in a read-only runtime. */
   mcpPresence: () => McpPresence | undefined = () => undefined,
   /** The session sink: one `run.failed` line per failed run. */
@@ -594,22 +659,45 @@ export const createRunTask = (
     initial: (input) => ({ phase: "bind", input }),
     phases: {
       bind: (task, runtime, context) =>
-        bind(task, runtime, context, admission, skills, mcpPresence, log, settleSignal),
-      submit: (task, runtime, context) => submit(task, runtime, context, log, settleSignal),
-      settle: (task, runtime, context) => settle(task, runtime, context, log, settleSignal),
+        Effect.runPromise(
+          bind(task, runtime, context, admission, skills, mcpPresence, log, settleSignal).pipe(
+            Effect.provideService(CommitService, commitService()),
+          ),
+        ),
+      submit: (task, runtime, context) =>
+        Effect.runPromise(
+          submit(task, runtime, context, log, settleSignal).pipe(
+            Effect.provideService(CommitService, commitService()),
+          ),
+        ),
+      settle: (task, runtime, context) =>
+        Effect.runPromise(
+          settle(task, runtime, context, log, settleSignal).pipe(
+            Effect.provideService(CommitService, commitService()),
+          ),
+        ),
     },
     abort: async (task, runtime, context) => {
-      await runtime.commit(async (tx) => {
-        const doc = await tx.doc(RunDoc, task.input.runId, {
-          definition: task.input.definition.name,
-          lane: task.input.lane,
-        });
-        await recordSettlement(doc, { resolution: "stopped" });
-        return {
-          status: "terminal",
-          outcome: { status: "aborted", reason: "stopped", result: { status: "stopped" } },
-        };
-      }, context);
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const commit = yield* CommitService;
+          yield* commit.commit(
+            taskCommitter(runtime),
+            context,
+            Effect.fnUntraced(function* (tx) {
+              const doc = yield* tx.doc(RunDoc, task.input.runId, {
+                definition: task.input.definition.name,
+                lane: task.input.lane,
+              });
+              recordSettlement(doc, { resolution: "stopped" });
+              return {
+                status: "terminal",
+                outcome: { status: "aborted", reason: "stopped", result: { status: "stopped" } },
+              };
+            }),
+          );
+        }).pipe(Effect.provideService(CommitService, commitService())),
+      );
       settleSignal.emit({ runId: task.input.runId });
     },
   });
@@ -649,32 +737,33 @@ const isReusable = (task: TaskRecord<unknown, unknown, unknown> | undefined): bo
  * Reuses an unfinished run for the same identity; otherwise returns the next attempt. A terminal
  * run, failed included, never shadows a retry.
  */
-export const claimLaunch = async (
-  tx: Tx,
+export const claimLaunch = (
+  tx: TxService["Service"],
   identity: {
     readonly requestId: string;
     readonly definition: string;
     readonly lane: string;
     readonly seed: RunDocSeed & JsonObject;
   },
-): Promise<LaunchClaim> => {
-  const index = await tx.doc(LaunchIndexDoc, identity.requestId, {
-    requestId: identity.requestId,
-  });
-  for (const entry of [...index.attempts].reverse()) {
-    const doc = await tx.doc(RunDoc, entry.runId, identity.seed);
-    if (doc.taskId === null) continue;
-    const task = await tx.task(taskId(doc.taskId));
-    if (isReusable(task)) {
-      return { runId: entry.runId, attempt: entry.attempt, reuseTaskId: doc.taskId };
+): Effect.Effect<LaunchClaim> =>
+  Effect.gen(function* () {
+    const index = yield* tx.doc(LaunchIndexDoc, identity.requestId, {
+      requestId: identity.requestId,
+    });
+    for (const entry of [...index.attempts].reverse()) {
+      const doc = yield* tx.doc(RunDoc, entry.runId, identity.seed);
+      if (doc.taskId === null) continue;
+      const task = yield* tx.task(taskId(doc.taskId));
+      if (isReusable(task)) {
+        return { runId: entry.runId, attempt: entry.attempt, reuseTaskId: doc.taskId };
+      }
+      if (task !== undefined && task.state.status === "terminal") break;
     }
-    if (task !== undefined && task.state.status === "terminal") break;
-  }
-  const attempt = nextAttempt(index.attempts);
-  const runId = `${identity.requestId}#${attempt}`;
-  index.attempts.push({ runId, attempt });
-  return { runId, attempt };
-};
+    const attempt = nextAttempt(index.attempts);
+    const runId = `${identity.requestId}#${attempt}`;
+    index.attempts.push({ runId, attempt });
+    return { runId, attempt };
+  });
 
 /** The configuration the run task needs; kept beside the definitions for one import. */
 export type RunConfig = Pick<DelegatesConfig, "maxTurns"> & { readonly cwd?: string };
@@ -703,28 +792,29 @@ export interface ListedRuns {
  * every child that appears later. The read documents are returned, letting a
  * caller that also needs them pay one snapshot instead of two.
  */
-export const listedRuns = async (
-  runtime: SessionRuntime,
+export const listedRuns = (
   options: { readonly limit?: number } = {},
-): Promise<ListedRuns> => {
-  const index = await runtime.snapshot(RunIndexDoc);
-  const indexed = index?.runIds ?? [];
-  // The index is in creation order, so the tail is the newest.
-  const window = options.limit === undefined ? indexed : indexed.slice(-options.limit);
-  const runIds: string[] = [];
-  const docs = new Map<string, RunMetadata & JsonObject>();
-  const add = (runId: string): void => {
-    if (!runIds.includes(runId)) runIds.push(runId);
-  };
-  for (const runId of window) {
-    add(runId);
-    const doc = await runtime.snapshot(RunDoc, runId);
-    if (doc === undefined) continue;
-    docs.set(runId, doc);
-    for (const childRunId of doc.childRunIds) add(childRunId);
-  }
-  return { runIds, omitted: indexed.length - window.length, docs };
-};
+): Effect.Effect<ListedRuns, HarnessClosed | HarnessFailure, DurableHarness> =>
+  Effect.gen(function* () {
+    const harness = yield* DurableHarness;
+    const index = yield* harness.snapshot(RunIndexDoc);
+    const indexed = index?.runIds ?? [];
+    // The index is in creation order, so the tail is the newest.
+    const window = options.limit === undefined ? indexed : indexed.slice(-options.limit);
+    const runIds: string[] = [];
+    const docs = new Map<string, RunMetadata & JsonObject>();
+    const add = (runId: string): void => {
+      if (!runIds.includes(runId)) runIds.push(runId);
+    };
+    for (const runId of window) {
+      add(runId);
+      const doc = yield* harness.snapshot(RunDoc, runId);
+      if (doc === undefined) continue;
+      docs.set(runId, doc);
+      for (const childRunId of doc.childRunIds) add(childRunId);
+    }
+    return { runIds, omitted: indexed.length - window.length, docs };
+  });
 
 /**
  * Marks a run the caller still holds, and the children of a group it holds, so
@@ -735,73 +825,100 @@ export const listedRuns = async (
  * the recorder's event was spent on the unmarked document. Best effort: the
  * caller already holds the run, so a commit that fails logs once and returns.
  */
-export const recordNoticePending = async (
+export const recordNoticePending = (
   runtime: SessionRuntime,
   runId: string,
-): Promise<void> => {
-  try {
-    const current = await runtime.snapshot(RunDoc, runId);
-    if (current === undefined || current.noticePending) return;
-    const children: string[] = [];
-    for (const childRunId of current.childRunIds) {
-      if ((await runtime.snapshot(RunDoc, childRunId)) !== undefined) children.push(childRunId);
-    }
-    const marked = [runId, ...children];
-    await runtime.run((context) =>
-      runtime.harness.commit(async (tx) => {
-        const doc = await tx.doc(RunDoc, runId, { definition: "", lane: "default" });
-        doc.noticePending = true;
-        for (const childRunId of children) {
-          const child = await tx.doc(RunDoc, childRunId, { definition: "", lane: "default" });
-          child.noticePending = true;
-        }
-      }, context),
-    );
-    // A run can settle between the first read and this commit. Its one settle
-    // event is already spent on a document that carried no marker, so the marker
-    // that just landed has to announce itself.
-    for (const markedRunId of marked) {
-      const doc = await runtime.snapshot(RunDoc, markedRunId);
-      if (doc !== undefined && doc.resolution !== null) runtime.settle.emit({ runId: markedRunId });
-    }
-  } catch (error) {
-    // The run is claimed or controlled already; a lost marker costs one notice.
-    runtime.log.write("warn", "settle.notify_failed", { runId, ...errorFields(error) });
-  }
-};
+): Effect.Effect<void, never, DurableHarness | CommitService> =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const harness = yield* DurableHarness;
+      const commit = yield* CommitService;
+      const current = yield* harness.snapshot(RunDoc, runId);
+      if (current === undefined || current.noticePending) return;
+      const children: string[] = [];
+      for (const childRunId of current.childRunIds) {
+        if ((yield* harness.snapshot(RunDoc, childRunId)) !== undefined) children.push(childRunId);
+      }
+      const marked = [runId, ...children];
+      const signal = yield* Effect.abortSignal;
+      const context = operationContext(signal);
+      yield* commit.commit(
+        (change, commitContext, options) => runtime.harness.commit(change, commitContext, options),
+        context,
+        Effect.fnUntraced(function* (tx) {
+          const doc = yield* tx.doc(RunDoc, runId, { definition: "", lane: "default" });
+          doc.noticePending = true;
+          for (const childRunId of children) {
+            const child = yield* tx.doc(RunDoc, childRunId, { definition: "", lane: "default" });
+            child.noticePending = true;
+          }
+        }),
+      );
+      // A run can settle between the first read and this commit. Its one settle
+      // event is already spent on a document that carried no marker, so the marker
+      // that just landed has to announce itself.
+      for (const markedRunId of marked) {
+        const doc = yield* harness.snapshot(RunDoc, markedRunId);
+        if (doc !== undefined && doc.resolution !== null)
+          runtime.settle.emit({ runId: markedRunId });
+      }
+    }),
+  ).pipe(
+    Effect.catchCause((cause) =>
+      // The run is claimed or controlled already; a lost marker costs one notice.
+      Effect.sync(() => {
+        runtime.log.write("warn", "settle.notify_failed", {
+          runId,
+          ...errorFields(cause.pipe(Cause.squash)),
+        });
+      }),
+    ),
+  );
 
 /**
  * The committers of the announced marker: the recorder's announcement path,
  * and a control call whose result already carried the terminal outcome. The
  * snapshot guard keeps a vanished run from being re-created from a seed.
  */
-export const recordAnnouncement = async (
-  runtime: SessionRuntime,
+export const recordAnnouncement = (
   runId: string,
   taskId: number,
-): Promise<void> => {
-  if ((await runtime.snapshot(RunDoc, runId)) === undefined) return;
-  await runtime.run((context) =>
-    runtime.harness.commit(async (tx) => {
-      const doc = await tx.doc(RunDoc, runId, { definition: "", lane: "default" });
-      doc.settledTaskId = taskId;
-    }, context),
+): Effect.Effect<void, HarnessClosed | HarnessFailure, DurableHarness | CommitService> =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const harness = yield* DurableHarness;
+      const commit = yield* CommitService;
+      if ((yield* harness.snapshot(RunDoc, runId)) === undefined) return;
+      const signal = yield* Effect.abortSignal;
+      const context = operationContext(signal);
+      yield* commit.commit(
+        (change, commitContext, options) => harness.commit(change, commitContext, options),
+        context,
+        Effect.fnUntraced(function* (tx) {
+          const doc = yield* tx.doc(RunDoc, runId, { definition: "", lane: "default" });
+          doc.settledTaskId = taskId;
+        }),
+      );
+    }),
   );
-};
 
 /**
  * The announcement a tool result makes on its own behalf. It is bookkeeping: a
  * commit that fails costs one notice and never the call, so it logs and
  * returns. The settle watcher keeps the throwing form, because it retries.
  */
-export const announceOrLog = async (
+export const announceOrLog = (
   runtime: SessionRuntime,
   runId: string,
   taskId: number,
-): Promise<void> => {
-  try {
-    await recordAnnouncement(runtime, runId, taskId);
-  } catch (error) {
-    runtime.log.write("warn", "settle.notify_failed", { runId, ...errorFields(error) });
-  }
-};
+): Effect.Effect<void, never, DurableHarness | CommitService> =>
+  recordAnnouncement(runId, taskId).pipe(
+    Effect.catchCause((cause) =>
+      Effect.sync(() => {
+        runtime.log.write("warn", "settle.notify_failed", {
+          runId,
+          ...errorFields(cause.pipe(Cause.squash)),
+        });
+      }),
+    ),
+  );

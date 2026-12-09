@@ -299,7 +299,7 @@ export const textFor = (view: RunView): string =>
 const finish = (
   runId: string,
   deps: LaunchDeps,
-): Effect.Effect<LaunchResult, never, DurableHarness> =>
+): Effect.Effect<LaunchResult, never, DurableHarness | CommitService> =>
   Effect.gen(function* () {
     const harness = yield* DurableHarness;
     const runDoc = yield* Effect.promise(() => deps.runtime.snapshot(RunDoc, runId));
@@ -326,7 +326,7 @@ const finish = (
     const view = yield* viewRun(runId, deps.runtime);
     // The caller keeps a run id for an unfinished run, so its settlement must reach it.
     if (!isTerminalStatus(view.status)) {
-      yield* Effect.promise(() => recordNoticePending(deps.runtime, runId));
+      yield* recordNoticePending(deps.runtime, runId);
     }
     return { view, text: textFor(view) };
   });
@@ -379,7 +379,7 @@ const afterClaim = (
   runId: string,
   deps: LaunchDeps,
   children: number = 0,
-): Effect.Effect<LaunchResult, never, DurableHarness> =>
+): Effect.Effect<LaunchResult, never, DurableHarness | CommitService> =>
   Effect.gen(function* () {
     if (execution !== "detached") return yield* finish(runId, deps);
     if (children > 0) {
@@ -495,14 +495,12 @@ export const claimSingle = (
           ...(request.execution === undefined ? {} : { execution: request.execution }),
           ...(request.parent === undefined ? {} : { parentRunId: request.parent.runId }),
         };
-        const claimed = yield* Effect.promise(() =>
-          claimLaunch(tx.released, {
-            requestId: request.input.requestId,
-            definition: request.input.definition.name,
-            lane: request.input.lane,
-            seed,
-          }),
-        );
+        const claimed = yield* claimLaunch(tx, {
+          requestId: request.input.requestId,
+          definition: request.input.definition.name,
+          lane: request.input.lane,
+          seed,
+        });
         if (claimed.reuseTaskId !== undefined) {
           return {
             runId: claimed.runId,
@@ -643,14 +641,12 @@ const startGroup = (
           deps.runtime.harness.commit(change, deps.context ?? commitContext, commitOptions),
         context,
         Effect.fnUntraced(function* (tx) {
-          const claimed = yield* Effect.promise(() =>
-            claimLaunch(tx.released, {
-              requestId: identity,
-              definition: group.definition,
-              lane: group.lane,
-              seed,
-            }),
-          );
+          const claimed = yield* claimLaunch(tx, {
+            requestId: identity,
+            definition: group.definition,
+            lane: group.lane,
+            seed,
+          });
           if (claimed.reuseTaskId !== undefined) return claimed;
 
           const input: FanoutInput = {

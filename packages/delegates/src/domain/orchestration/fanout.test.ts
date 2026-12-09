@@ -418,7 +418,7 @@ it("a rejected admit commit surfaces one typed HarnessFailure", async () => {
   };
   const fanout = createFanoutTask(
     admission,
-    createRunTask(admission, SkillsCatalogue.make()),
+    createRunTask(admission, SkillsCatalogue.make(), () => failingService),
     () => failingService,
     makeSettleSignal(),
   );

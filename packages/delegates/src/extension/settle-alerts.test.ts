@@ -19,12 +19,25 @@ import {
   startSettleAlerts,
   type SettleAlertHost,
 } from "./settle-alerts.ts";
-import { Array as EffectArray } from "effect";
+import { Array as EffectArray, Effect } from "effect";
+import { DurableHarness } from "../runtime/harness.ts";
+import { CommitService } from "../runtime/commit.ts";
 
 const host: HostDefaults = {
   model: { provider: "stub", modelId: "stub-1" },
   thinkingLevel: "low",
 };
+
+/** Crosses once: `recordAnnouncement` reads and writes through the graph's services. */
+const announceThrough =
+  (runtime: TestSession) =>
+  (run: string, task: number): Promise<void> =>
+    Effect.runPromise(
+      recordAnnouncement(run, task).pipe(
+        Effect.provideService(DurableHarness, DurableHarness.make(runtime.harness, runtime.bridge)),
+        Effect.provideService(CommitService, CommitService.make(runtime.bridge)),
+      ),
+    );
 
 const recordingSink = () => {
   const entries: { level: LogLevel; code: string; fields: LogFields }[] = [];
@@ -702,7 +715,7 @@ it("a detached run that settled while the host was closed is announced at start"
   const watch = startSettleAlerts({
     runtime: second,
     host: spied.host,
-    announce: (run, task) => recordAnnouncement(second, run, task),
+    announce: announceThrough(second),
     log: recordingSink().sink,
     intervalMs: 10,
   });
@@ -723,7 +736,7 @@ it("a detached run that settled while the host was closed is announced at start"
   const secondWatch = startSettleAlerts({
     runtime: third,
     host: again.host,
-    announce: (run, task) => recordAnnouncement(third, run, task),
+    announce: announceThrough(third),
     log: recordingSink().sink,
     intervalMs: 10,
   });
@@ -743,7 +756,7 @@ it("a detached fanout is announced with its group and each child's parent", asyn
   const watch = startSettleAlerts({
     runtime,
     host: spied.host,
-    announce: (run, task) => recordAnnouncement(runtime, run, task),
+    announce: announceThrough(runtime),
     log: recordingSink().sink,
     intervalMs: 10,
   });

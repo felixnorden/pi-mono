@@ -1,6 +1,8 @@
-/* oxlint-disable effecttsgo/prefer-effect-array -- imports no Effect module, so the Effect-native form is unavailable */
+/* oxlint-disable effecttsgo/prefer-effect-array -- the batcher keeps plain arrays, and one crossing reads the listing through DurableHarness */
+import { Effect } from "effect";
 import { listedRuns, RunDoc } from "../domain/run-records.ts";
 import { errorFields, truncate, type LogSink, DETAIL_LIMIT } from "../runtime/log.ts";
+import { DurableHarness } from "../runtime/harness.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
 import {
   SETTLE_MAX_ROWS,
@@ -168,7 +170,14 @@ export const startSettleAlerts = (deps: SettleAlertDeps): SettleAlertWatch => {
    * and one line when the window truncates.
    */
   const scan = async (): Promise<void> => {
-    const { runIds, omitted } = await listedRuns(deps.runtime, { limit: SETTLE_SCAN_LIMIT });
+    const { runIds, omitted } = await Effect.runPromise(
+      listedRuns({ limit: SETTLE_SCAN_LIMIT }).pipe(
+        Effect.provideService(
+          DurableHarness,
+          DurableHarness.make(deps.runtime.harness, deps.runtime.bridge),
+        ),
+      ),
+    );
     if (omitted > 0) {
       deps.log.write("info", "settle.scan_truncated", { omitted });
     }
