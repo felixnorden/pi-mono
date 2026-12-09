@@ -7,6 +7,7 @@
  */
 import { mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { at } from "../../packages/tracker/src/core/at.ts";
 import { parseCount, parseRows, render } from "./render.ts";
 
 const args = Bun.argv.slice(2);
@@ -46,7 +47,7 @@ const worker = async (): Promise<void> => {
   while (next < frames.length) {
     const index = next++;
     render({
-      capture: join(input, frames[index]!),
+      capture: join(input, at(frames, index)),
       out: join(output, `${String(index + 1).padStart(3, "0")}.png`),
       cols,
       scale,

@@ -20,7 +20,7 @@
     "publish:packages": "bun run publish:tui && bun run publish:tracker && bun run publish:inquiry && bun run publish:qrspi && bun run publish:delegates",
     "lint": "bun run --filter \"./packages/*\" lint",
     "lint:fix": "bun run --filter \"./packages/*\" lint:fix",
-    "lint:root": "oxlint --deny-warnings oxlint.config.ts oxlint-plugins",
+    "lint:root": "oxlint --deny-warnings oxlint.config.ts oxlint-plugins scripts",
     "typecheck": "bun run --filter \"./packages/*\" typecheck",
     "typecheck:root": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",

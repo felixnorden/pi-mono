@@ -37,7 +37,7 @@ import {
 // - `./oxlint-plugins/effect-conventions.ts` holds the rules the presets cannot
 //   express: an `{ ok: true } | { ok: false }` union is `Result` (error), and
 //   the layer name, the root namespace import, the constructor object and a
-//   `?? ` default on a `…ByIndex` array are warnings
+//   direct read of a `…ByIndex` array are warnings
 // - TypeScript unbound methods fail, because they usually hide a lost `this`
 // - a type assertion the compiler already knows to be true, and a non-null
 //   assertion, fail: both hide a narrower type that a guard or a decode can keep
@@ -97,7 +97,7 @@ export default defineConfig({
     "effect-conventions/layer-naming": "warn",
     "effect-conventions/no-deep-effect-import": "warn",
     "effect-conventions/match-over-switch": "warn",
-    "effect-conventions/by-index-fallback": "warn",
+    "effect-conventions/by-index-read": "warn",
     "effecttsgo/effect-fn-opportunity": "error",
     // Every export here is an application helper called directly, not a
     // pipe-oriented library API. Converting the 243 exports to annotated

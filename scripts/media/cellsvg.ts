@@ -13,6 +13,7 @@
  * `textLength` pins it to its cell span. Chrome rasterizes the SVG, so Nerd
  * Font fallback still works.
  */
+import { at } from "../../packages/tracker/src/core/at.ts";
 
 export interface CaptureStyle {
   readonly fg: string;
@@ -199,7 +200,7 @@ export function parseScreen(
     for (const segment of parseSegments(line, base)) {
       for (const char of segment.text) {
         if (isZeroWidth(char) && cells.length > 0) {
-          const previous = cells[cells.length - 1]!;
+          const previous = at(cells, cells.length - 1);
           cells[cells.length - 1] = { ...previous, char: previous.char + char };
           continue;
         }
@@ -512,7 +513,7 @@ export function buildCard(screen: Screen, options: CardOptions): CardGeometry {
     const y = cellY(rowIndex);
     let index = 0;
     while (index < row.length) {
-      const cell = row[index]!;
+      const cell = at(row, index);
       if (cell.char === "") {
         index += 1;
         continue;
@@ -538,7 +539,7 @@ export function buildCard(screen: Screen, options: CardOptions): CardGeometry {
       const start = index;
       let text = "";
       while (index < row.length) {
-        const next = row[index]!;
+        const next = at(row, index);
         if (
           next.style !== cell.style ||
           next.span !== 1 ||

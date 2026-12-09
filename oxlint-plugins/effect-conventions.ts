@@ -21,8 +21,9 @@
  * - `match-over-switch`: a switch that returns a value from every case of a
  *   tagged union is a `Match` with `Match.exhaustive`, so a new variant fails
  *   the typecheck. Warning, in a file that imports Effect.
- * - `by-index-fallback`: a `…ByIndex` array read with a `?? ` default hides the
- *   invariant the walk guarantees; the read is `at(values, index)`. Warning.
+ * - `by-index-read`: a `…ByIndex` array is parallel to the walk that built it,
+ *   so a direct read (and any `?? ` default on it) hides the invariant; the read
+ *   is `at(values, index)`. Warning.
  *
  * The rules are structural, so they hold without a type checker. The one
  * convention they cannot decide is "`Option` only where the caller branches":
@@ -373,26 +374,31 @@ const isByIndexArray = (node: any): boolean => {
   return false;
 };
 
-const byIndexFallback: RuleModule = {
+/** True when the member expression is the target of a write, not a read. */
+const isWriteTarget = (node: any): boolean =>
+  (node.parent?.type === "AssignmentExpression" && node.parent.left === node) ||
+  (node.parent?.type === "UpdateExpression" && node.parent.argument === node);
+
+const byIndexRead: RuleModule = {
   meta: {
     type: "problem",
     docs: {
       description:
         "A `…ByIndex` array is parallel to the walk that built it: read it with `at(values, index)`, " +
-        "not with a `?? ` default that hides a broken invariant.",
+        "not with a direct read whose `?? ` default hides a broken invariant.",
     },
   },
   create: (context) => ({
-    LogicalExpression: (node: any): void => {
-      if (node.operator !== "??") return;
-      const left = node.left;
-      if (left?.type !== "MemberExpression" || left.computed !== true) return;
-      if (!isByIndexArray(left.object)) return;
+    MemberExpression: (node: any): void => {
+      if (node.computed !== true) return;
+      if (!isByIndexArray(node.object)) return;
+      if (isWriteTarget(node)) return;
       context.report({
         node,
         message:
           "A `…ByIndex` array is parallel to the walk that built it: read it with " +
-          "`at(values, index)`, which throws on a broken invariant, not with a `?? ` default.",
+          "`at(values, index)`, which throws on a broken invariant. A direct read types as " +
+          "possibly missing, and a `?? ` default hides that.",
       });
     },
   }),
@@ -406,6 +412,6 @@ export default {
     "no-deep-effect-import": noDeepEffectImport,
     "union-constructor": unionConstructor,
     "match-over-switch": matchOverSwitch,
-    "by-index-fallback": byIndexFallback,
+    "by-index-read": byIndexRead,
   },
 };

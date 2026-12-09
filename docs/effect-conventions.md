@@ -127,8 +127,9 @@ invariant, call `at`, which throws on an index the array does not hold. One name
 for this shape: `at`, from one module.
 
 Name a parallel array `…ByIndex` (`tagByIndex`, `componentByIndex`). The name is
-the signal the lint rule reads: a `?? ` default on that name is a warning,
-because the default hides a broken pairing instead of naming it.
+the signal the lint rule reads: every direct read of that name is a warning,
+because a direct read types as possibly missing and a `?? ` default hides the
+broken pairing.
 
 ## A span has a name, or it says it has none
 
