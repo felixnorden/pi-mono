@@ -18,7 +18,7 @@ import type { LogFields, LogLevel, LogSink } from "../../runtime/log.ts";
 import { type SessionRuntime } from "../../runtime/session.ts";
 
 import { HostModelMissing, launch, type HostDefaults } from "./launch.ts";
-import { openTestSession, type TestSession } from "../../../test-support/seams.ts";
+import { openTestSession, runIn, type TestSession } from "../../../test-support/seams.ts";
 
 const host: HostDefaults = {
   model: { provider: "stub", modelId: "stub-1" },
@@ -255,7 +255,7 @@ it("a detached single launch returns before the child answers", async () => {
     );
     release();
     await waitFor(
-      async () => (await viewRun(result.view.runId, runtime)).status === "answered",
+      async () => (await runIn(runtime, viewRun(result.view.runId, runtime))).status === "answered",
       "the detached run settles",
     );
   } finally {

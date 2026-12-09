@@ -21,7 +21,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { endNotice, InspectorReadFailed, type InspectorEnd } from "../presentation/inspector.ts";
 import { openInspectorActivation, type InspectorActivation } from "../layers.ts";
-import type { SessionHandle } from "../runtime/handle.ts";
+import type { HandleAccessor } from "../runtime/handle.ts";
 import {
   runInspectorAction,
   targetLabel,
@@ -132,7 +132,7 @@ export interface InspectorOverrides {
 
 export interface InspectorCommandDeps {
   /** The current handle; absent before a session opens or after it closes. */
-  readonly session: Ref.Ref<SessionHandle | undefined>;
+  readonly session: Ref.Ref<HandleAccessor | undefined>;
   readonly host: (ctx: ExtensionContext) => InspectorHost;
   /** The resolved overlay shortcut; defaults to `ctrl+space`. */
   readonly shortcut?: string;
@@ -377,13 +377,15 @@ const activate = async (
 ): Promise<void> => {
   if (host.mode !== "tui") return;
   const handle = Ref.getUnsafe(deps.session);
-  if (handle === undefined) return;
+  if (handle?.run === undefined) return;
   const runtime = handle.runtime;
   const alreadyMarked = host.readActivation();
   let opened: InspectorActivation;
   let snapshot: InspectorSnapshot;
   try {
-    opened = await Effect.runPromise(openInspectorActivation(handle, deps.inspector ?? {}));
+    opened = await Effect.runPromise(
+      openInspectorActivation({ ...handle, run: handle.run }, deps.inspector ?? {}),
+    );
     snapshot = await Effect.runPromise(opened.service.snapshot);
   } catch (error) {
     // The failure keeps its type: a read that failed says so, in one log entry.

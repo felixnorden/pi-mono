@@ -12,9 +12,9 @@ import { launch, type HostDefaults } from "./orchestration/launch.ts";
 import { registerDelegateTools, renderStatusText } from "../extension/tools.ts";
 import { nullLogSink } from "../runtime/log.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
-import { countingRuntime } from "../../test-support/counting-runtime.ts";
+import { countingHarness, countingRuntime } from "../../test-support/counting-runtime.ts";
 import { type SessionRuntime } from "../runtime/session.ts";
-import type { SessionHandle } from "../runtime/handle.ts";
+import type { HandleAccessor } from "../runtime/handle.ts";
 import { handleFor } from "../../test-support/session-handle.ts";
 import { Array as EffectArray, Ref, String as EffectString, Option } from "effect";
 
@@ -41,7 +41,8 @@ import {
   RunDocV2,
   RunDocV3,
 } from "../../test-support/run-doc-fixtures.ts";
-import { openTestSession, type TestSession } from "../../test-support/seams.ts";
+import { openTestSession, runIn, type TestSession } from "../../test-support/seams.ts";
+import type { GraphOverlay } from "../layers.ts";
 
 const host: HostDefaults = {
   model: { provider: "stub", modelId: "stub-1" },
@@ -179,7 +180,7 @@ it("status reports one row per child and lane counts", async () => {
       { kind: "fanout", lane: "review", agents },
       { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
     );
-    const run = await viewRun(result.view.runId, runtime);
+    const run = await runIn(runtime, viewRun(result.view.runId, runtime));
     assert.deepStrictEqual(
       EffectArray.map(run.children, (child) => child.status),
       Array.from({ length: 6 }, () => "answered"),
@@ -194,7 +195,7 @@ it("status reports one row per child and lane counts", async () => {
 
     const stub = makeStubPi({ settings: { packages: [] } });
     registerDelegateTools(stub.api, {
-      session: Ref.makeUnsafe<SessionHandle | undefined>(handleFor(runtime)),
+      session: Ref.makeUnsafe<HandleAccessor | undefined>(handleFor(runtime)),
       catalogue: createCatalogue(),
       host,
       launchWaitMs: () => 20_000,
@@ -216,7 +217,7 @@ it("status reports one row per child and lane counts", async () => {
       { name: "review", running: 0, queued: 0, answered: 6 },
     ]);
 
-    const session: SessionView = await viewSession(runtime);
+    const session: SessionView = await runIn(runtime, viewSession(runtime));
     assert.strictEqual(session.runs.length, 1);
     assert.strictEqual(session.runs[0]?.runId, result.view.runId);
   } finally {
@@ -269,7 +270,7 @@ it("a run with a missing toolkit name reports the diagnostic", async () => {
       agent.extensions = ["gone-extension"];
     }, BACKGROUND_CONTEXT);
 
-    const run = await viewRun(result.view.runId, runtime);
+    const run = await runIn(runtime, viewRun(result.view.runId, runtime));
     assert.strictEqual(run.status, "answered");
     assert.deepStrictEqual(run.missing, ["gone-extension"]);
     assert.ok(await runtime.harness.getTask(doc!.taskId as never, BACKGROUND_CONTEXT));
@@ -358,12 +359,15 @@ it("status text shows gates, missing names, children and reviews", () => {
   }
 });
 
-const openView = async (): Promise<TestSession> => {
+const openView = async (overlay?: GraphOverlay): Promise<TestSession> => {
   const sessionDir = await makeTempDir("delegates-view-");
-  return openTestSession({
-    identity: { sessionId: "s-1", sessionDir, cwd: sessionDir, agentDir: sessionDir },
-    models: new HostModelAdapter(stubHostSource()),
-  });
+  return openTestSession(
+    {
+      identity: { sessionId: "s-1", sessionDir, cwd: sessionDir, agentDir: sessionDir },
+      models: new HostModelAdapter(stubHostSource()),
+    },
+    overlay,
+  );
 };
 
 const snapshotSpy = (runtime: SessionRuntime) => {
@@ -404,7 +408,7 @@ it("a fanout with six children builds one resolver", async () => {
       { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
     );
     const spied = snapshotSpy(runtime);
-    const session = await viewSession(spied.runtime);
+    const session = await runIn(runtime, viewSession(spied.runtime));
     assert.strictEqual(spied.calls.count, 1);
     const run = Option.getOrUndefined(
       EffectArray.findFirst(session.runs, (entry) => entry.runId === result.view.runId),
@@ -415,8 +419,30 @@ it("a fanout with six children builds one resolver", async () => {
   }
 });
 
+it("a listing reads the harness service and not the runtime's snapshot accessor", async () => {
+  const counted = countingHarness();
+  const runtime = await openView({ harness: counted.layer });
+  try {
+    const snapshotAccesses = { count: 0 };
+    const port = new Proxy(runtime, {
+      get(target, property) {
+        if (property === "snapshot") snapshotAccesses.count += 1;
+        const value = Reflect.get(target, property, target) as unknown;
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const session = await runIn(runtime, viewSession(port));
+    assert.deepStrictEqual(session.runs, []);
+    assert.strictEqual(counted.count("delegates.run-index"), 1);
+    assert.strictEqual(snapshotAccesses.count, 0);
+  } finally {
+    await runtime.close();
+  }
+});
+
 it("the session view makes one pass over the run index", async () => {
-  const runtime = await openView();
+  const counted = countingHarness();
+  const runtime = await openView({ harness: counted.layer });
   try {
     for (let index = 0; index < 3; index += 1) {
       await launch(
@@ -435,8 +461,7 @@ it("the session view makes one pass over the run index", async () => {
       );
     }
 
-    const counted = countingRuntime(runtime);
-    const session = await viewSession(counted.runtime);
+    const session = await runIn(runtime, viewSession(runtime));
     assert.strictEqual(session.runs.length, 5);
     assert.strictEqual(session.reviews.length, 2);
     assert.strictEqual(counted.count("delegates.run-index"), 1);
@@ -461,7 +486,7 @@ it("the session status returns the newest 50 runs and counts the rest", async ()
     const counted = countingRuntime(runtime);
     const stub = makeStubPi({ settings: { packages: [] } });
     registerDelegateTools(stub.api, {
-      session: Ref.makeUnsafe<SessionHandle | undefined>(handleFor(counted.runtime)),
+      session: Ref.makeUnsafe<HandleAccessor | undefined>(handleFor(counted.runtime)),
       catalogue: createCatalogue(),
       host,
       launchWaitMs: () => 5_000,
@@ -497,7 +522,7 @@ it("an old run document reads with mode single and no parent", async () => {
       index.runIds.push("run:old");
     }, BACKGROUND_CONTEXT);
 
-    const view = await viewRun("run:old", runtime);
+    const view = await runIn(runtime, viewRun("run:old", runtime));
     assert.strictEqual(view.mode, "single");
 
     const doc = await runtime.snapshot(RunDoc, "run:old");
@@ -536,7 +561,7 @@ it("a version 1 workflow run keeps its mode and parent", async () => {
       index.runIds.push("run:wf", "run:wf#1");
     }, BACKGROUND_CONTEXT);
 
-    const view = await viewRun("run:wf", runtime);
+    const view = await runIn(runtime, viewRun("run:wf", runtime));
     assert.strictEqual(view.mode, "workflow");
     assert.strictEqual(view.children.length, 1);
     const child = await runtime.snapshot(RunDoc, "run:wf#1");
@@ -545,7 +570,7 @@ it("a version 1 workflow run keeps its mode and parent", async () => {
     assert.strictEqual(child?.execution, "wait");
     assert.strictEqual(child?.resolution, null);
     assert.strictEqual(child?.retryCount, 0);
-    const session = await viewSession(runtime);
+    const session = await runIn(runtime, viewSession(runtime));
     assert.deepStrictEqual(
       EffectArray.map(session.runs, (run) => run.runId),
       ["run:wf"],
@@ -573,7 +598,7 @@ it("an older run document reads with the new facts absent", async () => {
     assert.strictEqual(doc?.retryCount, 0);
     assert.strictEqual(doc?.execution, "wait");
     assert.strictEqual(doc?.noticePending, false);
-    const view = await viewRun("run:v2", runtime);
+    const view = await runIn(runtime, viewRun("run:v2", runtime));
     assert.strictEqual(view.status, "queued");
   } finally {
     await runtime.close();
@@ -710,7 +735,7 @@ it("a launched run row names its child conversation", async () => {
       { kind: "single", agent: "scout", task: "look" },
       { runtime, catalogue: createCatalogue(), host, waitMs: 10_000 },
     );
-    const row = await viewRun(result.view.runId, runtime);
+    const row = await runIn(runtime, viewRun(result.view.runId, runtime));
     const doc = await runtime.snapshot(RunDoc, result.view.runId);
     assert.strictEqual(row.conversationId, doc?.childConversationId);
     assert.strictEqual(typeof row.conversationId, "number");
@@ -733,7 +758,7 @@ it("a fanout child row names its own child conversation", async () => {
       },
       { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
     );
-    const row = await viewRun(result.view.runId, runtime);
+    const row = await runIn(runtime, viewRun(result.view.runId, runtime));
     assert.strictEqual(row.children.length, 2);
     for (const child of row.children) assert.strictEqual(typeof child.conversationId, "number");
     assert.notStrictEqual(row.children[0]?.conversationId, row.children[1]?.conversationId);
@@ -751,7 +776,7 @@ it("a run row names its task and a missing conversation stays nullable", async (
       doc.requestedAgent = "scout";
     }, BACKGROUND_CONTEXT);
 
-    const row = await viewRun(runId, runtime);
+    const row = await runIn(runtime, viewRun(runId, runtime));
     assert.strictEqual(row.conversationId, null);
     assert.strictEqual(row.taskId, null);
 
@@ -759,7 +784,7 @@ it("a run row names its task and a missing conversation stays nullable", async (
       { kind: "single", agent: "scout", task: "look" },
       { runtime, catalogue: createCatalogue(), host, waitMs: 10_000 },
     );
-    const launched = await viewRun(result.view.runId, runtime);
+    const launched = await runIn(runtime, viewRun(result.view.runId, runtime));
     const doc = await runtime.snapshot(RunDoc, result.view.runId);
     assert.strictEqual(launched.taskId, doc?.taskId);
     assert.strictEqual(typeof launched.taskId, "number");
@@ -830,7 +855,7 @@ it("the view lists a run's pending requests", async () => {
       }, context),
     );
 
-    const view = await viewRun("run:r1", runtime);
+    const view = await runIn(runtime, viewRun("run:r1", runtime));
     assert.deepStrictEqual(view.requests, ["12:c1"]);
     assert.strictEqual(requestState({ status: "pending", deadline: now + 60_000 }, now), "pending");
   } finally {

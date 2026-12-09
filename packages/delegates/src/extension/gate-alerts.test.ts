@@ -24,7 +24,7 @@ import { startGateAlerts } from "./gate-alerts.ts";
 import { fakeObservations } from "../../test-support/fake-observations.ts";
 import { inspectorClock } from "../../test-support/inspector-clock.ts";
 import { openTestSession, type TestSession } from "../../test-support/seams.ts";
-import type { SessionHandle } from "../runtime/handle.ts";
+import type { HandleAccessor } from "../runtime/handle.ts";
 
 const openRuntime = async (log?: LogSink): Promise<TestSession> => {
   const sessionDir = await makeTempDir("delegates-gate-alerts-");
@@ -214,7 +214,7 @@ it("the active inspector does not duplicate the watcher's alert", async () => {
   await seedEmptyIndex(runtime);
   const fake = fakeObservations();
   const deps: InspectorCommandDeps = {
-    session: Ref.makeUnsafe<SessionHandle | undefined>(runtime.handle),
+    session: Ref.makeUnsafe<HandleAccessor | undefined>(runtime.handle),
     host: (ctx) => hostFor(stub.api, ctx, () => runtime.log),
     shortcut: "ctrl+space",
     inspector: {

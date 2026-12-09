@@ -1,5 +1,4 @@
-import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
-import type { Models } from "@earendil-works/pi-ai/models";
+import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import {
   Harness,
@@ -11,20 +10,17 @@ import {
   type SessionDocToken,
   type SetTimer,
 } from "@earendil-works/pi-durable";
-import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { Effect, Schema } from "effect";
 /* oxlint-disable-next-line effecttsgo/node-builtin-import -- a session path is joined on a sync path with no Effect runtime */
 import { join } from "node:path";
 import { DurableBridge, type HarnessCalls } from "./bridge.ts";
 import { type DelegatesConfig } from "./config.ts";
 import { RetryAttemptFailed, retryPromise, type RetryPolicy } from "./retry.ts";
-import { createDelegatesRegistry, type DelegatesTasks } from "./extensions.ts";
+import type { DelegatesTasks } from "./extensions.ts";
 import type { DefinitionCatalogue } from "../domain/definitions.ts";
 import { sweepRequests } from "../domain/orchestration/requests.ts";
 import type { RuntimeState, RuntimeStateMachine } from "./runtime-state.ts";
 import type { HostDefaults } from "../domain/orchestration/launch.ts";
-import { refusingSandbox } from "../domain/orchestration/workflow-section.ts";
-import type { ViewPort } from "../domain/view.ts";
 import type { CodemodeSandboxBase } from "@earendil-works/pi-codemode/portable";
 import { reasonOf, type LogSink } from "./log.ts";
 import type { McpHost, McpPresence } from "./mcp.ts";
@@ -85,8 +81,6 @@ export interface SessionRuntime {
     key: string,
   ): Promise<Readonly<T> | undefined>;
 }
-
-export type ReadOnlyRuntime = ViewPort & { readonly close: () => Promise<void> };
 
 /** A family token's definition carries `family: true`; a singleton token's does not. */
 export const isFamilyToken = <T extends JsonObject, I extends JsonValue>(
@@ -214,63 +208,6 @@ export const buildSessionRuntime = async (
   await sweepRequests(runtime);
   return runtime;
 };
-/**
- * The read-only viewer path: it opens an existing store, exposes only reads and
- * runs no task. The registry gets no session runtime, so it installs no run
- * tools: a viewer can read runs and cannot start or control one. The refused
- * `/delegates` reader opens it; `session.test.ts` proves reads succeed and
- * writes are refused.
- */
-export async function openReadOnlyRuntime(options: {
-  readonly storePath: string;
-  readonly models: Models;
-  /** Overrides the refusing sandbox in tests. */
-  readonly sandbox?: CodemodeSandboxBase;
-}): Promise<ReadOnlyRuntime> {
-  const storage = await openNodeSqliteStorage(options.storePath);
-  const skills = SkillsCatalogue.make();
-  const installed = createDelegatesRegistry({
-    admission: {
-      inspect: () => Promise.reject(new Error("a read-only viewer runs no task")),
-      caps: () => ({ laneCap: 0, sessionCeiling: 0 }),
-      pollMs: 1000,
-    },
-    skills,
-    sandbox: options.sandbox ?? refusingSandbox(),
-  });
-  const harness = await Harness.open(
-    storage,
-    {
-      models: options.models,
-      registry: installed.registry,
-      readOnly: true,
-    },
-    BACKGROUND_CONTEXT,
-  );
-  const snapshot = <T extends JsonObject, I extends JsonValue>(
-    token: SessionDocToken<T> | SessionDocFamilyToken<T, I>,
-    key?: string,
-  ): Promise<Readonly<T> | undefined> => {
-    if (isFamilyToken(token)) {
-      if (key === undefined) {
-        return Promise.reject(new Error("A family document token needs a key."));
-      }
-      return harness.snapshot(token, key, BACKGROUND_CONTEXT);
-    }
-    return harness.snapshot(token, BACKGROUND_CONTEXT);
-  };
-  return {
-    harness,
-    registry: installed.registry,
-    skills,
-    snapshot,
-    run: (operation) => operation(BACKGROUND_CONTEXT),
-    close: async () => {
-      await harness.close(BACKGROUND_CONTEXT);
-      await installed.sandbox.close();
-    },
-  };
-}
 
 /** A conversation id as the harness records it. */
 export type { ConversationId };

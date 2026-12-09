@@ -3,13 +3,16 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { assert, afterEach, it } from "@effect/vitest";
 import { jsonText, jsonValue } from "@ftrdotdev/pi-test-kit";
 import { join, makeDir, makeTempDir, readText, writeText } from "../../test-support/platform.ts";
-import { Array as EffectArray, Ref, String as EffectString } from "effect";
+import { Array as EffectArray, Effect, Ref, Schema, String as EffectString } from "effect";
 import { rejects, throws } from "../../test-support/assertions.ts";
 import { GateDoc, GateIndexDoc, gateKey } from "../domain/orchestration/gates.ts";
 import { RunDoc, RunIndexDoc } from "../domain/run-records.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
 import { waitFor } from "../../test-support/wait.ts";
-import { openReadOnlyRuntime, type SessionRuntime } from "../runtime/session.ts";
+import type { SessionRuntime } from "../runtime/session.ts";
+import { DurableHarness } from "../runtime/harness.ts";
+import { DurableBridge, HarnessClosed } from "../runtime/bridge.ts";
+import { openReadOnlyRuntime } from "../layers.ts";
 
 import type { LogLevel, LogSink } from "../runtime/log.ts";
 import { stubHostSource } from "../../test-support/stub-model-source.ts";
@@ -25,7 +28,7 @@ import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { defineAgent } from "../domain/definitions.ts";
 import { CODING_EXTENSION } from "../domain/names.ts";
 import { openTestSession } from "../../test-support/seams.ts";
-import type { SessionHandle } from "../runtime/handle.ts";
+import type { HandleAccessor } from "../runtime/handle.ts";
 import { handleFor } from "../../test-support/session-handle.ts";
 import { UsageDoc } from "@earendil-works/pi-durable";
 
@@ -537,7 +540,7 @@ it("the delegates command logs a viewer failure and still prints the registry", 
         approval: { gates: [{ name: "deploy", tools: ["bash"] }] },
       }),
     ],
-    session: Ref.makeUnsafe<SessionHandle | undefined>(handleFor(failing)),
+    session: Ref.makeUnsafe<HandleAccessor | undefined>(handleFor(failing)),
     log: () => sink,
   });
   const handler = stub.registrations.commandHandlers.get("delegates");
@@ -1195,14 +1198,24 @@ it("committed runs stay readable", async () => {
     models: new HostModelAdapter(stubHostSource()),
   });
   try {
-    const index = await viewer.snapshot(RunIndexDoc);
+    const index = await viewer.run(
+      Effect.flatMap(DurableHarness, (harness) => harness.snapshot(RunIndexDoc)),
+    );
     assert.ok(index?.runIds.includes(runId), jsonText(index?.runIds));
     await rejects(
-      viewer.harness.commit(async (tx) => {
-        const index = await tx.doc(RunIndexDoc);
-        index.runIds.push("run:forbidden");
-      }, BACKGROUND_CONTEXT),
-      (error: unknown) => error instanceof Error && error.name === "ReadOnlySession",
+      viewer.run(
+        Effect.flatMap(DurableBridge, (bridge) =>
+          Effect.flatMap(DurableHarness, (harness) =>
+            bridge.call((context) =>
+              harness.commit(async (tx) => {
+                const doc = await tx.doc(RunIndexDoc);
+                doc.runIds.push("run:forbidden");
+              }, context),
+            ),
+          ),
+        ),
+      ),
+      (error: unknown) => Schema.is(HarnessClosed)(error),
     );
   } finally {
     await viewer.close();

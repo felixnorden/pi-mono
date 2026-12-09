@@ -1,4 +1,4 @@
-/* oxlint-disable effecttsgo/async-function, effecttsgo/new-promise, effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-record -- imports no Effect module, so the Effect-native form is unavailable */
+/* oxlint-disable effecttsgo/async-function, effecttsgo/new-promise, effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-record -- a document double standing in for the Promise-shaped host API */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { JsonObject, Observer, WatchCall } from "@earendil-works/pi-durable";
 import type { Message } from "@earendil-works/pi-ai";
@@ -6,6 +6,7 @@ import type { SessionRuntime } from "../src/runtime/session.ts";
 import type { RetryPolicy } from "../src/runtime/retry.ts";
 import { nullLogSink, type LogSink } from "../src/runtime/log.ts";
 import type { Timers } from "../src/runtime/clock.ts";
+import { Effect } from "effect";
 import { makeSettleSignal } from "../src/domain/settlement.ts";
 
 /** The token shape the double reads: the address and, for a family, its key. */
@@ -122,7 +123,16 @@ export const fakeDocRuntime = (
         ? undefined
         : { context: async () => ({ messages: found.messages }) };
     },
-    snapshot: async (token: DocToken, key?: string | number) => snapshot(token, key),
+    /** The read path `DurableHarness.make` calls: a session doc, a family key or a conversation id. */
+    snapshot: async (
+      token: DocToken,
+      keyOrContext?: string | number | object,
+      _context?: object,
+    ) => {
+      const keyed = token.definition.family === true || token.definition.scope === "conversation";
+      const key = keyed ? (keyOrContext as string | number) : undefined;
+      return snapshot(token, key);
+    },
     observeDoc: async (
       token: DocToken,
       keyOrObserver: string | number | Observer<Readonly<JsonObject>>,
@@ -209,6 +219,12 @@ export const fakeDocRuntime = (
   };
   const runtime = {
     snapshot,
+    // `DurableHarness.make` crosses the runtime's bridge; this double runs the operation in place.
+    bridge: {
+      call: (operation: (context: typeof BACKGROUND_CONTEXT) => Promise<unknown>) =>
+        Effect.promise(() => operation(BACKGROUND_CONTEXT)),
+      closed: Effect.undefined,
+    },
     settle,
     now: options.now ?? (() => 0),
     log: options.log ?? nullLogSink,

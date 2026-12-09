@@ -32,7 +32,7 @@ import { nullLogSink } from "./runtime/log.ts";
 import { HostModelAdapter } from "./runtime/models.ts";
 import { type SessionRuntime } from "./runtime/session.ts";
 import { openTestSession, type TestSession } from "../test-support/seams.ts";
-import type { SessionHandle } from "./runtime/handle.ts";
+import type { HandleAccessor } from "./runtime/handle.ts";
 import { handleFor } from "../test-support/session-handle.ts";
 import { Ref } from "effect";
 
@@ -137,7 +137,7 @@ const withSession = <A, E, R>(
       );
       const stub = makeStubPi({ settings: { packages: [] } });
       registerDelegateTools(stub.api, {
-        session: Ref.makeUnsafe<SessionHandle | undefined>(handleFor(runtime)),
+        session: Ref.makeUnsafe<HandleAccessor | undefined>(handleFor(runtime)),
         catalogue: catalogue(),
         host,
         launchWaitMs: () => 10_000,

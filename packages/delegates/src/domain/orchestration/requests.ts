@@ -11,10 +11,10 @@ import {
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
 import { obj, str } from "@earendil-works/pi-schema";
-import { Array as EffectArray, Schema, String as EffectString, Option } from "effect";
+import { Array as EffectArray, Effect, Schema, String as EffectString, Option } from "effect";
 import type { SessionRuntime } from "../../runtime/session.ts";
 import { errorFields, type LogSink } from "../../runtime/log.ts";
-import type { ViewPort } from "../view.ts";
+import { DurableHarness } from "../../runtime/harness.ts";
 import { taskId as toTaskId } from "../ids.ts";
 import { ToolkitDoc } from "../toolkit.ts";
 import { declared, decode } from "../tool-schema.ts";
@@ -134,11 +134,6 @@ export const RequestIndexDoc = defineDoc<{ rows: RequestIndexRow[] } & JsonObjec
 /** The request id is the conversation and the call; it is stable across a wake and a resume. */
 export const requestKey = (conversationId: number, callId: string): string =>
   `${conversationId}:${callId}`;
-
-/** The document reads a request listing needs; live and read-only runtimes both satisfy it. */
-type SnapshotPort = Pick<ViewPort, "snapshot"> & { readonly now?: () => number };
-
-const clockOf = (runtime: SnapshotPort): number => (runtime.now ?? Date.now)();
 
 /**
  * The state a reader derives without a write: a pending record past its deadline
@@ -481,34 +476,31 @@ export const askTool = (log: LogSink): ToolRegistration =>
   });
 
 /** Every request record of one run, or of the whole session, oldest first. */
-export const requestRecords = async (
-  runtime: SnapshotPort,
+export const requestRecords = Effect.fn("requestRecords")(function* (
   runId?: string,
-): Promise<readonly RequestRecord[]> => {
-  const index = await runtime.snapshot(RequestIndexDoc);
+): Effect.fn.Return<readonly RequestRecord[], never, DurableHarness> {
+  const harness = yield* DurableHarness;
+  const index = yield* Effect.orDie(harness.snapshot(RequestIndexDoc));
   const rows = EffectArray.filter(
     index?.rows ?? [],
     (row) => runId === undefined || row.runId === runId,
   );
   const records: RequestRecord[] = [];
   for (const row of rows) {
-    const record = await runtime.snapshot(RequestDoc, row.key);
+    const record = yield* Effect.orDie(harness.snapshot(RequestDoc, row.key));
     if (record !== undefined) records.push(record);
   }
   return records.sort((left, right) => left.requestedAt - right.requestedAt);
-};
+});
 
 /** Pending requests of one run, or of the whole session, oldest first. */
-export const pendingRequests = async (
-  runtime: SnapshotPort,
+export const pendingRequests = Effect.fn("pendingRequests")(function* (
+  now: number,
   runId?: string,
-): Promise<readonly RequestRecord[]> => {
-  const now = clockOf(runtime);
-  return EffectArray.filter(
-    await requestRecords(runtime, runId),
-    (record) => requestState(record, now) === "pending",
-  );
-};
+): Effect.fn.Return<readonly RequestRecord[], never, DurableHarness> {
+  const records = yield* requestRecords(runId);
+  return EffectArray.filter(records, (record) => requestState(record, now) === "pending");
+});
 
 const answerRefusal = (message: string): InvalidRequestAnswer =>
   InvalidRequestAnswer.make({ message });

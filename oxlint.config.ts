@@ -175,7 +175,17 @@ export default defineConfig({
       // Only `async-function` stops at these paths. `new-promise` still applies:
       // a hand-built promise is a choice, a port's promise is not.
       files: [
-        "packages/delegates/src/domain/**",
+        "packages/delegates/src/domain/orchestration/gates.ts",
+        "packages/delegates/src/domain/orchestration/requests.ts",
+        "packages/delegates/src/domain/orchestration/fanout.ts",
+        "packages/delegates/src/domain/orchestration/launch.ts",
+        "packages/delegates/src/domain/orchestration/control.ts",
+        "packages/delegates/src/domain/orchestration/workflow.ts",
+        "packages/delegates/src/domain/run-records.ts",
+        "packages/delegates/src/domain/settlement.ts",
+        "packages/delegates/src/domain/toolkit.ts",
+        "packages/delegates/src/domain/toolkit.test.ts",
+        "packages/delegates/src/domain/orchestration/workflow-section.test.ts",
         "packages/delegates/src/runtime/**",
         "packages/delegates/src/layers.ts",
         "packages/delegates/test-support/**",

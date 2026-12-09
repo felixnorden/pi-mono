@@ -3,6 +3,7 @@ import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { ConversationId, Task, TaskOptions, Tx } from "@earendil-works/pi-durable";
 import { Array as EffectArray, Effect, Match, Schema } from "effect";
 import type { SessionRuntime } from "../../runtime/session.ts";
+import { DurableHarness } from "../../runtime/harness.ts";
 import { requestId } from "../../runtime/bridge.ts";
 import {
   AgentDefinition,
@@ -310,7 +311,11 @@ const finish = async (
     await runtime.run((context) => runtime.harness.abortTask(toTaskId(taskId), context));
     await runtime.run((context) => runtime.harness.waitForTask(toTaskId(taskId), context));
   }
-  const view = await viewRun(runId, runtime);
+  const view = await Effect.runPromise(
+    viewRun(runId, runtime).pipe(
+      Effect.provideService(DurableHarness, DurableHarness.make(runtime.harness, runtime.bridge)),
+    ),
+  );
   // The caller keeps a run id for an unfinished run, so its settlement must reach it.
   if (!isTerminalStatus(view.status)) await recordNoticePending(runtime, runId);
   return { view, text: textFor(view) };
@@ -376,7 +381,14 @@ const afterClaim = async (
       Math.min(deps.waitMs > 0 ? deps.waitMs : DETACHED_ADMIT_MS, DETACHED_ADMIT_MS),
     );
   }
-  const view = await viewRun(runId, deps.runtime);
+  const view = await Effect.runPromise(
+    viewRun(runId, deps.runtime).pipe(
+      Effect.provideService(
+        DurableHarness,
+        DurableHarness.make(deps.runtime.harness, deps.runtime.bridge),
+      ),
+    ),
+  );
   return { view, text: textFor(view) };
 };
 

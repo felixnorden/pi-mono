@@ -28,9 +28,9 @@ import {
 import { RunDoc } from "../run-records.ts";
 import { viewRun } from "../view.ts";
 import { HostModelAdapter } from "../../runtime/models.ts";
-import { countingRuntime } from "../../../test-support/counting-runtime.ts";
+import { countingHarness } from "../../../test-support/counting-runtime.ts";
 import { type SessionIdentity } from "../../runtime/session.ts";
-import { openTestSession } from "../../../test-support/seams.ts";
+import { openTestSession, runIn } from "../../../test-support/seams.ts";
 
 const host: HostDefaults = {
   model: { provider: "stub", modelId: "stub-1" },
@@ -410,11 +410,11 @@ it("pending gates are visible from the view", async () => {
   const runtime = await openRuntime(true);
   try {
     const view = await parkedRun(runtime);
-    const gates = await pendingGates(runtime);
+    const gates = await runIn(runtime, pendingGates());
     assert.strictEqual(gates.length, 1);
     assert.strictEqual(gates[0]?.runId, view.runId);
     assert.strictEqual(gates[0]?.gate, "deploy");
-    const viewed = await viewRun(view.runId, runtime);
+    const viewed = await runIn(runtime, viewRun(view.runId, runtime));
     assert.deepStrictEqual(viewed.gates, ["deploy"]);
   } finally {
     await runtime.close();
@@ -450,7 +450,7 @@ it("only the child at a gate is reported waiting", async () => {
     const pending = await waitForGateTasks(runtime, gateKey(result.view.runId, "deploy"), 1);
     assert.deepStrictEqual(pending.childRunIds, [`${result.view.runId}:child:0`]);
 
-    const viewed = await viewRun(result.view.runId, runtime);
+    const viewed = await runIn(runtime, viewRun(result.view.runId, runtime));
     assert.deepStrictEqual(
       EffectArray.map(viewed.children, (child) => child.status),
       ["waiting", "running"],
@@ -683,10 +683,14 @@ it("a denial without an answer ends the run denied", async () => {
 });
 
 it("a gate query ignores other runs' keys", async () => {
-  const runtime = await openTestSession({
-    identity: await identityFor(),
-    models: new HostModelAdapter(stubHostSource()),
-  });
+  const counted = countingHarness();
+  const runtime = await openTestSession(
+    {
+      identity: await identityFor(),
+      models: new HostModelAdapter(stubHostSource()),
+    },
+    { harness: counted.layer },
+  );
   try {
     const seeds = [
       { key: gateKey("run:a", "approve-deploy"), runId: "run:a", gate: "approve-deploy" },
@@ -701,8 +705,7 @@ it("a gate query ignores other runs' keys", async () => {
       }
     }, BACKGROUND_CONTEXT);
 
-    const counted = countingRuntime(runtime);
-    const records = await gateRecords(counted.runtime, "run:a");
+    const records = await runIn(runtime, gateRecords("run:a"));
     assert.deepStrictEqual(
       EffectArray.map(records, (record) => record.gate),
       ["approve-deploy"],

@@ -207,17 +207,25 @@ it("a failed check retries on its own policy before the backstop", async () => {
   let failures = 1;
   const runtime = new Proxy(fake.runtime, {
     get(target, property) {
-      if (property === "snapshot") {
-        return (token: unknown, key?: string) => {
-          if (failures > 0) {
-            failures -= 1;
-            return Promise.reject(new Error("read failed"));
-          }
-          return (target.snapshot as (doc: unknown, docKey?: string) => Promise<unknown>)(
-            token,
-            key,
-          );
-        };
+      if (property === "harness") {
+        const harness = target.harness;
+        return new Proxy(harness, {
+          get(source, member) {
+            if (member === "snapshot") {
+              return (...args: readonly unknown[]) => {
+                if (failures > 0) {
+                  failures -= 1;
+                  return Promise.reject(new Error("read failed"));
+                }
+                return (source.snapshot as (...rest: readonly unknown[]) => Promise<unknown>)(
+                  ...args,
+                );
+              };
+            }
+            const value = Reflect.get(source, member, source) as unknown;
+            return typeof value === "function" ? value.bind(source) : value;
+          },
+        });
       }
       const value = Reflect.get(target, property, target) as unknown;
       return typeof value === "function" ? value.bind(target) : value;

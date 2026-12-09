@@ -34,14 +34,10 @@ import {
   type McpHost,
 } from "./mcp.ts";
 import { HostModelAdapter } from "./models.ts";
-import {
-  openReadOnlyRuntime,
-  storePathFor,
-  type SessionIdentity,
-  type SessionRuntime,
-} from "./session.ts";
+import { storePathFor, type SessionIdentity, type SessionRuntime } from "./session.ts";
+import { openReadOnlyRuntime } from "../layers.ts";
 import { systemTimers, type Timers } from "./clock.ts";
-import { openTestSession, type TestSession } from "../../test-support/seams.ts";
+import { openTestSession, runIn, type TestSession } from "../../test-support/seams.ts";
 
 /** A workspace with an agent directory and a project directory, both under one temp root. */
 const tempWorkspace = async (options: {
@@ -1234,7 +1230,7 @@ it("the document records expanded names, not the pattern", async () => {
       runtime.harness.snapshot(AgentDoc, result.view.conversationId as never, context),
     );
     assert.deepStrictEqual(agent?.tools, ["mcp__demo__echo", "mcp__demo__add"]);
-    const viewed = await viewRun(result.view.runId, runtime);
+    const viewed = await runIn(runtime, viewRun(result.view.runId, runtime));
     assert.deepStrictEqual(viewed.missing, []);
   } finally {
     await runtime.close();
@@ -1249,7 +1245,7 @@ it("a viewer does not report MCP names missing", async () => {
     models: models(),
   });
   try {
-    const view = await viewSession(viewer);
+    const view = await viewer.run(viewSession(viewer));
     const run = Option.getOrUndefined(
       EffectArray.findFirst(view.runs, (entry) => entry.runId === result.view.runId),
     );

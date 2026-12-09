@@ -1,9 +1,10 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { MODEL_THINKING_LEVELS } from "@earendil-works/pi-ai/providers/model-schema";
 import { arr, lit, num, obj, oneOf, opt, str, union, type Static } from "@earendil-works/pi-schema";
-import { Array as EffectArray, Option, Predicate, Ref, Result, Schema } from "effect";
+import { Array as EffectArray, Effect, Option, Predicate, Ref, Result, Schema } from "effect";
 import type { SessionRuntime } from "../runtime/session.ts";
-import type { SessionHandle } from "../runtime/handle.ts";
+import { DurableHarness } from "../runtime/harness.ts";
+import type { HandleAccessor } from "../runtime/handle.ts";
 import {
   detachedPart,
   failurePart,
@@ -41,7 +42,7 @@ import { control, decodeControl } from "../domain/orchestration/control.ts";
 
 export interface ToolDeps {
   /** The current handle: one read per call, so a reload's fresh runtime replaces the previous one. */
-  readonly session: Ref.Ref<SessionHandle | undefined>;
+  readonly session: Ref.Ref<HandleAccessor | undefined>;
   readonly catalogue: DefinitionCatalogue;
   readonly host: HostDefaults;
   readonly launchWaitMs: () => number;
@@ -369,6 +370,17 @@ const currentRuntime = (deps: ToolDeps): SessionRuntime => {
   return handle.runtime;
 };
 
+/** The status tool's one crossing: read through the harness service, not the promise accessor. */
+const readThrough = <A>(
+  runtime: SessionRuntime,
+  effect: Effect.Effect<A, never, DurableHarness>,
+): Promise<A> =>
+  Effect.runPromise(
+    effect.pipe(
+      Effect.provideService(DurableHarness, DurableHarness.make(runtime.harness, runtime.bridge)),
+    ),
+  );
+
 export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void => {
   pi.registerTool({
     name: "delegate_launch",
@@ -517,23 +529,26 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
             };
           }
           const gateRunId = doc.gateRunId === "" ? params.run : doc.gateRunId;
-          const gateList = await gateRecords(runtime, gateRunId);
-          const run = await viewRun(params.run, runtime, {
-            gateNamesByRun: gateNamesFor(
-              EffectArray.filter(gateList, (gate) => gate.status === "pending"),
-            ),
-            resolver: resolverFor({
-              registry: runtime.registry.snapshot(),
-              skills: runtime.skills,
-              presence: runtime.mcpPresence,
+          const gateList = await readThrough(runtime, gateRecords(gateRunId));
+          const run = await readThrough(
+            runtime,
+            viewRun(params.run, runtime, {
+              gateNamesByRun: gateNamesFor(
+                EffectArray.filter(gateList, (gate) => gate.status === "pending"),
+              ),
+              resolver: resolverFor({
+                registry: runtime.registry.snapshot(),
+                skills: runtime.skills,
+                presence: runtime.mcpPresence,
+              }),
             }),
-          });
+          );
           const review = await runtime.snapshot(ReviewDoc, params.run);
           const view: SessionView = {
             runs: [run],
             lanes: [],
             gates: gateList,
-            requests: await requestRecords(runtime, gateRunId),
+            requests: await readThrough(runtime, requestRecords(gateRunId)),
             reviews: review === undefined ? [] : [review],
           };
           return {
@@ -541,7 +556,8 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
             details: view,
           };
         }
-        const session = await viewSession(currentRuntime(deps));
+        const current = currentRuntime(deps);
+        const session = await readThrough(current, viewSession(current));
         const runs =
           params.lane === undefined
             ? session.runs

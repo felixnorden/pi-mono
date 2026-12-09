@@ -1,4 +1,15 @@
+import type { JsonValue } from "@earendil-works/chord/json";
+import type {
+  ConversationDocToken,
+  ConversationId,
+  JsonObject,
+  SessionDocFamilyToken,
+  SessionDocToken,
+} from "@earendil-works/pi-durable";
 import { Array as EffectArray, Effect, Layer } from "effect";
+import { DurableBridge, type HarnessClosed, type HarnessFailure } from "../src/runtime/bridge.ts";
+import { DurableHarness } from "../src/runtime/harness.ts";
+import { SessionCore } from "../src/runtime/handle.ts";
 import type { SessionRuntime } from "../src/runtime/session.ts";
 
 export interface SnapshotRead {
@@ -8,6 +19,94 @@ export interface SnapshotRead {
   readonly key?: string;
 }
 
+type HarnessError = HarnessClosed | HarnessFailure;
+
+const isConversationToken = <T extends JsonObject>(
+  token: SessionDocToken<T> | SessionDocFamilyToken<T, JsonValue> | ConversationDocToken<T>,
+): token is ConversationDocToken<T> => token.definition.scope === "conversation";
+
+const isSessionFamilyToken = <T extends JsonObject, I extends JsonValue>(
+  token: SessionDocToken<T> | SessionDocFamilyToken<T, I>,
+): token is SessionDocFamilyToken<T, I> => "family" in token.definition;
+
+/** Records one read by kind and, when a family names it, by key. */
+const recordRead = (
+  reads: SnapshotRead[],
+  token: { readonly definition: { readonly kind: string } },
+  key?: string | number,
+): void => {
+  reads.push(
+    typeof key === "string"
+      ? { kind: token.definition.kind, key }
+      : { kind: token.definition.kind },
+  );
+};
+
+const countOf =
+  (reads: readonly SnapshotRead[]) =>
+  (kind: string, key?: string): number =>
+    EffectArray.filter(
+      reads,
+      (read) => read.kind === kind && (key === undefined || read.key === key),
+    ).length;
+
+export interface CountingHarness {
+  /** Replaces the graph's harness binding; built after `SessionCore` and the bridge. */
+  readonly layer: Layer.Layer<DurableHarness, never, SessionCore | DurableBridge>;
+  readonly reads: readonly SnapshotRead[];
+  /** Reads of one kind, and of one key when given. */
+  count(kind: string, key?: string): number;
+}
+
+/** A spy layer: records every snapshot kind and key, then delegates to the real service. */
+export const countingHarness = (): CountingHarness => {
+  const reads: SnapshotRead[] = [];
+  const layer = Layer.effect(
+    DurableHarness,
+    Effect.gen(function* () {
+      const core = yield* SessionCore;
+      const bridge = yield* DurableBridge;
+      const real = DurableHarness.make(core.harness, bridge);
+      function snapshot<T extends JsonObject>(
+        token: SessionDocToken<T>,
+      ): Effect.Effect<Readonly<T> | undefined, HarnessError>;
+      function snapshot<T extends JsonObject, I extends JsonValue>(
+        token: SessionDocFamilyToken<T, I>,
+        key: string,
+      ): Effect.Effect<Readonly<T> | undefined, HarnessError>;
+      function snapshot<T extends JsonObject>(
+        token: ConversationDocToken<T>,
+        conversationId: ConversationId,
+      ): Effect.Effect<Readonly<T> | undefined, HarnessError>;
+      function snapshot<T extends JsonObject, I extends JsonValue>(
+        token: SessionDocToken<T> | SessionDocFamilyToken<T, I> | ConversationDocToken<T>,
+        keyOrConversation?: string | ConversationId,
+      ): Effect.Effect<Readonly<T> | undefined, HarnessError> {
+        recordRead(reads, token, keyOrConversation);
+        if (isConversationToken(token)) {
+          const conversationId =
+            typeof keyOrConversation === "number" ? keyOrConversation : undefined;
+          if (conversationId === undefined) {
+            return Effect.die(
+              new Error("A conversation document token needs its conversation id."),
+            );
+          }
+          return real.snapshot(token, conversationId);
+        }
+        if (isSessionFamilyToken(token)) {
+          if (typeof keyOrConversation !== "string") {
+            return Effect.die(new Error("A family document token needs a key."));
+          }
+          return real.snapshot(token, keyOrConversation);
+        }
+        return real.snapshot(token);
+      }
+      return DurableHarness.of({ ...real, snapshot });
+    }),
+  );
+  return { layer, reads, count: countOf(reads) };
+};
+
 export interface CountingRuntime {
   readonly runtime: SessionRuntime;
   readonly reads: readonly SnapshotRead[];
@@ -15,39 +114,52 @@ export interface CountingRuntime {
   count(kind: string, key?: string): number;
 }
 
-type SnapshotToken = { readonly definition: { readonly kind: string } };
+/** The raw `Harness.snapshot` overloads, as one call the proxy can forward. */
+type SnapshotCall = (...args: readonly unknown[]) => Promise<unknown>;
 
-/** Wraps a runtime and records every snapshot read by token kind and key. */
+/**
+ * A runtime whose harness and promise accessor record every snapshot read, for
+ * the fixtures that drive promise-land production code (a tool, the inspector,
+ * a control action). It cannot use the spy layer: those crossings build the
+ * service from the runtime's own `harness` and `bridge`, so the recording sits
+ * on the runtime value they read.
+ */
 export const countingRuntime = (runtime: SessionRuntime): CountingRuntime => {
   const reads: SnapshotRead[] = [];
-  const proxy = new Proxy(runtime, {
+  const harness = new Proxy(runtime.harness, {
     get(target, property) {
       if (property === "snapshot") {
-        return (token: SnapshotToken, key?: string) => {
-          reads.push(
-            key === undefined
-              ? { kind: token.definition.kind }
-              : { kind: token.definition.kind, key },
+        return (...args: readonly unknown[]) => {
+          recordRead(
+            reads,
+            args[0] as { readonly definition: { readonly kind: string } },
+            typeof args[1] === "string" ? args[1] : undefined,
           );
-          return (target.snapshot as (doc: unknown, docKey?: string) => Promise<unknown>)(
-            token,
-            key,
-          );
+          return (target.snapshot as SnapshotCall)(...args);
         };
       }
       const value = Reflect.get(target, property, target) as unknown;
       return typeof value === "function" ? value.bind(target) : value;
     },
   });
-  return {
-    runtime: proxy,
-    reads,
-    count: (kind, key) =>
-      EffectArray.filter(
-        reads,
-        (read) => read.kind === kind && (key === undefined || read.key === key),
-      ).length,
-  };
+  const proxied = new Proxy(runtime, {
+    get(target, property) {
+      if (property === "harness") return harness;
+      if (property === "snapshot") {
+        return (token: { readonly definition: { readonly kind: string } }, key?: unknown) => {
+          recordRead(
+            reads,
+            token,
+            typeof key === "string" || typeof key === "number" ? key : undefined,
+          );
+          return (target.snapshot as SnapshotCall)(token, key);
+        };
+      }
+      const value = Reflect.get(target, property, target) as unknown;
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  return { runtime: proxied, reads, count: countOf(reads) };
 };
 
 export interface CountingLayer {

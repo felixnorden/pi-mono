@@ -1,14 +1,6 @@
-import type { Context } from "@earendil-works/chord/context";
-import type { JsonValue } from "@earendil-works/chord/json";
-import type {
-  Harness,
-  JsonObject,
-  Registry,
-  SessionDocFamilyToken,
-  SessionDocToken,
-} from "@earendil-works/pi-durable";
+import type { Registry } from "@earendil-works/pi-durable";
 import { AgentDoc, type TaskRecord } from "@earendil-works/pi-durable";
-import { Array as EffectArray, Match, Schema } from "effect";
+import { Array as EffectArray, Effect, Match, Schema } from "effect";
 import {
   answerText,
   resolverFor,
@@ -28,31 +20,23 @@ import {
   RequestRecord,
 } from "./orchestration/requests.ts";
 import { ReviewDoc, ReviewRecord } from "./orchestration/review.ts";
+import { DurableHarness } from "../runtime/harness.ts";
 import type { McpPresence } from "../runtime/mcp.ts";
 import { conversationId as toConversationId, taskId as toTaskId } from "./ids.ts";
 import { Execution, FailureFact } from "./failure.ts";
 
 /**
- * Everything a listing reads. A live session and the read-only viewer both
- * satisfy it, so one listing path serves both.
+ * Everything a listing reads as a value. A live session and the read-only
+ * viewer both satisfy it, so one listing path serves both. The harness arrives
+ * as a service, so the port holds only values and one clock.
  */
 export interface ViewPort {
-  readonly harness: Harness;
   readonly registry: Registry;
   readonly skills: SkillsCatalogue["Service"];
   /** The live runtime's MCP presence; absent in a viewer, which connects to nothing. */
   readonly mcpPresence?: McpPresence;
   /** The clock a derived deadline reads; a viewer without one falls back to the wall clock. */
   readonly now?: () => number;
-  snapshot<T extends JsonObject>(token: SessionDocToken<T>): Promise<Readonly<T> | undefined>;
-  snapshot<T extends JsonObject, I extends JsonValue>(
-    token: SessionDocFamilyToken<T, I>,
-    key: string,
-  ): Promise<Readonly<T> | undefined>;
-  readonly run: <A>(
-    operation: (context: Context) => Promise<A>,
-    signal?: AbortSignal,
-  ) => Promise<A>;
 }
 
 export const RunStatus = Schema.Literals([
@@ -269,42 +253,39 @@ export const viewOf = (input: {
 };
 
 /** The declared skill names of a child's toolkit document. */
-export const declaredSkills = async (
-  runtime: ViewPort,
+export const declaredSkills = Effect.fn("declaredSkills")(function* (
   childId: number | null | undefined,
-): Promise<readonly string[]> => {
+): Effect.fn.Return<readonly string[], never, DurableHarness> {
   if (childId === null || childId === undefined) return [];
-  const toolkit = await runtime.run((context) =>
-    runtime.harness.snapshot(ToolkitDoc, toConversationId(childId), context),
-  );
+  const harness = yield* DurableHarness;
+  const toolkit = yield* Effect.orDie(harness.snapshot(ToolkitDoc, toConversationId(childId)));
   return toolkit?.skills ?? [];
-};
+});
 
-const childView = async (
-  runtime: ViewPort,
+const childView = Effect.fnUntraced(function* (
   runId: string,
   index: number,
   gateNames: readonly string[],
   resolver: ToolkitResolver,
-): Promise<{ readonly child: ChildView; readonly missing: readonly string[] }> => {
-  const doc = await runtime.snapshot(RunDoc, runId);
+): Effect.fn.Return<
+  { readonly child: ChildView; readonly missing: readonly string[] },
+  never,
+  DurableHarness
+> {
+  const harness = yield* DurableHarness;
+  const doc = yield* Effect.orDie(harness.snapshot(RunDoc, runId));
   const taskNumber = doc?.taskId;
   const task =
     taskNumber === null || taskNumber === undefined
       ? undefined
-      : await runtime.run((context) => runtime.harness.getTask(toTaskId(taskNumber), context));
+      : yield* Effect.orDie(harness.getTask(toTaskId(taskNumber)));
   const childNumber = doc?.childConversationId;
   const agent =
     childNumber === null || childNumber === undefined
       ? undefined
-      : await runtime.run((context) =>
-          runtime.harness.snapshot(AgentDoc, toConversationId(childNumber), context),
-        );
-  const missing = resolveStoredToolkit(
-    agent,
-    resolver,
-    await declaredSkills(runtime, doc?.childConversationId),
-  ).missing;
+      : yield* Effect.orDie(harness.snapshot(AgentDoc, toConversationId(childNumber)));
+  const declared = yield* declaredSkills(doc?.childConversationId);
+  const missing = resolveStoredToolkit(agent, resolver, declared).missing;
   const recorded = statusOf(task);
   const status: RunStatus = gateNames.length > 0 && recorded === "running" ? "waiting" : recorded;
   const result = resultOf(task);
@@ -323,7 +304,7 @@ const childView = async (
     },
     missing,
   };
-};
+});
 
 /** Gate names by owner run and by each child run, read once per view. */
 export const gateNamesFor = (
@@ -347,39 +328,42 @@ export interface ViewShared {
   readonly resolver: ToolkitResolver;
 }
 
-export const viewRun = async (
+export const viewRun = Effect.fn("viewRun")(function* (
   runId: string,
   runtime: ViewPort,
   shared?: ViewShared,
-): Promise<RunView> => {
-  const doc = await runtime.snapshot(RunDoc, runId);
+): Effect.fn.Return<RunView, never, DurableHarness> {
+  const harness = yield* DurableHarness;
+  const doc = yield* Effect.orDie(harness.snapshot(RunDoc, runId));
   if (doc === undefined) throw new Error(`Run ${runId} not found.`);
   const taskNumber = doc.taskId;
   const task =
-    taskNumber === null
-      ? undefined
-      : await runtime.run((context) => runtime.harness.getTask(toTaskId(taskNumber), context));
+    taskNumber === null ? undefined : yield* Effect.orDie(harness.getTask(toTaskId(taskNumber)));
   const gateRunId = doc.gateRunId === undefined || doc.gateRunId === "" ? runId : doc.gateRunId;
-  const sharedData: ViewShared = shared ?? {
-    gateNamesByRun: gateNamesFor(await pendingGates(runtime, gateRunId)),
-    resolver: resolverFor({
-      registry: runtime.registry.snapshot(),
-      skills: runtime.skills,
-      ...(runtime.mcpPresence === undefined ? {} : { presence: runtime.mcpPresence }),
-    }),
-  };
+  let sharedData: ViewShared;
+  if (shared !== undefined) {
+    sharedData = shared;
+  } else {
+    const pending = yield* pendingGates(gateRunId);
+    sharedData = {
+      gateNamesByRun: gateNamesFor(pending),
+      resolver: resolverFor({
+        registry: runtime.registry.snapshot(),
+        skills: runtime.skills,
+        ...(runtime.mcpPresence === undefined ? {} : { presence: runtime.mcpPresence }),
+      }),
+    };
+  }
   const gates = sharedData.gateNamesByRun.get(gateRunId) ?? [];
-  const requests = EffectArray.map(
-    await pendingRequests(runtime, gateRunId),
-    (record) => record.requestId,
-  );
+  const now = (runtime.now ?? Date.now)();
+  const pending = yield* pendingRequests(now, gateRunId);
+  const requests = EffectArray.map(pending, (record) => record.requestId);
 
   if (doc.childRunIds.length > 0) {
     const children: ChildView[] = [];
     const missing: string[] = [];
     for (const [index, childRunId] of doc.childRunIds.entries()) {
-      const child = await childView(
-        runtime,
+      const child = yield* childView(
         childRunId,
         index,
         sharedData.gateNamesByRun.get(childRunId) ?? [],
@@ -411,14 +395,9 @@ export const viewRun = async (
   const agent =
     childNumber === null
       ? undefined
-      : await runtime.run((context) =>
-          runtime.harness.snapshot(AgentDoc, toConversationId(childNumber), context),
-        );
-  const missing = resolveStoredToolkit(
-    agent,
-    sharedData.resolver,
-    await declaredSkills(runtime, doc.childConversationId),
-  ).missing;
+      : yield* Effect.orDie(harness.snapshot(AgentDoc, toConversationId(childNumber)));
+  const declared = yield* declaredSkills(doc.childConversationId);
+  const missing = resolveStoredToolkit(agent, sharedData.resolver, declared).missing;
   return viewOf({
     runId,
     definition: doc.definition,
@@ -435,7 +414,7 @@ export const viewRun = async (
     maxTurns: doc.maxTurns,
     failure: doc.failure,
   });
-};
+});
 
 export const laneViews = (runs: readonly RunView[]): readonly LaneView[] => {
   const lanes = new Map<string, { running: number; queued: number; answered: number }>();
@@ -456,8 +435,11 @@ export const laneViews = (runs: readonly RunView[]): readonly LaneView[] => {
 /** A session view lists the newest runs; the count of the rest is `omitted`. */
 export const STATUS_RUN_LIMIT = 50;
 
-export const viewSession = async (runtime: ViewPort): Promise<SessionView> => {
-  const index = await runtime.snapshot(RunIndexDoc);
+export const viewSession = Effect.fn("viewSession")(function* (
+  runtime: ViewPort,
+): Effect.fn.Return<SessionView, never, DurableHarness> {
+  const harness = yield* DurableHarness;
+  const index = yield* Effect.orDie(harness.snapshot(RunIndexDoc));
   const runIds = index?.runIds ?? [];
   // The index is in creation order, so the tail is the newest.
   const selected = runIds.slice(-STATUS_RUN_LIMIT);
@@ -469,27 +451,29 @@ export const viewSession = async (runtime: ViewPort): Promise<SessionView> => {
     skills: runtime.skills,
     ...(runtime.mcpPresence === undefined ? {} : { presence: runtime.mcpPresence }),
   });
-  const pending = await pendingGates(runtime);
+  const pending = yield* pendingGates();
   const shared: ViewShared = { gateNamesByRun: gateNamesFor(pending), resolver };
   const runs: RunView[] = [];
   const reviews: ReviewRecord[] = [];
   for (const runId of selected) {
     // A scripted child or a scripted group is nested under its parent run, not listed beside it.
-    const doc = await runtime.snapshot(RunDoc, runId);
+    const doc = yield* Effect.orDie(harness.snapshot(RunDoc, runId));
     if (doc === undefined || doc.parentRunId !== null) continue;
-    runs.push(await viewRun(runId, runtime, shared));
-    const review = await runtime.snapshot(ReviewDoc, runId);
+    const row = yield* viewRun(runId, runtime, shared);
+    runs.push(row);
+    const review = yield* Effect.orDie(harness.snapshot(ReviewDoc, runId));
     if (review !== undefined) reviews.push(review);
   }
+  const requests = yield* requestRecords();
   return {
     runs,
     lanes: laneViews(runs),
     gates: pending,
-    requests: await requestRecords(runtime),
+    requests,
     reviews,
     omitted,
   };
-};
+});
 
 /** The text of a child's answer, for callers that read the transcript directly. */
 export { answerText };

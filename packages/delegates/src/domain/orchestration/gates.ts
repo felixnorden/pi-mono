@@ -11,9 +11,16 @@ import {
   type Tx,
 } from "@earendil-works/pi-durable";
 import { obj, oneOf, opt, str } from "@earendil-works/pi-schema";
-import { Array as EffectArray, Predicate, Schema, String as EffectString, Option } from "effect";
+import {
+  Array as EffectArray,
+  Effect,
+  Predicate,
+  Schema,
+  String as EffectString,
+  Option,
+} from "effect";
 import type { SessionRuntime } from "../../runtime/session.ts";
-import type { ViewPort } from "../view.ts";
+import { DurableHarness } from "../../runtime/harness.ts";
 import { ToolkitDoc, type ApprovalRule } from "../toolkit.ts";
 import { taskId as toTaskId } from "../ids.ts";
 
@@ -337,15 +344,12 @@ export const decideGate = async (
   return { record, deliveredTaskIds, endedTaskIds };
 };
 
-/** The document reads a gate listing needs; live and read-only runtimes both satisfy it. */
-type SnapshotPort = Pick<ViewPort, "snapshot">;
-
 /** Every gate record of one run, or of the whole session. */
-export const gateRecords = async (
-  runtime: SnapshotPort,
+export const gateRecords = Effect.fn("gateRecords")(function* (
   runId?: string,
-): Promise<readonly GateRecord[]> => {
-  const index = await runtime.snapshot(GateIndexDoc);
+): Effect.fn.Return<readonly GateRecord[], never, DurableHarness> {
+  const harness = yield* DurableHarness;
+  const index = yield* Effect.orDie(harness.snapshot(GateIndexDoc));
   const prefix = runId === undefined ? undefined : `${runId}:`;
   const keys = EffectArray.filter(
     index?.keys ?? [],
@@ -353,16 +357,17 @@ export const gateRecords = async (
   );
   const gates: GateRecord[] = [];
   for (const key of keys) {
-    const record = await runtime.snapshot(GateDoc, key);
+    const record = yield* Effect.orDie(harness.snapshot(GateDoc, key));
     if (record === undefined) continue;
     gates.push(record);
   }
   return gates;
-};
+});
 
 /** Pending gates of one run, or of the whole session. */
-export const pendingGates = async (
-  runtime: SnapshotPort,
+export const pendingGates = Effect.fn("pendingGates")(function* (
   runId?: string,
-): Promise<readonly GateRecord[]> =>
-  EffectArray.filter(await gateRecords(runtime, runId), (record) => record.status === "pending");
+): Effect.fn.Return<readonly GateRecord[], never, DurableHarness> {
+  const records = yield* gateRecords(runId);
+  return EffectArray.filter(records, (record) => record.status === "pending");
+});

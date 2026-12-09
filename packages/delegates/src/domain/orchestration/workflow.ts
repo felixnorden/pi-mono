@@ -19,9 +19,10 @@ import {
   Schema,
   Option,
 } from "effect";
-import type { SessionHandle } from "../../runtime/handle.ts";
+import type { HandleAccessor } from "../../runtime/handle.ts";
 import { SessionRuntimeTag } from "../../runtime/session-tag.ts";
 import type { SessionRuntime } from "../../runtime/session.ts";
+import { DurableHarness } from "../../runtime/harness.ts";
 import { requestId } from "../../runtime/bridge.ts";
 import { DefinitionNotFound, type AgentDefinition } from "../definitions.ts";
 import { RUN_TOOL_NAMES, RUNS_EXTENSION } from "../names.ts";
@@ -266,7 +267,11 @@ const budgetFor = (
   });
 
 const childOutcome = async (runtime: SessionRuntime, runId: string): Promise<ChildOutcome> => {
-  const view = await viewRun(runId, runtime);
+  const view = await Effect.runPromise(
+    viewRun(runId, runtime).pipe(
+      Effect.provideService(DurableHarness, DurableHarness.make(runtime.harness, runtime.bridge)),
+    ),
+  );
   return { run: runId, answer: view.answer ?? "", status: view.status };
 };
 
@@ -448,7 +453,11 @@ const launchGroup = async (
 };
 
 const laneView = async (runtime: SessionRuntime, name: string) => {
-  const view = await viewSession(runtime);
+  const view = await Effect.runPromise(
+    viewSession(runtime).pipe(
+      Effect.provideService(DurableHarness, DurableHarness.make(runtime.harness, runtime.bridge)),
+    ),
+  );
   return (
     Option.getOrUndefined(EffectArray.findFirst(view.lanes, (lane) => lane.name === name)) ?? {
       name,
@@ -586,13 +595,13 @@ const workflowMethods = (runtime: SessionRuntime): WorkflowService["Service"] =>
  * entry point: the graph already built the layer, so a call only yields it.
  */
 const call = <A>(
-  current: Ref.Ref<SessionHandle | undefined>,
+  current: Ref.Ref<HandleAccessor | undefined>,
   use: (service: WorkflowService["Service"]) => Effect.Effect<A, WorkflowError>,
 ): Effect.Effect<A, WorkflowError> => {
   // The same failure as before: a synchronous throw with the identical message,
   // so the tool payload stays byte-identical.
   const handle = Ref.getUnsafe(current);
-  if (handle === undefined) {
+  if (handle?.run === undefined) {
     throw new Error("The delegation runtime is not ready; start a session first.");
   }
   return handle.run(Effect.flatMap(WorkflowService, use));
@@ -663,7 +672,7 @@ const runTool = <T, J = unknown>(options: {
 
 /** The eight script tools over the service, each call entering the live handle. */
 export const runTools = (
-  current: Ref.Ref<SessionHandle | undefined>,
+  current: Ref.Ref<HandleAccessor | undefined>,
 ): readonly ToolRegistration[] => [
   runTool({
     name: "launch",
@@ -771,7 +780,7 @@ export const runTools = (
 ];
 
 /** The `runs` extension: the namespace, the script section and, in a session runtime, the tools. */
-export const createRunsExtension = (session?: Ref.Ref<SessionHandle | undefined>): Extension =>
+export const createRunsExtension = (session?: Ref.Ref<HandleAccessor | undefined>): Extension =>
   defineExtension({
     name: RUNS_EXTENSION,
     namespace: {

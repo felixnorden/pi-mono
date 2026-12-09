@@ -1,8 +1,8 @@
 import type { JsonValue } from "@earendil-works/chord/json";
 import type {
+  Conversation,
   ConversationDocToken,
   ConversationId,
-  ConversationRecord,
   Harness,
   HarnessInspection,
   JsonObject,
@@ -58,7 +58,7 @@ export class DurableHarness extends EffectContext.Service<
     ) => Effect.Effect<TaskRecord<JsonValue, JsonValue, R> | undefined, HarnessError>;
     readonly conversation: (
       id: ConversationId,
-    ) => Effect.Effect<ConversationRecord | undefined, HarnessError>;
+    ) => Effect.Effect<Conversation | undefined, HarnessError>;
     readonly abortTask: (id: TaskId) => Effect.Effect<void, HarnessError>;
     readonly signal: <T>(
       taskId: TaskId,
@@ -131,7 +131,7 @@ export class DurableHarness extends EffectContext.Service<
 
     const conversation = Effect.fn("DurableHarness.conversation")(function* (
       id: ConversationId,
-    ): Effect.fn.Return<ConversationRecord | undefined, HarnessError> {
+    ): Effect.fn.Return<Conversation | undefined, HarnessError> {
       return yield* bridge.call((context) => harness.conversation(id, context));
     });
 

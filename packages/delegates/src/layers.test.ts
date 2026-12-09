@@ -12,7 +12,7 @@ import { SkillsCatalogue } from "./domain/skills.ts";
 import { ModelSourceService } from "./domain/model-source.ts";
 import { StorageError, StorageService } from "./runtime/storage.ts";
 import { makeSessionSeams, openSessionRuntime } from "./layers.ts";
-import type { SessionHandle } from "./runtime/handle.ts";
+import type { HandleAccessor, SessionHandle } from "./runtime/handle.ts";
 import { SessionRuntimeTag } from "./runtime/session.ts";
 import { MemoryStorage } from "@earendil-works/pi-durable";
 import { failingStorage } from "../test-support/failing-storage.ts";
@@ -111,7 +111,7 @@ it.effect(
   "two awaiters of the same close share one settled result when close is called twice",
   () =>
     Effect.gen(function* () {
-      const current = Ref.makeUnsafe<SessionHandle | undefined>(undefined);
+      const current = Ref.makeUnsafe<HandleAccessor | undefined>(undefined);
       const identity = yield* nextIdentity("a");
       const storage = new MemoryStorage();
       let storeCloses = 0;
@@ -145,7 +145,7 @@ it.effect(
   "a tool call after a swap resolves the new runtime when the previous handle is closed",
   () =>
     Effect.gen(function* () {
-      const current = Ref.makeUnsafe<SessionHandle | undefined>(undefined);
+      const current = Ref.makeUnsafe<HandleAccessor | undefined>(undefined);
       const first = yield* nextIdentity("a");
       const second = yield* nextIdentity("b");
       yield* Effect.promise(() =>
@@ -168,7 +168,7 @@ it.effect(
       yield* Effect.promise(() => previous.close());
 
       const live = Ref.getUnsafe(current);
-      assert.ok(live !== undefined);
+      if (live?.run === undefined) throw new Error("the session did not open");
       const sessionId = yield* live.run(
         Effect.map(SessionRuntimeTag, (runtime) => runtime.sessionId),
       );
@@ -179,7 +179,7 @@ it.effect(
 it.effect("a session opens from the graph when no overrides are passed", () =>
   Effect.gen(function* () {
     const identity = yield* nextIdentity("s-1");
-    const current = Ref.makeUnsafe<SessionHandle | undefined>(undefined);
+    const current = Ref.makeUnsafe<HandleAccessor | undefined>(undefined);
     const handle = yield* Effect.promise(() =>
       openSessionRuntime({ identity, models: models() }, current),
     );
@@ -248,7 +248,7 @@ it.effect("a failed open releases what the build acquired before failing", () =>
 /** One handle over the seams a fixture needs, its workflow layer counted. */
 const openCounted = (
   identity: SessionIdentity,
-  current: Ref.Ref<SessionHandle | undefined>,
+  current: Ref.Ref<HandleAccessor | undefined>,
   counter: { builds: number },
 ): Effect.Effect<SessionHandle> =>
   Effect.promise(() =>
@@ -256,12 +256,12 @@ const openCounted = (
       { identity, models: models() },
       current,
       makeSessionSeams({ identity, models: models() }),
-      countingLayer(WorkflowService.layer, counter),
+      { workflow: countingLayer(WorkflowService.layer, counter) },
     ),
   );
 
 /** One script tool call: a refusal still runs the whole call path inside the handle. */
-const callStatus = (current: Ref.Ref<SessionHandle | undefined>): Promise<unknown> => {
+const callStatus = (current: Ref.Ref<HandleAccessor | undefined>): Promise<unknown> => {
   const found = EffectArray.findFirst(
     runTools(current),
     (candidate) => candidate.name === "status",
@@ -273,7 +273,7 @@ const callStatus = (current: Ref.Ref<SessionHandle | undefined>): Promise<unknow
 
 it.effect("the workflow layer builds once per handle when two tool calls run on one session", () =>
   Effect.gen(function* () {
-    const current = Ref.makeUnsafe<SessionHandle | undefined>(undefined);
+    const current = Ref.makeUnsafe<HandleAccessor | undefined>(undefined);
     const counter: { builds: number } = { builds: 0 };
     const identity = yield* nextIdentity("s-1");
     const handle = yield* openCounted(identity, current, counter);
@@ -292,7 +292,7 @@ it.effect("the workflow layer builds once per handle when two tool calls run on 
 
 it.effect("one more layer is built when a tool call runs after a session swap", () =>
   Effect.gen(function* () {
-    const current = Ref.makeUnsafe<SessionHandle | undefined>(undefined);
+    const current = Ref.makeUnsafe<HandleAccessor | undefined>(undefined);
     const first: { builds: number } = { builds: 0 };
     const second: { builds: number } = { builds: 0 };
     const firstIdentity = yield* nextIdentity("s-1");

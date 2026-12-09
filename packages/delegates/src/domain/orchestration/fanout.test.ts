@@ -26,7 +26,7 @@ import type { FanoutInput, FanoutState } from "./fanout.ts";
 import { RunDoc, RunIndexDoc } from "../run-records.ts";
 import { viewRun, viewSession } from "../view.ts";
 import { waitFor } from "../../../test-support/wait.ts";
-import { openTestSession } from "../../../test-support/seams.ts";
+import { openTestSession, runIn } from "../../../test-support/seams.ts";
 import { Array as EffectArray } from "effect";
 
 const host: HostDefaults = {
@@ -222,7 +222,7 @@ it("a single launch over the ceiling parks queued and is admitted later", async 
       const index = await runtime.snapshot(RunIndexDoc);
       firstRunId = index?.runIds[0];
       if (firstRunId !== undefined) {
-        const viewed = await viewRun(firstRunId, runtime);
+        const viewed = await runIn(runtime, viewRun(firstRunId, runtime));
         if (viewed.status === "running") break;
       }
       await new Promise((resolve) => setTimeout(resolve, 20));
@@ -390,12 +390,12 @@ it("status reports one row per child and lane counts", async () => {
       { kind: "fanout", lane: "review", agents: six },
       { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
     );
-    const run = await viewRun(result.view.runId, runtime);
+    const run = await runIn(runtime, viewRun(result.view.runId, runtime));
     assert.deepStrictEqual(
       EffectArray.map(run.children, (child) => child.status),
       Array.from({ length: 6 }, () => "answered"),
     );
-    const session = await viewSession(runtime);
+    const session = await runIn(runtime, viewSession(runtime));
     assert.deepStrictEqual(session.lanes, [{ name: "review", running: 0, queued: 0, answered: 6 }]);
     assert.strictEqual(result.text, `Run ${result.view.runId}: 6 children answered`);
   } finally {
@@ -419,7 +419,7 @@ it("a run with a missing toolkit name reports the diagnostic", async () => {
       const agent = await tx.doc(AgentDoc, childId);
       agent.extensions = ["gone-extension"];
     }, BACKGROUND_CONTEXT);
-    const view = await viewRun(result.view.runId, runtime);
+    const view = await runIn(runtime, viewRun(result.view.runId, runtime));
     assert.deepStrictEqual(view.missing, ["gone-extension"]);
   } finally {
     await runtime.close();
@@ -473,7 +473,7 @@ it("a detached fanout returns one entry per child with an empty answer", async (
     }
     held.release();
     await waitFor(
-      async () => (await viewRun(result.view.runId, runtime)).status === "answered",
+      async () => (await runIn(runtime, viewRun(result.view.runId, runtime))).status === "answered",
       "the detached fanout settles",
       10_000,
     );

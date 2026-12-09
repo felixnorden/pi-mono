@@ -21,16 +21,13 @@ import { SkillsCatalogue } from "./skills.ts";
 import { bindToolkit, ToolkitDoc, ToolkitUnresolved, type ToolkitResolver } from "./toolkit.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
 import { createDelegatesRegistry } from "../runtime/extensions.ts";
-import {
-  openReadOnlyRuntime,
-  storePathFor,
-  type SessionIdentity,
-  type SessionRuntime,
-} from "../runtime/session.ts";
+import { storePathFor, type SessionIdentity, type SessionRuntime } from "../runtime/session.ts";
+import { openReadOnlyRuntime } from "../layers.ts";
+import { DurableHarness } from "../runtime/harness.ts";
 
 import { launch, type HostDefaults } from "./orchestration/launch.ts";
 import { viewRun } from "./view.ts";
-import { openTestSession } from "../../test-support/seams.ts";
+import { openTestSession, runIn } from "../../test-support/seams.ts";
 
 const identityFor = async (sessionId: string): Promise<SessionIdentity> => {
   const sessionDir = await makeTempDir("delegates-skills-");
@@ -452,7 +449,9 @@ it("a viewer resolves the skills section from its own registry", async () => {
     models: new HostModelAdapter(stubHostSource()),
   });
   try {
-    const conversation = await viewer.harness.conversation(childId as never, BACKGROUND_CONTEXT);
+    const conversation = await viewer.run(
+      Effect.flatMap(DurableHarness, (harness) => harness.conversation(childId as never)),
+    );
     assert.ok(conversation !== undefined);
     const agent = await conversation.agent(BACKGROUND_CONTEXT);
     assert.ok(
@@ -480,7 +479,7 @@ it("a skill deleted after open joins the view's missing list", async () => {
     await removePath(join(root, "alpha", "SKILL.md"));
     await Effect.runPromise(runtime.skills.reload);
 
-    const view = await viewRun(result.view.runId, runtime);
+    const view = await runIn(runtime, viewRun(result.view.runId, runtime));
     assert.deepStrictEqual(view.missing, ["alpha"]);
     assert.strictEqual(view.status, result.view.status);
   } finally {

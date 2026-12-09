@@ -12,14 +12,16 @@ import {
 } from "../domain/orchestration/requests.ts";
 import { detachedPart, laneLine, runStatusLine } from "../presentation/wording.ts";
 import { errorFields, fileLogSink, type LogSink } from "../runtime/log.ts";
-import type { SessionHandle } from "../runtime/handle.ts";
+import type { HandleAccessor } from "../runtime/handle.ts";
+import type { SessionRuntime } from "../runtime/session.ts";
+import { DurableHarness } from "../runtime/harness.ts";
 import { Array as EffectArray, DateTime, Effect, Ref, String as EffectString } from "effect";
 import { noticeFor, type RefusedVerdict } from "./revocation.ts";
 
 export interface CommandDeps {
   readonly definitions: readonly AgentDefinition[];
   /** The current handle; absent before a session opens or after it closes. */
-  readonly session?: Ref.Ref<SessionHandle | undefined>;
+  readonly session?: Ref.Ref<HandleAccessor | undefined>;
   readonly log: () => LogSink;
   /** The TUI toggle; every other mode prints the listing below. */
   readonly inspector?: (ctx: ExtensionContext) => Promise<void>;
@@ -66,6 +68,17 @@ const pickAnswer = async (
   return ctx.ui.input(`Answer request ${record.requestId}`, "Type the answer");
 };
 
+/** One crossing for the command surface: read through the harness service. */
+const readThrough = <A>(
+  runtime: SessionRuntime,
+  effect: Effect.Effect<A, never, DurableHarness>,
+): Promise<A> =>
+  Effect.runPromise(
+    effect.pipe(
+      Effect.provideService(DurableHarness, DurableHarness.make(runtime.harness, runtime.bridge)),
+    ),
+  );
+
 /** Both paths call the same write: an answer, or a decline when the dialog is cancelled. */
 const answerFromCommand = async (
   ctx: ExtensionContext,
@@ -90,7 +103,7 @@ const answerFromCommand = async (
     return;
   }
   try {
-    const pending = await pendingRequests(runtime);
+    const pending = await readThrough(runtime, pendingRequests(runtime.now()));
     if (pending.length === 0) {
       ctx.ui.notify("No delegation request is waiting.", "info");
       return;
@@ -191,7 +204,7 @@ export const printDelegatesListing = async (
   const runtime = deps.session === undefined ? undefined : Ref.getUnsafe(deps.session)?.runtime;
   if (runtime !== undefined) {
     try {
-      const session = await viewSession(runtime);
+      const session = await readThrough(runtime, viewSession(runtime));
       if (session.runs.length > 0) lines.push("", ...runLines(session.runs));
       for (const lane of session.lanes) lines.push(laneLine(lane));
       for (const gate of session.gates) {

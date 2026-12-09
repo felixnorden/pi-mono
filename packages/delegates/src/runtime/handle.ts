@@ -60,3 +60,12 @@ export interface SessionHandle {
   /** `ManagedRuntime.dispose`, bounded by the caller's `closeWithin`; already re-awaitable. */
   readonly close: () => Promise<void>;
 }
+
+/**
+ * The handle a promise-land call site reads. A graph runner may be present (a
+ * real handle) or absent (a fixture that only reads the runtime), so a `run`
+ * consumer checks it before calling. A `SessionHandle` is assignable to it.
+ */
+export type HandleAccessor = Omit<SessionHandle, "run"> & {
+  readonly run?: SessionHandle["run"];
+};

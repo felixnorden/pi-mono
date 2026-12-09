@@ -1,5 +1,6 @@
-import { Array as EffectArray, Match, Option, Predicate, Result, Schema } from "effect";
+import { Array as EffectArray, Effect, Match, Option, Predicate, Result, Schema } from "effect";
 import type { SessionRuntime } from "../../runtime/session.ts";
+import { DurableHarness } from "../../runtime/harness.ts";
 import {
   announceOrLog,
   RunDoc,
@@ -182,7 +183,14 @@ const resultOf = async (
 ): Promise<ControlResult> => {
   const result: { view?: RunView; gate?: GateOutcome } = {};
   if (deps.wait.policy === "settle") {
-    const view = await viewRun(runId, deps.runtime);
+    const view = await Effect.runPromise(
+      viewRun(runId, deps.runtime).pipe(
+        Effect.provideService(
+          DurableHarness,
+          DurableHarness.make(deps.runtime.harness, deps.runtime.bridge),
+        ),
+      ),
+    );
     result.view = view;
     if (isTerminalStatus(view.status)) {
       // This result already carries the outcome, so the settlement needs no notice.
@@ -224,7 +232,11 @@ const missingFor = async (
       skills: runtime.skills,
       presence: runtime.mcpPresence,
     }),
-    await declaredSkills(runtime, doc?.childConversationId),
+    await Effect.runPromise(
+      declaredSkills(doc?.childConversationId).pipe(
+        Effect.provideService(DurableHarness, DurableHarness.make(runtime.harness, runtime.bridge)),
+      ),
+    ),
   );
   return {
     missing: resolved.missing,
@@ -365,7 +377,14 @@ export const control = async (input: unknown, deps: ControlDeps): Promise<Contro
     // The commit policy performs no post-write read; the caller builds its own text.
     if (deps.wait.policy === "commit") return {};
     if (doc.taskId === null) {
-      const view = await viewRun(request.run, runtime);
+      const view = await Effect.runPromise(
+        viewRun(request.run, runtime).pipe(
+          Effect.provideService(
+            DurableHarness,
+            DurableHarness.make(runtime.harness, runtime.bridge),
+          ),
+        ),
+      );
       return { view, text: `answer ${request.run}: ${view.status}` };
     }
     // A request records the run that owns its gates; a child id addresses the child, so the
@@ -380,7 +399,11 @@ export const control = async (input: unknown, deps: ControlDeps): Promise<Contro
       },
     );
     if (outcome !== "settled") runtime.log.write("info", `wait.${outcome}`, { runId: request.run });
-    const view = await viewRun(request.run, runtime);
+    const view = await Effect.runPromise(
+      viewRun(request.run, runtime).pipe(
+        Effect.provideService(DurableHarness, DurableHarness.make(runtime.harness, runtime.bridge)),
+      ),
+    );
     return { view, text: answerText(request.run, view.status, view.requests) };
   };
 

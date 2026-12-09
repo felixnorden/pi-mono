@@ -8,9 +8,14 @@ import { Array as EffectArray, Ref } from "effect";
 import { viewSession, type SessionView } from "../domain/view.ts";
 import { fileLogSink, errorFields, nullLogSink, type LogSink } from "../runtime/log.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
-import { openReadOnlyRuntime, storePathFor, type SessionRuntime } from "../runtime/session.ts";
-import { makeSessionSeams, openSessionRuntime, type SessionConfig } from "../layers.ts";
-import type { SessionHandle } from "../runtime/handle.ts";
+import { storePathFor, type SessionRuntime } from "../runtime/session.ts";
+import {
+  makeSessionSeams,
+  openReadOnlyRuntime,
+  openSessionRuntime,
+  type SessionConfig,
+} from "../layers.ts";
+import type { HandleAccessor, SessionHandle } from "../runtime/handle.ts";
 import { DEFAULTS } from "../runtime/config.ts";
 import { registerDelegatesCommand } from "./commands.ts";
 import { coexistenceVerdict } from "./guard.ts";
@@ -103,7 +108,7 @@ export const createDelegatesExtension =
     const inspectorShortcut = resolveInspectShortcut(options.inspectorShortcut);
     let handle: SessionHandle | undefined;
     /** One source for the current handle: the entry fills it as a session opens. */
-    const current = Ref.makeUnsafe<SessionHandle | undefined>(undefined);
+    const current = Ref.makeUnsafe<HandleAccessor | undefined>(undefined);
     let gateAlerts: GateAlertWatch | undefined;
     let requestAlerts: RequestAlertWatch | undefined;
     let retryObserver: RetryObserverWatch | undefined;
@@ -168,7 +173,7 @@ export const createDelegatesExtension =
         models: new HostModelAdapter(ctx.modelRegistry),
       });
       try {
-        return await viewSession(viewer);
+        return await viewer.run(viewSession(viewer));
       } finally {
         await viewer.close();
       }

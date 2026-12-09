@@ -47,7 +47,7 @@ import type { LogFields, LogLevel, LogSink } from "../../runtime/log.ts";
 import { countingRuntime } from "../../../test-support/counting-runtime.ts";
 import { HostModelAdapter } from "../../runtime/models.ts";
 import { type SessionIdentity, type SessionRuntime } from "../../runtime/session.ts";
-import { openTestSession, type TestSession } from "../../../test-support/seams.ts";
+import { openTestSession, runIn, type TestSession } from "../../../test-support/seams.ts";
 
 const host: HostDefaults = {
   model: { provider: "stub", modelId: "stub-1" },
@@ -71,18 +71,18 @@ const deferred = (): { readonly promise: Promise<void>; readonly release: () => 
 const nowMillis = (): number => DateTime.toEpochMillis(DateTime.nowUnsafe());
 
 const waitForStatus = async (
-  runtime: SessionRuntime,
+  runtime: TestSession,
   runId: string,
   status: RunStatus,
   timeoutMs = 10_000,
 ): Promise<void> => {
   const started = nowMillis();
   while (nowMillis() - started < timeoutMs) {
-    const view = await viewRun(runId, runtime);
+    const view = await runIn(runtime, viewRun(runId, runtime));
     if (view.status === status) return;
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
-  const last = await viewRun(runId, runtime);
+  const last = await runIn(runtime, viewRun(runId, runtime));
   throw new Error(`run ${runId} did not reach ${status}: ${jsonText(last)}`);
 };
 
@@ -155,7 +155,7 @@ it("a steer without a message is refused and the session still reads", async () 
         EffectString.includes(error.message, "steer") &&
         EffectString.includes(error.message, "message"),
     );
-    const view = await viewRun(result.view.runId, runtime);
+    const view = await runIn(runtime, viewRun(result.view.runId, runtime));
     assert.strictEqual(view.status, "answered");
     assert.strictEqual(view.answer, "done");
   } finally {
@@ -221,7 +221,7 @@ it("a stopped run is not restarted by reopen", async () => {
     models: new HostModelAdapter(stubHostSource()),
   });
   try {
-    const view = await viewRun(result.view.runId, second);
+    const view = await runIn(second, viewRun(result.view.runId, second));
     assert.strictEqual(view.status, "stopped");
     const doc = await second.snapshot(RunDoc, result.view.runId);
     const task = await second.harness.getTask(doc!.taskId as never, BACKGROUND_CONTEXT);
@@ -296,7 +296,7 @@ it("resume keeps answered fanout children and restarts the rest", async () => {
       { ...deps(runtime), waitMs: 100 },
     );
     for (let i = 0; i < 400; i += 1) {
-      const view = await viewRun(result.view.runId, runtime);
+      const view = await runIn(runtime, viewRun(result.view.runId, runtime));
       if (EffectArray.filter(view.children, (child) => child.status === "answered").length >= 2)
         break;
       await new Promise((resolve) => setTimeout(resolve, 20));
@@ -401,7 +401,7 @@ it("an interrupted run resumes by itself after reopen", async () => {
   });
   try {
     await waitForStatus(second, result.view.runId, "answered");
-    const view = await viewRun(result.view.runId, second);
+    const view = await runIn(second, viewRun(result.view.runId, second));
     assert.strictEqual(view.answer, "continued");
     const doc = await second.snapshot(RunDoc, result.view.runId);
     assert.strictEqual(doc?.childConversationId, firstDoc?.childConversationId);
@@ -470,7 +470,7 @@ it("resume refuses a live run without waiting", async () => {
       EffectArray.filter(entries, (entry) => EffectString.startsWith(entry.code, "wait.")),
       [],
     );
-    const view = await viewRun(result.view.runId, runtime);
+    const view = await runIn(runtime, viewRun(result.view.runId, runtime));
     assert.strictEqual(view.status, "running");
   } finally {
     hold.release();
@@ -1020,10 +1020,10 @@ it("decline cancels the request without waiting", async () => {
     assert.strictEqual(record?.reason, "declined");
 
     // The child wakes with an error and finishes; the run reads denied, not answered.
-    let view = await viewRun(launched.view.runId, runtime);
+    let view = await runIn(runtime, viewRun(launched.view.runId, runtime));
     for (let attempt = 0; attempt < 200 && view.status !== "denied"; attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, 25));
-      view = await viewRun(launched.view.runId, runtime);
+      view = await runIn(runtime, viewRun(launched.view.runId, runtime));
     }
     assert.strictEqual(view.status, "denied");
     assert.strictEqual(view.answer, null);
@@ -1307,7 +1307,7 @@ it("an expired request renders no waiting text", async () => {
     assert.ok(record !== undefined);
     now = record.deadline + 1;
 
-    const run = await viewRun(launched.view.runId, runtime);
+    const run = await runIn(runtime, viewRun(launched.view.runId, runtime));
     const text = renderStatusText({ runs: [run], lanes: [], gates: [], requests: [], reviews: [] });
 
     assert.ok(!EffectString.includes(text, "waiting on request"), text);
@@ -1325,7 +1325,7 @@ it("status names the waiting request", async () => {
       { runtime, catalogue: askCatalogue, host, waitMs: 5_000 },
     );
     const request = launched.view.requests[0] as string;
-    const run = await viewRun(launched.view.runId, runtime);
+    const run = await runIn(runtime, viewRun(launched.view.runId, runtime));
     const text = renderStatusText({
       runs: [run],
       lanes: [],
@@ -1408,7 +1408,10 @@ it("resume refuses a budget that does not raise the recorded budget", async () =
     const after = await runtime.snapshot(RunDoc, result.view.runId);
     assert.strictEqual(after?.taskId, before?.taskId);
     assert.strictEqual(after?.resolution, before?.resolution);
-    assert.strictEqual((await viewRun(result.view.runId, runtime)).status, "failed");
+    assert.strictEqual(
+      (await runIn(runtime, viewRun(result.view.runId, runtime))).status,
+      "failed",
+    );
   } finally {
     await runtime.close();
   }
@@ -1452,7 +1455,10 @@ it("resume refuses a group that carries a budget", async () => {
 
     const after = await runtime.snapshot(RunDoc, result.view.runId);
     assert.strictEqual(after?.taskId, before?.taskId);
-    assert.strictEqual((await viewRun(result.view.runId, runtime)).status, "stopped");
+    assert.strictEqual(
+      (await runIn(runtime, viewRun(result.view.runId, runtime))).status,
+      "stopped",
+    );
   } finally {
     await runtime.close();
   }
@@ -1493,7 +1499,10 @@ it("a resume that cannot add rounds is refused naming the ceiling", async () => 
 
     const after = await runtime.snapshot(RunDoc, result.view.runId);
     assert.strictEqual(after?.taskId, before?.taskId);
-    assert.strictEqual((await viewRun(result.view.runId, runtime)).status, "stopped");
+    assert.strictEqual(
+      (await runIn(runtime, viewRun(result.view.runId, runtime))).status,
+      "stopped",
+    );
   } finally {
     await runtime.close();
   }

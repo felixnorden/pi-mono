@@ -16,6 +16,7 @@ import {
 import { GateDoc, gateKey, GateIndexDoc } from "../domain/orchestration/gates.ts";
 import { RequestIndexDoc } from "../domain/orchestration/requests.ts";
 import { RunDoc, RunIndexDoc } from "../domain/run-records.ts";
+import { DurableHarness } from "../runtime/harness.ts";
 import { viewSession, type SessionView } from "../domain/view.ts";
 import { errorFields, type LogFields } from "../runtime/log.ts";
 import {
@@ -155,8 +156,19 @@ export class Inspector extends Context.Service<
     readonly end: Stream.Stream<InspectorEnd>;
   }
 >()("@ftrdotdev/pi-delegates/presentation/inspector") {
-  static readonly layer = (deps: InspectorDeps): Layer.Layer<Inspector, InspectorReadFailed> =>
-    Layer.effect(
+  static readonly layer = (deps: InspectorDeps): Layer.Layer<Inspector, InspectorReadFailed> => {
+    // The committed read crosses once, outside the layer's effect: a build has no
+    // Effect context of its own to run it in.
+    const defaultView = (): Promise<SessionView> =>
+      Effect.runPromise(
+        viewSession(deps.runtime).pipe(
+          Effect.provideService(
+            DurableHarness,
+            DurableHarness.make(deps.runtime.harness, deps.runtime.bridge),
+          ),
+        ),
+      );
+    return Layer.effect(
       Inspector,
       Effect.gen(function* () {
         const pending = yield* Queue.sliding<Signal>(1);
@@ -167,7 +179,7 @@ export class Inspector extends Context.Service<
         const closed = yield* Ref.make(false);
 
         const observe = deps.observe ?? realSeam(deps.runtime);
-        const readView = deps.view ?? (() => viewSession(deps.runtime));
+        const readView = deps.view ?? defaultView;
         const now = deps.now ?? deps.runtime.now;
         const timers = deps.timers ?? deps.runtime.timers;
         const attached = new Map<string, Detach>();
@@ -439,4 +451,5 @@ export class Inspector extends Context.Service<
         });
       }),
     );
+  };
 }

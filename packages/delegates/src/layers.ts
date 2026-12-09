@@ -15,6 +15,8 @@ import { createCatalogue, type DefinitionCatalogue } from "./domain/definitions.
 import { ModelSourceService } from "./domain/model-source.ts";
 import type { HostDefaults } from "./domain/orchestration/launch.ts";
 import { SkillsCatalogue, type SkillRoots } from "./domain/skills.ts";
+import type { ViewPort } from "./domain/view.ts";
+import { refusingSandbox } from "./domain/orchestration/workflow-section.ts";
 import type { DelegatesConfig } from "./runtime/config.ts";
 import { ClockService, systemTimers, TimersService, type Timers } from "./runtime/clock.ts";
 import { LogSinkService, nullLogSink, type LogSink } from "./runtime/log.ts";
@@ -43,6 +45,7 @@ import {
   type SessionIdentity,
 } from "./runtime/session.ts";
 import type {
+  HandleAccessor,
   SessionGraph,
   SessionGraphLayer,
   SessionHandle,
@@ -142,7 +145,7 @@ export const makeSessionSeams = (
  */
 const openParts = (
   config: SessionConfig,
-  current: Ref.Ref<SessionHandle | undefined>,
+  current: Ref.Ref<HandleAccessor | undefined>,
 ): Effect.Effect<HarnessParts, never, SessionSeams> =>
   Effect.gen(function* () {
     const storage = yield* StorageService;
@@ -294,12 +297,24 @@ const openParts = (
     };
   });
 
-const HarnessLayer = (config: SessionConfig, current: Ref.Ref<SessionHandle | undefined>) =>
+const HarnessLayer = (config: SessionConfig, current: Ref.Ref<HandleAccessor | undefined>) =>
   Layer.effect(
     SessionCore,
     // Layer.effect runs this in the layer's scope, so dispose owns the three closes.
     Effect.acquireRelease(openParts(config, current), (core) => Effect.promise(() => core.close())),
   );
+
+/**
+ * The two graph nodes a test may replace. The harness entry replaces the
+ * production binding outright; it never merges with it, because two harness
+ * bindings would open the real store twice.
+ */
+export interface GraphOverlay {
+  /** The workflow service layer unless a test counts its construction. */
+  readonly workflow?: Layer.Layer<WorkflowService, never, SessionRuntimeTag>;
+  /** Replaces the production `DurableHarness` binding; built after the bridge. */
+  readonly harness?: Layer.Layer<DurableHarness, never, SessionCore | DurableBridge>;
+}
 
 /**
  * seams → harness → bridge → runtime → workflow: one scope, one owner, finalizers in
@@ -308,19 +323,18 @@ const HarnessLayer = (config: SessionConfig, current: Ref.Ref<SessionHandle | un
  */
 export const makeSessionGraph = (
   config: SessionConfig,
-  current: Ref.Ref<SessionHandle | undefined>,
+  current: Ref.Ref<HandleAccessor | undefined>,
   seams?: Layer.Layer<SessionSeams, StorageError>,
-  // The production layer unless a test instruments construction; the graph owns the build.
-  workflowLayer: Layer.Layer<WorkflowService, never, SessionRuntimeTag> = WorkflowService.layer,
+  overlay: GraphOverlay = {},
 ): SessionGraphLayer => {
   const BridgeLayer = Layer.unwrap(
     Effect.map(SessionCore, (core) => DurableBridge.layer(core.calls)),
   );
   // The read service and the commit service are graph-internal: no seam field
   // names them, and a test substitutes the harness binding through the overlay.
-  const HarnessServiceLayer = Layer.unwrap(
-    Effect.map(SessionCore, (core) => DurableHarness.layer(core.harness)),
-  );
+  const HarnessServiceLayer =
+    overlay.harness ??
+    Layer.unwrap(Effect.map(SessionCore, (core) => DurableHarness.layer(core.harness)));
   const ServicesLayer = Layer.mergeAll(
     BridgeLayer,
     // Memoised per layer value: one `BridgeLayer`, one build, one bridge.
@@ -336,7 +350,10 @@ export const makeSessionGraph = (
       return yield* Effect.promise(() => buildSessionRuntime(core, bridge));
     }),
   );
-  return Layer.merge(RuntimeLayer, workflowLayer.pipe(Layer.provide(RuntimeLayer))).pipe(
+  return Layer.merge(
+    RuntimeLayer,
+    (overlay.workflow ?? WorkflowService.layer).pipe(Layer.provide(RuntimeLayer)),
+  ).pipe(
     Layer.provideMerge(ServicesLayer),
     Layer.provideMerge(HarnessLayer(config, current)),
     // replaced, never merged: `Layer.mergeAll` would build both sides and open the real store
@@ -353,13 +370,13 @@ export const makeSessionGraph = (
  */
 export const openSessionRuntime = async (
   config: SessionConfig,
-  current: Ref.Ref<SessionHandle | undefined> = Ref.makeUnsafe<SessionHandle | undefined>(
+  current: Ref.Ref<HandleAccessor | undefined> = Ref.makeUnsafe<HandleAccessor | undefined>(
     undefined,
   ),
   seams?: Layer.Layer<SessionSeams, StorageError>,
-  workflowLayer?: Layer.Layer<WorkflowService, never, SessionRuntimeTag>,
+  overlay?: GraphOverlay,
 ): Promise<SessionHandle> => {
-  const managed = ManagedRuntime.make(makeSessionGraph(config, current, seams, workflowLayer));
+  const managed = ManagedRuntime.make(makeSessionGraph(config, current, seams, overlay));
   const resolved = await managed.runPromise(SessionRuntimeTag);
   const handle: SessionHandle = {
     runtime: resolved,
@@ -372,6 +389,76 @@ export const openSessionRuntime = async (
   // Filled before the entry can observe a half-open session.
   Effect.runSync(Ref.set(current, handle));
   return handle;
+};
+
+/**
+ * The read-only viewer: a viewer reads runs and cannot start or control one.
+ * It carries the port's values and one promise mirror of `SessionHandle.run`,
+ * bound to the viewer's own `DurableHarness` service.
+ */
+export type ReadOnlyRuntime = ViewPort & {
+  readonly run: <A, E>(effect: Effect.Effect<A, E, DurableHarness | DurableBridge>) => Promise<A>;
+  readonly close: () => Promise<void>;
+};
+
+/**
+ * The read-only viewer path: it opens an existing store, exposes only reads and
+ * runs no task. The registry gets no session runtime, so it installs no run
+ * tools. The refused `/delegates` reader opens it; `session.test.ts` proves reads
+ * succeed and writes are refused.
+ */
+export const openReadOnlyRuntime = async (options: {
+  readonly storePath: string;
+  readonly models: Models;
+  /** Overrides the refusing sandbox in tests. */
+  readonly sandbox?: CodemodeSandboxBase;
+}): Promise<ReadOnlyRuntime> => {
+  const storage = await openNodeSqliteStorage(options.storePath);
+  const skills = SkillsCatalogue.make();
+  const installed = createDelegatesRegistry({
+    admission: {
+      inspect: () => Promise.reject(new Error("a read-only viewer runs no task")),
+      caps: () => ({ laneCap: 0, sessionCeiling: 0 }),
+      pollMs: 1000,
+    },
+    skills,
+    sandbox: options.sandbox ?? refusingSandbox(),
+  });
+  const harness = await Harness.open(
+    storage,
+    {
+      models: options.models,
+      registry: installed.registry,
+      readOnly: true,
+    },
+    BACKGROUND_CONTEXT,
+  );
+  // A fresh bridge and harness service per call: a read-only refusal is fatal
+  // to the bridge it crosses, so it must close that call's bridge and no other.
+  // The calls pass the background context straight through.
+  const run = <A, E>(effect: Effect.Effect<A, E, DurableHarness | DurableBridge>): Promise<A> =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const bridge = DurableBridge.layer({
+          call: (operation) => operation(BACKGROUND_CONTEXT),
+        });
+        const context = yield* DurableHarness.layer(harness).pipe(
+          Layer.provide(bridge),
+          Layer.merge(bridge),
+          Layer.build,
+        );
+        return yield* Effect.provide(effect, context);
+      }).pipe(Effect.scoped),
+    );
+  return {
+    registry: installed.registry,
+    skills,
+    run,
+    close: async () => {
+      await harness.close(BACKGROUND_CONTEXT);
+      await installed.sandbox.close();
+    },
+  };
 };
 
 /** One activation: a fresh inspector in its own scope, inside the session's graph. */

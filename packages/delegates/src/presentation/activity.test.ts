@@ -20,7 +20,7 @@ import { HostModelAdapter } from "../runtime/models.ts";
 import { observeFamilyDoc, observeSessionDoc, observeTaskGraph } from "../runtime/observe.ts";
 
 import { watchActivity, type RunActivity } from "./activity.ts";
-import { openTestSession, type TestSession } from "../../test-support/seams.ts";
+import { openTestSession, runIn, type TestSession } from "../../test-support/seams.ts";
 
 const host: HostDefaults = {
   model: { provider: "stub", modelId: "stub-1" },
@@ -158,7 +158,7 @@ it("detaching stops the watch", async () => {
     assert.doesNotThrow(() => detach());
     await approve(run);
     await waitFor(
-      async () => (await viewRun(run.runId, run.runtime)).status === "answered",
+      async () => (await runIn(run.runtime, viewRun(run.runId, run.runtime))).status === "answered",
       "the run settled after approval",
     );
     assert.strictEqual(activities.length, before);

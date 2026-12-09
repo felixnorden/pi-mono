@@ -14,10 +14,12 @@ import { RunDoc } from "../domain/run-records.ts";
 import { viewSession } from "../domain/view.ts";
 import { createCatalogue } from "../domain/definitions.ts";
 import { launch } from "../domain/orchestration/launch.ts";
-import { HarnessClosed } from "./bridge.ts";
+import { DurableBridge, HarnessClosed } from "./bridge.ts";
+import { DurableHarness } from "./harness.ts";
 import { HostModelAdapter } from "./models.ts";
 import type { LogFields, LogLevel, LogSink } from "./log.ts";
-import { openReadOnlyRuntime, storePathFor, type SessionIdentity } from "./session.ts";
+import { storePathFor, type SessionIdentity } from "./session.ts";
+import { openReadOnlyRuntime } from "../layers.ts";
 import { openTestSession } from "../../test-support/seams.ts";
 import { existsPath, join, makeTempDir, readDir, writeText } from "../../test-support/platform.ts";
 
@@ -129,13 +131,25 @@ it("a read-only open refuses writes but reads", async () => {
   const viewer = await openReadOnlyRuntime({ storePath: storePathFor(identity), models: models() });
   try {
     await rejects(
-      viewer.harness.commit(async (tx) => {
-        const doc = await tx.doc(ProbeDoc);
-        doc.counter = 6;
-      }, BACKGROUND_CONTEXT),
-      (error: unknown) => error instanceof Error && error.name === "ReadOnlySession",
+      viewer.run(
+        Effect.flatMap(DurableBridge, (bridge) =>
+          Effect.flatMap(DurableHarness, (harness) =>
+            bridge.call((context) =>
+              harness.commit(async (tx) => {
+                const doc = await tx.doc(ProbeDoc);
+                doc.counter = 6;
+              }, context),
+            ),
+          ),
+        ),
+      ),
+      (error: unknown) => Schema.is(HarnessClosed)(error),
     );
-    assert.deepStrictEqual(await viewer.snapshot(ProbeDoc), { counter: 5 });
+    // A refused write closes only its own call's bridge, so reads still answer.
+    assert.deepStrictEqual(
+      await viewer.run(Effect.flatMap(DurableHarness, (harness) => harness.snapshot(ProbeDoc))),
+      { counter: 5 },
+    );
   } finally {
     await viewer.close();
   }
@@ -326,7 +340,10 @@ it("a viewer reads a store written by a runtime", async () => {
 
   const viewer = await openReadOnlyRuntime({ storePath: storePathFor(identity), models: models() });
   try {
-    assert.deepStrictEqual(await viewer.snapshot(ProbeDoc), { counter: 1 });
+    assert.deepStrictEqual(
+      await viewer.run(Effect.flatMap(DurableHarness, (harness) => harness.snapshot(ProbeDoc))),
+      { counter: 1 },
+    );
   } finally {
     await viewer.close();
   }
@@ -349,12 +366,14 @@ it("the read-only viewer satisfies the view port", async () => {
 
   const viewer = await openReadOnlyRuntime({ storePath: storePathFor(identity), models: models() });
   try {
-    const session = await viewSession(viewer);
+    const session = await viewer.run(viewSession(viewer));
     assert.deepStrictEqual(
       EffectArray.map(session.runs, (run) => run.runId),
       [runId],
     );
-    const doc = await viewer.snapshot(RunDoc, runId);
+    const doc = await viewer.run(
+      Effect.flatMap(DurableHarness, (harness) => harness.snapshot(RunDoc, runId)),
+    );
     assert.strictEqual(doc?.definition, "scout");
   } finally {
     await viewer.close();

@@ -19,7 +19,7 @@ import { nullLogSink, type LogFields, type LogLevel, type LogSink } from "../run
 import { HostModelAdapter } from "../runtime/models.ts";
 import { storePathFor, type SessionIdentity, type SessionRuntime } from "../runtime/session.ts";
 import { openTestSession, type TestSession } from "../../test-support/seams.ts";
-import type { SessionHandle } from "../runtime/handle.ts";
+import type { HandleAccessor } from "../runtime/handle.ts";
 import { handleFor } from "../../test-support/session-handle.ts";
 import {
   Array as EffectArray,
@@ -82,7 +82,7 @@ const childAgent = (harness: Harness, childId: number) =>
 const registeredTools = (runtime: SessionRuntime, definitions = createCatalogue()) => {
   const stub = makeStubPi({ settings: { packages: [] } });
   registerDelegateTools(stub.api, {
-    session: Ref.makeUnsafe<SessionHandle | undefined>(handleFor(runtime)),
+    session: Ref.makeUnsafe<HandleAccessor | undefined>(handleFor(runtime)),
     catalogue: definitions,
     host,
     launchWaitMs: () => 5_000,
@@ -580,7 +580,7 @@ it("delegate_launch accepts an inline definition", async () => {
   try {
     const stub = makeStubPi({ settings: { packages: [] } });
     registerDelegateTools(stub.api, {
-      session: Ref.makeUnsafe<SessionHandle | undefined>(handleFor(runtime)),
+      session: Ref.makeUnsafe<HandleAccessor | undefined>(handleFor(runtime)),
       catalogue: createCatalogue(),
       host,
       launchWaitMs: () => 5_000,
@@ -626,7 +626,7 @@ it("delegate_launch calls the inspector hook only after a run is committed", asy
     const seen: unknown[] = [];
     const stub = makeStubPi({ settings: { packages: [] } });
     registerDelegateTools(stub.api, {
-      session: Ref.makeUnsafe<SessionHandle | undefined>(handleFor(runtime)),
+      session: Ref.makeUnsafe<HandleAccessor | undefined>(handleFor(runtime)),
       catalogue: createCatalogue(),
       host,
       launchWaitMs: () => 5_000,
@@ -718,7 +718,7 @@ it("an inline definition drops unknown fields before the request identity", asyn
   try {
     const stub = makeStubPi({ settings: { packages: [] } });
     registerDelegateTools(stub.api, {
-      session: Ref.makeUnsafe<SessionHandle | undefined>(handleFor(runtime)),
+      session: Ref.makeUnsafe<HandleAccessor | undefined>(handleFor(runtime)),
       catalogue: createCatalogue(),
       host,
       launchWaitMs: () => 50,
@@ -995,7 +995,7 @@ it("each delegate tool logs its name and the error", async () => {
   const { sink, entries } = recordingSink();
   const stub = makeStubPi({ settings: { packages: [] } });
   registerDelegateTools(stub.api, {
-    session: Ref.makeUnsafe<SessionHandle | undefined>(undefined),
+    session: Ref.makeUnsafe<HandleAccessor | undefined>(undefined),
     catalogue: createCatalogue(),
     host,
     launchWaitMs: () => 5_000,
@@ -1046,7 +1046,7 @@ it("malformed tool arguments are refused and logged", async () => {
   try {
     const stub = makeStubPi({ settings: { packages: [] } });
     registerDelegateTools(stub.api, {
-      session: Ref.makeUnsafe<SessionHandle | undefined>(handleFor(runtime)),
+      session: Ref.makeUnsafe<HandleAccessor | undefined>(handleFor(runtime)),
       catalogue: createCatalogue(),
       host,
       launchWaitMs: () => 5_000,
@@ -1214,7 +1214,7 @@ it("a tool call registered before a swap runs in the new session", async () => {
   const second = await open({ identity: await identityFor("s-2") });
   try {
     const stub = makeStubPi({ settings: { packages: [] } });
-    const current = Ref.makeUnsafe<SessionHandle | undefined>(handleFor(first));
+    const current = Ref.makeUnsafe<HandleAccessor | undefined>(handleFor(first));
     registerDelegateTools(stub.api, {
       session: current,
       catalogue: createCatalogue(),

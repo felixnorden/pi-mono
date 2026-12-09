@@ -36,7 +36,7 @@ import {
 } from "../domain/orchestration/fanout.ts";
 import type { AdmissionHost } from "../domain/orchestration/admission.ts";
 import type { Ref } from "effect";
-import type { SessionHandle } from "../runtime/handle.ts";
+import type { HandleAccessor } from "../runtime/handle.ts";
 import { nullLogSink, type LogSink } from "./log.ts";
 import type { SettleSignal } from "../domain/settlement.ts";
 import { systemTimers, type Timers } from "./clock.ts";
@@ -54,7 +54,7 @@ export interface RegistryDeps {
    * before the graph fills it. Omitted by the read-only runtime, whose tools
    * fail loudly.
    */
-  readonly session?: Ref.Ref<SessionHandle | undefined>;
+  readonly session?: Ref.Ref<HandleAccessor | undefined>;
   /** Overrides the sandbox in tests; default one worker sandbox per runtime. */
   readonly sandbox?: CodemodeSandboxBase;
   /** The connected MCP servers; absent when the runtime opens none. */

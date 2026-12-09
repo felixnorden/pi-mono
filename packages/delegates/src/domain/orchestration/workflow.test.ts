@@ -26,11 +26,9 @@ import { RunDoc, RunIndexDoc } from "../run-records.ts";
 import { GateDoc, GateIndexDoc } from "./gates.ts";
 import { ToolkitDoc, ToolkitUnresolved, bindToolkit, type ToolkitResolver } from "../toolkit.ts";
 import { HostModelAdapter } from "../../runtime/models.ts";
-import {
-  openReadOnlyRuntime,
-  SessionRuntimeTag,
-  type SessionRuntime,
-} from "../../runtime/session.ts";
+import { SessionRuntimeTag, type SessionRuntime } from "../../runtime/session.ts";
+import { openReadOnlyRuntime } from "../../layers.ts";
+import { DurableHarness } from "../../runtime/harness.ts";
 import { viewRun, viewSession } from "../view.ts";
 import { control, RunNotFound, RunNotRunning } from "./control.ts";
 import {
@@ -47,8 +45,8 @@ import {
   WorkflowRefused,
   type WorkflowError,
 } from "./workflow.ts";
-import { openTestSession, type TestSession } from "../../../test-support/seams.ts";
-import type { SessionHandle } from "../../runtime/handle.ts";
+import { openTestSession, runIn, type TestSession } from "../../../test-support/seams.ts";
+import type { HandleAccessor } from "../../runtime/handle.ts";
 
 /** The layer the session graph provides, with this test's runtime standing in. */
 const workflowLayerFor = (runtime: SessionRuntime) =>
@@ -421,7 +419,9 @@ it("a read-only runtime starts no worker", async () => {
     sandbox,
   });
   try {
-    const doc = await readOnly.harness.snapshot(RunDoc, runId!, BACKGROUND_CONTEXT);
+    const doc = await readOnly.run(
+      Effect.flatMap(DurableHarness, (harness) => harness.snapshot(RunDoc, runId!)),
+    );
     assert.strictEqual(doc?.mode, "workflow");
     assert.deepStrictEqual(sandbox.events, []);
   } finally {
@@ -638,7 +638,7 @@ it("launch_many starts a group and returns one entry per child", async () => {
       assert.strictEqual(childDoc?.parentRunId, parent.runId);
       assert.strictEqual(childDoc?.gateRunId, parent.runId);
     }
-    const view = await viewSession(runtime);
+    const view = await runIn(runtime, viewSession(runtime));
     const workflow = Option.getOrUndefined(
       EffectArray.findFirst(view.runs, (run) => run.runId === parent.runId),
     );
@@ -701,7 +701,7 @@ it("a gated child of a group parks under the workflow", async () => {
       parkedParent.childRunIds.includes(gate.childRunIds[0]!),
       jsonText(parkedParent.childRunIds),
     );
-    const parkedView = await viewRun(parkedParent.runId, runtime);
+    const parkedView = await runIn(runtime, viewRun(parkedParent.runId, runtime));
     assert.ok(
       EffectArray.some(parkedView.children, (child) => child.runId === gate.childRunIds[0]),
       jsonText(parkedView.children),
@@ -712,7 +712,7 @@ it("a gated child of a group parks under the workflow", async () => {
       { runtime, wait: { policy: "settle", waitMs: 20_000 } },
     );
     const done = await waitFor(async () => {
-      const view = await viewRun(parent.runId, runtime);
+      const view = await runIn(runtime, viewRun(parent.runId, runtime));
       return view.status === "answered" ? view : undefined;
     });
     // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
@@ -761,7 +761,7 @@ it("stopping a workflow mid-group keeps its child nested", async () => {
       { action: "stop", run: parent.runId },
       { runtime, wait: { policy: "settle", waitMs: 10_000 } },
     );
-    const stopped = await viewRun(parent.runId, runtime);
+    const stopped = await runIn(runtime, viewRun(parent.runId, runtime));
     assert.strictEqual(stopped.status, "stopped");
     assert.ok(
       EffectArray.some(stopped.children, (child) => child.runId === childId),
@@ -784,7 +784,7 @@ it("a script cannot stop its own run", async () => {
     assert.strictEqual(result.view.status, "answered", result.view.diagnostic ?? "");
     // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(result.view.answer?.includes("refused"), result.view.answer ?? "");
-    const session = await viewSession(runtime);
+    const session = await runIn(runtime, viewSession(runtime));
     assert.strictEqual(session.runs.length, 1);
     assert.strictEqual(session.runs[0]?.status, "answered");
   } finally {
@@ -849,7 +849,7 @@ it("the session view nests scripted children", async () => {
   try {
     await launch({ kind: "workflow", agent: "composer", script }, deps(runtime));
     const parent = await workflowRun(runtime);
-    const view = await viewSession(runtime);
+    const view = await runIn(runtime, viewSession(runtime));
     const workflow = Option.getOrUndefined(
       EffectArray.findFirst(view.runs, (run) => run.runId === parent.runId),
     );
@@ -979,7 +979,7 @@ it("a restart mid-script reattaches without duplicating or re-claiming children"
     runId = parent.runId;
     const a = await runDoc(first, parent.childRunIds[0]!);
     firstA = { runId: parent.childRunIds[0]!, taskId: a?.taskId };
-    const before = await viewRun(runId, first);
+    const before = await runIn(first, viewRun(runId, first));
     assert.notStrictEqual(before.status, "answered", "the held child answered before the restart");
   } finally {
     await first.close();
@@ -989,7 +989,7 @@ it("a restart mid-script reattaches without duplicating or re-claiming children"
   const second = await openWith();
   try {
     const view = await waitFor(async () => {
-      const current = await viewRun(runId!, second);
+      const current = await runIn(second, viewRun(runId!, second));
       return terminal(current.status) ? current : undefined;
     });
     assert.strictEqual(view.status, "answered", view.diagnostic ?? "");
@@ -999,7 +999,7 @@ it("a restart mid-script reattaches without duplicating or re-claiming children"
     assert.strictEqual(parent.childRunIds.length, 2);
     const answers: string[] = [];
     for (const childRunId of parent.childRunIds) {
-      const childView = await viewRun(childRunId, second);
+      const childView = await runIn(second, viewRun(childRunId, second));
       assert.strictEqual(childView.status, "answered", childView.diagnostic ?? "");
       answers.push(childView.answer ?? "");
     }
@@ -1363,7 +1363,7 @@ it("a script steers and stops a child", async () => {
     );
     holds[0]!();
     const answered = await waitFor(async () => {
-      const current = await viewRun(work.view.runId, runtime);
+      const current = await runIn(runtime, viewRun(work.view.runId, runtime));
       return current.status === "answered" ? current : undefined;
     });
     assert.strictEqual(answered.answer, "done");
@@ -1385,7 +1385,7 @@ it("a script steers and stops a child", async () => {
     await runService((service) =>
       service.stop({ run: second.view.runId }, api as never, BACKGROUND_CONTEXT),
     );
-    const stopped = await viewRun(second.view.runId, runtime);
+    const stopped = await runIn(runtime, viewRun(second.view.runId, runtime));
     assert.strictEqual(stopped.status, "stopped");
     const refused = await Effect.runPromise(
       Effect.gen(function* () {
@@ -1429,7 +1429,7 @@ it("a failed child comes back as a value the script branches on", async () => {
     assert.ok(result.view.answer?.includes("failed|empty|string"), result.view.answer ?? "");
     const parent = await workflowRun(runtime);
     assert.strictEqual(parent.childRunIds.length, 1);
-    const child = await viewRun(parent.childRunIds[0]!, runtime);
+    const child = await runIn(runtime, viewRun(parent.childRunIds[0]!, runtime));
     assert.strictEqual(child.status, "failed");
   } finally {
     await runtime.close();
@@ -1479,7 +1479,10 @@ it("stopping an already stopped run answers success", async () => {
       { action: "stop", run: stopped.view.runId },
       { runtime, wait: { policy: "settle", waitMs: 5_000 } },
     );
-    assert.strictEqual((await viewRun(stopped.view.runId, runtime)).status, "stopped");
+    assert.strictEqual(
+      (await runIn(runtime, viewRun(stopped.view.runId, runtime))).status,
+      "stopped",
+    );
 
     script = `const r = await tools.stop({ run: "${stopped.view.runId}" }); return "again";`;
     const workflow = await launch(
@@ -1489,8 +1492,14 @@ it("stopping an already stopped run answers success", async () => {
     assert.strictEqual(workflow.view.status, "answered", workflow.view.diagnostic ?? "");
     // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(workflow.view.answer?.includes("again"), workflow.view.answer ?? "");
-    assert.strictEqual((await viewRun(stopped.view.runId, runtime)).status, "stopped");
-    assert.strictEqual((await viewRun(workflow.view.runId, runtime)).status, "answered");
+    assert.strictEqual(
+      (await runIn(runtime, viewRun(stopped.view.runId, runtime))).status,
+      "stopped",
+    );
+    assert.strictEqual(
+      (await runIn(runtime, viewRun(workflow.view.runId, runtime))).status,
+      "answered",
+    );
   } finally {
     await runtime.close();
   }
@@ -1552,7 +1561,7 @@ it("a detached script launch returns the run id, status and an empty answer", as
       }
     });
     const childRunId = parent.childRunIds[0] ?? "";
-    const opening = await viewRun(childRunId, runtime);
+    const opening = await runIn(runtime, viewRun(childRunId, runtime));
     assert.strictEqual(opening.answer, null);
     assert.strictEqual((await runDoc(runtime, childRunId))?.execution, "detached");
 
@@ -1618,7 +1627,7 @@ it("a script launch budgets per child", async () => {
 }, 60_000);
 
 it("the script tool descriptions state the detached answer", () => {
-  const current = Ref.makeUnsafe<SessionHandle | undefined>(undefined);
+  const current = Ref.makeUnsafe<HandleAccessor | undefined>(undefined);
   const descriptions = new Map(
     EffectArray.map(runTools(current), (tool) => [tool.name, tool.description]),
   );

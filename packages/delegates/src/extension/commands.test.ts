@@ -16,7 +16,7 @@ import { HostModelAdapter } from "../runtime/models.ts";
 import { noticeFor, type RefusedVerdict } from "./revocation.ts";
 import { printDelegatesListing, parseAnswerArgs, registerDelegatesCommand } from "./commands.ts";
 import { openTestSession } from "../../test-support/seams.ts";
-import type { SessionHandle } from "../runtime/handle.ts";
+import type { HandleAccessor } from "../runtime/handle.ts";
 import { handleFor } from "../../test-support/session-handle.ts";
 
 const refused: RefusedVerdict = {
@@ -110,7 +110,7 @@ it("the listing prints each run's mode except for single", async () => {
     const stub = makeStubPi();
     await printDelegatesListing(stub.context as ExtensionContext, {
       definitions: [],
-      session: Ref.makeUnsafe<SessionHandle | undefined>(handleFor(runtime)),
+      session: Ref.makeUnsafe<HandleAccessor | undefined>(handleFor(runtime)),
       log: () => nullLogSink,
     });
     const notice = stub.notices.at(-1)?.message ?? "";
@@ -295,7 +295,7 @@ it("the listing adds a request line", async () => {
     const stub = makeStubPi();
     await printDelegatesListing(stub.context as ExtensionContext, {
       definitions: [],
-      session: Ref.makeUnsafe<SessionHandle | undefined>(handleFor(runtime)),
+      session: Ref.makeUnsafe<HandleAccessor | undefined>(handleFor(runtime)),
       log: () => nullLogSink,
     });
     const notice = stub.notices.at(-1)?.message ?? "";
@@ -307,7 +307,7 @@ it("the listing adds a request line", async () => {
     }, BACKGROUND_CONTEXT);
     await printDelegatesListing(stub.context as ExtensionContext, {
       definitions: [],
-      session: Ref.makeUnsafe<SessionHandle | undefined>(handleFor(runtime)),
+      session: Ref.makeUnsafe<HandleAccessor | undefined>(handleFor(runtime)),
       log: () => nullLogSink,
     });
     const expired = stub.notices.at(-1)?.message ?? "";
@@ -352,7 +352,7 @@ it("the answer picker offers free text only when the request allows it", async (
     registerDelegatesCommand(stub.api, {
       definitions: [],
       log: () => nullLogSink,
-      session: Ref.makeUnsafe<SessionHandle | undefined>(handleFor(runtime)),
+      session: Ref.makeUnsafe<HandleAccessor | undefined>(handleFor(runtime)),
     });
     const handler = stub.registrations.commandHandlers.get("delegates:answer");
     assert.ok(handler !== undefined);
@@ -393,7 +393,7 @@ it("a failed direct answer writes one command.answer_failed line", async () => {
     registerDelegatesCommand(stub.api, {
       definitions: [],
       log: () => log,
-      session: Ref.makeUnsafe<SessionHandle | undefined>(handleFor(runtime)),
+      session: Ref.makeUnsafe<HandleAccessor | undefined>(handleFor(runtime)),
     });
     const handler = stub.registrations.commandHandlers.get("delegates:answer");
     assert.ok(handler !== undefined);
@@ -447,7 +447,7 @@ it("the answer command declines only when the answer dialog is cancelled", async
     registerDelegatesCommand(stub.api, {
       definitions: [],
       log: () => nullLogSink,
-      session: Ref.makeUnsafe<SessionHandle | undefined>(handleFor(runtime)),
+      session: Ref.makeUnsafe<HandleAccessor | undefined>(handleFor(runtime)),
     });
     const handler = stub.registrations.commandHandlers.get("delegates:answer");
     assert.ok(handler !== undefined);

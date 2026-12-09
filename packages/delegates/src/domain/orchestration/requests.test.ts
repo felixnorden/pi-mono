@@ -5,7 +5,8 @@ import { makeTempDir } from "../../../test-support/platform.ts";
 import { Array as EffectArray, Effect, String as EffectString, Option } from "effect";
 import { stubHostSource } from "../../../test-support/stub-model-source.ts";
 import { HostModelAdapter } from "../../runtime/models.ts";
-import { openReadOnlyRuntime, storePathFor, type SessionIdentity } from "../../runtime/session.ts";
+import { storePathFor, type SessionIdentity } from "../../runtime/session.ts";
+import { openReadOnlyRuntime } from "../../layers.ts";
 
 import { CODING_EXTENSION, QUESTIONS_EXTENSION } from "../names.ts";
 import type { SessionRuntime } from "../../runtime/session.ts";
@@ -31,7 +32,7 @@ import {
   type RequestIndexRow,
   type RequestRecord,
 } from "./requests.ts";
-import { openTestSession, type TestSession } from "../../../test-support/seams.ts";
+import { openTestSession, runIn, type TestSession } from "../../../test-support/seams.ts";
 
 interface DocToken {
   readonly definition: {
@@ -436,56 +437,43 @@ it("requestState derives expiry from the deadline", () => {
 });
 
 it("requestRecords filters by run and orders by request time", async () => {
-  const later: RequestRecord = {
-    runId: "run:1",
-    childRunId: "run:1",
-    requestId: "12:c2",
-    conversationId: 12,
-    prompt: "second",
-    options: [],
-    allowOther: true,
-    status: "pending",
-    taskIds: [],
-    requestedAt: 2_000,
-    deadline: 3_000,
-    answer: null,
-    answeredBy: null,
-    reason: null,
-  };
-  const earlier: RequestRecord = {
-    ...later,
-    requestId: "12:c1",
-    prompt: "first",
-    requestedAt: 1_000,
-  };
-  const other: RequestRecord = { ...later, runId: "run:2", requestId: "13:c1" };
-  const rows: RequestIndexRow[] = EffectArray.map([later, earlier, other], (record) => ({
-    key: record.requestId,
-    runId: record.runId,
-    requestId: record.requestId,
-    requestedAt: record.requestedAt,
-    deadline: record.deadline,
-    status: record.status,
-  }));
-  const session = fakeSession();
-  session.seed("delegates.request-index", "", { rows });
-  for (const record of [later, earlier, other]) {
-    session.seed(
-      "delegates.request",
-      record.requestId,
-      record as unknown as Record<string, unknown>,
-    );
-  }
-  const runtime = {
-    snapshot: session.api.snapshot,
-    now: () => 1_000,
-  } as unknown as SessionRuntime;
+  const runtime = await openAt(await identityFor("s-records"), () => 1_000);
+  try {
+    const seeds = [
+      { runId: "run:1", requestId: "12:c2", requestedAt: 2_000 },
+      { runId: "run:1", requestId: "12:c1", requestedAt: 1_000 },
+      { runId: "run:2", requestId: "13:c1", requestedAt: 3_000 },
+    ];
+    await runtime.harness.commit(async (tx) => {
+      const index = await tx.doc(RequestIndexDoc);
+      for (const seed of seeds) {
+        const record = await tx.doc(RequestDoc, seed.requestId, { requestId: seed.requestId });
+        record.runId = seed.runId;
+        record.childRunId = seed.runId;
+        record.conversationId = 12;
+        record.prompt = seed.requestId;
+        record.status = "pending";
+        record.requestedAt = seed.requestedAt;
+        record.deadline = seed.requestedAt + 1_000;
+        index.rows.push({
+          key: seed.requestId,
+          runId: seed.runId,
+          requestId: seed.requestId,
+          requestedAt: seed.requestedAt,
+          deadline: seed.requestedAt + 1_000,
+          status: "pending",
+        });
+      }
+    }, BACKGROUND_CONTEXT);
 
-  const found = await requestRecords(runtime, "run:1");
-  assert.deepStrictEqual(
-    EffectArray.map(found, (record) => record.requestId),
-    ["12:c1", "12:c2"],
-  );
+    const found = await runIn(runtime, requestRecords("run:1"));
+    assert.deepStrictEqual(
+      EffectArray.map(found, (record) => record.requestId),
+      ["12:c1", "12:c2"],
+    );
+  } finally {
+    await runtime.close();
+  }
 });
 
 it("requestKey names the conversation and the call", () => {
@@ -679,7 +667,7 @@ it("a pending request past its deadline reads as expired without a write", async
     const record = await runtime.snapshot(RequestDoc, "12:late");
     assert.ok(record !== undefined);
     assert.strictEqual(requestState(record, runtime.now()), "expired");
-    assert.strictEqual((await pendingRequests(runtime)).length, 0);
+    assert.strictEqual((await runIn(runtime, pendingRequests(runtime.now()))).length, 0);
     assert.strictEqual(record.status, "pending");
   } finally {
     await runtime.close();
@@ -702,7 +690,7 @@ it("the viewer lists a pending request read-only", async () => {
     models: new HostModelAdapter(stubHostSource()),
   });
   try {
-    const records = await requestRecords(viewer);
+    const records = await viewer.run(requestRecords());
     assert.strictEqual(records.length, 1);
     assert.strictEqual(records[0]?.status, "pending");
   } finally {

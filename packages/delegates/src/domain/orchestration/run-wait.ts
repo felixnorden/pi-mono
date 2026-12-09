@@ -1,13 +1,15 @@
-/* oxlint-disable effecttsgo/async-function, effecttsgo/new-promise, effecttsgo/prefer-effect-array -- imports no Effect module, so the Effect-native form is unavailable */
+/* oxlint-disable effecttsgo/async-function, effecttsgo/new-promise, effecttsgo/prefer-effect-array -- the wait loop is the released promise seam, and one crossing reads its indexes through DurableHarness */
 import type { Context } from "@earendil-works/chord/context";
 import type { SessionRuntime } from "../../runtime/session.ts";
 import type { Timers } from "../../runtime/clock.ts";
 import { observeSessionDoc, type Detach } from "../../runtime/observe.ts";
+import { DurableHarness } from "../../runtime/harness.ts";
 import { errorFields } from "../../runtime/log.ts";
 import { READ_ATTEMPTS, READ_RETRY_MS } from "../../runtime/retry.ts";
 import { GateIndexDoc, pendingGates } from "./gates.ts";
 import { RequestIndexDoc } from "./requests.ts";
 import { taskId as toTaskId } from "../ids.ts";
+import { Effect } from "effect";
 
 export type WaitOutcome = "settled" | "timeout" | "aborted" | "gate" | "request";
 export type TaskWaitOutcome = Exclude<WaitOutcome, "gate" | "request">;
@@ -111,16 +113,29 @@ const attention = (
     /** One decision pass; a read that fails throws, so the retry re-runs the pass. */
     const evaluate = async (): Promise<void> => {
       if (cancelled || settled) return;
-      const index = await runtime.snapshot(RequestIndexDoc);
-      if (cancelled || settled) return;
       const now = runtime.now();
-      const waiting = (index?.rows ?? []).some(
-        (row) =>
-          row.runId === runId &&
-          row.status === "pending" &&
-          (row.deadline <= 0 || now < row.deadline),
+      // One crossing: both indexes read through the harness service, not the promise accessor.
+      const { waiting, gates } = await Effect.runPromise(
+        Effect.gen(function* () {
+          const harness = yield* DurableHarness;
+          const index = yield* harness.snapshot(RequestIndexDoc);
+          const pending = yield* pendingGates(runId);
+          return {
+            waiting: (index?.rows ?? []).some(
+              (row) =>
+                row.runId === runId &&
+                row.status === "pending" &&
+                (row.deadline <= 0 || now < row.deadline),
+            ),
+            gates: pending,
+          };
+        }).pipe(
+          Effect.provideService(
+            DurableHarness,
+            DurableHarness.make(runtime.harness, runtime.bridge),
+          ),
+        ),
       );
-      const gates = await pendingGates(runtime, runId);
       if (cancelled || settled) return;
       // A pending gate keeps precedence over a request, so approve/deny ordering is unchanged.
       if (gates.length > 0) settle("gate");

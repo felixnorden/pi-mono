@@ -25,7 +25,7 @@ import { waitFor } from "../../../test-support/wait.ts";
 import { DEFAULTS } from "../../runtime/config.ts";
 import { HostModelAdapter } from "../../runtime/models.ts";
 import { type SessionIdentity } from "../../runtime/session.ts";
-import { openTestSession } from "../../../test-support/seams.ts";
+import { openTestSession, runIn } from "../../../test-support/seams.ts";
 
 const host: HostDefaults = {
   model: { provider: "stub", modelId: "stub-1" },
@@ -194,7 +194,7 @@ it("dispositions survive a reopen", async () => {
 
   const second = await openTestSession({ identity, models: new HostModelAdapter(corpus([])) });
   try {
-    const session = await viewSession(second);
+    const session = await runIn(second, viewSession(second));
     const review = session.reviews[0];
     assert.strictEqual(review?.reviewers.length, 2);
     assert.strictEqual(review?.aggregate, "rejected");
@@ -255,7 +255,7 @@ it("a detached review returns the group status without waiting", async () => {
     assert.strictEqual((await runtime.snapshot(RunDoc, result.view.runId))?.execution, "detached");
     held.release();
     await waitFor(
-      async () => (await viewRun(result.view.runId, runtime)).status === "answered",
+      async () => (await runIn(runtime, viewRun(result.view.runId, runtime))).status === "answered",
       "the detached review settles",
       10_000,
     );

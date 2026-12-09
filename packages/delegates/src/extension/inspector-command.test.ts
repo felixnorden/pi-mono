@@ -47,7 +47,7 @@ import { OVERLAY_OPTIONS } from "../presentation/overlay.ts";
 import type { RequestNotice, SettleNotice } from "../presentation/wording.ts";
 import { DEFAULT_INSPECT_SHORTCUT } from "../presentation/shortcut.ts";
 import { openTestSession, type TestSession } from "../../test-support/seams.ts";
-import type { SessionHandle } from "../runtime/handle.ts";
+import type { HandleAccessor } from "../runtime/handle.ts";
 
 const plainTheme = {
   fg: (_color: string, text: string): string => text,
@@ -203,7 +203,7 @@ const depsOf = (
     readonly onEndFiber?: () => void;
   } = {},
 ): InspectorCommandDeps => ({
-  session: Ref.makeUnsafe<SessionHandle | undefined>(runtime.handle),
+  session: Ref.makeUnsafe<HandleAccessor | undefined>(runtime.handle),
   host: (ctx) => hostFor(stub.api, ctx),
   ...(options.shortcut === undefined ? {} : { shortcut: options.shortcut }),
   inspector: {
@@ -544,7 +544,7 @@ it("the command prints today's listing outside tui mode and touches nothing", as
     await seedListing(runtime);
     registerDelegatesCommand(stub.api, {
       definitions: createCatalogue().all,
-      session: Ref.makeUnsafe<SessionHandle | undefined>(runtime.handle),
+      session: Ref.makeUnsafe<HandleAccessor | undefined>(runtime.handle),
       log: () => runtime.log,
       inspector: async () => {
         inspectorCalls += 1;

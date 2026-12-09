@@ -30,7 +30,7 @@ import {
 } from "./inspector.ts";
 import type { InspectorDeps } from "./inspector.ts";
 import type { InspectorSnapshot } from "./snapshot.ts";
-import { openTestSession, type TestSession } from "../../test-support/seams.ts";
+import { openTestSession, runIn, type TestSession } from "../../test-support/seams.ts";
 
 const host = { model: { provider: "stub", modelId: "stub-1" }, thinkingLevel: "low" } as const;
 
@@ -411,7 +411,7 @@ it.effect("a committed request reaches the inspector without a restart", () =>
         runtime,
         view: () => {
           reads += 1;
-          return viewSession(runtime);
+          return runIn(runtime, viewSession(runtime));
         },
         now: () => 1_500,
       });
