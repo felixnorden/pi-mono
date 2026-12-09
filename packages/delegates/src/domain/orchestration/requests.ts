@@ -458,11 +458,10 @@ export const askTool = (log: LogSink): ToolRegistration =>
         return blockedResult(`Request ${key} was not answered (${committed.status}).`);
       }
       return {
-        sleep: {
-          checkpoint: { args: raw as JsonObject },
-          signals: [RequestDecided.key(key)],
-          until,
-        },
+        kind: "sleep",
+        checkpoint: { args: raw as JsonObject },
+        signals: [RequestDecided.key(key)],
+        until,
       };
     },
     // Durable's only cleanup hook: an aborted parked call must not leave a pending request behind.

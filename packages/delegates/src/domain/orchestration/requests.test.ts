@@ -45,7 +45,9 @@ type ToolResult = {
   readonly output?: readonly { readonly text?: string }[];
   readonly structuredOutput?: unknown;
   readonly isError?: boolean;
-  readonly sleep?: { readonly signals: readonly unknown[]; readonly until?: number };
+  readonly kind?: "sleep" | "wait";
+  readonly signals?: readonly unknown[];
+  readonly until?: number;
 };
 
 const toolkitSeed = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
@@ -177,7 +179,8 @@ it("the ask tool commits a pending request and parks", async () => {
     options: [{ label: "staging" }, { label: "production" }],
   });
 
-  assert.deepStrictEqual(result.sleep?.signals, [RequestDecided.key("12:c1")]);
+  assert.strictEqual(result.kind, "sleep");
+  assert.deepStrictEqual(result.signals, [RequestDecided.key("12:c1")]);
   const record = session.record();
   assert.strictEqual(record?.status, "pending");
   assert.strictEqual(record?.prompt, "Which environment?");
@@ -215,7 +218,7 @@ it("a replay of the same call returns the committed answer as user input", async
 
   assert.strictEqual(result.output?.[0]?.text, "The user answered: staging");
   assert.deepStrictEqual(result.structuredOutput, { answer: "staging", source: "user" });
-  assert.strictEqual(result.sleep, undefined);
+  assert.strictEqual(result.kind, undefined);
 });
 
 it("a pending request past its deadline expires instead of parking", async () => {
@@ -241,7 +244,7 @@ it("the park takes its deadline from the record, not the memo", async () => {
   });
   const result = await runAsk(session.api, { prompt: "Which environment?" });
 
-  assert.strictEqual(result.sleep?.until, 1_500);
+  assert.strictEqual(result.until, 1_500);
   assert.strictEqual(session.memos.size, 0);
 });
 
@@ -351,7 +354,7 @@ it("an answer that lands before the commit makes the tool return instead of park
   });
   const result = await runAsk(session.api, { prompt: "Which environment?" });
 
-  assert.strictEqual(result.sleep, undefined);
+  assert.strictEqual(result.kind, undefined);
   assert.strictEqual(result.output?.[0]?.text, "The user answered: staging");
   assert.strictEqual(session.rows().length, 1);
 });
@@ -421,7 +424,7 @@ it("a wake on a pending request re-parks without a second index row", async () =
   const first = session.record()?.prompt;
   const result = await runAsk(session.api, args);
 
-  assert.notStrictEqual(result.sleep, undefined);
+  assert.notStrictEqual(result.kind, undefined);
   assert.strictEqual(session.rows().length, 1);
   assert.strictEqual(session.record()?.prompt, first);
 });

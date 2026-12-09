@@ -24,7 +24,7 @@ forced by hand are in [Automated-only checks](#automated-only-checks).
 
 ## Prerequisites
 
-- Pi `^1.6.0` on `PATH`.
+- Pi `^1.8.0` on `PATH`.
 - Node `22.19.0` or newer.
 - Dependencies installed. Run `bun install` at the repository root.
 - A model and login already configured in `~/.pi/agent`. This checklist keeps

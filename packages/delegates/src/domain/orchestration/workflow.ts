@@ -760,7 +760,9 @@ export const runTools = (
       const outcome = settled.success;
       if (outcome.kind === "pending") {
         return {
-          sleep: { signals: [GateDecision.key(outcome.key)], until: outcome.until },
+          kind: "sleep",
+          signals: [GateDecision.key(outcome.key)],
+          until: outcome.until,
         };
       }
       return { structuredOutput: { decision: outcome.decision } };

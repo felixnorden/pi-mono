@@ -224,7 +224,10 @@ export const gatedTool = (base: ToolRegistration): ToolRegistration => ({
     );
 
     return {
-      sleep: { checkpoint: { args }, signals: [GateDecision.key(key)], until },
+      kind: "sleep",
+      checkpoint: { args },
+      signals: [GateDecision.key(key)],
+      until,
     };
   },
 });

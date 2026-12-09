@@ -40,7 +40,7 @@ it("the manifest points Pi at paths that exist", async () => {
     manifest.files?.includes("OPERATIONS.md"),
     "the package publishes the operations guide",
   );
-  assert.strictEqual(manifest.dependencies?.["@earendil-works/pi-durable"], "1.6.0");
+  assert.strictEqual(manifest.dependencies?.["@earendil-works/pi-durable"], "catalog:pi");
   assert.strictEqual(manifest.dependencies?.["@earendil-works/pi-codemode"], "catalog:pi");
   assert.strictEqual(manifest.peerDependencies?.["@earendil-works/pi-coding-agent"], "*");
   assert.strictEqual(

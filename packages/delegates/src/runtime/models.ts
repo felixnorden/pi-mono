@@ -56,7 +56,7 @@ export type HostModelSource = Pick<
  * The facade's members that the durable `Models` contract needs and the
  * ModelRegistry cannot serve. Every one rejects or throws; none is emulated.
  *
- * | `Models` member | ModelRegistry 1.6.0 |
+ * | `Models` member | ModelRegistry 1.8.0 |
  * | --- | --- |
  * | `getProviders` | no provider enumeration |
  * | `login` | owned by Pi's `/login` |
