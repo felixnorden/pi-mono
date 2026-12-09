@@ -1,8 +1,14 @@
 import type { Usage } from "@earendil-works/pi-ai";
 import type { UsageRecord } from "@earendil-works/pi-coding-agent";
 import { UsageDoc } from "@earendil-works/pi-durable";
-import { Array as EffectArray, Record as EffectRecord, String as EffectString } from "effect";
+import {
+  Array as EffectArray,
+  Effect,
+  Record as EffectRecord,
+  String as EffectString,
+} from "effect";
 import { errorFields, type LogSink } from "../runtime/log.ts";
+import { DurableHarness } from "../runtime/harness.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
 import { conversationId } from "../domain/ids.ts";
 import { listedRuns, RunDoc, type UsageTotals } from "../domain/run-records.ts";
@@ -230,7 +236,15 @@ export const startUsageReporter = (deps: UsageReporterDeps): UsageReporterWatch 
   };
 
   void enqueue(async () => {
-    const { runIds } = await listedRuns(deps.runtime);
+    // The listing is an Effect over the harness service; this watcher is promise-land.
+    const { runIds } = await Effect.runPromise(
+      listedRuns().pipe(
+        Effect.provideService(
+          DurableHarness,
+          DurableHarness.make(deps.runtime.harness, deps.runtime.bridge),
+        ),
+      ),
+    );
     await reportAll(runIds);
   });
 
