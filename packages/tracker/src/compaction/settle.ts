@@ -63,7 +63,7 @@ export const truncationNotice = (outcome: {
   readonly cap: number;
   readonly groupOrdinal: number;
 }): string =>
-  `Group ‹${outcome.groupOrdinal}› finished, but it has ${outcome.closed} items and the limit is ${outcome.cap}, so the context was kept. Split the group or raise Max items judged.`;
+  `Group ‹${outcome.groupOrdinal}› finished, but it has ${outcome.closed} items and the limit is ${outcome.cap}, so the context was kept. Clear the group edges with groups: [], or raise Max items judged.`;
 
 /** The percentage the warning reports, from tokens and the window only. */
 const percentOf = (usage: ContextUsageReading | undefined): Option.Option<number> => {

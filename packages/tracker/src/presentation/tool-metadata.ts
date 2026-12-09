@@ -385,7 +385,7 @@ const firstDeclarationError = (record: Record<string, unknown>): string | null =
 const firstItemObjectError = (items: readonly unknown[], where: string): string | null => {
   for (const [index, entry] of items.entries()) {
     if (typeof entry !== "object" || entry === null || EffectArray.isArray(entry)) {
-      return `${where}[${index}] must be an item object {title, description?, refs?, produces?, deps?}`;
+      return `${where}[${index}] must be an item object {title, description?, refs?, produces?, deps?, groups?}`;
     }
     if (typeof (entry as Record<string, unknown>).title !== "string") {
       return `${where}[${index}] requires a 'title' string (one short action line; put longer detail in 'description')`;
@@ -492,7 +492,7 @@ export function validateTrackerCall(args: unknown): TrackerCallValidation {
       if (!EffectArray.isArray(record.items) || record.items.length === 0) {
         return refuse(
           "add_items requires the 'items' parameter: one or more item objects " +
-            "{title, description?, refs?, produces?, deps?}.",
+            "{title, description?, refs?, produces?, deps?, groups?}.",
         );
       }
       const problem = firstAddEntryError(record.items);
@@ -538,7 +538,7 @@ export function validateTrackerCall(args: unknown): TrackerCallValidation {
         }
         if (record.list_id === undefined) {
           return refuse(
-            "update_items with 'items' requires the 'list_id' parameter (the list whose items are being updated).",
+            "update_items with 'items' requires the 'list_id' parameter (the list whose items are being changed).",
           );
         }
         if (EffectArray.isArray(record.items) && record.items.length === 0) {
@@ -553,7 +553,7 @@ export function validateTrackerCall(args: unknown): TrackerCallValidation {
       } else if (record.item_id !== undefined) {
         if (record.title !== undefined && typeof record.title !== "string") {
           return refuse(
-            "update_items: 'title' must be a single string; use 'items' to update several items in one call.",
+            "update_items: 'title' must be a single string; use 'items' to change several items in one call.",
           );
         }
         const bare = bareIdWithoutList(record);
@@ -728,8 +728,8 @@ const TRACKER_TOOL_DESCRIPTION =
   "work. Keep tasks in tracker, not in chat or files.\n" +
   "A reference names a file, symbol, region, or decision the item must read next. A product names " +
   "a document the item will write.\n" +
-  "Two items share a group when a dependency or a groups field connects them. The group is tagged " +
-  "‹n› when a list has more than one. The active group is the group that holds the next item.\n" +
+  "Two items share a group when a dependency or a groups field connects them. The active group is " +
+  "the group that holds the next item.\n" +
   "A list can be strict. Strict refuses completing an item outside the active group, and moving " +
   "next outside it. It also refuses clearing next when the tracker would move it out. The error " +
   "names the group. Reopening is never refused.\n" +
@@ -756,17 +756,19 @@ const TRACKER_TOOL_DESCRIPTION =
   "clear. Items are applied in order, so later items win and a blocker can be completed in the " +
   "same call.\n" +
   'Example: update_items list_id=2 items=[{item_id: "Work:2", done: true}, {item_id: "Work:3", ' +
-  'deps: ["Work:1"]}]';
+  'deps: ["Work:1"]}]\n' +
+  "Before you plan a body of work, load the tracker-workflow skill.";
 
 const TRACKER_TOOL_PROMPT_SNIPPET =
-  "Manage todolists and track progress: create lists with initial items, then add, update, remove " +
+  "Manage todolists and track progress: create lists with initial items, then add, change, remove " +
   "and complete items.";
 
 const TRACKER_TOOL_PROMPT_GUIDELINES = [
   "Use tracker for todo lists, checklists, and multi-step work. Put progress in tracker, not in prose.",
   "Break work into tracker items up front. One item per deliverable.",
+  "Plan work with the tracker by loading the tracker-workflow skill.",
   "Mark each tracker item done in the same turn it completes. Never mark them all done at the end.",
-  "Add and update related tracker items in one call. Use add_items with items, or update_items with list_id and items.",
+  "Add and change related tracker items in one call. Use add_items with items, or update_items with list_id and items.",
   "Before starting work, call tracker with action list. Work from the list, not from memory. Re-check it when the task drifts.",
   "Copy tracker item ids from the list action output, as listName:id (e.g. Work:2). Ids are permanent, so a reference stays valid after a removal.",
   "Give a tracker item references for what it must read next. Give it products for the documents it will write. Both let tracker keep the next step moving after completed work leaves the context.",

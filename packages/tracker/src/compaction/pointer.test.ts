@@ -20,7 +20,14 @@ const subject: Subject = {
 it("the resume note names the item, the group tag and the count", () => {
   assert.strictEqual(
     resumePointer(subject),
-    "Continue list Work. Next: #2 (group ‹1›, 2 items left): second slice.",
+    "Continue list Work. Next: #2 (group ‹1›, 2 items left): second slice. Titles and descriptions survived the summary, so read the rest from disk.",
+  );
+});
+
+it("the resume note says what survived when no candidate is left", () => {
+  assert.strictEqual(
+    resumePointer({ ...subject, candidates: [] }),
+    "Continue list Work. Titles and descriptions survived the summary, so read the rest from disk.",
   );
 });
 

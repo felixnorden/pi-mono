@@ -28,7 +28,7 @@ export interface NudgeInput {
 /** The agent-directed message: what the context is, what is left, what happened. */
 export const nudgeMessage = (input: NudgeInput): string => {
   const refs = EffectArray.join(EffectArray.map(input.openRefs, displayRef), ", ");
-  return `The context is at ${input.percent}% and group ‹${input.groupOrdinal}› still has ${input.openRefs.length} open items: ${refs}; nothing was compacted. Finish or block them before the window fills.`;
+  return `The context is at ${input.percent}% and group ‹${input.groupOrdinal}› still has ${input.openRefs.length} open items: ${refs}; nothing was compacted. Finish them, or clear the group edges with groups: [], before the window fills.`;
 };
 
 /** The one-line notice for the user. */

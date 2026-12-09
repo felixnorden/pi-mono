@@ -67,7 +67,7 @@ supports these actions:
 
 `create_list` accepts `initial_items` to create the list with its first
 items in one call, so the list and its items are created atomically. Every
-item is an object `{title, description?, refs?, produces?, deps?}`, and
+item is an object `{title, description?, refs?, produces?, deps?, groups?}`, and
 `add_items` takes the same objects in its `items` array, so an item is
 always written the same way. A title is one short action line, at most 200
 characters; put the longer detail in `description`.
@@ -77,9 +77,9 @@ An id is permanent: it is stored on the item, it is unique within its list,
 and it is never reused. Removing an item leaves a gap in the numbering
 instead of shifting the items after it, so a reference you already hold stays
 valid. `update_items` accepts one item (`item_id` with optional
-`title`/`description`/`refs`/`produces`/`done`/`deps`) or several items in one
+`title`/`description`/`refs`/`produces`/`done`/`deps`/`groups`) or several items in one
 list: `list_id` plus an `items`
-array (`[{item_id, title?, description?, refs?, produces?, done?, deps?}, ...]`),
+array (`[{item_id, title?, description?, refs?, produces?, done?, deps?, groups?}, ...]`),
 mirroring `add_items`' `list_id + items` shape, so one call stays within a
 single list. Add `next` to a `list_id` call to set the item to work on next,
 alone or beside the item changes. Creating a list makes it the active list
@@ -146,7 +146,7 @@ already done, those dependents stay done and the result adds a note that they
 are now done but blocked. Giving a done item an open dependency produces the
 same state and the same note, because a dependency edit would otherwise leave
 the item silently unsatisfied. The `list` action marks such a row with
-`(waiting on #Work:1)`: the item is finished, so it is not called blocked.
+`(waiting on #1)`: the item is finished, so it is not called blocked.
 
 Readiness is derived on every read, never stored. The `list` action marks each
 blocked item, and it ends every list that has dependencies with a `Ready now`
@@ -319,6 +319,8 @@ The `/tui` command edits all nine on a **Compaction** tab: `Smart compaction`
 (window fraction)`, `Context warning (tokens)`,
 `Context warning (window fraction)` and `Max items judged` (`+` and `-` adjust the numeric rows). The
 Compaction tab appears only while the tracker extension is loaded.
+
+To plan work with the tracker, read [the tracker workflow skill](https://github.com/felixnorden/pi-mono/blob/main/packages/tracker/skills/tracker-workflow/SKILL.md).
 
 ## Persistence
 

@@ -522,8 +522,10 @@ it.effect("a truncated chunk keeps the context and carries the notice", () =>
     if (decision.kind !== "keep") return;
     assert.strictEqual(
       decision.notice,
-      "Group ‹1› finished, but it has 3 items and the limit is 2, so the context was kept. Split the group or raise Max items judged.",
+      "Group ‹1› finished, but it has 3 items and the limit is 2, so the context was kept. Clear the group edges with groups: [], or raise Max items judged.",
     );
+    assert.notInclude(decision.notice, "Split the group");
+    assert.include(decision.notice, "groups: []");
     assert.strictEqual(spy.calls(), 0);
     assert.strictEqual(decision.record?.boundary, "truncated");
   }),

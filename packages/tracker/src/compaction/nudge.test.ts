@@ -30,9 +30,24 @@ it.effect("a fresh key returns one nudge with message and notice text", () =>
     const delivered = Option.getOrThrow(nudge!);
     assert.strictEqual(
       delivered.message,
-      "The context is at 78% and group ‹1› still has 2 open items: #2, #3; nothing was compacted. Finish or block them before the window fills.",
+      "The context is at 78% and group ‹1› still has 2 open items: #2, #3; nothing was compacted. Finish them, or clear the group edges with groups: [], before the window fills.",
     );
     assert.strictEqual(delivered.notice, "Context at 78% — group ‹1› has 2 items left.");
+  }),
+);
+
+it.effect("the message names the groups field instead of a blocking action", () =>
+  Effect.gen(function* () {
+    const [nudge] = yield* plan({
+      markerRef: "Work:1",
+      band: "at-or-above-nudge",
+      groupOrdinal: 1,
+      openRefs: ["Work:1"],
+      percent: 91,
+    });
+    const delivered = Option.getOrThrow(nudge!);
+    assert.include(delivered.message, "groups: []");
+    assert.notInclude(delivered.message, "block");
   }),
 );
 

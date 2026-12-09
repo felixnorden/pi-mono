@@ -79,3 +79,26 @@ describe("the README eval table", () => {
     assert.match(readme, /10 or more labeled firings/);
   });
 });
+
+describe("the README matches the schema and the renderer", () => {
+  it("states the six-field item shape", () => {
+    const readme = read("README.md");
+    assert.ok(readme.includes("`{title, description?, refs?, produces?, deps?, groups?}`"));
+  });
+
+  it("names groups in both update-form field lists", () => {
+    const readme = read("README.md");
+    assert.ok(readme.includes("`title`/`description`/`refs`/`produces`/`done`/`deps`/`groups`"));
+    assert.ok(
+      readme.includes(
+        "`[{item_id, title?, description?, refs?, produces?, done?, deps?, groups?}, ...]`",
+      ),
+    );
+  });
+
+  it("prints the bare waiting-on id the renderer emits", () => {
+    const readme = read("README.md");
+    assert.ok(readme.includes("`(waiting on #1)`"));
+    assert.ok(!readme.includes("waiting on #Work:1"));
+  });
+});

@@ -28,6 +28,7 @@
     "CHANGELOG.md",
     "index.ts",
     "src",
+    "skills/tracker-workflow",
     "README.md",
     "LICENSE"
   ],
@@ -74,7 +75,8 @@
     "oxlint": "catalog:tooling",
     "oxlint-tsgolint": "catalog:tooling",
     "typescript": "catalog:tooling",
-    "vitest": "catalog:tooling"
+    "vitest": "catalog:tooling",
+    "yaml": "2.9.0"
   },
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",
@@ -85,6 +87,9 @@
     "image": "https://raw.githubusercontent.com/felixnorden/pi-mono/main/docs/images/pi-tracker.png",
     "extensions": [
       "./index.ts"
+    ],
+    "skills": [
+      "./skills/tracker-workflow"
     ]
   }
 }

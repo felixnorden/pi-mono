@@ -990,7 +990,7 @@ describe("tracker smart-compaction bridge", () => {
     const decision: SettleDecision = {
       kind: "nudge",
       message:
-        "The context is at 78% and group ‹1› still has 2 open items: #2, #3; nothing was compacted. Finish or block them before the window fills.",
+        "The context is at 78% and group ‹1› still has 2 open items: #2, #3; nothing was compacted. Finish them, or clear the group edges with groups: [], before the window fills.",
       notice: "Context at 78% — group ‹1› has 2 items left.",
     };
     const harness = await makeHarness({
@@ -1065,6 +1065,29 @@ describe("tracker smart-compaction bridge", () => {
 
     expect(result).toBeUndefined();
     expect(harness.notifications).toHaveLength(0);
+    expect(harness.appendTypes).toHaveLength(0);
+  });
+
+  it("a truncated chunk notifies only the user", async () => {
+    // Characterization guard: this slice changes the notice's wording, not its
+    // audience, so the assertion holds before and after the rewrite.
+    const notice =
+      "Group ‹1› finished, but it has 3 items and the limit is 2, so the context was kept. Clear the group edges with groups: [], or raise Max items judged.";
+    const harness = await makeHarness({
+      decider: Layer.succeed(
+        SettleDecider,
+        SettleDecider.of({
+          decide: Effect.fn("SettleDecider.decide")(() => Effect.succeed({ kind: "keep", notice })),
+        }),
+      ),
+    });
+
+    const result = await harness.settle({ outcome: "completed" });
+
+    expect(result).toBeUndefined();
+    expect(harness.notifications).toHaveLength(1);
+    expect(harness.notifications[0]?.message).toContain("groups: []");
+    expect(harness.compacts).toHaveLength(0);
     expect(harness.appendTypes).toHaveLength(0);
   });
 

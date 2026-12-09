@@ -599,6 +599,42 @@ describe("groups (the second edge label)", () => {
   });
 });
 
+describe("the copy names what the tool has", () => {
+  const description = TRACKER_TOOL_METADATA.description;
+
+  it("states the group tag rule once, from the group edge", () => {
+    expect(description).not.toContain("more than one");
+    expect(description).toContain("once a list has a group edge");
+  });
+
+  it("lists groups in both item-shape refusals", () => {
+    const shape = "{title, description?, refs?, produces?, deps?, groups?}";
+    expect(
+      refusal(validateTrackerCall({ action: "add_items", list_id: 1, items: [42] })),
+    ).toContain(shape);
+    expect(refusal(validateTrackerCall({ action: "add_items", list_id: 1, items: [] }))).toContain(
+      shape,
+    );
+  });
+
+  it("says change where the sense is the verb", () => {
+    expect(TRACKER_TOOL_METADATA.promptSnippet).toContain("then add, change, remove");
+    const batch = TRACKER_TOOL_METADATA.promptGuidelines.find((text) =>
+      text.includes("add_items with items"),
+    );
+    expect(batch).toContain("Add and change related tracker items");
+    const refusals = [
+      refusal(
+        validateTrackerCall({ action: "update_items", items: [{ item_id: "Work:1", done: true }] }),
+      ),
+      refusal(validateTrackerCall({ action: "update_items", item_id: "Work:1", title: 42 })),
+    ];
+    for (const error of refusals) {
+      expect(error.toLowerCase().replaceAll("update_items", "")).not.toContain("update");
+    }
+  });
+});
+
 describe("update_items list-scoped fields", () => {
   it("accepts a list-scoped next without item patches", () => {
     const call = { action: "update_items", list_id: 1, next: "Work:2" };
@@ -812,6 +848,23 @@ describe("blockedDoneNote (advisory done-blocked guard)", () => {
 });
 
 describe("tracker tool prompt metadata", () => {
+  it("closes the description with the instruction to load the skill", () => {
+    expect(
+      TRACKER_TOOL_METADATA.description.endsWith(
+        "Before you plan a body of work, load the tracker-workflow skill.",
+      ),
+    ).toBe(true);
+  });
+
+  it("routes planning work to the skill in exactly one guideline", () => {
+    expect(TRACKER_TOOL_METADATA.promptGuidelines[2]).toBe(
+      "Plan work with the tracker by loading the tracker-workflow skill.",
+    );
+    expect(
+      TRACKER_TOOL_METADATA.promptGuidelines.filter((text) => text.includes("tracker-workflow")),
+    ).toHaveLength(1);
+  });
+
   it("every guideline names the tracker tool", () => {
     for (const guideline of TRACKER_TOOL_METADATA.promptGuidelines) {
       expect(guideline, guideline).toContain(TRACKER_TOOL_NAME);

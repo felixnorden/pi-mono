@@ -164,21 +164,36 @@ const sentences = (text: string): readonly string[] =>
     (sentence) => EffectString.trim(sentence) !== "",
   );
 
-/** Drive every refusal the tool can produce, and return their messages. */
-const refusals = async (harness: Harness): Promise<string[]> => {
-  const errors: string[] = [];
+/** What a rendered string does: instructs the agent, or reports an outcome. */
+type RenderedKind = "instruction" | "result";
+
+/** One rendered string, tagged where it is collected. */
+interface Rendered {
+  readonly kind: RenderedKind;
+  readonly text: string;
+}
+
+/**
+ * Drive every refusal the tool can produce, and return their messages tagged:
+ * a refusal instructs, while the arrangement calls' own results report.
+ */
+const refusals = async (harness: Harness): Promise<Rendered[]> => {
+  const errors: Rendered[] = [];
   const refuse = async (params: Record<string, unknown>): Promise<void> => {
-    errors.push(await harness.call(params));
+    errors.push({ kind: "instruction", text: await harness.call(params) });
+  };
+  const arrange = async (params: Record<string, unknown>): Promise<void> => {
+    errors.push({ kind: "result", text: await harness.call(params) });
   };
   await refuse({ action: "delete_list", list_id: 99 });
   await refuse({ action: "create_list", name: "" });
-  await harness.call({ action: "create_list", name: "Work" });
+  await arrange({ action: "create_list", name: "Work" });
   await refuse({ action: "create_list", name: "Work" });
   await refuse({ action: "add_items", list_id: 99, items: [{ title: "a" }] });
   await refuse({ action: "add_items", list_id: 1, items: [{ title: "a", deps: ["Work:9"] }] });
-  await harness.call({ action: "create_list", name: "Home", activate: false });
+  await arrange({ action: "create_list", name: "Home", activate: false });
   await refuse({ action: "add_items", list_id: 1, items: [{ title: "a", deps: ["Home:1"] }] });
-  await harness.call({
+  await arrange({
     action: "add_items",
     list_id: 1,
     items: [{ title: "a" }, { title: "b", deps: ["Work:1"] }],
@@ -191,92 +206,113 @@ const refusals = async (harness: Harness): Promise<string[]> => {
   });
   await refuse({ action: "remove_item", item_id: "Work:1" });
   await refuse({ action: "update_items", item_id: "Work:99", done: true });
+  // The missing list_id refusal and the scalar title refusal: both carry the verb,
+  // and neither is reached by the samples above.
+  await refuse({ action: "update_items", items: [{ item_id: "Work:1", done: true }] });
+  await refuse({ action: "update_items", item_id: "Work:1", title: 42 });
   await refuse({ action: "update_items", list_id: 1, next: "Work:9" });
   await refuse({ action: "update_items", list_id: 1, next: "Home:1" });
   // The strict refusal: a completion outside the active group.
-  await harness.call({ action: "update_items", list_id: 1, next: "Work:1", strict: true });
-  await harness.call({ action: "add_items", list_id: 1, items: [{ title: "c" }] });
+  await arrange({ action: "update_items", list_id: 1, next: "Work:1", strict: true });
+  await arrange({ action: "add_items", list_id: 1, items: [{ title: "c" }] });
   await refuse({ action: "update_items", list_id: 1, items: [{ item_id: "Work:3", done: true }] });
   const mixed = validateTrackerCall({ action: "update_items", item_id: "Work:1", items: [] });
-  errors.push(
-    Result.isSuccess(mixed)
+  errors.push({
+    kind: "instruction",
+    text: Result.isSuccess(mixed)
       ? "mixed form was accepted"
       : Result.getFailure(mixed).pipe(Option.getOrThrow),
-  );
+  });
   return errors;
 };
 
 /** What every rendered surface says, collected for the word scan. */
-const renderedStrings = async (harness: Harness): Promise<string[]> => {
+const renderedStrings = async (harness: Harness): Promise<readonly Rendered[]> => {
   const state = sampleState();
   const theme = themeDouble();
+  const instruction = (text: string): Rendered => ({ kind: "instruction", text });
+  const result = (text: string): Rendered => ({ kind: "result", text });
   return EffectArray.filter(
     [
-      TRACKER_TOOL_METADATA.description,
-      TRACKER_TOOL_METADATA.promptSnippet,
-      ...TRACKER_TOOL_METADATA.promptGuidelines,
-      ...descriptions(TRACKER_TOOL_METADATA.parameters),
-      doneMarkReminder([{ done: true }, { done: true }], 0) ?? "",
-      blockedDoneNote(
-        [{ id: "Work:1", done: false }],
-        TrackerState.make({
-          lists: [
-            TodoList.make({
-              id: 1,
-              name: "Work",
-              nextItemId: 3,
-              items: [
-                TodoItem.make({ id: 1, title: "a", done: false }),
-                TodoItem.make({ id: 2, title: "b", done: true, deps: ["Work:1"] }),
-              ],
-            }),
-          ],
-          activeListId: 1,
-          nextListId: 2,
+      instruction(TRACKER_TOOL_METADATA.description),
+      instruction(TRACKER_TOOL_METADATA.promptSnippet),
+      ...EffectArray.map(TRACKER_TOOL_METADATA.promptGuidelines, instruction),
+      ...EffectArray.map(descriptions(TRACKER_TOOL_METADATA.parameters), instruction),
+      instruction(doneMarkReminder([{ done: true }, { done: true }], 0) ?? ""),
+      instruction(
+        blockedDoneNote(
+          [{ id: "Work:1", done: false }],
+          TrackerState.make({
+            lists: [
+              TodoList.make({
+                id: 1,
+                name: "Work",
+                nextItemId: 3,
+                items: [
+                  TodoItem.make({ id: 1, title: "a", done: false }),
+                  TodoItem.make({ id: 2, title: "b", done: true, deps: ["Work:1"] }),
+                ],
+              }),
+            ],
+            activeListId: 1,
+            nextListId: 2,
+          }),
+        ) ?? "",
+      ),
+      // The warning and the continuation note; the user's own notice is a result.
+      instruction(
+        nudgeMessage({
+          markerRef: "Work:2",
+          band: "at-or-above-nudge",
+          groupOrdinal: 1,
+          openRefs: ["Work:2", "Work:3"],
+          percent: 78,
         }),
-      ) ?? "",
-      // The warning, the truncation notice and the continuation note.
-      nudgeMessage({
-        markerRef: "Work:2",
-        band: "at-or-above-nudge",
-        groupOrdinal: 1,
-        openRefs: ["Work:2", "Work:3"],
-        percent: 78,
-      }),
-      nudgeNotice({
-        markerRef: "Work:2",
-        band: "at-or-above-nudge",
-        groupOrdinal: 1,
-        openRefs: ["Work:2", "Work:3"],
-        percent: 78,
-      }),
-      truncationNotice({ closed: 12, cap: 8, groupOrdinal: 1 }),
-      resumePointer({
-        chunk: { name: "Work", members: ["Work:2", "Work:3"], remaining: 2, ordinal: 1 },
-        marker: "Work:2",
-        candidates: [],
-      }),
+      ),
+      result(
+        nudgeNotice({
+          markerRef: "Work:2",
+          band: "at-or-above-nudge",
+          groupOrdinal: 1,
+          openRefs: ["Work:2", "Work:3"],
+          percent: 78,
+        }),
+      ),
+      instruction(truncationNotice({ closed: 12, cap: 8, groupOrdinal: 1 })),
+      instruction(
+        resumePointer({
+          chunk: { name: "Work", members: ["Work:2", "Work:3"], remaining: 2, ordinal: 1 },
+          marker: "Work:2",
+          candidates: [],
+        }),
+      ),
       // The list output and the mutation results, through the tool itself.
-      await harness.call({
-        action: "create_list",
-        name: "Work",
-        initial_items: [{ title: "a" }, { title: "b" }],
-      }),
-      await harness.call({ action: "update_items", list_id: 1, next: "Work:2" }),
-      await harness.call({ action: "list" }),
-      await harness.call({ action: "update_items", item_id: "Work:2", done: true }),
+      result(
+        await harness.call({
+          action: "create_list",
+          name: "Work",
+          initial_items: [{ title: "a" }, { title: "b" }],
+        }),
+      ),
+      result(await harness.call({ action: "update_items", list_id: 1, next: "Work:2" })),
+      result(await harness.call({ action: "list" })),
+      result(await harness.call({ action: "update_items", item_id: "Work:2", done: true })),
       // The widget rows and the overlay's header, prompt and help line.
-      ...renderTrackerWidget(state, theme, 80),
-      ...makeTrackerOverlay({
-        getState: () => state,
-        theme,
-        requestRender: () => {},
-        onAction: async () => null,
-        onClose: () => {},
-      }).render(80),
-      ...(await refusals(harness)),
+      ...EffectArray.map(renderTrackerWidget(state, theme, 80), instruction),
+      ...EffectArray.map(
+        makeTrackerOverlay({
+          getState: () => state,
+          theme,
+          requestRender: () => {},
+          onAction: async () => null,
+          onClose: () => {},
+        }).render(80),
+        instruction,
+      ),
+      // A refusal sweep over its own fresh state, so every `refuse` call is refused.
+      ...(await refusals(await makeHarness())),
     ],
-    (text) => text !== "",
+    (entry) => entry.text !== "",
   );
 };
 
@@ -286,12 +322,23 @@ describe("the user-facing vocabulary", () => {
     const strings = await renderedStrings(harness);
 
     const offenders: Array<{ readonly word: string; readonly text: string }> = [];
-    for (const text of strings) {
+    for (const text of EffectArray.map(strings, (entry) => entry.text)) {
       const lower = EffectString.toLowerCase(text);
       for (const word of INTERNAL_WORDS) {
         if (EffectString.includes(lower, word)) offenders.push({ word, text });
       }
     }
+    expect(offenders).toEqual([]);
+  });
+
+  it("instructional copy writes update only inside update_items", async () => {
+    const harness = await makeHarness();
+    const strings = await renderedStrings(harness);
+    const offenders = strings
+      .filter((entry) => entry.kind === "instruction")
+      .filter((entry) =>
+        entry.text.toLowerCase().replaceAll("update_items", "").includes("update"),
+      );
     expect(offenders).toEqual([]);
   });
 
@@ -316,7 +363,9 @@ describe("the user-facing vocabulary", () => {
 
   it("every error is one fact sentence and at most one action sentence", async () => {
     const harness = await makeHarness();
-    for (const error of await refusals(harness)) {
+    for (const error of (await refusals(harness))
+      .filter((entry) => entry.kind === "instruction")
+      .map((entry) => entry.text)) {
       expect(error, error).not.toBe("");
       expect(sentences(error).length, error).toBeLessThanOrEqual(2);
     }

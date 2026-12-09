@@ -27,3 +27,9 @@ a class-method reference (`{ render: widget.render }`): pi-tui invokes
 unbound method loses `this` and crashes (the resume `computeLines` bug).
 Closure components carry no `this` and survive any hand-off. Enforced by the
 `typescript/unbound-method` lint rule in the shared oxlint config.
+
+## Documentation
+
+A change to the tracker tool contract or to compaction semantics updates
+`skills/tracker-workflow/SKILL.md`, and re-runs the probe recorded in
+`docs/handoffs/tracker-workflow-probe.md`.
