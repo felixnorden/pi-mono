@@ -1,12 +1,14 @@
 /* oxlint-disable effecttsgo/new-promise -- these doubles hold a Promise-shaped host API, so the promise is the double's contract */
 /* oxlint-disable effecttsgo/global-timers -- these waits run on real timers because they wait on a Promise-shaped host double, never on the test Clock */
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import {
   AgentDoc,
   Harness,
   MemoryStorage,
   type HarnessInspection,
+  type RunningTask,
+  type TaskRuntime,
 } from "@earendil-works/pi-durable";
 import { assert, it } from "@effect/vitest";
 import { jsonText, PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
@@ -16,18 +18,27 @@ import { stubHostSource } from "../../../test-support/stub-model-source.ts";
 import { createCatalogue, presets } from "../definitions.ts";
 import { DEFAULTS, type DelegatesConfig } from "../../runtime/config.ts";
 import { HostModelAdapter } from "../../runtime/models.ts";
-import { type SessionIdentity } from "../../runtime/session.ts";
+import { type SessionIdentity, type SessionRuntime } from "../../runtime/session.ts";
+import { DurableBridge, HarnessFailure, type HarnessClosed } from "../../runtime/bridge.ts";
+import type { HandleAccessor } from "../../runtime/handle.ts";
 
 import { launch, type HostDefaults } from "./launch.ts";
 import { available, liveCounts, type AdmissionHost } from "./admission.ts";
 import { createDelegatesRegistry } from "../../runtime/extensions.ts";
 import { SkillsCatalogue } from "../skills.ts";
-import type { FanoutInput, FanoutState } from "./fanout.ts";
-import { RunDoc, RunIndexDoc } from "../run-records.ts";
+import {
+  createFanoutTask,
+  type FanoutHooks,
+  type FanoutInput,
+  type FanoutState,
+} from "./fanout.ts";
+import { createRunTask, RunDoc, RunIndexDoc, type RunResult } from "../run-records.ts";
 import { viewRun, viewSession } from "../view.ts";
 import { waitFor } from "../../../test-support/wait.ts";
 import { openTestSession, runIn } from "../../../test-support/seams.ts";
-import { Array as EffectArray } from "effect";
+import { makeSettleSignal } from "../settlement.ts";
+import { CommitService } from "../../runtime/commit.ts";
+import { Array as EffectArray, Effect, Ref, Schema } from "effect";
 
 const host: HostDefaults = {
   model: { provider: "stub", modelId: "stub-1" },
@@ -43,6 +54,31 @@ const config = (overrides: Partial<Omit<DelegatesConfig, "diagnostics">>): Deleg
 const identityFor = async (sessionId: string): Promise<SessionIdentity> => {
   const sessionDir = await makeTempDir("delegates-fanout-");
   return { sessionId, sessionDir, cwd: sessionDir, agentDir: sessionDir };
+};
+
+/**
+ * A session accessor for a harness a fixture opens itself: a fanout's phases read one
+ * thing off the session — its bridge — so this one carries a bridge over the calls the
+ * phase makes and nothing else. A real session fills the same slot from the graph.
+ */
+const sessionAccessor = (): Ref.Ref<HandleAccessor | undefined> => {
+  const call = <A>(
+    operation: (context: Context) => Promise<A>,
+  ): Effect.Effect<A, HarnessClosed | HarnessFailure> =>
+    Effect.tryPromise({
+      try: () => operation(BACKGROUND_CONTEXT),
+      catch: (cause) =>
+        HarnessFailure.make({
+          reason: cause instanceof Error ? cause.message : String(cause),
+          cause,
+        }),
+    });
+  const bridge = DurableBridge.of({ call, closed: Effect.undefined });
+  // Only `bridge` is read at commit time: this fixture has no graph around its harness.
+  return Ref.makeUnsafe<HandleAccessor | undefined>({
+    runtime: { bridge } as SessionRuntime,
+    close: () => Promise.resolve(),
+  });
 };
 
 const deferred = (): { readonly promise: Promise<void>; readonly release: () => void } => {
@@ -292,6 +328,7 @@ it("a fanout reserves another fanout's created-but-pending children", async () =
   const { registry, tasks } = createDelegatesRegistry({
     admission,
     skills: SkillsCatalogue.make(),
+    session: sessionAccessor(),
   });
   const harness = await Harness.open(
     new MemoryStorage(),
@@ -337,6 +374,60 @@ it("a fanout reserves another fanout's created-but-pending children", async () =
     await harness.close(BACKGROUND_CONTEXT);
   }
 }, 20_000);
+
+it("a rejected admit commit surfaces one typed HarnessFailure", async () => {
+  let attempts = 0;
+  const failure = HarnessFailure.make({ reason: "disk", cause: new Error("disk") });
+  const failingService = CommitService.of({
+    commit: Effect.fn("CommitService.commit")(function* () {
+      attempts += 1;
+      return yield* failure;
+    }),
+  });
+  const admission: AdmissionHost = {
+    inspect: async () => ({ tasks: [] }) as unknown as HarnessInspection,
+    caps: () => ({ laneCap: 0, sessionCeiling: 0 }),
+    pollMs: 60_000,
+  };
+  const fanout = createFanoutTask(
+    admission,
+    createRunTask(admission, SkillsCatalogue.make()),
+    () => failingService,
+    makeSettleSignal(),
+  );
+  const input: FanoutInput = {
+    runId: "run:fanout:failing",
+    lane: "review",
+    children: [{ agent: "scout", task: "only", definition: presets[0]!, maxTurns: 10 }],
+    host,
+    maxTurns: 10,
+    policy: "allSettled",
+    review: false,
+  };
+  // The admit phase reaches its commit with one runtime read; nothing else is mocked.
+  const runtime = {
+    ownedTasks: async () => [],
+  } as unknown as TaskRuntime<FanoutInput, FanoutState, RunResult, FanoutHooks>;
+  const stamp = {
+    input,
+    state: {
+      status: "running",
+      checkpoint: { phase: "admit", input, admitted: 1, childTaskIds: [null], childRunIds: [""] },
+    },
+  } as unknown as RunningTask<
+    FanoutInput,
+    Extract<FanoutState, { readonly phase: "admit" }>,
+    RunResult
+  >;
+
+  const rejected = await fanout.definition.phases.admit(stamp, runtime, BACKGROUND_CONTEXT).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+
+  assert.ok(Schema.is(HarnessFailure)(rejected), jsonText(rejected));
+  assert.strictEqual(attempts, 1);
+});
 
 it("live counts merge direct owned tasks without double counting", () => {
   const record = (id: number, lane: string, status: string) => ({

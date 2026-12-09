@@ -38,6 +38,7 @@ import type { AdmissionHost } from "../domain/orchestration/admission.ts";
 import type { Ref } from "effect";
 import type { HandleAccessor } from "../runtime/handle.ts";
 import { SessionAccess } from "./access.ts";
+import { CommitService } from "./commit.ts";
 import { nullLogSink, type LogSink } from "./log.ts";
 import type { SettleSignal } from "../domain/settlement.ts";
 import { systemTimers, type Timers } from "./clock.ts";
@@ -106,10 +107,19 @@ export const createDelegatesRegistry = (deps: RegistryDeps): DelegatesInstallati
     log,
     deps.settle,
   );
-  const fanout = createFanoutTask(deps.admission, run, deps.settle);
   const sandbox = diagnosticSandbox(deps.sandbox ?? new CodemodeSandbox());
   // Tools are built before the graph exists; this reads the session at call time.
   const access = SessionAccess.make(deps.session);
+  // A task phase commits before the graph hands anything over, so it reads the one
+  // service it needs from the session the access value already holds.
+  const commitService = (): CommitService["Service"] => {
+    const session = access.current()?.runtime;
+    if (session === undefined) {
+      throw new Error("The delegation runtime is not ready; start a session first.");
+    }
+    return CommitService.make(session.bridge);
+  };
+  const fanout = createFanoutTask(deps.admission, run, commitService, deps.settle);
   const registry = createRegistry();
   registry.install(CodingTools);
   registry.install(

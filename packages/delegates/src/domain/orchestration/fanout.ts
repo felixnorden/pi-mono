@@ -1,5 +1,12 @@
-import { defineTask, type Task, type TaskOutcome } from "@earendil-works/pi-durable";
-import { Array as EffectArray, Schema, Option } from "effect";
+/* oxlint-disable effecttsgo/async-function -- the fanout's admit, settle and abort are TaskDefinition phases */
+import {
+  defineTask,
+  type NextTaskState,
+  type Task,
+  type TaskOutcome,
+  type TaskRuntime,
+} from "@earendil-works/pi-durable";
+import { Array as EffectArray, Effect, Schema, Option } from "effect";
 import type { AgentDefinition } from "../definitions.ts";
 import { AgentDefinition as AgentDefinitionSchema } from "../definitions.ts";
 import { available, liveCounts, type AdmissionHost } from "./admission.ts";
@@ -15,6 +22,7 @@ import { taskId as toTaskId } from "../ids.ts";
 import { ReviewDoc, reviewRecord, reviewRow } from "./review.ts";
 import { Execution } from "../failure.ts";
 import { nullSettleSignal, recordResolution, type SettleSignal } from "../settlement.ts";
+import { CommitService, type Committer } from "../../runtime/commit.ts";
 
 export type FanoutPolicy = "failFast" | "allSettled";
 
@@ -106,6 +114,30 @@ export type FanoutState =
 
 export type FanoutHooks = Record<never, never>;
 
+/** The runtime a phase receives: the fanout's own parameters, so the commit adapter can name it. */
+type FanoutRuntime = TaskRuntime<FanoutInput, FanoutState, RunResult, FanoutHooks>;
+
+/** Every state a phase commits; the seven commits below are the only ones a fanout writes. */
+type FanoutNext = NextTaskState<FanoutState, RunResult>;
+
+/**
+ * The released task commit takes `(tx, current)` and resolves `void`, so it cannot be the
+ * generic `Committer`: `CommitService.commit` reads its value from the callback's exit and
+ * ignores the committer's own return value, so this adapter resolves `never`.
+ */
+const taskCommitter =
+  (runtime: FanoutRuntime): Committer =>
+  (change, context, options) => {
+    // The task commit's callback answers with the task's own next state, which is the one
+    // place the two shapes meet; the value `CommitService.commit` keeps is the exit.
+    const committing = runtime.commit(
+      (tx) => change(tx) as FanoutNext | undefined,
+      context,
+      options,
+    );
+    return committing.then(() => undefined as never);
+  };
+
 const resultOf = (outcome: TaskOutcome<unknown>): RunResult | undefined => {
   if (outcome.status === "completed" || outcome.status === "aborted") {
     return runResultOf(outcome.result);
@@ -153,6 +185,8 @@ const groupSeed = (lane: string) => ({ definition: "fanout", lane });
 export const createFanoutTask = (
   host: AdmissionHost,
   runTask: Task<RunInput, RunState, RunResult, FanoutHooks>,
+  /** The commit service, read at commit time: the phase runs before the graph is asked for it. */
+  commitService: () => CommitService["Service"],
   /** The in-process settle signal: the group is a run, so its end is announced too. */
   settleSignal: SettleSignal = nullSettleSignal,
 ) =>
@@ -205,14 +239,22 @@ export const createFanoutTask = (
               context,
             );
             const result = aggregate(input, settled);
-            await runtime.commit(async (tx) => {
-              const doc = await tx.doc(RunDoc, input.runId, groupSeed(input.lane));
-              recordResolution(doc, result.status);
-              return {
-                status: "terminal" as const,
-                outcome: { status: "completed" as const, result },
-              };
-            }, context);
+            const commit = commitService();
+            await Effect.runPromise(
+              commit.commit(
+                taskCommitter(runtime),
+                context,
+                Effect.fnUntraced(function* (tx) {
+                  const doc = yield* tx.doc(RunDoc, input.runId, groupSeed(input.lane));
+                  recordResolution(doc, result.status);
+                  const nextState: FanoutNext = {
+                    status: "terminal",
+                    outcome: { status: "completed", result },
+                  };
+                  return nextState;
+                }),
+              ),
+            );
             settleSignal.emit({ runId: input.runId });
             return;
           }
@@ -239,95 +281,107 @@ export const createFanoutTask = (
 
         if (toCreate.length === 0) {
           if (next >= input.children.length) {
-            await runtime.commit(
-              () => ({
-                status: "running",
-                checkpoint: { ...state, admitted: next, phase: "settle" },
-              }),
-              context,
+            const advancing: FanoutNext = {
+              status: "running",
+              checkpoint: { ...state, admitted: next, phase: "settle" },
+            };
+            const commit = commitService();
+            await Effect.runPromise(
+              commit.commit(taskCommitter(runtime), context, () => Effect.succeed(advancing)),
             );
             return;
           }
-          const wait = {
-            status: "sleeping" as const,
+          const wait: FanoutNext = {
+            status: "sleeping",
             until: runtime.now() + host.pollMs,
             checkpoint: { ...state, admitted: next },
           };
-          await runtime.commit(() => wait, context);
+          const commit = commitService();
+          await Effect.runPromise(
+            commit.commit(taskCommitter(runtime), context, () => Effect.succeed(wait)),
+          );
           return;
         }
 
-        await runtime.commit(async (tx) => {
-          const childTaskIds = [...state.childTaskIds];
-          const childRunIds = [...state.childRunIds];
-          const parentDoc =
-            input.parentRunId === undefined
-              ? undefined
-              : await tx.doc(RunDoc, input.parentRunId, {
-                  definition: input.parentDefinition ?? "workflow",
+        const commit = commitService();
+        await Effect.runPromise(
+          commit.commit(
+            taskCommitter(runtime),
+            context,
+            Effect.fnUntraced(function* (tx) {
+              const childTaskIds = [...state.childTaskIds];
+              const childRunIds = [...state.childRunIds];
+              const parentDoc =
+                input.parentRunId === undefined
+                  ? undefined
+                  : yield* tx.doc(RunDoc, input.parentRunId, {
+                      definition: input.parentDefinition ?? "workflow",
+                      lane: input.lane,
+                    });
+              for (const index of toCreate) {
+                const child = input.children[index];
+                if (child === undefined) continue;
+                const runId = `${input.runId}:child:${index}`;
+                const childInput: RunInput = {
+                  runId,
+                  gateRunId: input.parentRunId ?? input.runId,
+                  requestId: runId,
+                  attempt: 1,
+                  definition: child.definition,
+                  task: child.task,
+                  host: input.host,
                   lane: input.lane,
+                  maxTurns: child.maxTurns,
+                  submissionKey: `${input.submissionKeyPrefix ?? input.runId}:child:${index}:task`,
+                };
+                const taskId = yield* tx.createTask(runTask, childInput, {
+                  ownership: { kind: "task", taskId: runtime.taskId },
+                  conversationId: runtime.conversationId,
                 });
-          for (const index of toCreate) {
-            const child = input.children[index];
-            if (child === undefined) continue;
-            const runId = `${input.runId}:child:${index}`;
-            const childInput: RunInput = {
-              runId,
-              gateRunId: input.parentRunId ?? input.runId,
-              requestId: runId,
-              attempt: 1,
-              definition: child.definition,
-              task: child.task,
-              host: input.host,
-              lane: input.lane,
-              maxTurns: child.maxTurns,
-              submissionKey: `${input.submissionKeyPrefix ?? input.runId}:child:${index}:task`,
-            };
-            const taskId = await tx.createTask(runTask, childInput, {
-              ownership: { kind: "task", taskId: runtime.taskId },
-              conversationId: runtime.conversationId,
-            });
-            const doc = await tx.doc(RunDoc, runId, {
-              definition: child.definition.name,
-              lane: input.lane,
-              ...(input.execution === undefined ? {} : { execution: input.execution }),
-              // A session-level group is the child's parent too: the notice marks it that way.
-              parentRunId: input.parentRunId ?? input.runId,
-            });
-            doc.requestedAgent = child.agent;
-            doc.task = child.task;
-            doc.requestId = runId;
-            doc.maxTurns = childInput.maxTurns;
-            doc.attempt = 1;
-            doc.taskId = taskId;
-            doc.gateRunId = input.parentRunId ?? input.runId;
-            if (parentDoc !== undefined && !parentDoc.childRunIds.includes(runId)) {
-              parentDoc.childRunIds.push(runId);
-            }
-            childTaskIds[index] = taskId;
-            childRunIds[index] = runId;
-          }
-          const doc = await tx.doc(RunDoc, input.runId, {
-            definition: input.children[0]?.definition.name ?? "fanout",
-            lane: input.lane,
-          });
-          doc.gateRunId = input.parentRunId ?? input.runId;
-          doc.childRunIds = EffectArray.filter(childRunIds, (runId) => runId.length > 0);
-          return {
-            status: "waiting",
-            on: EffectArray.flatMap(toCreate, (index) => {
-              const created = childTaskIds[index];
-              return created === null || created === undefined ? [] : [toTaskId(created)];
+                const doc = yield* tx.doc(RunDoc, runId, {
+                  definition: child.definition.name,
+                  lane: input.lane,
+                  ...(input.execution === undefined ? {} : { execution: input.execution }),
+                  // A session-level group is the child's parent too: the notice marks it that way.
+                  parentRunId: input.parentRunId ?? input.runId,
+                });
+                doc.requestedAgent = child.agent;
+                doc.task = child.task;
+                doc.requestId = runId;
+                doc.maxTurns = childInput.maxTurns;
+                doc.attempt = 1;
+                doc.taskId = taskId;
+                doc.gateRunId = input.parentRunId ?? input.runId;
+                if (parentDoc !== undefined && !parentDoc.childRunIds.includes(runId)) {
+                  parentDoc.childRunIds.push(runId);
+                }
+                childTaskIds[index] = taskId;
+                childRunIds[index] = runId;
+              }
+              const doc = yield* tx.doc(RunDoc, input.runId, {
+                definition: input.children[0]?.definition.name ?? "fanout",
+                lane: input.lane,
+              });
+              doc.gateRunId = input.parentRunId ?? input.runId;
+              doc.childRunIds = EffectArray.filter(childRunIds, (runId) => runId.length > 0);
+              const nextState: FanoutNext = {
+                status: "waiting",
+                on: EffectArray.flatMap(toCreate, (index) => {
+                  const created = childTaskIds[index];
+                  return created === null || created === undefined ? [] : [toTaskId(created)];
+                }),
+                policy: input.policy,
+                checkpoint: {
+                  ...state,
+                  admitted: next,
+                  childTaskIds,
+                  childRunIds,
+                },
+              };
+              return nextState;
             }),
-            policy: input.policy,
-            checkpoint: {
-              ...state,
-              admitted: next,
-              childTaskIds,
-              childRunIds,
-            },
-          };
-        }, context);
+          ),
+        );
       },
       settle: async (task, runtime, context) => {
         const state = task.state.checkpoint;
@@ -347,41 +401,70 @@ export const createFanoutTask = (
             });
           });
           const record = reviewRecord(task.input.runId, rows);
-          await runtime.commit(async (tx) => {
-            const doc = await tx.doc(ReviewDoc, task.input.runId, { runId: task.input.runId });
-            doc.reviewers = [...record.reviewers];
-            doc.aggregate = record.aggregate;
-            const run = await tx.doc(RunDoc, task.input.runId, groupSeed(task.input.lane));
-            recordResolution(run, "answered");
-            return {
-              status: "terminal" as const,
-              outcome: {
-                status: "completed" as const,
-                result: { status: "answered", answer: record.aggregate },
-              },
-            };
-          }, context);
+          const commit = commitService();
+          await Effect.runPromise(
+            commit.commit(
+              taskCommitter(runtime),
+              context,
+              Effect.fnUntraced(function* (tx) {
+                const doc = yield* tx.doc(ReviewDoc, task.input.runId, {
+                  runId: task.input.runId,
+                });
+                doc.reviewers = [...record.reviewers];
+                doc.aggregate = record.aggregate;
+                const run = yield* tx.doc(RunDoc, task.input.runId, groupSeed(task.input.lane));
+                recordResolution(run, "answered");
+                const nextState: FanoutNext = {
+                  status: "terminal",
+                  outcome: {
+                    status: "completed",
+                    result: { status: "answered", answer: record.aggregate },
+                  },
+                };
+                return nextState;
+              }),
+            ),
+          );
           settleSignal.emit({ runId: task.input.runId });
           return;
         }
         const result = aggregate(task.input, outcomes);
-        await runtime.commit(async (tx) => {
-          const doc = await tx.doc(RunDoc, task.input.runId, groupSeed(task.input.lane));
-          recordResolution(doc, result.status);
-          return { status: "terminal" as const, outcome: { status: "completed" as const, result } };
-        }, context);
+        const commit = commitService();
+        await Effect.runPromise(
+          commit.commit(
+            taskCommitter(runtime),
+            context,
+            Effect.fnUntraced(function* (tx) {
+              const doc = yield* tx.doc(RunDoc, task.input.runId, groupSeed(task.input.lane));
+              recordResolution(doc, result.status);
+              const nextState: FanoutNext = {
+                status: "terminal",
+                outcome: { status: "completed", result },
+              };
+              return nextState;
+            }),
+          ),
+        );
         settleSignal.emit({ runId: task.input.runId });
       },
     },
     abort: async (task, runtime, context) => {
-      await runtime.commit(async (tx) => {
-        const doc = await tx.doc(RunDoc, task.input.runId, groupSeed(task.input.lane));
-        recordResolution(doc, "stopped");
-        return {
-          status: "terminal" as const,
-          outcome: { status: "aborted" as const, reason: "stopped", result: { status: "stopped" } },
-        };
-      }, context);
+      const commit = commitService();
+      await Effect.runPromise(
+        commit.commit(
+          taskCommitter(runtime),
+          context,
+          Effect.fnUntraced(function* (tx) {
+            const doc = yield* tx.doc(RunDoc, task.input.runId, groupSeed(task.input.lane));
+            recordResolution(doc, "stopped");
+            const nextState: FanoutNext = {
+              status: "terminal",
+              outcome: { status: "aborted", reason: "stopped", result: { status: "stopped" } },
+            };
+            return nextState;
+          }),
+        ),
+      );
       settleSignal.emit({ runId: task.input.runId });
     },
   });
