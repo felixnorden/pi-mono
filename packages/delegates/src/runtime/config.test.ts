@@ -20,6 +20,7 @@ it("delegates.json overrides the caps and default turn limit", async () => {
     maxTurns: 7,
     maxTurnsCeiling: 400,
     launchWaitMs: 1000,
+    process: DEFAULTS.process,
     diagnostics: [],
   });
 });

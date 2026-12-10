@@ -1,0 +1,170 @@
+import { NodeChildProcessSpawner } from "@effect/platform-node";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
+type ExitCode = ChildProcessSpawner.ExitCode;
+import { Context, Deferred, Effect, Layer, Schema } from "effect";
+import type * as FileSystem from "effect/FileSystem";
+import type * as Path from "effect/Path";
+
+/**
+ * The one component that starts a process. The Effect-native
+ * `ChildProcessSpawner` is the binding: its Node implementation cleans up a
+ * POSIX process group and kills the Windows tree, and its handle already
+ * reports exit, liveness and kill. The invocation carries identity only: the
+ * provider credential arrives later, in the bootstrap frame.
+ */
+
+export interface SpawnInvocation {
+  /** The launcher module the node executable runs. */
+  readonly entry: string;
+  readonly socketPath: string;
+  readonly token: string;
+  readonly runId: string;
+  readonly sessionId: string;
+  readonly cwd: string;
+  readonly storePath: string;
+  readonly lockPath: string;
+}
+
+export interface SpawnedChild {
+  readonly pid: number;
+  /** Completes once the process exits; a reap awaits it. */
+  readonly exited: Deferred.Deferred<ExitCode>;
+  readonly kill: Effect.Effect<void>;
+  readonly isRunning: Effect.Effect<boolean>;
+}
+
+/** The spawn failed before a handle existed. */
+export class SpawnFailed extends Schema.TaggedError<
+  SpawnFailed,
+  { readonly brand: unique symbol }
+>()("SpawnFailed", { runId: Schema.String, cause: Schema.Defect() }) {}
+
+/** The identity the child reads from its environment; never a credential. */
+export const SPAWN_ENV = {
+  socketPath: "PI_DELEGATES_SOCKET",
+  token: "PI_DELEGATES_TOKEN",
+  runId: "PI_DELEGATES_RUN_ID",
+  sessionId: "PI_DELEGATES_SESSION_ID",
+  cwd: "PI_DELEGATES_CWD",
+  storePath: "PI_DELEGATES_STORE",
+  lockPath: "PI_DELEGATES_LOCK",
+  entry: "PI_DELEGATES_ENTRY",
+} as const;
+
+/** One spawn invocation as the environment the child reads. */
+export const spawnEnv = (invocation: SpawnInvocation): Record<string, string> => ({
+  [SPAWN_ENV.socketPath]: invocation.socketPath,
+  [SPAWN_ENV.token]: invocation.token,
+  [SPAWN_ENV.runId]: invocation.runId,
+  [SPAWN_ENV.sessionId]: invocation.sessionId,
+  [SPAWN_ENV.cwd]: invocation.cwd,
+  [SPAWN_ENV.storePath]: invocation.storePath,
+  [SPAWN_ENV.lockPath]: invocation.lockPath,
+  [SPAWN_ENV.entry]: invocation.entry,
+});
+
+/** The command line: the node executable and the launcher path, with no argument carrying a secret. */
+export interface RenderedSpawn {
+  readonly command: string;
+  readonly args: readonly string[];
+  readonly cwd: string;
+  readonly env: Record<string, string>;
+}
+
+export const renderSpawn = (
+  invocation: SpawnInvocation,
+  execPath: string = process.execPath,
+): RenderedSpawn => ({
+  command: execPath,
+  args: [invocation.entry],
+  cwd: invocation.cwd,
+  env: spawnEnv(invocation),
+});
+
+const make = (spawner: ChildProcessSpawner.ChildProcessSpawner["Service"]): Spawner["Service"] => ({
+  spawn: Effect.fn("Spawner.spawn")(function* (invocation: SpawnInvocation) {
+    const rendered = renderSpawn(invocation);
+    const handle = yield* spawner
+      .spawn(
+        ChildProcess.make(rendered.command, rendered.args, {
+          cwd: rendered.cwd,
+          env: rendered.env,
+          extendEnv: true,
+          stdin: "ignore",
+          stdout: "ignore",
+          stderr: "inherit",
+        }),
+      )
+      .pipe(Effect.mapError((cause) => SpawnFailed.make({ runId: invocation.runId, cause })));
+
+    const exited = yield* Deferred.make<ExitCode>();
+    yield* Effect.forkScoped(
+      handle.exitCode.pipe(
+        Effect.orElseSucceed(() => ChildProcessSpawner.ExitCode(1)),
+        Effect.flatMap((code) => Deferred.succeed(exited, code)),
+        Effect.ignore,
+      ),
+    );
+
+    return {
+      pid: handle.pid as number,
+      exited,
+      kill: handle.kill().pipe(Effect.ignore),
+      isRunning: handle.isRunning.pipe(Effect.orElseSucceed(() => false)),
+    } satisfies SpawnedChild;
+  }),
+});
+
+export class Spawner extends Context.Service<
+  Spawner,
+  {
+    readonly spawn: (
+      invocation: SpawnInvocation,
+    ) => Effect.Effect<SpawnedChild, SpawnFailed, import("effect/Scope").Scope>;
+  }
+>()("@ftrdotdev/pi-delegates/runtime/spawner") {
+  /** The production binding: the Effect-native spawner, provided by the platform package. */
+  static readonly layer: Layer.Layer<Spawner, never, FileSystem.FileSystem | Path.Path> =
+    Layer.effect(
+      Spawner,
+      Effect.map(ChildProcessSpawner.ChildProcessSpawner, (spawner) => Spawner.of(make(spawner))),
+    ).pipe(Layer.provide(NodeChildProcessSpawner.layer));
+
+  /** A fake that answers from an in-memory registry, because the table above it is the subject. */
+  static layerTest(registry: FakeSpawnRegistry = fakeSpawnRegistry()): Layer.Layer<Spawner> {
+    return Layer.succeed(
+      Spawner,
+      Spawner.of({
+        spawn: Effect.fn("Spawner.spawnTest")(function* (invocation: SpawnInvocation) {
+          if (registry.handles.has(invocation.runId)) {
+            return yield* SpawnFailed.make({
+              runId: invocation.runId,
+              cause: new Error(`a child already runs for ${invocation.runId}`),
+            });
+          }
+          registry.invocations.push(invocation);
+          const exited = yield* Deferred.make<ExitCode>();
+          const handle: SpawnedChild = {
+            pid: 1_000 + registry.invocations.length,
+            exited,
+            kill: Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0)).pipe(Effect.orDie),
+            isRunning: Deferred.isDone(exited).pipe(Effect.map((done) => !done)),
+          };
+          registry.handles.set(invocation.runId, handle);
+          return handle;
+        }),
+      }),
+    );
+  }
+}
+
+/** One fake spawn table. */
+export interface FakeSpawnRegistry {
+  readonly invocations: SpawnInvocation[];
+  readonly handles: Map<string, SpawnedChild>;
+}
+
+export const fakeSpawnRegistry = (): FakeSpawnRegistry => ({
+  invocations: [],
+  handles: new Map(),
+});

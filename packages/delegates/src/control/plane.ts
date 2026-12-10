@@ -1,0 +1,291 @@
+/* oxlint-disable effecttsgo/async-function, effecttsgo/lazy-effect, effecttsgo/prefer-effect-array, effecttsgo/unnecessary-effect-gen -- the chord sqlite facade is promise-based, and close must stay a callable member for the layer finalizer */
+import { openNodeSqliteDatabase, type NodeSqliteDatabase } from "@earendil-works/chord/sqlite/node";
+import type { SqliteExecutor } from "@earendil-works/chord/sqlite";
+import { Context, Effect, Layer, Option, Schema } from "effect";
+import {
+  DDL,
+  SCHEMA_VERSION,
+  SCHEMA_VERSION_KEY,
+  type RunRow,
+  type RunStoreRow,
+  type TraceKind,
+  type TraceRow,
+} from "./schema.ts";
+
+/**
+ * The supervisor's only read-write SQLite handle. One member per write and read
+ * family, and one transaction per fold. The child never opens this file; a
+ * second reader opens it read-only.
+ */
+
+/** A plane operation failed; the transaction rolled back. */
+export class ControlPlaneFailed extends Schema.TaggedError<
+  ControlPlaneFailed,
+  { readonly brand: unique symbol }
+>()("ControlPlaneFailed", { cause: Schema.Defect() }) {}
+
+/** The plane could not be opened; the layer refuses the build. */
+export class ControlPlaneOpenFailed extends Schema.TaggedError<
+  ControlPlaneOpenFailed,
+  { readonly brand: unique symbol }
+>()("ControlPlaneOpenFailed", { cause: Schema.Defect() }) {}
+
+/** The writes and reads a fold performs inside its one transaction. */
+export interface PlaneTransaction {
+  readonly upsertRun: (row: RunRow) => Effect.Effect<void, ControlPlaneFailed>;
+  readonly upsertStore: (row: RunStoreRow) => Effect.Effect<void, ControlPlaneFailed>;
+  /** `false` when the trace row already exists: the record is a replay. */
+  readonly insertTrace: (row: TraceRow) => Effect.Effect<boolean, ControlPlaneFailed>;
+  readonly setCursor: (
+    runId: string,
+    sequence: number,
+    at: number,
+  ) => Effect.Effect<void, ControlPlaneFailed>;
+  readonly readCursor: (runId: string) => Effect.Effect<number, ControlPlaneFailed>;
+  readonly readRun: (runId: string) => Effect.Effect<Option.Option<RunRow>, ControlPlaneFailed>;
+}
+
+interface RunRecord {
+  readonly run_id: string;
+  readonly session_id: string | null;
+  readonly lane: string | null;
+  readonly status: RunRow["status"];
+  readonly generation: string | null;
+  readonly feed_cursor: number;
+  readonly applied_control: number;
+  readonly created_at: number;
+  readonly updated_at: number;
+  readonly terminal_at: number | null;
+  readonly last_seen_at: number | null;
+  readonly reap_reason: string | null;
+}
+
+interface RunStoreRecord {
+  readonly run_id: string;
+  readonly store_path: string;
+  readonly lock_path: string;
+  readonly generation: string;
+}
+
+interface TraceRecord {
+  readonly run_id: string;
+  readonly sequence: number;
+  readonly kind: TraceKind;
+  readonly at: number;
+  readonly payload: string;
+}
+
+const runOf = (row: RunRecord): RunRow => ({
+  runId: row.run_id,
+  ...(row.session_id === null ? {} : { sessionId: row.session_id }),
+  ...(row.lane === null ? {} : { lane: row.lane }),
+  status: row.status,
+  ...(row.generation === null ? {} : { generation: row.generation }),
+  feedCursor: row.feed_cursor,
+  appliedControl: row.applied_control,
+  createdAt: row.created_at,
+  updatedAt: row.updated_at,
+  ...(row.terminal_at === null ? {} : { terminalAt: row.terminal_at }),
+  ...(row.last_seen_at === null ? {} : { lastSeenAt: row.last_seen_at }),
+  ...(row.reap_reason === null ? {} : { reapReason: row.reap_reason }),
+});
+
+const storeOf = (row: RunStoreRecord): RunStoreRow => ({
+  runId: row.run_id,
+  storePath: row.store_path,
+  lockPath: row.lock_path,
+  generation: row.generation,
+});
+
+const traceOf = (row: TraceRecord): TraceRow => ({
+  runId: row.run_id,
+  sequence: row.sequence,
+  kind: row.kind,
+  at: row.at,
+  payload: row.payload,
+});
+
+const failed = (cause: unknown): ControlPlaneFailed => ControlPlaneFailed.make({ cause });
+
+const upsertRunSql = `INSERT INTO runs (
+  run_id, session_id, lane, status, generation, feed_cursor, applied_control,
+  created_at, updated_at, terminal_at, last_seen_at, reap_reason
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(run_id) DO UPDATE SET
+  session_id = COALESCE(excluded.session_id, runs.session_id),
+  lane = COALESCE(excluded.lane, runs.lane),
+  status = excluded.status,
+  generation = COALESCE(excluded.generation, runs.generation),
+  feed_cursor = MAX(runs.feed_cursor, excluded.feed_cursor),
+  applied_control = MAX(runs.applied_control, excluded.applied_control),
+  updated_at = excluded.updated_at,
+  terminal_at = COALESCE(runs.terminal_at, excluded.terminal_at),
+  last_seen_at = COALESCE(excluded.last_seen_at, runs.last_seen_at),
+  reap_reason = COALESCE(excluded.reap_reason, runs.reap_reason)`;
+
+const runParams = (row: RunRow): readonly (string | number | null)[] => [
+  row.runId,
+  row.sessionId ?? null,
+  row.lane ?? null,
+  row.status,
+  row.generation ?? null,
+  row.feedCursor,
+  row.appliedControl,
+  row.createdAt,
+  row.updatedAt,
+  row.terminalAt ?? null,
+  row.lastSeenAt ?? null,
+  row.reapReason ?? null,
+];
+
+const upsertStoreSql = `INSERT INTO run_store (run_id, store_path, lock_path, generation)
+VALUES (?, ?, ?, ?)
+ON CONFLICT(run_id) DO UPDATE SET
+  store_path = excluded.store_path,
+  lock_path = excluded.lock_path,
+  generation = excluded.generation`;
+
+const insertTraceSql = `INSERT OR IGNORE INTO trace (run_id, sequence, kind, at, payload)
+VALUES (?, ?, ?, ?, ?)`;
+
+const setCursorSql = `UPDATE runs SET feed_cursor = MAX(feed_cursor, ?), updated_at = ? WHERE run_id = ?`;
+
+const readCursorSql = `SELECT feed_cursor AS cursor FROM runs WHERE run_id = ?`;
+
+const transactionHandle = (raw: SqliteExecutor): PlaneTransaction => ({
+  upsertRun: (row) =>
+    Effect.tryPromise({
+      try: () => raw.run(upsertRunSql, ...runParams(row)),
+      catch: failed,
+    }),
+  upsertStore: (row) =>
+    Effect.tryPromise({
+      try: () => raw.run(upsertStoreSql, row.runId, row.storePath, row.lockPath, row.generation),
+      catch: failed,
+    }),
+  insertTrace: (row) =>
+    Effect.tryPromise({
+      try: () =>
+        raw.runCounted(insertTraceSql, row.runId, row.sequence, row.kind, row.at, row.payload),
+      catch: failed,
+    }).pipe(Effect.map((changes) => changes > 0)),
+  setCursor: (runId, sequence, at) =>
+    Effect.tryPromise({
+      try: () => raw.run(setCursorSql, sequence, at, runId),
+      catch: failed,
+    }),
+  readCursor: (runId) =>
+    Effect.tryPromise({
+      try: () => raw.get<{ cursor: number }>(readCursorSql, runId),
+      catch: failed,
+    }).pipe(Effect.map((row) => row?.cursor ?? 0)),
+  readRun: (runId) =>
+    Effect.tryPromise({
+      try: () => raw.get<RunRecord>(`SELECT * FROM runs WHERE run_id = ?`, runId),
+      catch: failed,
+    }).pipe(Effect.map((row) => (row === undefined ? Option.none() : Option.some(runOf(row))))),
+});
+
+const make = (db: NodeSqliteDatabase) => {
+  const close = (): Effect.Effect<void, ControlPlaneFailed> =>
+    Effect.tryPromise({ try: () => db.close(), catch: failed });
+
+  const transaction = <A>(
+    use: (tx: PlaneTransaction) => Effect.Effect<A, ControlPlaneFailed>,
+  ): Effect.Effect<A, ControlPlaneFailed> =>
+    Effect.tryPromise({
+      try: () => db.transaction((raw) => Effect.runPromise(use(transactionHandle(raw)))),
+      catch: (cause) => (Schema.is(ControlPlaneFailed)(cause) ? cause : failed(cause)),
+    });
+
+  const run = (runId: string): Effect.Effect<Option.Option<RunRow>, ControlPlaneFailed> =>
+    Effect.tryPromise({
+      try: () => db.get<RunRecord>(`SELECT * FROM runs WHERE run_id = ?`, runId),
+      catch: failed,
+    }).pipe(Effect.map((row) => (row === undefined ? Option.none() : Option.some(runOf(row)))));
+
+  const store = (runId: string): Effect.Effect<Option.Option<RunStoreRow>, ControlPlaneFailed> =>
+    Effect.tryPromise({
+      try: () => db.get<RunStoreRecord>(`SELECT * FROM run_store WHERE run_id = ?`, runId),
+      catch: failed,
+    }).pipe(Effect.map((row) => (row === undefined ? Option.none() : Option.some(storeOf(row)))));
+
+  const upsertRun = (row: RunRow): Effect.Effect<void, ControlPlaneFailed> =>
+    Effect.tryPromise({ try: () => db.run(upsertRunSql, ...runParams(row)), catch: failed });
+
+  const upsertStore = (row: RunStoreRow): Effect.Effect<void, ControlPlaneFailed> =>
+    Effect.tryPromise({
+      try: () => db.run(upsertStoreSql, row.runId, row.storePath, row.lockPath, row.generation),
+      catch: failed,
+    });
+
+  const traceRows = (runId: string): Effect.Effect<readonly TraceRow[], ControlPlaneFailed> =>
+    Effect.tryPromise({
+      try: () =>
+        db.all<TraceRecord>(
+          `SELECT * FROM trace WHERE run_id = ? ORDER BY sequence ASC, kind ASC`,
+          runId,
+        ),
+      catch: failed,
+    }).pipe(Effect.map((rows) => rows.map(traceOf)));
+
+  const traceCount = (runId: string): Effect.Effect<number, ControlPlaneFailed> =>
+    Effect.tryPromise({
+      try: () =>
+        db.get<{ count: number }>(`SELECT COUNT(*) AS count FROM trace WHERE run_id = ?`, runId),
+      catch: failed,
+    }).pipe(Effect.map((row) => row?.count ?? 0));
+
+  return { transaction, run, store, upsertRun, upsertStore, traceRows, traceCount, close };
+};
+
+const layerFor = (path: string): Layer.Layer<ControlPlane, ControlPlaneOpenFailed> =>
+  Layer.effect(
+    ControlPlane,
+    Effect.gen(function* () {
+      return yield* Effect.acquireRelease(
+        Effect.tryPromise({
+          try: async () => {
+            const db = await openNodeSqliteDatabase(path, { busyTimeoutMs: 5_000 });
+            for (const statement of DDL) await db.exec(statement);
+            await db.run(
+              `INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)`,
+              SCHEMA_VERSION_KEY,
+              String(SCHEMA_VERSION),
+            );
+            return ControlPlane.of(make(db));
+          },
+          catch: (cause) => ControlPlaneOpenFailed.make({ cause }),
+        }),
+        (plane) => plane.close().pipe(Effect.orDie),
+      );
+    }),
+  );
+
+export class ControlPlane extends Context.Service<
+  ControlPlane,
+  {
+    readonly transaction: <A>(
+      use: (tx: PlaneTransaction) => Effect.Effect<A, ControlPlaneFailed>,
+    ) => Effect.Effect<A, ControlPlaneFailed>;
+    readonly run: (runId: string) => Effect.Effect<Option.Option<RunRow>, ControlPlaneFailed>;
+    readonly store: (
+      runId: string,
+    ) => Effect.Effect<Option.Option<RunStoreRow>, ControlPlaneFailed>;
+    readonly upsertRun: (row: RunRow) => Effect.Effect<void, ControlPlaneFailed>;
+    readonly upsertStore: (row: RunStoreRow) => Effect.Effect<void, ControlPlaneFailed>;
+    readonly traceRows: (runId: string) => Effect.Effect<readonly TraceRow[], ControlPlaneFailed>;
+    readonly traceCount: (runId: string) => Effect.Effect<number, ControlPlaneFailed>;
+    readonly close: () => Effect.Effect<void, ControlPlaneFailed>;
+  }
+>()("@ftrdotdev/pi-delegates/control/plane/ControlPlane") {
+  /** The supervisor's one read-write handle, opened once per build and closed by the layer's scope. */
+  static layer(path: string): Layer.Layer<ControlPlane, ControlPlaneOpenFailed> {
+    return layerFor(path);
+  }
+
+  /** An in-memory plane for a row-behaviour test; the rows are the subject. */
+  static layerTest(path = ":memory:"): Layer.Layer<ControlPlane, ControlPlaneOpenFailed> {
+    return layerFor(path);
+  }
+}

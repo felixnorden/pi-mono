@@ -1,0 +1,116 @@
+/* oxlint-disable effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-string, effecttsgo/global-json-in-effect, effecttsgo/yield-in-call-argument -- a fixture asserts over plain values; the Effect-native forms add no coverage */
+import { assert, describe, it } from "@effect/vitest";
+import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
+import { Arbitrary, Effect, Schema } from "effect";
+import { LogSinkService, type LogSink } from "../runtime/log.ts";
+import { layerKit } from "../../test-support/layer-kit.ts";
+import { existsPath, join, makeTempDir, writeText } from "../../test-support/platform.ts";
+import { render, sessionPathFor, sweep } from "./endpoint.ts";
+
+const pathArbitrary = Arbitrary.schema(
+  Schema.Struct({
+    sessionId: Schema.String.check(Schema.isMaxLength(16)),
+    generation: Schema.String.check(Schema.isMaxLength(8)),
+  }),
+);
+
+it.prop(
+  "a derived path names the session and the generation, and two generations never share one",
+  { path: pathArbitrary },
+  ({ path }) => {
+    const first = sessionPathFor({ ...path, sessionDir: "/tmp/sessions" });
+    const second = sessionPathFor({
+      ...path,
+      sessionDir: "/tmp/sessions",
+      generation: `${path.generation}x`,
+    });
+
+    assert.ok(first.includes(path.sessionId), first);
+    assert.ok(first.includes(path.generation), first);
+    assert.notStrictEqual(first, second);
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);
+
+it("a Windows address is a named pipe under the platform's pipe root", () => {
+  const path = sessionPathFor(
+    { sessionId: "s-1", sessionDir: "/tmp/sessions", generation: "7" },
+    "win32",
+  );
+
+  assert.ok(path.startsWith("\\\\.\\pipe\\"), path);
+  assert.ok(path.includes("s-1") && path.includes("7"), path);
+  assert.ok(!path.includes("/"), path);
+});
+
+it("a posix address is the path itself", () => {
+  const path = sessionPathFor(
+    { sessionId: "s-1", sessionDir: "/tmp/sessions", generation: "7" },
+    "posix",
+  );
+
+  assert.strictEqual(render(path, "posix"), path);
+  assert.ok(path.endsWith(".sock"), path);
+});
+
+describe("sweep", () => {
+  const log: LogSink & { readonly lines: { code: string; fields?: unknown }[] } = {
+    lines: [],
+    write: (_level, code, fields) => {
+      log.lines.push({ code, fields });
+    },
+  };
+
+  const perTest = it.layer(layerKit(LogSinkService.layer(log)), { buildPerTest: true });
+
+  perTest("an unlinked stale socket and a reclaimed dead lock happen in one pass", (it) => {
+    it.effect("both dead files are removed and both codes are logged", () =>
+      Effect.gen(function* () {
+        log.lines.length = 0;
+        const dir = yield* Effect.promise(() => makeTempDir("delegates-endpoint-"));
+        const socket = join(dir, "pi-delegates-session-999999999.sock");
+        const lock = join(dir, "run.sqlite.lock");
+        yield* Effect.promise(() => writeText(socket, ""));
+        yield* Effect.promise(() =>
+          writeText(lock, JSON.stringify({ pid: 999_999_999, generation: "1", runId: "r-1" })),
+        );
+
+        const report = yield* sweep([dir]);
+
+        assert.deepStrictEqual(report.staleSockets, [socket]);
+        assert.deepStrictEqual(report.reclaimedLocks, [lock]);
+        assert.deepStrictEqual(log.lines.map((line) => line.code).sort(), [
+          "lock.reclaimed",
+          "socket.stale",
+        ]);
+        const socketGone = yield* Effect.promise(() => existsPath(socket));
+        const lockGone = yield* Effect.promise(() => existsPath(lock));
+        assert.strictEqual(socketGone, false);
+        assert.strictEqual(lockGone, false);
+      }),
+    );
+
+    it.effect("a live pid's socket and lock are left alone and nothing is logged", () =>
+      Effect.gen(function* () {
+        log.lines.length = 0;
+        const dir = yield* Effect.promise(() => makeTempDir("delegates-endpoint-live-"));
+        const socket = join(dir, `pi-delegates-session-${process.pid}.sock`);
+        const lock = join(dir, "run.sqlite.lock");
+        yield* Effect.promise(() => writeText(socket, ""));
+        yield* Effect.promise(() =>
+          writeText(lock, JSON.stringify({ pid: process.pid, generation: "1", runId: "r-1" })),
+        );
+
+        const report = yield* sweep([dir]);
+
+        assert.deepStrictEqual(report.staleSockets, []);
+        assert.deepStrictEqual(report.reclaimedLocks, []);
+        assert.deepStrictEqual(log.lines, []);
+        const socketThere = yield* Effect.promise(() => existsPath(socket));
+        const lockThere = yield* Effect.promise(() => existsPath(lock));
+        assert.strictEqual(socketThere, true);
+        assert.strictEqual(lockThere, true);
+      }),
+    );
+  });
+});

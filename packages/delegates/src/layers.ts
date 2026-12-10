@@ -1,4 +1,5 @@
-/* oxlint-disable effecttsgo/async-function -- `openSessionRuntime`, `openReadOnlyRuntime` and the viewer's `close` are the promise-shaped session entry the host and the extension call */
+/* oxlint-disable effecttsgo/async-function -- `openSessionRuntime`, `openSupervisorRuntime`, `openReadOnlyRuntime` and the viewer's `close` are the promise-shaped session entry the host and the extension call */
+/* oxlint-disable effecttsgo/node-builtin-import -- the supervisor derives its socket and control-plane paths synchronously, before any Effect runtime exists */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { Models } from "@earendil-works/pi-ai/models";
@@ -12,6 +13,28 @@ import type {
 import { Harness, SessionFailed } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { Context, Effect, Exit, Fiber, Layer, ManagedRuntime, Ref, Scope } from "effect";
+import { RpcSerialization, RpcServer } from "effect/rpc";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+import * as NodePath from "@effect/platform-node/NodePath";
+import { ControlPlane } from "./control/plane.ts";
+import { Projection } from "./control/projection.ts";
+import { SessionRpc } from "./transport/contract.ts";
+import { sessionPathFor, sweep } from "./transport/endpoint.ts";
+import { socketServerLayer } from "./transport/socket.ts";
+import { ChildLink } from "./runtime/link.ts";
+import { LaunchCatalog, SessionServer } from "./runtime/session-server.ts";
+import { Spawner, type SpawnInvocation } from "./runtime/spawner.ts";
+import { StoreLock } from "./child/lock.ts";
+import { makeFeed } from "./child/feed.ts";
+import { BootFailed, ChildGraphBuilder } from "./child/main.ts";
+import type {
+  SupervisorConfig,
+  SupervisorGraphLayer,
+  SupervisorHandle,
+  SupervisorRuntime,
+} from "./runtime/supervisor.ts";
 import { createCatalogue, type DefinitionCatalogue } from "./domain/definitions.ts";
 import { ModelSourceService } from "./domain/model-source.ts";
 import type { HostDefaults } from "./domain/orchestration/launch.ts";
@@ -516,3 +539,145 @@ export const openInspectorActivation = (
     );
     return activationOf(handle, scope, Context.get(context, Inspector));
   });
+
+/** The supervisor's generation: its pid unless a test names one. */
+const supervisorGeneration = (config: SupervisorConfig): string =>
+  config.generation ?? String(process.pid);
+
+/** The one session socket path, derived from the session and the supervisor generation. */
+export const supervisorSocketPath = (config: SupervisorConfig): string =>
+  sessionPathFor({
+    sessionId: config.identity.sessionId,
+    sessionDir: config.identity.sessionDir,
+    generation: supervisorGeneration(config),
+  });
+
+/** The supervisor's own control plane, beside the session's per-run stores. */
+export const supervisorControlPlanePath = (config: SupervisorConfig): string =>
+  join(config.identity.sessionDir, "delegates-control.sqlite");
+
+/** The directory the per-run stores live in. */
+export const supervisorRunStoreDir = (config: SupervisorConfig): string =>
+  join(config.identity.sessionDir, "runs");
+
+const childGraphBuilder = (
+  invocation: SpawnInvocation,
+): Layer.Layer<ChildGraphBuilder, never, ChildLink | ClockService | LogSinkService> =>
+  Layer.effect(
+    ChildGraphBuilder,
+    Effect.gen(function* () {
+      const link = yield* ChildLink;
+      const now = yield* ClockService;
+      const feed = yield* makeFeed({
+        link,
+        runId: invocation.runId,
+        token: invocation.token,
+        now,
+      });
+      return ChildGraphBuilder.of({
+        // The store opens here, after the lock: the exclusive create is the writer's gate.
+        build: Effect.fn("ChildGraphBuilder.build")(() =>
+          Effect.tryPromise({
+            try: () => openNodeSqliteStorage(invocation.storePath),
+            catch: () => BootFailed.make({ detail: "store open failed", exitCode: 1 }),
+          }).pipe(Effect.as({ feed })),
+        ),
+      });
+    }),
+  );
+
+/** The child's graph: one link, one lock and the store the child opens for itself. */
+export const childLive = (
+  invocation: SpawnInvocation,
+): Layer.Layer<ChildLink | StoreLock | ChildGraphBuilder | LogSinkService | ClockService> => {
+  const base = Layer.mergeAll(LogSinkService.layer(nullLogSink), ClockService.layer(Date.now));
+  const link = ChildLink.layer(invocation.socketPath);
+  const lock = StoreLock.layer.pipe(Layer.provide(base));
+  const builder = childGraphBuilder(invocation).pipe(
+    Layer.provideMerge(Layer.mergeAll(base, link)),
+  );
+  return Layer.mergeAll(link, lock, builder, base);
+};
+
+/**
+ * The supervisor's graph: the control plane, the projection, the four handlers
+ * served over the one session socket, the spawner and the seams. The child
+ * graph is a sibling builder in this same file, never a second root.
+ */
+export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLayer => {
+  const log = config.log ?? nullLogSink;
+  const socketPath = supervisorSocketPath(config);
+  const controlPlanePath = supervisorControlPlanePath(config);
+
+  const base = Layer.mergeAll(
+    ControlPlane.layer(controlPlanePath),
+    LaunchCatalog.layer,
+    LogSinkService.layer(log),
+    ClockService.layer(config.now ?? Date.now),
+    TimersService.layer(systemTimers),
+    NodeFileSystem.layer,
+    NodePath.layer,
+  );
+  const projection = Projection.layer.pipe(Layer.provideMerge(base));
+  const sessionServer = SessionServer.layer.pipe(
+    Layer.provideMerge(Layer.mergeAll(projection, base)),
+  );
+  const spawner = Spawner.layer.pipe(Layer.provideMerge(base));
+  const core = Layer.mergeAll(sessionServer, projection, spawner);
+
+  const handlers = SessionRpc.toLayer(
+    Effect.map(SessionServer, (server) => ({
+      bootstrap: server.bootstrap,
+      publish: server.publish,
+      launchRun: server.launchRun,
+      control: server.control,
+    })),
+  );
+  const protocol = RpcServer.layerProtocolSocketServer.pipe(
+    Layer.provideMerge(Layer.mergeAll(socketServerLayer(socketPath), RpcSerialization.layerNdjson)),
+  );
+  const bound = RpcServer.layer(SessionRpc).pipe(
+    Layer.provideMerge(protocol),
+    Layer.provideMerge(handlers),
+  );
+  return bound.pipe(Layer.provideMerge(core), Layer.orDie);
+};
+
+/**
+ * One supervisor runtime: sweep what a dead supervisor left, bind the one
+ * socket, open the plane, and expose the handle. The host calls this at
+ * `session_start`; nothing spawns a child at open.
+ */
+export const openSupervisorRuntime = async (
+  config: SupervisorConfig,
+): Promise<SupervisorHandle> => {
+  const log = config.log ?? nullLogSink;
+  const runStoreDir = supervisorRunStoreDir(config);
+  mkdirSync(runStoreDir, { recursive: true });
+
+  const sweeper = ManagedRuntime.make(
+    Layer.mergeAll(NodeFileSystem.layer, NodePath.layer, LogSinkService.layer(log)),
+  );
+  await sweeper.runPromise(sweep([config.identity.sessionDir, runStoreDir]));
+  await sweeper.dispose();
+
+  const managed = ManagedRuntime.make(makeSupervisorGraph(config));
+  await managed.runPromise(Effect.flatMap(ControlPlane, () => Effect.void));
+
+  const runtime: SupervisorRuntime = {
+    sessionId: config.identity.sessionId,
+    sessionDir: config.identity.sessionDir,
+    socketPath: supervisorSocketPath(config),
+    controlPlanePath: supervisorControlPlanePath(config),
+    runStoreDir,
+    log,
+  };
+  return {
+    runtime,
+    run: (effect) =>
+      Effect.flatMap(Effect.orDie(managed.contextEffect), (context) =>
+        Effect.provide(effect, context),
+      ),
+    close: () => managed.dispose(),
+  };
+};

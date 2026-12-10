@@ -59,7 +59,9 @@
           "effect/Graph",
           "effect/Path",
           "effect/PlatformError",
-          "effect/process"
+          "effect/process",
+          "effect/rpc",
+          "effect/socket"
         ]
       }
     ]

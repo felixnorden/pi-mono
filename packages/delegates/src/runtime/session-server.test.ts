@@ -1,0 +1,167 @@
+/* oxlint-disable effecttsgo/yield-in-call-argument -- a fixture asserts the yielded value in the same line it reads */
+import { assert, it } from "@effect/vitest";
+import { Effect, Layer, Option, Redacted, Result } from "effect";
+import { ControlPlane } from "../control/plane.ts";
+import { Projection } from "../control/projection.ts";
+import type { LaunchPlan } from "../transport/contract.ts";
+import { LogSinkService, type LogSink } from "./log.ts";
+import { LaunchCatalog, SessionServer, type LaunchEntry } from "./session-server.ts";
+import { layerKit } from "../../test-support/layer-kit.ts";
+
+const log: LogSink = { write: () => {} };
+
+const base = Layer.mergeAll(
+  ControlPlane.layerTest(),
+  LaunchCatalog.layer,
+  LogSinkService.layer(log),
+);
+const app = SessionServer.layer.pipe(
+  Layer.provideMerge(Projection.layer.pipe(Layer.provideMerge(base))),
+);
+const perTest = it.layer(layerKit(app), { buildPerTest: true });
+
+const plan: LaunchPlan = {
+  request: { kind: "single", agent: "scout", task: "inspect" },
+  definition: {
+    name: "scout",
+    role: "explorer",
+    prompt: { role: "explore" },
+    tools: ["read"],
+    extensions: [],
+    approval: { gates: [] },
+  },
+  toolkit: {
+    definition: "scout",
+    runId: "run-1",
+    runTaskId: 1,
+    childRunId: "run-1",
+    approval: { gates: [] },
+    skills: [],
+  },
+  maxTurns: 40,
+  prompt: "inspect",
+};
+
+const entry: LaunchEntry = {
+  plan,
+  provider: {
+    provider: "demo",
+    model: "demo-model",
+    apiKey: Redacted.make("sk-live-SECRET"),
+  },
+};
+
+const claim = (plane: ControlPlane["Service"], token = "token-1") =>
+  plane.upsertRun({
+    runId: "run-1",
+    status: "claimed",
+    generation: token,
+    feedCursor: 0,
+    appliedControl: 0,
+    createdAt: 0,
+    updatedAt: 0,
+  });
+
+perTest("publish", (it) => {
+  it.effect("the first state is folded in one transaction, and that fold is readiness", () =>
+    Effect.gen(function* () {
+      const plane = yield* ControlPlane;
+      const server = yield* SessionServer;
+      yield* claim(plane);
+
+      const outcome = yield* server.publish({
+        runId: "run-1",
+        token: "token-1",
+        records: [{ kind: "state", runId: "run-1", sequence: 1, at: 10, status: "running" }],
+      });
+
+      assert.ok(Result.isSuccess(outcome), String(outcome));
+      assert.strictEqual(outcome.success.applied, 1);
+      const row = yield* plane.run("run-1");
+      assert.ok(Option.isSome(row));
+      assert.strictEqual(row.value.status, "running");
+      assert.strictEqual(row.value.feedCursor, 1);
+      assert.strictEqual(yield* plane.traceCount("run-1"), 1);
+    }),
+  );
+
+  it.effect("a publish with a foreign generation token is refused as a value", () =>
+    Effect.gen(function* () {
+      const plane = yield* ControlPlane;
+      const server = yield* SessionServer;
+      yield* claim(plane);
+
+      const outcome = yield* server.publish({
+        runId: "run-1",
+        token: "token-2",
+        records: [{ kind: "state", runId: "run-1", sequence: 1, at: 10, status: "running" }],
+      });
+
+      assert.ok(Result.isFailure(outcome));
+      assert.strictEqual(outcome.failure.code, "unauthorized");
+      assert.strictEqual(yield* plane.traceCount("run-1"), 0);
+      const row = yield* plane.run("run-1");
+      assert.ok(Option.isSome(row));
+      assert.strictEqual(row.value.status, "claimed");
+      assert.strictEqual(row.value.feedCursor, 0);
+    }),
+  );
+});
+
+perTest("bootstrap", (it) => {
+  it.effect("the answer carries the frame and both cursors", () =>
+    Effect.gen(function* () {
+      const plane = yield* ControlPlane;
+      const catalog = yield* LaunchCatalog;
+      const server = yield* SessionServer;
+      yield* claim(plane);
+      yield* plane.upsertRun({
+        runId: "run-1",
+        status: "running",
+        generation: "token-1",
+        feedCursor: 2,
+        appliedControl: 3,
+        createdAt: 0,
+        updatedAt: 0,
+      });
+      yield* catalog.put("run-1", entry);
+
+      const outcome = yield* server.bootstrap({
+        version: 1,
+        runId: "run-1",
+        sessionId: "s-1",
+        token: "token-1",
+        cwd: "/tmp/project",
+        storePath: "/tmp/runs/run-1.sqlite",
+        lockPath: "/tmp/runs/run-1.sqlite.lock",
+      });
+
+      assert.ok(Result.isSuccess(outcome), String(outcome));
+      assert.strictEqual(outcome.success.resumeFrom, 2);
+      assert.strictEqual(outcome.success.lastAppliedControl, 3);
+      assert.deepStrictEqual(outcome.success.plan, plan);
+      assert.strictEqual(outcome.success.provider.model, "demo-model");
+      assert.strictEqual(Redacted.value(outcome.success.provider.apiKey), "sk-live-SECRET");
+    }),
+  );
+});
+
+perTest("launchRun", (it) => {
+  it.effect("a launch is refused for a caller that is not a workflow run", () =>
+    Effect.gen(function* () {
+      const plane = yield* ControlPlane;
+      const server = yield* SessionServer;
+      yield* claim(plane);
+
+      const outcome = yield* server.launchRun({
+        runId: "run-1",
+        token: "token-1",
+        request: { kind: "single", agent: "scout", task: "inspect" },
+        host: { model: { provider: "demo", modelId: "m" }, thinkingLevel: "low" },
+      });
+
+      assert.ok(Result.isFailure(outcome));
+      assert.strictEqual(outcome.failure.code, "not_workflow");
+    }),
+  );
+});

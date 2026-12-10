@@ -1,0 +1,163 @@
+import { Context, Effect, Layer, Option, Ref, Result, Stream } from "effect";
+import { ControlPlane, type ControlPlaneFailed } from "../control/plane.ts";
+import { Projection } from "../control/projection.ts";
+import type { RunRow } from "../control/schema.ts";
+import type {
+  BootstrapFrame,
+  ControlMessage,
+  LaunchPlan,
+  ProviderConfiguration,
+  PublishAck,
+  PublishBatch,
+  Refusal,
+  ResumeControls,
+  SiblingLaunch,
+  SpawnIdentity,
+} from "../transport/contract.ts";
+
+/**
+ * The supervisor's four handlers. Every handler verifies the spawn identity
+ * first and refuses as a value; the supervisor is the socket's only server and
+ * no run has an address of its own.
+ */
+
+/** What the frame must carry for one run: the resolved plan and the provider configuration. */
+export interface LaunchEntry {
+  readonly plan: LaunchPlan;
+  readonly provider: ProviderConfiguration;
+}
+
+/** The in-memory plan catalogue: written at claim, read by the bootstrap answer, dropped on close. */
+export class LaunchCatalog extends Context.Service<
+  LaunchCatalog,
+  {
+    readonly put: (runId: string, entry: LaunchEntry) => Effect.Effect<void>;
+    readonly get: (runId: string) => Effect.Effect<Option.Option<LaunchEntry>>;
+    readonly remove: (runId: string) => Effect.Effect<void>;
+  }
+>()("@ftrdotdev/pi-delegates/runtime/session-server/LaunchCatalog") {
+  static readonly layer: Layer.Layer<LaunchCatalog> = Layer.effect(
+    LaunchCatalog,
+    Effect.map(Ref.make(new Map<string, LaunchEntry>()), (entries) =>
+      LaunchCatalog.of({
+        put: Effect.fn("LaunchCatalog.put")((runId, entry) =>
+          Ref.update(entries, (current) => new Map(current).set(runId, entry)),
+        ),
+        get: Effect.fn("LaunchCatalog.get")((runId) =>
+          Effect.map(Ref.get(entries), (current) => Option.fromUndefinedOr(current.get(runId))),
+        ),
+        remove: Effect.fn("LaunchCatalog.remove")((runId) =>
+          Ref.update(entries, (current) => {
+            const next = new Map(current);
+            next.delete(runId);
+            return next;
+          }),
+        ),
+      }),
+    ),
+  );
+}
+
+const refusal = (code: string, detail: string): Refusal => ({ code, detail });
+
+const resultFailure = <A>(code: string, detail: string): Result.Result<A, Refusal> =>
+  Result.fail(refusal(code, detail));
+
+/** The refusal when the run row is absent or its generation is not this child's token. */
+const verify = (
+  plane: ControlPlane["Service"],
+  runId: string,
+  token: string,
+): Effect.Effect<Option.Option<RunRow>, ControlPlaneFailed> =>
+  plane
+    .run(runId)
+    .pipe(
+      Effect.map((row) =>
+        Option.filter(row, (value) => value.generation !== undefined && value.generation === token),
+      ),
+    );
+
+const make = (
+  plane: ControlPlane["Service"],
+  projection: Projection["Service"],
+  catalog: LaunchCatalog["Service"],
+): SessionServer["Service"] => ({
+  bootstrap: Effect.fn("SessionServer.bootstrap")(function* (identity: SpawnIdentity) {
+    const verified = yield* verify(plane, identity.runId, identity.token).pipe(Effect.orDie);
+    if (Option.isNone(verified)) {
+      return resultFailure<BootstrapFrame>(
+        "unauthorized",
+        `run ${identity.runId} does not own this token`,
+      );
+    }
+    const entry = yield* catalog.get(identity.runId);
+    if (Option.isNone(entry)) {
+      return resultFailure<BootstrapFrame>("no_plan", `run ${identity.runId} has no launch plan`);
+    }
+    return Result.succeed({
+      plan: entry.value.plan,
+      provider: entry.value.provider,
+      resumeFrom: verified.value.feedCursor,
+      lastAppliedControl: verified.value.appliedControl,
+    });
+  }),
+
+  publish: Effect.fn("SessionServer.publish")(function* (batch: PublishBatch) {
+    const verified = yield* verify(plane, batch.runId, batch.token).pipe(Effect.orDie);
+    if (Option.isNone(verified)) {
+      return resultFailure<PublishAck>(
+        "unauthorized",
+        `run ${batch.runId} does not own this token`,
+      );
+    }
+    yield* projection.applyBatch(batch.records);
+    const after = yield* plane.run(batch.runId).pipe(Effect.orDie);
+    const applied = Option.match(after, {
+      onNone: () => verified.value.feedCursor,
+      onSome: (row) => row.feedCursor,
+    });
+    return Result.succeed({ runId: batch.runId, applied });
+  }),
+
+  launchRun: Effect.fn("SessionServer.launchRun")(function* (sibling: SiblingLaunch) {
+    const verified = yield* verify(plane, sibling.runId, sibling.token).pipe(Effect.orDie);
+    if (Option.isNone(verified)) {
+      return resultFailure<string>("unauthorized", `run ${sibling.runId} does not own this token`);
+    }
+    // A sibling launch is minted by the workflow router, which lands with Slice 2.
+    return resultFailure<string>("not_workflow", "only a workflow run may launch a sibling");
+  }),
+
+  // The control outbox and its durable stream land with Slice 1b.
+  control: (_payload: ResumeControls): Stream.Stream<ControlMessage> => Stream.empty,
+});
+
+export class SessionServer extends Context.Service<
+  SessionServer,
+  {
+    readonly bootstrap: (
+      identity: SpawnIdentity,
+    ) => Effect.Effect<Result.Result<BootstrapFrame, Refusal>>;
+    readonly publish: (batch: PublishBatch) => Effect.Effect<Result.Result<PublishAck, Refusal>>;
+    readonly launchRun: (sibling: SiblingLaunch) => Effect.Effect<Result.Result<string, Refusal>>;
+    readonly control: (payload: ResumeControls) => Stream.Stream<ControlMessage>;
+  }
+>()("@ftrdotdev/pi-delegates/runtime/session-server/SessionServer") {
+  static readonly layer: Layer.Layer<
+    SessionServer,
+    never,
+    ControlPlane | Projection | LaunchCatalog
+  > = Layer.effect(
+    SessionServer,
+    Effect.gen(function* () {
+      const plane = yield* ControlPlane;
+      const projection = yield* Projection;
+      const catalog = yield* LaunchCatalog;
+      return SessionServer.of(make(plane, projection, catalog));
+    }),
+  );
+
+  static layerTest(handler: SessionServer["Service"]): Layer.Layer<SessionServer> {
+    return Layer.succeed(SessionServer, handler);
+  }
+}

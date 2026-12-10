@@ -1,0 +1,159 @@
+/* oxlint-disable effecttsgo/async-function -- the child entry owns the one dynamic module load; the promise stops here */
+import { Context, Effect, Layer, Schema } from "effect";
+import { StoreLock, type LockHandle } from "./lock.ts";
+import { guard } from "./guardian.ts";
+import { type ChildFeed } from "./feed.ts";
+import type { BootstrapFrame } from "../transport/contract.ts";
+import { ChildLink } from "../runtime/link.ts";
+import { LogSinkService } from "../runtime/log.ts";
+import { SPAWN_ENV, type SpawnInvocation } from "../runtime/spawner.ts";
+
+/**
+ * The child's first act: dial the one socket, receive the frame, lock before
+ * opening the store, build the graph, publish the first state (that fold is
+ * readiness), then replay the supervisor's tail. The provider configuration
+ * lives only in the frame the graph receives; a failing path logs one fixed
+ * line and carries no field that could echo it.
+ */
+
+/** The child's opened graph: the feed is what the supervisor observes. */
+export interface ChildGraph {
+  readonly feed: ChildFeed;
+}
+
+/** The seam that opens the run store and builds the child graph. */
+export class ChildGraphBuilder extends Context.Service<
+  ChildGraphBuilder,
+  {
+    readonly build: (
+      frame: BootstrapFrame,
+      invocation: SpawnInvocation,
+    ) => Effect.Effect<ChildGraph, BootFailed>;
+  }
+>()("@ftrdotdev/pi-delegates/child/main/ChildGraphBuilder") {
+  static layerTest(handler: ChildGraphBuilder["Service"]): Layer.Layer<ChildGraphBuilder> {
+    return Layer.succeed(ChildGraphBuilder, handler);
+  }
+}
+
+/** The child could not boot; the process exits with `exitCode`. */
+export class BootFailed extends Schema.TaggedError<BootFailed, { readonly brand: unique symbol }>()(
+  "BootFailed",
+  { detail: Schema.String, exitCode: Schema.Finite },
+) {}
+
+/** One booted child: the frame, the lock it holds, and the graph it opened. */
+export interface BootedChild {
+  readonly frame: BootstrapFrame;
+  readonly lock: LockHandle;
+  readonly graph: ChildGraph;
+}
+
+const fail = (log: LogSinkService["Service"], detail: string): Effect.Effect<never, BootFailed> =>
+  Effect.gen(function* () {
+    // One line, fixed text: a frame value or a provider key can never reach it.
+    log.write("error", "child.boot_failed", { detail });
+    return yield* BootFailed.make({ detail, exitCode: 1 });
+  });
+
+export const bootstrap = (
+  invocation: SpawnInvocation,
+): Effect.Effect<
+  BootedChild,
+  BootFailed,
+  ChildLink | StoreLock | ChildGraphBuilder | LogSinkService
+> =>
+  Effect.gen(function* () {
+    const link = yield* ChildLink;
+    const lock = yield* StoreLock;
+    const builder = yield* ChildGraphBuilder;
+    const log = yield* LogSinkService;
+
+    const frame = yield* link.bootstrap(invocation).pipe(
+      Effect.mapError(() => "handshake refused"),
+      Effect.catch((detail) => fail(log, detail)),
+    );
+
+    // The frame names its run in the toolkit; a foreign answer never opens a store.
+    if (frame.plan.toolkit.runId !== invocation.runId) {
+      return yield* fail(log, "identity mismatch");
+    }
+
+    const handle = yield* lock
+      .acquire(invocation.lockPath, {
+        pid: process.pid,
+        generation: invocation.token,
+        runId: invocation.runId,
+      })
+      .pipe(
+        Effect.mapError((cause) => (cause._tag === "LockHeld" ? "lock held" : "lock failed")),
+        Effect.catch((detail) => fail(log, detail)),
+      );
+
+    const graph = yield* builder.build(frame, invocation).pipe(
+      Effect.mapError((error) => error.detail),
+      Effect.catch((detail) => fail(log, detail)),
+      Effect.tapError(() => handle.release),
+    );
+
+    yield* graph.feed.publishState("running").pipe(
+      Effect.tapError(() => handle.release),
+      Effect.orElseSucceed(() => undefined),
+    );
+
+    yield* graph.feed.replay(frame.resumeFrom);
+
+    return { frame, lock: handle, graph };
+  });
+
+/** The identity a child reads from its environment, or a named failure. */
+export const invocationFromEnv = (env: NodeJS.ProcessEnv): SpawnInvocation | undefined => {
+  const read = (key: string): string | undefined => {
+    const value = env[key];
+    return value === undefined || value === "" ? undefined : value;
+  };
+  const entry = read(SPAWN_ENV.entry);
+  const socketPath = read(SPAWN_ENV.socketPath);
+  const token = read(SPAWN_ENV.token);
+  const runId = read(SPAWN_ENV.runId);
+  const sessionId = read(SPAWN_ENV.sessionId);
+  const cwd = read(SPAWN_ENV.cwd);
+  const storePath = read(SPAWN_ENV.storePath);
+  const lockPath = read(SPAWN_ENV.lockPath);
+  if (
+    entry === undefined ||
+    socketPath === undefined ||
+    token === undefined ||
+    runId === undefined ||
+    sessionId === undefined ||
+    cwd === undefined ||
+    storePath === undefined ||
+    lockPath === undefined
+  ) {
+    return undefined;
+  }
+  return { entry, socketPath, token, runId, sessionId, cwd, storePath, lockPath };
+};
+
+/**
+ * The child process entry: read the identity, build the child graph, boot, and
+ * stay alive until the supervisor reaps the process. The dynamic import is the
+ * second promise periphery in the change; it stops here.
+ */
+export const main = async (): Promise<void> => {
+  const invocation = invocationFromEnv(process.env);
+  if (invocation === undefined) {
+    process.exitCode = 1;
+    return;
+  }
+  const { childLive } = await import("../layers.ts");
+  const program = Effect.gen(function* () {
+    const booted = yield* bootstrap(invocation);
+    const link = yield* ChildLink;
+    // The guardian consumes control and keeps the process alive while the link is open.
+    return yield* guard(link, booted.frame.lastAppliedControl, () => Effect.void);
+  });
+  await Effect.runPromise(program.pipe(Effect.provide(childLive(invocation)))).catch(() => {
+    process.exitCode = 1;
+  });
+};

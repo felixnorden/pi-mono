@@ -1,0 +1,137 @@
+/* oxlint-disable effecttsgo/effect-fn-opportunity, effecttsgo/global-json-in-effect, effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-string, effecttsgo/yield-in-call-argument -- a fixture wraps the plane's transaction and asserts over plain values */
+import { assert, it } from "@effect/vitest";
+import { Effect, Fiber, Layer, Option } from "effect";
+import { TestClock } from "effect/testing";
+import { LogSinkService, type LogSink } from "../runtime/log.ts";
+import type { PublishedRecord } from "../transport/contract.ts";
+import { layerKit } from "../../test-support/layer-kit.ts";
+import { ControlPlane } from "./plane.ts";
+import { GAP_ATTEMPTS, Projection } from "./projection.ts";
+
+const log: LogSink & { readonly lines: { code: string; fields?: unknown }[] } = {
+  lines: [],
+  write: (_level, code, fields) => {
+    log.lines.push({ code, fields });
+  },
+};
+
+const state = (sequence: number, runId = "run-1"): PublishedRecord => ({
+  kind: "state",
+  runId,
+  sequence,
+  at: sequence * 10,
+  status: "running",
+});
+
+const services = Layer.mergeAll(ControlPlane.layerTest(), LogSinkService.layer(log));
+const projectionLayer = Projection.layer.pipe(Layer.provideMerge(services));
+const perTest = it.layer(layerKit(projectionLayer), { buildPerTest: true });
+
+perTest("apply", (it) => {
+  it.effect("a record above the cursor applies its row and its cursor in one transaction", () =>
+    Effect.gen(function* () {
+      log.lines.length = 0;
+      const plane = yield* ControlPlane;
+      const projection = yield* Projection;
+
+      const outcome = yield* projection.apply(state(1));
+
+      assert.strictEqual(outcome, "applied");
+      const row = yield* plane.run("run-1");
+      assert.ok(Option.isSome(row));
+      assert.strictEqual(row.value.status, "running");
+      assert.strictEqual(row.value.feedCursor, 1);
+      assert.strictEqual(yield* plane.traceCount("run-1"), 1);
+    }),
+  );
+
+  it.effect("a replay at or below the cursor writes nothing", () =>
+    Effect.gen(function* () {
+      const plane = yield* ControlPlane;
+      const projection = yield* Projection;
+      yield* plane.upsertRun({
+        runId: "run-1",
+        status: "running",
+        feedCursor: 3,
+        appliedControl: 0,
+        createdAt: 0,
+        updatedAt: 0,
+      });
+
+      assert.strictEqual(yield* projection.apply(state(2)), "duplicate");
+      assert.strictEqual(yield* projection.apply(state(3)), "duplicate");
+      assert.strictEqual(yield* plane.traceCount("run-1"), 0);
+      const row = yield* plane.run("run-1");
+      assert.ok(Option.isSome(row));
+      assert.strictEqual(row.value.feedCursor, 3);
+    }),
+  );
+
+  it.effect("a gap is retried a bounded number of times, then recorded and reconciled", () =>
+    Effect.gen(function* () {
+      log.lines.length = 0;
+      const plane = yield* ControlPlane;
+      const projection = yield* Projection;
+      yield* plane.upsertRun({
+        runId: "run-1",
+        status: "running",
+        feedCursor: 3,
+        appliedControl: 0,
+        createdAt: 0,
+        updatedAt: 0,
+      });
+
+      const fiber = yield* Effect.forkChild(projection.apply(state(5)));
+      yield* TestClock.adjust(1_000);
+      const outcome = yield* Fiber.join(fiber);
+
+      assert.strictEqual(outcome, "gap");
+      assert.deepStrictEqual(
+        log.lines.map((entry) => entry.code),
+        ["projection.gap"],
+      );
+      assert.strictEqual(yield* plane.traceCount("run-1"), 0);
+      const row = yield* plane.run("run-1");
+      assert.ok(Option.isSome(row));
+      assert.strictEqual(row.value.feedCursor, 3, "a gap never writes backwards");
+      assert.ok(JSON.stringify(log.lines[0]?.fields).includes(String(GAP_ATTEMPTS)));
+    }),
+  );
+});
+
+let underlying: ControlPlane["Service"] | undefined;
+
+const realPlane = ControlPlane.layerTest();
+const failingPlane = Layer.effect(
+  ControlPlane,
+  Effect.gen(function* () {
+    const plane = yield* ControlPlane;
+    underlying = plane;
+    return ControlPlane.of({
+      ...plane,
+      transaction: (use) =>
+        plane.transaction((tx) => use({ ...tx, insertTrace: () => Effect.die("write failed") })),
+    });
+  }),
+).pipe(Layer.provide(realPlane));
+
+const failingLayer = Projection.layer.pipe(
+  Layer.provideMerge(Layer.mergeAll(failingPlane, LogSinkService.layer(log))),
+);
+const failingTest = it.layer(layerKit(failingLayer), { buildPerTest: true });
+
+failingTest("apply", (it) => {
+  it.effect("neither the rows nor the cursor land when the transaction fails", () =>
+    Effect.gen(function* () {
+      const projection = yield* Projection;
+
+      const exit = yield* Effect.exit(projection.apply(state(1)));
+
+      assert.strictEqual(exit._tag, "Failure");
+      assert.ok(underlying !== undefined);
+      assert.strictEqual(yield* underlying.traceCount("run-1"), 0);
+      const row = yield* underlying.run("run-1");
+      assert.ok(Option.isNone(row), "the cursor row did not land");
+    }),
+  );
+});

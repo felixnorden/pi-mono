@@ -18,6 +18,12 @@ export interface DelegatesConfig {
   /** The one ceiling every resolved budget is clamped to. */
   readonly maxTurnsCeiling: number;
   readonly launchWaitMs: number;
+  /** The process boundary's timings: spawn, handshake and the feed's depth. */
+  readonly process: {
+    readonly spawnTimeoutMs: number;
+    readonly handshakeTimeoutMs: number;
+    readonly feedDepth: number;
+  };
   readonly diagnostics: readonly ConfigDiagnostic[];
 }
 
@@ -27,6 +33,11 @@ export const DEFAULTS: Omit<DelegatesConfig, "diagnostics"> = {
   maxTurns: 120,
   maxTurnsCeiling: 400,
   launchWaitMs: 600_000,
+  process: {
+    spawnTimeoutMs: 2_000,
+    handshakeTimeoutMs: 5_000,
+    feedDepth: 512,
+  },
 };
 
 const isPositiveInteger = (value: unknown): value is number =>
@@ -73,6 +84,7 @@ export const readDelegatesConfig = (
 
   const caps = Predicate.isObject(parsed.caps) ? parsed.caps : {};
   const defaults = Predicate.isObject(parsed.defaults) ? parsed.defaults : {};
+  const process = Predicate.isObject(parsed.process) ? parsed.process : {};
   const diagnostics: ConfigDiagnostic[] = [];
   const pick = (value: unknown, fallback: number, name: string): number => {
     if (value === undefined) return fallback;
@@ -90,6 +102,19 @@ export const readDelegatesConfig = (
     maxTurns: pick(defaults.maxTurns, DEFAULTS.maxTurns, "defaults.maxTurns"),
     maxTurnsCeiling: pick(caps.maxTurns, DEFAULTS.maxTurnsCeiling, "caps.maxTurns"),
     launchWaitMs: pick(defaults.launchWaitMs, DEFAULTS.launchWaitMs, "defaults.launchWaitMs"),
+    process: {
+      spawnTimeoutMs: pick(
+        process.spawnTimeoutMs,
+        DEFAULTS.process.spawnTimeoutMs,
+        "process.spawnTimeoutMs",
+      ),
+      handshakeTimeoutMs: pick(
+        process.handshakeTimeoutMs,
+        DEFAULTS.process.handshakeTimeoutMs,
+        "process.handshakeTimeoutMs",
+      ),
+      feedDepth: pick(process.feedDepth, DEFAULTS.process.feedDepth, "process.feedDepth"),
+    },
     diagnostics,
   };
 };
