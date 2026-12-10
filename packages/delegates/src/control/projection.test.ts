@@ -60,6 +60,27 @@ perTest("apply", (it) => {
     }),
   );
 
+  it.effect("a run row carries a terminal_at when its settle record folds", () =>
+    Effect.gen(function* () {
+      const plane = yield* ControlPlane;
+      const projection = yield* Projection;
+
+      yield* projection.apply(state(1));
+      yield* projection.apply({
+        kind: "state",
+        runId: "run-1",
+        sequence: 2,
+        at: 20,
+        status: "answered",
+      });
+
+      const row = yield* plane.run("run-1");
+      assert.ok(Option.isSome(row));
+      assert.strictEqual(row.value.status, "answered");
+      assert.strictEqual(row.value.terminalAt, 20);
+    }),
+  );
+
   it.effect("a record above the cursor applies its row and its cursor in one transaction", () =>
     Effect.gen(function* () {
       log.lines.length = 0;

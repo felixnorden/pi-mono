@@ -7,6 +7,7 @@ import {
   SCHEMA_VERSION,
   SCHEMA_VERSION_KEY,
   type ControlRow,
+  type RunLifecycle,
   type RunRow,
   type RunStoreRow,
   type TraceKind,
@@ -18,6 +19,27 @@ import {
  * family, and one transaction per fold. The child never opens this file; a
  * second reader opens it read-only.
  */
+
+/** One lane's count of one status; a status with no rows has no line. */
+export interface LaneCount {
+  readonly lane: string;
+  readonly status: RunLifecycle;
+  readonly count: number;
+}
+
+/** The usage a run's trace rows add up to. */
+export interface RunSpend {
+  readonly runId: string;
+  readonly input: number;
+  readonly output: number;
+  readonly cost: number;
+}
+
+/** How many error records a run's trace holds. */
+export interface RunFailures {
+  readonly runId: string;
+  readonly count: number;
+}
 
 /** A plane operation failed; the transaction rolled back. */
 export class ControlPlaneFailed extends Schema.TaggedError<
@@ -89,6 +111,18 @@ interface ControlRecord {
   readonly request_id: string;
   readonly created_at: number;
   readonly applied_at: number | null;
+}
+
+interface SpendRecord {
+  readonly run_id: string;
+  readonly input: number;
+  readonly output: number;
+  readonly cost: number;
+}
+
+interface FailuresRecord {
+  readonly run_id: string;
+  readonly count: number;
 }
 
 const controlOf = (row: ControlRecord): ControlRow => ({
@@ -178,6 +212,29 @@ const setCursorSql = `UPDATE runs SET feed_cursor = MAX(feed_cursor, ?), updated
 
 const readCursorSql = `SELECT feed_cursor AS cursor FROM runs WHERE run_id = ?`;
 
+const allRunsSql = `SELECT * FROM runs ORDER BY created_at ASC, run_id ASC`;
+
+const laneCountsSql = `SELECT lane, status, COUNT(*) AS count
+FROM runs
+WHERE lane IS NOT NULL
+GROUP BY lane, status
+ORDER BY lane ASC, status ASC`;
+
+const spendByRunSql = `SELECT run_id,
+  COALESCE(SUM(json_extract(payload, '$.input')), 0) AS input,
+  COALESCE(SUM(json_extract(payload, '$.output')), 0) AS output,
+  COALESCE(SUM(json_extract(payload, '$.cost')), 0) AS cost
+FROM trace
+WHERE kind = 'usage'
+GROUP BY run_id
+ORDER BY run_id ASC`;
+
+const failuresByRunSql = `SELECT run_id, COUNT(*) AS count
+FROM trace
+WHERE kind = 'log' AND json_extract(payload, '$.level') = 'error'
+GROUP BY run_id
+ORDER BY run_id ASC`;
+
 const transactionHandle = (raw: SqliteExecutor): PlaneTransaction => ({
   upsertRun: (row) =>
     Effect.tryPromise({
@@ -245,6 +302,45 @@ const make = (db: NodeSqliteDatabase) => {
       try: () => db.get<RunStoreRecord>(`SELECT * FROM run_store WHERE run_id = ?`, runId),
       catch: failed,
     }).pipe(Effect.map((row) => (row === undefined ? Option.none() : Option.some(storeOf(row)))));
+
+  const allRuns = (): Effect.Effect<readonly RunRow[], ControlPlaneFailed> =>
+    Effect.tryPromise({
+      try: () => db.all<RunRecord>(allRunsSql),
+      catch: failed,
+    }).pipe(Effect.map((rows) => rows.map(runOf)));
+
+  const laneCounts = (): Effect.Effect<readonly LaneCount[], ControlPlaneFailed> =>
+    Effect.tryPromise({
+      try: () => db.all<LaneCount>(laneCountsSql),
+      catch: failed,
+    }).pipe(
+      Effect.map((rows) =>
+        rows.map((row) => ({ lane: row.lane, status: row.status, count: Number(row.count) })),
+      ),
+    );
+
+  const spendByRun = (): Effect.Effect<readonly RunSpend[], ControlPlaneFailed> =>
+    Effect.tryPromise({
+      try: () => db.all<SpendRecord>(spendByRunSql),
+      catch: failed,
+    }).pipe(
+      Effect.map((rows) =>
+        rows.map((row) => ({
+          runId: row.run_id,
+          input: Number(row.input),
+          output: Number(row.output),
+          cost: Number(row.cost),
+        })),
+      ),
+    );
+
+  const failuresByRun = (): Effect.Effect<readonly RunFailures[], ControlPlaneFailed> =>
+    Effect.tryPromise({
+      try: () => db.all<FailuresRecord>(failuresByRunSql),
+      catch: failed,
+    }).pipe(
+      Effect.map((rows) => rows.map((row) => ({ runId: row.run_id, count: Number(row.count) }))),
+    );
 
   const upsertRun = (row: RunRow): Effect.Effect<void, ControlPlaneFailed> =>
     Effect.tryPromise({ try: () => db.run(upsertRunSql, ...runParams(row)), catch: failed });
@@ -355,6 +451,10 @@ const make = (db: NodeSqliteDatabase) => {
     transaction,
     run,
     store,
+    allRuns,
+    laneCounts,
+    spendByRun,
+    failuresByRun,
     upsertRun,
     upsertStore,
     traceRows,
@@ -402,6 +502,10 @@ export class ControlPlane extends Context.Service<
     readonly store: (
       runId: string,
     ) => Effect.Effect<Option.Option<RunStoreRow>, ControlPlaneFailed>;
+    readonly allRuns: () => Effect.Effect<readonly RunRow[], ControlPlaneFailed>;
+    readonly laneCounts: () => Effect.Effect<readonly LaneCount[], ControlPlaneFailed>;
+    readonly spendByRun: () => Effect.Effect<readonly RunSpend[], ControlPlaneFailed>;
+    readonly failuresByRun: () => Effect.Effect<readonly RunFailures[], ControlPlaneFailed>;
     readonly upsertRun: (row: RunRow) => Effect.Effect<void, ControlPlaneFailed>;
     readonly upsertStore: (row: RunStoreRow) => Effect.Effect<void, ControlPlaneFailed>;
     readonly traceRows: (runId: string) => Effect.Effect<readonly TraceRow[], ControlPlaneFailed>;

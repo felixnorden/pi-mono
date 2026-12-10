@@ -101,8 +101,6 @@ export const bootstrap = (
       Effect.orElseSucceed(() => undefined),
     );
 
-    yield* graph.feed.replay(frame.resumeFrom);
-
     return { frame, lock: handle, graph };
   });
 
@@ -152,7 +150,9 @@ export const main = async (): Promise<void> => {
     const link = yield* ChildLink;
     // The guardian consumes control and keeps the process alive while the link is open.
     return yield* guard(link, booted.frame.lastAppliedControl, (message) =>
-      booted.graph.feed.publishControlApplied(message.id, message.requestId),
+      booted.graph.feed
+        .publishControlApplied(message.id, message.requestId)
+        .pipe(Effect.catchTag("FeedFull", (error) => Effect.die(error))),
     );
   });
   await Effect.runPromise(program.pipe(Effect.provide(childLive(invocation)))).catch(() => {

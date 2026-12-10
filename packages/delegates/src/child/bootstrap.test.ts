@@ -1,6 +1,6 @@
 /* oxlint-disable effecttsgo/async-function, effecttsgo/effect-fn-opportunity, effecttsgo/global-json, effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-string, effecttsgo/strict-effect-provide, effecttsgo/unnecessary-effect-gen -- these are test doubles and fixtures; the Effect-native forms add no coverage */
 import { assert, it } from "@effect/vitest";
-import { Effect, Layer, Redacted } from "effect";
+import { Effect, Layer, Redacted, Stream } from "effect";
 import { countingStorage } from "../../test-support/counting-storage.ts";
 import { fakeSessionEndpoint } from "../../test-support/fake-session-endpoint.ts";
 import type { BootstrapFrame } from "../transport/contract.ts";
@@ -63,7 +63,8 @@ const graph = (onState: () => void): ChildGraph => ({
   feed: {
     publishState: () => Effect.sync(onState),
     publishControlApplied: () => Effect.void,
-    replay: () => Effect.void,
+    publish: () => Effect.void,
+    stream: () => Stream.empty,
   },
 });
 

@@ -1,0 +1,123 @@
+/* oxlint-disable effecttsgo/prefer-effect-array -- a fixture keeps plain arrays; the Effect-native form adds no coverage */
+/* oxlint-disable effecttsgo/yield-in-call-argument -- a fixture asserts the yielded value in the same line it reads */
+import { assert, it } from "@effect/vitest";
+import { Effect, Redacted, Schema, Stream } from "effect";
+import { ChildLink } from "../runtime/link.ts";
+import type { LogSink } from "../runtime/log.ts";
+import type { BootstrapFrame, PublishedRecord } from "../transport/contract.ts";
+import { fakeSessionEndpoint } from "../../test-support/fake-session-endpoint.ts";
+import { layerKit } from "../../test-support/layer-kit.ts";
+import { FeedFull, makeFeed, type ChildFeed } from "./feed.ts";
+
+const frame: BootstrapFrame = {
+  plan: {
+    request: { kind: "single", agent: "scout", task: "inspect" },
+    definition: {
+      name: "scout",
+      role: "explorer",
+      prompt: { role: "explore" },
+      tools: ["read"],
+      extensions: [],
+      approval: { gates: [] },
+    },
+    toolkit: {
+      definition: "scout",
+      runId: "run-1",
+      runTaskId: 1,
+      childRunId: "run-1",
+      approval: { gates: [] },
+      skills: [],
+    },
+    maxTurns: 40,
+    prompt: "inspect",
+  },
+  provider: { provider: "demo", model: "demo-model", apiKey: Redacted.make("secret") },
+  resumeFrom: 0,
+  lastAppliedControl: 0,
+};
+
+const log: LogSink & { readonly lines: { code: string }[] } = {
+  lines: [],
+  write: (_level, code) => {
+    log.lines.push({ code });
+  },
+};
+
+const linkLayer = ChildLink.layerTest(fakeSessionEndpoint({ frame, messages: [] }));
+const perTest = it.layer(layerKit(linkLayer), { buildPerTest: true });
+
+const record = (sequence: number): PublishedRecord => ({
+  kind: "state",
+  runId: "run-1",
+  sequence,
+  at: sequence * 10,
+  status: "running",
+});
+
+const feedFor = (feedDepth: number): Effect.Effect<ChildFeed, never, ChildLink> =>
+  Effect.gen(function* () {
+    const link = yield* ChildLink;
+    return yield* makeFeed({
+      link,
+      runId: "run-1",
+      token: "token-1",
+      now: () => 0,
+      feedDepth,
+      log,
+    });
+  });
+
+perTest("publish", (it) => {
+  it.effect("one ordered record is published when a commit lands", () =>
+    Effect.gen(function* () {
+      const feed = yield* feedFor(8);
+
+      yield* feed.publish(record(7));
+
+      const served = yield* feed.stream(0).pipe(Stream.take(1), Stream.runCollect);
+      assert.strictEqual(served.length, 1);
+      assert.strictEqual(served[0]?.sequence, 7);
+      assert.strictEqual(served[0]?.kind, "state");
+    }),
+  );
+
+  it.effect("the stream resumes after a requested sequence when the supervisor reconnects", () =>
+    Effect.gen(function* () {
+      const feed = yield* feedFor(8);
+      yield* feed.publish(record(1));
+      yield* feed.publish(record(2));
+      yield* feed.publish(record(3));
+      yield* feed.publish(record(4));
+
+      const served = yield* feed.stream(2).pipe(Stream.take(2), Stream.runCollect);
+
+      assert.deepStrictEqual(
+        served.map((row) => row.sequence),
+        [3, 4],
+      );
+    }),
+  );
+
+  it.effect("a publisher refuses rather than reorders when the buffer reaches its depth", () =>
+    Effect.gen(function* () {
+      log.lines.length = 0;
+      const feed = yield* feedFor(2);
+      yield* feed.publish(record(1));
+      yield* feed.publish(record(2));
+
+      const refused = yield* feed.publish(record(3)).pipe(Effect.result);
+
+      assert.ok(refused._tag === "Failure");
+      assert.ok(Schema.is(FeedFull)(refused.failure));
+      assert.deepStrictEqual(
+        log.lines.map((line) => line.code),
+        ["feed.full"],
+      );
+      const served = yield* feed.stream(0).pipe(Stream.take(2), Stream.runCollect);
+      assert.deepStrictEqual(
+        served.map((row) => row.sequence),
+        [1, 2],
+      );
+    }),
+  );
+});
