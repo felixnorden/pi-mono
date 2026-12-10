@@ -1,10 +1,12 @@
-/* oxlint-disable effecttsgo/yield-in-call-argument -- a fixture asserts the yielded value in the same line it reads */
+/* oxlint-disable effecttsgo/prefer-effect-array, effecttsgo/yield-in-call-argument -- a fixture asserts the yielded value in the same line it reads */
 import { assert, it } from "@effect/vitest";
-import { Effect, Layer, Option, Redacted, Result } from "effect";
+import { Effect, Layer, Option, Redacted, Result, Stream } from "effect";
 import { ControlPlane } from "../control/plane.ts";
 import { Projection } from "../control/projection.ts";
 import type { LaunchPlan } from "../transport/contract.ts";
+import { ClockService } from "./clock.ts";
 import { LogSinkService, type LogSink } from "./log.ts";
+import { ControlOutbox } from "./outbox.ts";
 import { LaunchCatalog, SessionServer, type LaunchEntry } from "./session-server.ts";
 import { layerKit } from "../../test-support/layer-kit.ts";
 
@@ -14,9 +16,13 @@ const base = Layer.mergeAll(
   ControlPlane.layerTest(),
   LaunchCatalog.layer,
   LogSinkService.layer(log),
+  ClockService.layer(() => 0),
+);
+const outbox = ControlOutbox.layer({ feedDepth: 8, ackTimeoutMs: 1_000 }).pipe(
+  Layer.provideMerge(base),
 );
 const app = SessionServer.layer.pipe(
-  Layer.provideMerge(Projection.layer.pipe(Layer.provideMerge(base))),
+  Layer.provideMerge(Layer.mergeAll(Projection.layer.pipe(Layer.provideMerge(base)), outbox)),
 );
 const perTest = it.layer(layerKit(app), { buildPerTest: true });
 
@@ -142,6 +148,29 @@ perTest("bootstrap", (it) => {
       assert.deepStrictEqual(outcome.success.plan, plan);
       assert.strictEqual(outcome.success.provider.model, "demo-model");
       assert.strictEqual(Redacted.value(outcome.success.provider.apiKey), "sk-live-SECRET");
+    }),
+  );
+});
+
+perTest("control", (it) => {
+  it.effect("the stream serves from the requested control id", () =>
+    Effect.gen(function* () {
+      const plane = yield* ControlPlane;
+      const box = yield* ControlOutbox;
+      const server = yield* SessionServer;
+      yield* claim(plane);
+      yield* box.enqueue({ kind: "pause", runId: "run-1", requestId: "c-1" });
+      yield* box.enqueue({ kind: "pause", runId: "run-1", requestId: "c-2" });
+      yield* box.enqueue({ kind: "pause", runId: "run-1", requestId: "c-3" });
+
+      const served = yield* server
+        .control({ runId: "run-1", token: "token-1", from: 1 })
+        .pipe(Stream.take(2), Stream.runCollect);
+
+      assert.deepStrictEqual(
+        served.map((message) => message.requestId),
+        ["c-2", "c-3"],
+      );
     }),
   );
 });

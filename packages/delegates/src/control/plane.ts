@@ -6,6 +6,7 @@ import {
   DDL,
   SCHEMA_VERSION,
   SCHEMA_VERSION_KEY,
+  type ControlRow,
   type RunRow,
   type RunStoreRow,
   type TraceKind,
@@ -43,6 +44,11 @@ export interface PlaneTransaction {
   ) => Effect.Effect<void, ControlPlaneFailed>;
   readonly readCursor: (runId: string) => Effect.Effect<number, ControlPlaneFailed>;
   readonly readRun: (runId: string) => Effect.Effect<Option.Option<RunRow>, ControlPlaneFailed>;
+  /** `true` when this fold is the one that marked the control applied. */
+  readonly markControlApplied: (
+    id: number,
+    at: number,
+  ) => Effect.Effect<boolean, ControlPlaneFailed>;
 }
 
 interface RunRecord {
@@ -74,6 +80,26 @@ interface TraceRecord {
   readonly at: number;
   readonly payload: string;
 }
+
+interface ControlRecord {
+  readonly id: number;
+  readonly run_id: string;
+  readonly kind: string;
+  readonly payload: string;
+  readonly request_id: string;
+  readonly created_at: number;
+  readonly applied_at: number | null;
+}
+
+const controlOf = (row: ControlRecord): ControlRow => ({
+  id: row.id,
+  runId: row.run_id,
+  kind: row.kind,
+  payload: row.payload,
+  requestId: row.request_id,
+  createdAt: row.created_at,
+  ...(row.applied_at === null ? {} : { appliedAt: row.applied_at }),
+});
 
 const runOf = (row: RunRecord): RunRow => ({
   runId: row.run_id,
@@ -184,6 +210,16 @@ const transactionHandle = (raw: SqliteExecutor): PlaneTransaction => ({
       try: () => raw.get<RunRecord>(`SELECT * FROM runs WHERE run_id = ?`, runId),
       catch: failed,
     }).pipe(Effect.map((row) => (row === undefined ? Option.none() : Option.some(runOf(row))))),
+  markControlApplied: (id, at) =>
+    Effect.tryPromise({
+      try: () =>
+        raw.runCounted(
+          `UPDATE control_outbox SET applied_at = ? WHERE id = ? AND applied_at IS NULL`,
+          at,
+          id,
+        ),
+      catch: failed,
+    }).pipe(Effect.map((changes) => changes > 0)),
 });
 
 const make = (db: NodeSqliteDatabase) => {
@@ -236,7 +272,101 @@ const make = (db: NodeSqliteDatabase) => {
       catch: failed,
     }).pipe(Effect.map((row) => row?.count ?? 0));
 
-  return { transaction, run, store, upsertRun, upsertStore, traceRows, traceCount, close };
+  const enqueueControl = (row: {
+    readonly runId: string;
+    readonly kind: string;
+    readonly payload: string;
+    readonly requestId: string;
+    readonly createdAt: number;
+  }): Effect.Effect<number, ControlPlaneFailed> =>
+    Effect.tryPromise({
+      try: () =>
+        db.transaction(async (tx) => {
+          await tx.run(
+            `INSERT OR IGNORE INTO control_outbox (run_id, kind, payload, request_id, created_at)
+             VALUES (?, ?, ?, ?, ?)`,
+            row.runId,
+            row.kind,
+            row.payload,
+            row.requestId,
+            row.createdAt,
+          );
+          const found = await tx.get<{ id: number }>(
+            `SELECT id FROM control_outbox WHERE request_id = ?`,
+            row.requestId,
+          );
+          if (found === undefined) throw new Error("the control row did not insert");
+          return found.id;
+        }),
+      catch: failed,
+    });
+
+  const pendingControls = (
+    runId: string,
+    from: number,
+  ): Effect.Effect<readonly ControlRow[], ControlPlaneFailed> =>
+    Effect.tryPromise({
+      try: () =>
+        db.all<ControlRecord>(
+          `SELECT * FROM control_outbox WHERE run_id = ? AND id > ? ORDER BY id ASC`,
+          runId,
+          from,
+        ),
+      catch: failed,
+    }).pipe(Effect.map((rows) => rows.map(controlOf)));
+
+  const allPendingControls = (): Effect.Effect<readonly ControlRow[], ControlPlaneFailed> =>
+    Effect.tryPromise({
+      try: () =>
+        db.all<ControlRecord>(
+          `SELECT * FROM control_outbox WHERE applied_at IS NULL ORDER BY id ASC`,
+        ),
+      catch: failed,
+    }).pipe(Effect.map((rows) => rows.map(controlOf)));
+
+  const countPendingControls = (runId: string): Effect.Effect<number, ControlPlaneFailed> =>
+    Effect.tryPromise({
+      try: () =>
+        db.get<{ count: number }>(
+          `SELECT COUNT(*) AS count FROM control_outbox WHERE run_id = ? AND applied_at IS NULL`,
+          runId,
+        ),
+      catch: failed,
+    }).pipe(Effect.map((row) => row?.count ?? 0));
+
+  const controlRow = (id: number): Effect.Effect<Option.Option<ControlRow>, ControlPlaneFailed> =>
+    Effect.tryPromise({
+      try: () => db.get<ControlRecord>(`SELECT * FROM control_outbox WHERE id = ?`, id),
+      catch: failed,
+    }).pipe(Effect.map((row) => (row === undefined ? Option.none() : Option.some(controlOf(row)))));
+
+  const markControlApplied = (id: number, at: number): Effect.Effect<boolean, ControlPlaneFailed> =>
+    Effect.tryPromise({
+      try: () =>
+        db.runCounted(
+          `UPDATE control_outbox SET applied_at = ? WHERE id = ? AND applied_at IS NULL`,
+          at,
+          id,
+        ),
+      catch: failed,
+    }).pipe(Effect.map((changes) => changes > 0));
+
+  return {
+    transaction,
+    run,
+    store,
+    upsertRun,
+    upsertStore,
+    traceRows,
+    traceCount,
+    enqueueControl,
+    pendingControls,
+    allPendingControls,
+    countPendingControls,
+    controlRow,
+    markControlApplied,
+    close,
+  };
 };
 
 const layerFor = (path: string): Layer.Layer<ControlPlane, ControlPlaneOpenFailed> =>
@@ -276,6 +406,26 @@ export class ControlPlane extends Context.Service<
     readonly upsertStore: (row: RunStoreRow) => Effect.Effect<void, ControlPlaneFailed>;
     readonly traceRows: (runId: string) => Effect.Effect<readonly TraceRow[], ControlPlaneFailed>;
     readonly traceCount: (runId: string) => Effect.Effect<number, ControlPlaneFailed>;
+    readonly enqueueControl: (row: {
+      readonly runId: string;
+      readonly kind: string;
+      readonly payload: string;
+      readonly requestId: string;
+      readonly createdAt: number;
+    }) => Effect.Effect<number, ControlPlaneFailed>;
+    readonly pendingControls: (
+      runId: string,
+      from: number,
+    ) => Effect.Effect<readonly ControlRow[], ControlPlaneFailed>;
+    readonly allPendingControls: () => Effect.Effect<readonly ControlRow[], ControlPlaneFailed>;
+    readonly countPendingControls: (runId: string) => Effect.Effect<number, ControlPlaneFailed>;
+    readonly controlRow: (
+      id: number,
+    ) => Effect.Effect<Option.Option<ControlRow>, ControlPlaneFailed>;
+    readonly markControlApplied: (
+      id: number,
+      at: number,
+    ) => Effect.Effect<boolean, ControlPlaneFailed>;
     readonly close: () => Effect.Effect<void, ControlPlaneFailed>;
   }
 >()("@ftrdotdev/pi-delegates/control/plane/ControlPlane") {

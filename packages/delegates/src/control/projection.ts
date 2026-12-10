@@ -90,6 +90,10 @@ const fold = (
     yield* tx.upsertRun(
       record.kind === "controlApplied" ? { ...row, appliedControl: record.controlId } : row,
     );
+    if (record.kind === "controlApplied") {
+      // The outbox row and the run's applied cursor advance in the same transaction.
+      yield* tx.markControlApplied(record.controlId, record.at);
+    }
     yield* tx.setCursor(record.runId, record.sequence, record.at);
     return "applied" as const;
   });

@@ -2,6 +2,7 @@ import { Context, Effect, Layer, Option, Ref, Result, Stream } from "effect";
 import { ControlPlane, type ControlPlaneFailed } from "../control/plane.ts";
 import { Projection } from "../control/projection.ts";
 import type { RunRow } from "../control/schema.ts";
+import { ControlOutbox } from "./outbox.ts";
 import type {
   BootstrapFrame,
   ControlMessage,
@@ -81,6 +82,7 @@ const make = (
   plane: ControlPlane["Service"],
   projection: Projection["Service"],
   catalog: LaunchCatalog["Service"],
+  outbox: ControlOutbox["Service"],
 ): SessionServer["Service"] => ({
   bootstrap: Effect.fn("SessionServer.bootstrap")(function* (identity: SpawnIdentity) {
     const verified = yield* verify(plane, identity.runId, identity.token).pipe(Effect.orDie);
@@ -128,8 +130,16 @@ const make = (
     return resultFailure<string>("not_workflow", "only a workflow run may launch a sibling");
   }),
 
-  // The control outbox and its durable stream land with Slice 1b.
-  control: (_payload: ResumeControls): Stream.Stream<ControlMessage> => Stream.empty,
+  // The control outbox's durable stream: rows from the child's applied cursor, then live ones.
+  control: (payload: ResumeControls): Stream.Stream<ControlMessage> =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const verified = yield* verify(plane, payload.runId, payload.token).pipe(Effect.orDie);
+        return Option.isNone(verified)
+          ? Stream.empty
+          : outbox.stream(payload.runId, payload.from).pipe(Stream.orDie);
+      }),
+    ),
 });
 
 export class SessionServer extends Context.Service<
@@ -146,14 +156,15 @@ export class SessionServer extends Context.Service<
   static readonly layer: Layer.Layer<
     SessionServer,
     never,
-    ControlPlane | Projection | LaunchCatalog
+    ControlPlane | Projection | LaunchCatalog | ControlOutbox
   > = Layer.effect(
     SessionServer,
     Effect.gen(function* () {
       const plane = yield* ControlPlane;
       const projection = yield* Projection;
       const catalog = yield* LaunchCatalog;
-      return SessionServer.of(make(plane, projection, catalog));
+      const outbox = yield* ControlOutbox;
+      return SessionServer.of(make(plane, projection, catalog, outbox));
     }),
   );
 

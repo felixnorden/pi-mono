@@ -158,7 +158,9 @@ export class ChildLink extends Context.Service<
   /** The production link: an RPC client over the one session socket. */
   static layer(socketPath: string, handshakeTimeoutMs = 5_000): Layer.Layer<ChildLink> {
     const protocol = RpcClient.layerProtocolSocket().pipe(
-      Layer.provideMerge(Layer.mergeAll(socketLayer(socketPath), RpcSerialization.layerNdjson)),
+      Layer.provideMerge(
+        Layer.mergeAll(socketLayer(socketPath), RpcSerialization.layerSchemaBinary()),
+      ),
     );
     // oxlint-disable-next-line effecttsgo/missed-pipeable-opportunity -- the RPC client is built from a scoped effect and provided as a layer, not from a pipeable call
     const client = Layer.unwrap(

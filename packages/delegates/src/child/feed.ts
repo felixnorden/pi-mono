@@ -10,6 +10,11 @@ import type { ChildLink, LinkClosed } from "../runtime/link.ts";
 export interface ChildFeed {
   /** Publish the first state: the supervisor's fold of it is readiness. */
   readonly publishState: (status: RunLifecycle) => Effect.Effect<void, LinkClosed>;
+  /** Publish that a control message was applied; the row is idempotent by request id. */
+  readonly publishControlApplied: (
+    controlId: number,
+    requestId: string,
+  ) => Effect.Effect<void, LinkClosed>;
   /** Replay feed records after the supervisor's cursor; empty until the store feed lands. */
   readonly replay: (from: number) => Effect.Effect<void>;
 }
@@ -40,7 +45,28 @@ export const makeFeed = (options: {
       });
     });
 
+    const publishControlApplied = Effect.fn("ChildFeed.publishControlApplied")(function* (
+      controlId: number,
+      requestId: string,
+    ) {
+      const next = yield* Ref.updateAndGet(sequence, (current) => current + 1);
+      yield* options.link.publish({
+        runId: options.runId,
+        token: options.token,
+        records: [
+          {
+            kind: "controlApplied",
+            runId: options.runId,
+            sequence: next,
+            at: options.now(),
+            controlId,
+            requestId,
+          },
+        ],
+      });
+    });
+
     const replay = (_from: number): Effect.Effect<void> => Effect.void;
 
-    return { publishState, replay };
+    return { publishState, publishControlApplied, replay };
   });

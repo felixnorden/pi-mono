@@ -28,6 +28,38 @@ const projectionLayer = Projection.layer.pipe(Layer.provideMerge(services));
 const perTest = it.layer(layerKit(projectionLayer), { buildPerTest: true });
 
 perTest("apply", (it) => {
+  it.effect("a control-applied record marks the outbox row and advances the applied cursor", () =>
+    Effect.gen(function* () {
+      const plane = yield* ControlPlane;
+      const projection = yield* Projection;
+      const id = yield* plane.enqueueControl({
+        runId: "run-1",
+        kind: "pause",
+        payload: JSON.stringify({ kind: "pause", runId: "run-1", requestId: "c-1" }),
+        requestId: "c-1",
+        createdAt: 0,
+      });
+
+      const outcome = yield* projection.apply({
+        kind: "controlApplied",
+        runId: "run-1",
+        sequence: 1,
+        at: 10,
+        controlId: id,
+        requestId: "c-1",
+      });
+
+      assert.strictEqual(outcome, "applied");
+      const control = yield* plane.controlRow(id);
+      assert.ok(Option.isSome(control));
+      assert.strictEqual(control.value.appliedAt, 10);
+      const run = yield* plane.run("run-1");
+      assert.ok(Option.isSome(run));
+      assert.strictEqual(run.value.appliedControl, id);
+      assert.strictEqual(run.value.feedCursor, 1);
+    }),
+  );
+
   it.effect("a record above the cursor applies its row and its cursor in one transaction", () =>
     Effect.gen(function* () {
       log.lines.length = 0;

@@ -151,7 +151,9 @@ export const main = async (): Promise<void> => {
     const booted = yield* bootstrap(invocation);
     const link = yield* ChildLink;
     // The guardian consumes control and keeps the process alive while the link is open.
-    return yield* guard(link, booted.frame.lastAppliedControl, () => Effect.void);
+    return yield* guard(link, booted.frame.lastAppliedControl, (message) =>
+      booted.graph.feed.publishControlApplied(message.id, message.requestId),
+    );
   });
   await Effect.runPromise(program.pipe(Effect.provide(childLive(invocation)))).catch(() => {
     process.exitCode = 1;

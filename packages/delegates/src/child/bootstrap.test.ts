@@ -62,6 +62,7 @@ const frame = (runId = "run-1"): BootstrapFrame => ({
 const graph = (onState: () => void): ChildGraph => ({
   feed: {
     publishState: () => Effect.sync(onState),
+    publishControlApplied: () => Effect.void,
     replay: () => Effect.void,
   },
 });

@@ -6,6 +6,7 @@ import type { Projection } from "../control/projection.ts";
 import type { ClockService, TimersService } from "./clock.ts";
 import type { LogSink, LogSinkService } from "./log.ts";
 import type { LaunchCatalog, SessionServer } from "./session-server.ts";
+import type { ControlOutbox } from "./outbox.ts";
 import type { Spawner } from "./spawner.ts";
 
 /**
@@ -21,6 +22,7 @@ export type SupervisorSeams =
   | Projection
   | LaunchCatalog
   | SessionServer
+  | ControlOutbox
   | Spawner
   | ClockService
   | TimersService

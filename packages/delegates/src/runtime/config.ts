@@ -23,6 +23,7 @@ export interface DelegatesConfig {
     readonly spawnTimeoutMs: number;
     readonly handshakeTimeoutMs: number;
     readonly feedDepth: number;
+    readonly controlAckTimeoutMs: number;
   };
   readonly diagnostics: readonly ConfigDiagnostic[];
 }
@@ -37,6 +38,7 @@ export const DEFAULTS: Omit<DelegatesConfig, "diagnostics"> = {
     spawnTimeoutMs: 2_000,
     handshakeTimeoutMs: 5_000,
     feedDepth: 512,
+    controlAckTimeoutMs: 10_000,
   },
 };
 
@@ -114,6 +116,11 @@ export const readDelegatesConfig = (
         "process.handshakeTimeoutMs",
       ),
       feedDepth: pick(process.feedDepth, DEFAULTS.process.feedDepth, "process.feedDepth"),
+      controlAckTimeoutMs: pick(
+        process.controlAckTimeoutMs,
+        DEFAULTS.process.controlAckTimeoutMs,
+        "process.controlAckTimeoutMs",
+      ),
     },
     diagnostics,
   };

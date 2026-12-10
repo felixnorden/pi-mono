@@ -65,6 +65,18 @@ export interface TraceRow {
   readonly payload: string;
 }
 
+/** One durable control message: the row exists before the stream can carry it. */
+export interface ControlRow {
+  readonly id: number;
+  readonly runId: string;
+  readonly kind: string;
+  /** The message without its id; the row id is the message id. */
+  readonly payload: string;
+  readonly requestId: string;
+  readonly createdAt: number;
+  readonly appliedAt?: number | undefined;
+}
+
 /** One trace row's identity: a replay of the same record is the same row. */
 export const traceKey = (runId: string, sequence: number, kind: TraceKind): string =>
   `${runId}\u0000${sequence}\u0000${kind}`;
@@ -101,6 +113,15 @@ export const DDL: readonly string[] = [
     at INTEGER NOT NULL,
     payload TEXT NOT NULL,
     PRIMARY KEY (run_id, sequence, kind)
+  )`,
+  `CREATE TABLE IF NOT EXISTS control_outbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    request_id TEXT NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL,
+    applied_at INTEGER
   )`,
 ];
 

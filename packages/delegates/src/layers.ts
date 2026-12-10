@@ -25,6 +25,7 @@ import { sessionPathFor, sweep } from "./transport/endpoint.ts";
 import { socketServerLayer } from "./transport/socket.ts";
 import { ChildLink } from "./runtime/link.ts";
 import { LaunchCatalog, SessionServer } from "./runtime/session-server.ts";
+import { ControlOutbox } from "./runtime/outbox.ts";
 import { Spawner, type SpawnInvocation } from "./runtime/spawner.ts";
 import { StoreLock } from "./child/lock.ts";
 import { makeFeed } from "./child/feed.ts";
@@ -619,11 +620,16 @@ export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLa
     NodePath.layer,
   );
   const projection = Projection.layer.pipe(Layer.provideMerge(base));
+  const delegates = config.config ?? readDelegatesConfig(config.identity.agentDir);
+  const outbox = ControlOutbox.layer({
+    feedDepth: delegates.process.feedDepth,
+    ackTimeoutMs: delegates.process.controlAckTimeoutMs,
+  }).pipe(Layer.provideMerge(base));
   const sessionServer = SessionServer.layer.pipe(
-    Layer.provideMerge(Layer.mergeAll(projection, base)),
+    Layer.provideMerge(Layer.mergeAll(projection, outbox, base)),
   );
   const spawner = Spawner.layer.pipe(Layer.provideMerge(base));
-  const core = Layer.mergeAll(sessionServer, projection, spawner);
+  const core = Layer.mergeAll(sessionServer, projection, outbox, spawner);
 
   const handlers = SessionRpc.toLayer(
     Effect.map(SessionServer, (server) => ({
@@ -634,7 +640,9 @@ export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLa
     })),
   );
   const protocol = RpcServer.layerProtocolSocketServer.pipe(
-    Layer.provideMerge(Layer.mergeAll(socketServerLayer(socketPath), RpcSerialization.layerNdjson)),
+    Layer.provideMerge(
+      Layer.mergeAll(socketServerLayer(socketPath), RpcSerialization.layerSchemaBinary()),
+    ),
   );
   const bound = RpcServer.layer(SessionRpc).pipe(
     Layer.provideMerge(protocol),
@@ -652,6 +660,10 @@ export const openSupervisorRuntime = async (
   config: SupervisorConfig,
 ): Promise<SupervisorHandle> => {
   const log = config.log ?? nullLogSink;
+  const delegates = config.config ?? readDelegatesConfig(config.identity.agentDir);
+  for (const diagnostic of delegates.diagnostics) {
+    log.write("warn", diagnostic.code, { detail: diagnostic.detail });
+  }
   const runStoreDir = supervisorRunStoreDir(config);
   mkdirSync(runStoreDir, { recursive: true });
 

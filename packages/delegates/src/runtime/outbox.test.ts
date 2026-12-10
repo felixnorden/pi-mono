@@ -1,0 +1,153 @@
+/* oxlint-disable effecttsgo/yield-in-call-argument, effecttsgo/prefer-effect-array -- a fixture asserts yielded values inline and collects plain ids */
+import { assert, it } from "@effect/vitest";
+import { Effect, Fiber, Layer, Result, Stream } from "effect";
+import { TestClock } from "effect/testing";
+import { ControlPlane } from "../control/plane.ts";
+import { ClockService } from "./clock.ts";
+import { LogSinkService, type LogSink } from "./log.ts";
+import { ControlOutbox, type ControlDraft } from "./outbox.ts";
+import { layerKit } from "../../test-support/layer-kit.ts";
+
+const log: LogSink & { readonly lines: { code: string; fields?: unknown }[] } = {
+  lines: [],
+  write: (_level, code, fields) => {
+    log.lines.push({ code, fields });
+  },
+};
+
+let now = 1_000;
+const base = Layer.mergeAll(
+  ControlPlane.layerTest(),
+  LogSinkService.layer(log),
+  ClockService.layer(() => now),
+);
+const outbox = ControlOutbox.layer({ feedDepth: 2, ackTimeoutMs: 1_000 }).pipe(
+  Layer.provideMerge(base),
+);
+const perTest = it.layer(layerKit(outbox), { buildPerTest: true });
+
+const steer = (requestId: string): ControlDraft => ({
+  kind: "steer",
+  runId: "run-1",
+  requestId,
+  message: "narrow it",
+});
+
+const ids = (messages: readonly { readonly id: number }[]): readonly number[] =>
+  messages.map((message) => message.id);
+
+perTest("enqueue", (it) => {
+  it.effect("the row exists before the stream carries the message", () =>
+    Effect.gen(function* () {
+      const plane = yield* ControlPlane;
+      const box = yield* ControlOutbox;
+
+      const id = yield* box.enqueue(steer("c-1"));
+
+      assert.ok(Result.isSuccess(id));
+      const buffered = yield* plane.countPendingControls("run-1");
+      assert.strictEqual(buffered, 1);
+      const served = yield* box.stream("run-1", 0).pipe(Stream.take(1), Stream.runCollect);
+      assert.deepStrictEqual(ids(served), [id.success]);
+      assert.strictEqual(yield* plane.countPendingControls("run-1"), 1);
+    }),
+  );
+
+  it.effect(
+    "an enqueue is refused when the queue is full, and the buffered rows keep their order",
+    () =>
+      Effect.gen(function* () {
+        const plane = yield* ControlPlane;
+        const box = yield* ControlOutbox;
+
+        yield* box.enqueue(steer("c-1"));
+        yield* box.enqueue(steer("c-2"));
+        const third = yield* box.enqueue(steer("c-3"));
+
+        assert.ok(Result.isFailure(third));
+        assert.strictEqual(third.failure.code, "full");
+        const pending = yield* plane.allPendingControls();
+        assert.deepStrictEqual(
+          pending.map((row) => row.requestId),
+          ["c-1", "c-2"],
+        );
+      }),
+  );
+
+  it.effect("the stream replays pending rows and then the live ones, once each", () =>
+    Effect.gen(function* () {
+      const box = yield* ControlOutbox;
+      yield* box.enqueue(steer("c-1"));
+
+      const fiber = yield* Effect.forkChild(
+        box.stream("run-1", 0).pipe(Stream.take(2), Stream.runCollect),
+      );
+      yield* Effect.yieldNow;
+      yield* box.enqueue(steer("c-2"));
+      const served = yield* Fiber.join(fiber);
+
+      assert.deepStrictEqual(
+        served.map((message) => message.requestId),
+        ["c-1", "c-2"],
+      );
+    }),
+  );
+});
+
+perTest("resume", (it) => {
+  it.effect("delivery resumes after the applied cursor", () =>
+    Effect.gen(function* () {
+      const box = yield* ControlOutbox;
+      const first = yield* box.enqueue(steer("c-1"));
+      const second = yield* box.enqueue(steer("c-2"));
+      assert.ok(Result.isSuccess(first) && Result.isSuccess(second));
+      assert.strictEqual(yield* box.markApplied(first.success), "applied");
+
+      const served = yield* box
+        .stream("run-1", first.success)
+        .pipe(Stream.take(1), Stream.runCollect);
+
+      assert.deepStrictEqual(ids(served), [second.success]);
+    }),
+  );
+
+  it.effect("a duplicate applied record is idempotent and resolves the waiter once", () =>
+    Effect.gen(function* () {
+      const plane = yield* ControlPlane;
+      const box = yield* ControlOutbox;
+      const id = yield* box.enqueue(steer("c-1"));
+      assert.ok(Result.isSuccess(id));
+
+      assert.strictEqual(yield* box.markApplied(id.success), "applied");
+      assert.strictEqual(yield* box.markApplied(id.success), "duplicate");
+      const pending = yield* plane.allPendingControls();
+      assert.deepStrictEqual(pending, []);
+      const applied = yield* box.await(id.success);
+      assert.ok(Result.isSuccess(applied));
+      assert.strictEqual(applied.success.requestId, "c-1");
+    }),
+  );
+
+  it.effect("the waiter resolves as unacknowledged when the ack deadline passes", () =>
+    Effect.gen(function* () {
+      log.lines.length = 0;
+      const box = yield* ControlOutbox;
+      const id = yield* box.enqueue(steer("c-1"));
+      assert.ok(Result.isSuccess(id));
+
+      const fiber = yield* Effect.forkChild(box.await(id.success));
+      yield* TestClock.adjust(2_000);
+      const outcome = yield* Fiber.join(fiber);
+
+      assert.ok(Result.isFailure(outcome));
+      assert.strictEqual(outcome.failure._tag, "Unacknowledged");
+      assert.deepStrictEqual(
+        log.lines.map((line) => line.code),
+        ["control.unacked"],
+      );
+      const row = yield* box.pending;
+      assert.strictEqual(row.length, 1);
+      assert.strictEqual(row[0]?.appliedAt, undefined);
+    }),
+  );
+});

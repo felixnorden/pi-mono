@@ -1,10 +1,11 @@
 /* oxlint-disable effecttsgo/async-function, effecttsgo/node-builtin-import, effecttsgo/prefer-effect-array -- a developer diagnostic: it owns its temp paths and prints to the terminal */
-import { Deferred, Duration, Effect, Exit, Option, Redacted, Scope } from "effect";
+import { Deferred, Duration, Effect, Exit, Option, Redacted, Result, Scope } from "effect";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ControlPlane } from "../src/control/plane.ts";
 import { LaunchCatalog } from "../src/runtime/session-server.ts";
+import { ControlOutbox } from "../src/runtime/outbox.ts";
 import { Spawner, type SpawnInvocation } from "../src/runtime/spawner.ts";
 import { retryEffect } from "../src/runtime/retry.ts";
 import { sweep } from "../src/transport/endpoint.ts";
@@ -108,6 +109,27 @@ try {
   console.log("contract=1");
   console.log("lock=held");
   console.log(`state=${row.status} cursor=${row.feedCursor} run=${runId}`);
+
+  const controlId = await Effect.runPromise(
+    handle.run(
+      Effect.gen(function* () {
+        const outbox = yield* ControlOutbox;
+        const queued = yield* outbox.enqueue({
+          kind: "steer",
+          runId,
+          requestId: "probe-steer",
+          message: "narrow it",
+        });
+        if (Result.isFailure(queued)) throw new Error(`enqueue refused: ${queued.failure.code}`);
+        const applied = yield* outbox.await(queued.success);
+        if (Result.isFailure(applied)) {
+          throw new Error(`control unacknowledged: ${applied.failure._tag}`);
+        }
+        return queued.success;
+      }),
+    ),
+  );
+  console.log(`control=applied id=${controlId}`);
 
   const second = await Effect.runPromise(
     handle.run(
