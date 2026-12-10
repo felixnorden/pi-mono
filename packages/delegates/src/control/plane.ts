@@ -77,6 +77,9 @@ interface RunRecord {
   readonly run_id: string;
   readonly session_id: string | null;
   readonly lane: string | null;
+  readonly definition: string | null;
+  readonly mode: string | null;
+  readonly execution: string | null;
   readonly status: RunRow["status"];
   readonly generation: string | null;
   readonly feed_cursor: number;
@@ -139,6 +142,9 @@ const runOf = (row: RunRecord): RunRow => ({
   runId: row.run_id,
   ...(row.session_id === null ? {} : { sessionId: row.session_id }),
   ...(row.lane === null ? {} : { lane: row.lane }),
+  ...(row.definition === null ? {} : { definition: row.definition }),
+  ...(row.mode === null ? {} : { mode: row.mode }),
+  ...(row.execution === null ? {} : { execution: row.execution }),
   status: row.status,
   ...(row.generation === null ? {} : { generation: row.generation }),
   feedCursor: row.feed_cursor,
@@ -168,12 +174,15 @@ const traceOf = (row: TraceRecord): TraceRow => ({
 const failed = (cause: unknown): ControlPlaneFailed => ControlPlaneFailed.make({ cause });
 
 const upsertRunSql = `INSERT INTO runs (
-  run_id, session_id, lane, status, generation, feed_cursor, applied_control,
-  created_at, updated_at, terminal_at, last_seen_at, reap_reason
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  run_id, session_id, lane, definition, mode, execution, status, generation, feed_cursor,
+  applied_control, created_at, updated_at, terminal_at, last_seen_at, reap_reason
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(run_id) DO UPDATE SET
   session_id = COALESCE(excluded.session_id, runs.session_id),
   lane = COALESCE(excluded.lane, runs.lane),
+  definition = COALESCE(excluded.definition, runs.definition),
+  mode = COALESCE(excluded.mode, runs.mode),
+  execution = COALESCE(excluded.execution, runs.execution),
   status = excluded.status,
   generation = COALESCE(excluded.generation, runs.generation),
   feed_cursor = MAX(runs.feed_cursor, excluded.feed_cursor),
@@ -187,6 +196,9 @@ const runParams = (row: RunRow): readonly (string | number | null)[] => [
   row.runId,
   row.sessionId ?? null,
   row.lane ?? null,
+  row.definition ?? null,
+  row.mode ?? null,
+  row.execution ?? null,
   row.status,
   row.generation ?? null,
   row.feedCursor,

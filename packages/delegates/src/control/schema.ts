@@ -38,6 +38,12 @@ export interface RunRow {
   readonly runId: string;
   readonly sessionId?: string | undefined;
   readonly lane?: string | undefined;
+  /** The definition the claim resolved; empty on a row written before the claim recorded it. */
+  readonly definition?: string | undefined;
+  /** The launch mode (`wait`, `detached`, `workflow`); absent on an old row. */
+  readonly mode?: string | undefined;
+  /** The launch kind (`wait`, `workflow`); absent means `wait`. */
+  readonly execution?: string | undefined;
   readonly status: RunLifecycle;
   readonly generation?: string | undefined;
   readonly feedCursor: number;
@@ -90,6 +96,9 @@ export const DDL: readonly string[] = [
     run_id TEXT PRIMARY KEY,
     session_id TEXT,
     lane TEXT,
+    definition TEXT,
+    mode TEXT,
+    execution TEXT,
     status TEXT NOT NULL,
     generation TEXT,
     feed_cursor INTEGER NOT NULL DEFAULT 0,

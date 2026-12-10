@@ -1,0 +1,350 @@
+/* oxlint-disable effecttsgo/node-builtin-import -- a run id is generated and a store path joined on a sync path with no Effect runtime */
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { Context, Effect, Layer, Option, Result, Schema } from "effect";
+import type { Registry } from "@earendil-works/pi-durable";
+import { bindToolkit, type BoundToolkit } from "../domain/toolkit.ts";
+import { resolverFor } from "../domain/run-records.ts";
+import {
+  planLaunch,
+  type HostDefaults,
+  type LaunchRequest,
+} from "../domain/orchestration/launch.ts";
+import type { DefinitionCatalogue } from "../domain/definitions.ts";
+import type { SessionIdentity } from "./session.ts";
+import type { SkillsCatalogue } from "../domain/skills.ts";
+import type { McpPresence } from "./mcp.ts";
+import { isTerminalLifecycle, type RunLifecycle, type RunRow } from "../control/schema.ts";
+import { ControlPlane } from "../control/plane.ts";
+import { ControlOutbox, type ControlDraft, type ControlId } from "./outbox.ts";
+import { AdmissionService } from "./admission-service.ts";
+import { Children } from "./children.ts";
+import { LaunchCatalog } from "./session-server.ts";
+import { ClockService } from "./clock.ts";
+import { LogSinkService } from "./log.ts";
+import type {
+  LaunchPlan,
+  ProviderConfiguration,
+  Refusal,
+  SpawnIdentity,
+} from "../transport/contract.ts";
+import type { RunMode } from "../domain/run-records.ts";
+import type { Execution } from "../domain/failure.ts";
+import type { RunStatus, RunView } from "../domain/view.ts";
+
+/**
+ * The supervisor's one decision point: which child owns a run, what a claim
+ * writes before a process starts, and how an action reaches the process that
+ * owns the run. A read never wakes a child: it answers from the plane.
+ */
+
+/** A control verb as the surface names it, before the outbox assigns an id. */
+export type ControlVerb =
+  | { readonly kind: "steer"; readonly message: string }
+  | { readonly kind: "pause" }
+  | { readonly kind: "stop" }
+  | { readonly kind: "gate"; readonly gate: string; readonly decision: "approve" | "deny" }
+  | { readonly kind: "answer"; readonly askId: string; readonly answer: string };
+
+/** A claim that was written, or an action that was queued. */
+export interface ClaimedRun {
+  readonly runId: string;
+  readonly storePath: string;
+  readonly lockPath: string;
+  readonly generation: string;
+}
+
+export interface ControlOutcome {
+  readonly controlId: ControlId;
+  readonly kind: ControlVerb["kind"];
+}
+
+/** Why a claim or an action did not happen; the surface renders the message. */
+export interface LaunchRefusal extends Refusal {
+  readonly retryAt?: number;
+}
+
+/** The refusal wire shape uses `detail`; the surface renders the same text. */
+
+const refusal = (code: string, detail: string, retryAt?: number): LaunchRefusal => ({
+  code,
+  detail,
+  ...(retryAt === undefined ? {} : { retryAt }),
+});
+
+const statusOf = (status: RunLifecycle): RunStatus => {
+  switch (status) {
+    case "claimed":
+      return "queued";
+    case "running":
+      return "running";
+    case "parked":
+      return "waiting";
+    case "answered":
+    case "failed":
+    case "stopped":
+    case "denied":
+      return status;
+  }
+};
+
+const modeOf = (mode: string | undefined): RunMode =>
+  mode === "fanout" || mode === "review" || mode === "workflow" ? mode : "single";
+
+const executionOf = (execution: string | undefined): Execution =>
+  execution === "detached" ? "detached" : "wait";
+
+/** A projected run row as the view the surface returns; no store is opened. */
+export const viewOfRun = (row: RunRow): RunView => ({
+  runId: row.runId,
+  definition: row.definition ?? "",
+  mode: modeOf(row.mode),
+  lane: row.lane ?? "default",
+  conversationId: null,
+  taskId: null,
+  status: statusOf(row.status),
+  answer: null,
+  durationMs: row.terminalAt === undefined ? null : Math.max(0, row.terminalAt - row.createdAt),
+  children: [],
+  missing: [],
+  gates: [],
+  requests: [],
+  diagnostic: null,
+  execution: executionOf(row.execution),
+  maxTurns: null,
+  failure: null,
+});
+
+export interface RouterOptions {
+  readonly identity: SessionIdentity;
+  readonly host: () => HostDefaults;
+  readonly catalogue: DefinitionCatalogue;
+  readonly skills: SkillsCatalogue["Service"];
+  readonly registry: Registry;
+  readonly presence: McpPresence;
+  /** The launcher module every child runs. */
+  readonly childEntry: string;
+  /** The one supervisor socket the child dials. */
+  readonly socketPath: string;
+  /** The budget a request and a definition both leave unset. */
+  readonly defaultMaxTurns: number;
+  /** Resolve the provider configuration for a definition's model; the key lives here. */
+  readonly providerFor: (model: {
+    readonly provider: string;
+    readonly modelId: string;
+  }) => Effect.Effect<ProviderConfiguration, ProviderUnavailable>;
+}
+
+/** The host could not resolve a provider configuration for a model. */
+export class ProviderUnavailable extends Schema.TaggedError<
+  ProviderUnavailable,
+  { readonly message: string }
+>()("ProviderUnavailable", { message: Schema.String }) {}
+
+export class RunRouter extends Context.Service<
+  RunRouter,
+  {
+    readonly claim: (
+      request: LaunchRequest,
+      host: HostDefaults,
+    ) => Effect.Effect<Result.Result<ClaimedRun, LaunchRefusal>>;
+    readonly read: (runId: string) => Effect.Effect<Option.Option<RunView>>;
+    readonly act: (
+      runId: string,
+      verb: ControlVerb,
+    ) => Effect.Effect<Result.Result<ControlOutcome, LaunchRefusal>>;
+  }
+>()("@ftrdotdev/pi-delegates/runtime/router/RunRouter") {
+  static layer(
+    options: RouterOptions,
+  ): Layer.Layer<
+    RunRouter,
+    never,
+    | ControlPlane
+    | Children
+    | ControlOutbox
+    | AdmissionService
+    | LaunchCatalog
+    | ClockService
+    | LogSinkService
+  > {
+    return Layer.effect(
+      RunRouter,
+      Effect.gen(function* () {
+        const plane = yield* ControlPlane;
+        const children = yield* Children;
+        const outbox = yield* ControlOutbox;
+        const admission = yield* AdmissionService;
+        const catalogue = yield* LaunchCatalog;
+        const now = yield* ClockService;
+        const log = yield* LogSinkService;
+
+        const claim = Effect.fn("RunRouter.claim")(function* (
+          request: LaunchRequest,
+          host: HostDefaults,
+        ) {
+          if (request.kind !== "single") {
+            return Result.fail(
+              refusal(
+                "not_supported",
+                request.kind === "fanout"
+                  ? "a group needs the coordinator"
+                  : `A "${request.kind}" launch is not available through this router yet.`,
+              ),
+            );
+          }
+          const planned = yield* planLaunch(request, options.catalogue, host).pipe(Effect.result);
+          if (Result.isFailure(planned)) {
+            return Result.fail(refusal("definition", failureMessage(planned.failure)));
+          }
+          const definition = planned.success.definition;
+          const bound = yield* bindToolkit(
+            definition,
+            resolverFor({
+              registry: options.registry.snapshot(),
+              skills: options.skills,
+              presence: options.presence,
+            }),
+          ).pipe(Effect.result);
+          if (Result.isFailure(bound)) {
+            return Result.fail(refusal("toolkit", bound.failure.message));
+          }
+          const lane = "default";
+          const room = yield* admission.check(lane);
+          if (Result.isFailure(room)) {
+            return Result.fail(refusal("admission", room.failure.message, room.failure.retryAt));
+          }
+          const model = definition.model;
+          if (model === undefined) {
+            return Result.fail(refusal("model", `Definition "${definition.name}" has no model.`));
+          }
+          const provider = yield* options.providerFor(model).pipe(Effect.result);
+          if (Result.isFailure(provider)) {
+            return Result.fail(refusal("provider", provider.failure.message));
+          }
+
+          const at = now();
+          const runId = randomUUID();
+          const storePath = join(options.identity.sessionDir, "runs", `${runId}.sqlite`);
+          const lockPath = `${storePath}.lock`;
+          const generation = `${runId}-${at}`;
+          const plan = planRecord(request, definition, bound.success, runId, options);
+          const row: RunRow = {
+            runId,
+            sessionId: options.identity.sessionId,
+            lane,
+            definition: definition.name,
+            mode: "single",
+            execution: request.execution ?? "wait",
+            status: "claimed",
+            generation,
+            feedCursor: 0,
+            appliedControl: 0,
+            createdAt: at,
+            updatedAt: at,
+          };
+
+          yield* plane
+            .transaction((tx) =>
+              Effect.gen(function* () {
+                yield* tx.upsertRun(row);
+                yield* tx.upsertStore({ runId, storePath, lockPath, generation });
+              }),
+            )
+            .pipe(Effect.orDie);
+          yield* catalogue.put(runId, { plan, provider: provider.success });
+          log.write("info", "run.claimed", { runId, lane, definition: definition.name });
+
+          const identity: SpawnIdentity = {
+            version: 1,
+            runId,
+            sessionId: options.identity.sessionId,
+            token: generation,
+            cwd: options.identity.cwd,
+            storePath,
+            lockPath,
+          };
+          const spawned = yield* children.ensure(identity).pipe(Effect.result);
+          if (Result.isFailure(spawned)) {
+            log.write("error", "run.spawn_failed", { runId });
+            return Result.fail(refusal("spawn", `The child for run ${runId} did not start.`));
+          }
+          return Result.succeed({ runId, storePath, lockPath, generation });
+        });
+
+        const read = Effect.fn("RunRouter.read")(function* (runId: string) {
+          const row = yield* plane.run(runId).pipe(Effect.orDie);
+          return Option.map(row, viewOfRun);
+        });
+
+        const act = Effect.fn("RunRouter.act")(function* (runId: string, verb: ControlVerb) {
+          const row = yield* plane.run(runId).pipe(Effect.orDie);
+          if (Option.isNone(row)) {
+            return Result.fail(refusal("not_found", `Run ${runId} is not in the plane.`));
+          }
+          const store = yield* plane.store(runId).pipe(Effect.orDie);
+          if (Option.isNone(store)) {
+            return Result.fail(refusal("no_store", `Run ${runId} has no recorded store.`));
+          }
+          const at = now();
+          const requestId = `${runId}:${verb.kind}:${at}`;
+          if (!isTerminalLifecycle(row.value.status)) {
+            const live = yield* children.live(runId);
+            if (!live) {
+              const identity: SpawnIdentity = {
+                version: 1,
+                runId,
+                sessionId: options.identity.sessionId,
+                token: store.value.generation,
+                cwd: options.identity.cwd,
+                storePath: store.value.storePath,
+                lockPath: store.value.lockPath,
+              };
+              yield* children.ensure(identity).pipe(Effect.result);
+            }
+          }
+          const draft: ControlDraft =
+            verb.kind === "steer"
+              ? { kind: "steer", runId, requestId, message: verb.message }
+              : verb.kind === "gate"
+                ? { kind: "gate", runId, requestId, gate: verb.gate, decision: verb.decision }
+                : verb.kind === "answer"
+                  ? { kind: "answer", runId, requestId, askId: verb.askId, answer: verb.answer }
+                  : { kind: verb.kind, runId, requestId };
+          const queued = yield* outbox.enqueue(draft);
+          if (Result.isFailure(queued)) {
+            return Result.fail(refusal(queued.failure.code, queued.failure.detail));
+          }
+          log.write("info", "control.enqueued", { runId, kind: verb.kind });
+          return Result.succeed({ controlId: queued.success, kind: verb.kind });
+        });
+
+        return RunRouter.of({ claim, read, act });
+      }),
+    );
+  }
+}
+
+const failureMessage = (failure: { readonly message?: string; readonly _tag?: string }): string =>
+  failure.message ?? failure._tag ?? "The launch was refused.";
+
+const planRecord = (
+  request: Extract<LaunchRequest, { readonly kind: "single" }>,
+  definition: Parameters<typeof bindToolkit>[0],
+  bound: BoundToolkit,
+  runId: string,
+  options: RouterOptions,
+): LaunchPlan => ({
+  request,
+  definition,
+  toolkit: {
+    definition: definition.name,
+    runId,
+    runTaskId: 0,
+    childRunId: runId,
+    approval: bound.approval,
+    skills: bound.names.skills,
+  },
+  maxTurns: request.maxTurns ?? definition.maxTurns ?? options.defaultMaxTurns,
+  prompt: request.task,
+});

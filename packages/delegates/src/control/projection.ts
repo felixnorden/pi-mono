@@ -49,6 +49,9 @@ const baseRow = (
     lastSeenAt: at,
     ...(previous?.sessionId === undefined ? {} : { sessionId: previous.sessionId }),
     ...(previous?.lane === undefined ? {} : { lane: previous.lane }),
+    ...(previous?.definition === undefined ? {} : { definition: previous.definition }),
+    ...(previous?.mode === undefined ? {} : { mode: previous.mode }),
+    ...(previous?.execution === undefined ? {} : { execution: previous.execution }),
     ...(previous?.generation === undefined ? {} : { generation: previous.generation }),
     ...(record.kind === "state" && isTerminalLifecycle(record.status)
       ? { terminalAt: previous?.terminalAt ?? at }

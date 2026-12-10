@@ -1,0 +1,283 @@
+/* oxlint-disable effecttsgo/prefer-effect-array, effecttsgo/yield-in-call-argument -- a fixture keeps plain arrays and asserts yielded values inline */
+import { assert, it } from "@effect/vitest";
+import { createRegistry } from "@earendil-works/pi-durable";
+import { CodingTools } from "@earendil-works/pi-durable/tools";
+import { Effect, Layer, Option, Redacted, Result, Stream } from "effect";
+import { ControlPlane } from "../control/plane.ts";
+import { createCatalogue, defineAgent } from "../domain/definitions.ts";
+import { SkillsCatalogue } from "../domain/skills.ts";
+import { AdmissionService, AdmissionRefused, type AdmissionRoom } from "./admission-service.ts";
+import { childrenRecorder, Children } from "./children.ts";
+import { ClockService } from "./clock.ts";
+import { LogSinkService, type LogSink } from "./log.ts";
+import { ControlOutbox, type ControlDraft } from "./outbox.ts";
+import { RunRouter } from "./router.ts";
+import { LaunchCatalog } from "./session-server.ts";
+import type { HostDefaults } from "../domain/orchestration/launch.ts";
+import type { ProviderConfiguration } from "../transport/contract.ts";
+import { layerKit } from "../../test-support/layer-kit.ts";
+
+const log: LogSink = { write: () => {} };
+const host: HostDefaults = {
+  model: { provider: "demo", modelId: "demo-model" },
+  thinkingLevel: "off",
+};
+const identity = {
+  sessionId: "session-1",
+  sessionDir: "/tmp/pi-delegates-router",
+  cwd: "/tmp",
+  agentDir: "/tmp",
+};
+const provider: ProviderConfiguration = {
+  provider: "demo",
+  model: "demo-model",
+  apiKey: Redacted.make("sk-test"),
+};
+
+const catalogue = createCatalogue([
+  defineAgent({
+    name: "skilled",
+    role: "reader",
+    prompt: { role: "read" },
+    tools: ["read"],
+    extensions: [],
+    approval: { gates: [] },
+    skills: ["absent-skill"],
+  }),
+  defineAgent({
+    name: "mcp-caller",
+    role: "reader",
+    prompt: { role: "read" },
+    tools: ["mcp__absent__*"],
+    extensions: [],
+    approval: { gates: [] },
+  }),
+]);
+
+const children = childrenRecorder();
+const outbox = { drafts: [] as ControlDraft[] };
+let admissionAnswer: (lane: string) => Result.Result<AdmissionRoom, AdmissionRefused> = () =>
+  Result.succeed({ laneLive: 0, sessionLive: 0 });
+
+const router = RunRouter.layer({
+  identity,
+  host: () => host,
+  catalogue,
+  skills: SkillsCatalogue.make(),
+  registry: (() => {
+    const created = createRegistry();
+    created.install(CodingTools);
+    return created;
+  })(),
+  presence: { unconnected: [] },
+  childEntry: "/tmp/launcher.mjs",
+  socketPath: "/tmp/supervisor.sock",
+  defaultMaxTurns: 40,
+  providerFor: () => Effect.succeed(provider),
+});
+
+const base = Layer.mergeAll(
+  ControlPlane.layerTest(),
+  Children.layerTest(children),
+  ControlOutbox.layerTest({
+    enqueue: (draft) => {
+      outbox.drafts.push(draft);
+      return Effect.succeed(Result.succeed(outbox.drafts.length));
+    },
+    stream: () => Stream.empty,
+    markApplied: () => Effect.succeed("applied"),
+    await: (id) => Effect.succeed(Result.succeed({ id, requestId: "request-1" })),
+    pending: Effect.succeed([]),
+  }),
+  AdmissionService.layerTest((lane) => admissionAnswer(lane)),
+  LaunchCatalog.layer,
+  ClockService.layer(() => 1_000),
+  LogSinkService.layer(log),
+);
+
+const perTest = it.layer(layerKit(router.pipe(Layer.provideMerge(base))), { buildPerTest: true });
+
+const reset = () => {
+  children.ensured.length = 0;
+  children.reaped.length = 0;
+  outbox.drafts.length = 0;
+  admissionAnswer = () => Result.succeed({ laneLive: 0, sessionLive: 0 });
+};
+
+const claim = (service: RunRouter["Service"], agent = "scout", task = "inspect the files") =>
+  service.claim({ kind: "single", agent, task }, host);
+
+perTest("claim", (it) => {
+  it.effect("one claim row and one run-to-store record are written when every check passes", () =>
+    Effect.gen(function* () {
+      reset();
+      const service = yield* RunRouter;
+      const plane = yield* ControlPlane;
+
+      const claimed = yield* claim(service);
+
+      assert.ok(Result.isSuccess(claimed));
+      const rows = yield* plane.allRuns();
+      const store = yield* plane.store(claimed.success.runId);
+      assert.strictEqual(rows.length, 1);
+      assert.strictEqual(rows[0]?.status, "claimed");
+      assert.strictEqual(rows[0]?.definition, "scout");
+      assert.ok(Option.isSome(store));
+      assert.strictEqual(store.value.storePath, claimed.success.storePath);
+      assert.deepStrictEqual(children.ensured, [claimed.success.runId]);
+    }),
+  );
+
+  it.effect("no claim is written when the definition name is unknown", () =>
+    Effect.gen(function* () {
+      reset();
+      const service = yield* RunRouter;
+      const plane = yield* ControlPlane;
+
+      const claimed = yield* claim(service, "absent-agent");
+
+      assert.ok(Result.isFailure(claimed));
+      assert.match(claimed.failure.detail, /absent-agent/);
+      assert.deepStrictEqual(yield* plane.allRuns(), []);
+      assert.deepStrictEqual(children.ensured, []);
+    }),
+  );
+
+  it.effect("no claim is written when a skill name is not in the catalogue", () =>
+    Effect.gen(function* () {
+      reset();
+      const service = yield* RunRouter;
+      const plane = yield* ControlPlane;
+
+      const claimed = yield* claim(service, "skilled");
+
+      assert.ok(Result.isFailure(claimed));
+      assert.match(claimed.failure.detail, /absent-skill/);
+      assert.deepStrictEqual(yield* plane.allRuns(), []);
+    }),
+  );
+
+  it.effect("no claim is written when an MCP namespace is not declared", () =>
+    Effect.gen(function* () {
+      reset();
+      const service = yield* RunRouter;
+      const plane = yield* ControlPlane;
+
+      const claimed = yield* claim(service, "mcp-caller");
+
+      assert.ok(Result.isFailure(claimed));
+      assert.match(claimed.failure.detail, /No MCP server matches mcp__absent__\*\./);
+      assert.match(claimed.failure.detail, /mcp__absent__\*/);
+      assert.deepStrictEqual(yield* plane.allRuns(), []);
+    }),
+  );
+
+  it.effect(
+    "no claim is written when the lane is at its cap, and the refusal names a re-check time",
+    () =>
+      Effect.gen(function* () {
+        reset();
+        admissionAnswer = () =>
+          Result.fail(
+            AdmissionRefused.make({ message: 'Lane "default" is full.', retryAt: 2_000 }),
+          );
+        const service = yield* RunRouter;
+        const plane = yield* ControlPlane;
+
+        const claimed = yield* claim(service);
+
+        assert.ok(Result.isFailure(claimed));
+        assert.strictEqual(claimed.failure.code, "admission");
+        assert.strictEqual(claimed.failure.retryAt, 2_000);
+        assert.deepStrictEqual(yield* plane.allRuns(), []);
+      }),
+  );
+});
+
+perTest("read", (it) => {
+  it.effect("no child is contacted when a run is read and it is parked", () =>
+    Effect.gen(function* () {
+      reset();
+      const service = yield* RunRouter;
+      const plane = yield* ControlPlane;
+      yield* plane.upsertRun({
+        runId: "run-paused",
+        sessionId: identity.sessionId,
+        lane: "default",
+        definition: "scout",
+        mode: "single",
+        execution: "wait",
+        status: "parked",
+        feedCursor: 3,
+        appliedControl: 1,
+        createdAt: 0,
+        updatedAt: 10,
+        lastSeenAt: 10,
+      });
+
+      const view = yield* service.read("run-paused");
+
+      assert.ok(Option.isSome(view));
+      assert.strictEqual(view.value.status, "waiting");
+      assert.strictEqual(view.value.runId, "run-paused");
+      assert.deepStrictEqual(children.ensured, []);
+    }),
+  );
+});
+
+perTest("act", (it) => {
+  it.effect("a control message is enqueued and offered when an action must reach a process", () =>
+    Effect.gen(function* () {
+      reset();
+      const service = yield* RunRouter;
+
+      const claimed = yield* claim(service);
+      assert.ok(Result.isSuccess(claimed));
+
+      const outcome = yield* service.act(claimed.success.runId, { kind: "stop" });
+
+      assert.ok(Result.isSuccess(outcome));
+      assert.strictEqual(outcome.success.kind, "stop");
+      assert.strictEqual(outbox.drafts.length, 1);
+      assert.strictEqual(outbox.drafts[0]?.runId, claimed.success.runId);
+      assert.strictEqual(outbox.drafts[0]?.kind, "stop");
+    }),
+  );
+
+  it.effect(
+    "a child is spawned from the recorded store path when the row is non-terminal and none is live",
+    () =>
+      Effect.gen(function* () {
+        reset();
+        const service = yield* RunRouter;
+        const plane = yield* ControlPlane;
+        yield* plane.upsertRun({
+          runId: "run-live",
+          sessionId: identity.sessionId,
+          lane: "default",
+          definition: "scout",
+          mode: "single",
+          execution: "wait",
+          status: "running",
+          feedCursor: 1,
+          appliedControl: 0,
+          createdAt: 0,
+          updatedAt: 1,
+          generation: "gen-1",
+        });
+        yield* plane.upsertStore({
+          runId: "run-live",
+          storePath: "/sessions/s/runs/run-live.sqlite",
+          lockPath: "/sessions/s/runs/run-live.lock",
+          generation: "gen-1",
+        });
+
+        const outcome = yield* service.act("run-live", { kind: "pause" });
+
+        assert.ok(Result.isSuccess(outcome));
+        assert.deepStrictEqual(children.ensured, ["run-live"]);
+        assert.strictEqual(outbox.drafts.length, 1);
+        assert.strictEqual(outbox.drafts[0]?.runId, "run-live");
+      }),
+  );
+});
