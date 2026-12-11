@@ -104,6 +104,12 @@ export interface PlaneTransaction {
   readonly readChildRuns: (
     parentRunId: string,
   ) => Effect.Effect<readonly RunRow[], ControlPlaneFailed>;
+  /** Every run, oldest first: a read-only reader lists them in one snapshot. */
+  readonly allRuns: () => Effect.Effect<readonly RunRow[], ControlPlaneFailed>;
+  /** Every gate row, oldest first: a park watcher reads them in one snapshot. */
+  readonly allGates: () => Effect.Effect<readonly GateRow[], ControlPlaneFailed>;
+  /** Every request row, oldest first: a park watcher reads them in one snapshot. */
+  readonly allRequests: () => Effect.Effect<readonly RequestRow[], ControlPlaneFailed>;
 }
 
 interface RunRecord {
@@ -685,6 +691,21 @@ const transactionHandle = (raw: SqliteExecutor): PlaneTransaction => ({
       try: () => raw.all<RunRecord>(childRunsSql, parentRunId),
       catch: failed,
     }).pipe(Effect.map((rows) => rows.map(runOf))),
+  allRuns: () =>
+    Effect.tryPromise({
+      try: () => raw.all<RunRecord>(allRunsSql),
+      catch: failed,
+    }).pipe(Effect.map((rows) => rows.map(runOf))),
+  allGates: () =>
+    Effect.tryPromise({
+      try: () => raw.all<GateRecord>(allGatesSql),
+      catch: failed,
+    }).pipe(Effect.map((rows) => rows.map(gateRowOf))),
+  allRequests: () =>
+    Effect.tryPromise({
+      try: () => raw.all<RequestRecord>(allRequestsSql),
+      catch: failed,
+    }).pipe(Effect.map((rows) => rows.map(requestRowOf))),
 });
 
 const make = (db: NodeSqliteDatabase) => {
@@ -1058,6 +1079,12 @@ const make = (db: NodeSqliteDatabase) => {
   };
 };
 
+/**
+ * The service over one connection the caller opened: the read-only reader owns
+ * its own open, so it takes the plane's maps and SQL without the read-write layer.
+ */
+export const controlPlaneOf = (db: NodeSqliteDatabase): ControlPlane["Service"] => make(db);
+
 const layerFor = (path: string): Layer.Layer<ControlPlane, ControlPlaneOpenFailed> =>
   Layer.effect(
     ControlPlane,
@@ -1168,29 +1195,5 @@ export class ControlPlane extends Context.Service<
   /** An in-memory plane for a row-behaviour test; the rows are the subject. */
   static layerTest(path = ":memory:"): Layer.Layer<ControlPlane, ControlPlaneOpenFailed> {
     return layerFor(path);
-  }
-
-  /**
-   * The refused session's reader: an existing file opened for reads only. It
-   * runs no DDL and writes no schema row, so it cannot create a plane and a
-   * write fails at SQLite's own gate.
-   */
-  static layerReadOnly(path: string): Layer.Layer<ControlPlane, ControlPlaneOpenFailed> {
-    return Layer.effect(
-      ControlPlane,
-      Effect.acquireRelease(
-        Effect.tryPromise({
-          try: async () => {
-            const db = await openNodeSqliteDatabase(path, {
-              mode: "read-only",
-              busyTimeoutMs: 5_000,
-            });
-            return ControlPlane.of(make(db));
-          },
-          catch: (cause) => ControlPlaneOpenFailed.make({ cause }),
-        }),
-        (plane) => plane.close().pipe(Effect.orDie),
-      ),
-    );
   }
 }

@@ -1,4 +1,4 @@
-/* oxlint-disable effecttsgo/async-function -- `openSessionRuntime`, `openSupervisorRuntime`, `openReadOnlyRuntime` and the viewer's `close` are the promise-shaped session entry the host and the extension call */
+/* oxlint-disable effecttsgo/async-function -- `openSessionRuntime`, `openSupervisorRuntime` and `openReadOnlyReader` are the promise-shaped entries the host and the extension call */
 /* oxlint-disable effecttsgo/node-builtin-import -- the supervisor derives its socket and control-plane paths synchronously, before any Effect runtime exists */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
@@ -31,6 +31,7 @@ import { Spawner, type SpawnInvocation } from "./runtime/spawner.ts";
 import { Children } from "./runtime/children.ts";
 import { AdmissionService } from "./runtime/admission-service.ts";
 import { RunRouter } from "./runtime/router.ts";
+import { bindReadOnlyReader, ReadOnlyReader, type ReadOnlyReaderHandle } from "./runtime/reader.ts";
 import { Broker } from "./runtime/broker.ts";
 import { SettleBus } from "./runtime/settle-bus.ts";
 import { GroupCoordinator } from "./domain/orchestration/group.ts";
@@ -49,8 +50,7 @@ import { createCatalogue, type DefinitionCatalogue } from "./domain/definitions.
 import { ModelSourceService } from "./domain/model-source.ts";
 import type { HostDefaults } from "./domain/orchestration/launch.ts";
 import { SkillsCatalogue, type SkillRoots } from "./domain/skills.ts";
-import { sessionViewOf, type SessionView, type ViewPort } from "./domain/view.ts";
-import { refusingSandbox } from "./domain/orchestration/workflow-section.ts";
+import { sessionViewOf, type SessionView } from "./domain/view.ts";
 import type { DelegatesConfig } from "./runtime/config.ts";
 import { ClockService, systemTimers, TimersService, type Timers } from "./runtime/clock.ts";
 import { LogSinkService, nullLogSink, type LogSink } from "./runtime/log.ts";
@@ -457,69 +457,12 @@ export const openSessionRuntime = async (
 };
 
 /**
- * The read-only viewer: a viewer reads runs and cannot start or control one.
- * It carries the port's values and one promise mirror of `SessionHandle.run`,
- * bound to the viewer's own `DurableHarness` service.
+ * The read-only reader bound to one file: the refused session's control plane,
+ * or one recorded run store. It is the only party that opens a store it does
+ * not own, and it opens it read-only at the storage level.
  */
-export type ReadOnlyRuntime = ViewPort & {
-  readonly run: <A, E>(effect: Effect.Effect<A, E, DurableHarness | DurableBridge>) => Promise<A>;
-  readonly close: () => Promise<void>;
-};
-
-/**
- * The read-only viewer path: it opens an existing store, exposes only reads and
- * runs no task. The registry gets no session runtime, so it installs no run
- * tools. The refused `/delegates` reader opens it; `session.test.ts` proves reads
- * succeed and writes are refused.
- */
-export const openReadOnlyRuntime = async (options: {
-  readonly storePath: string;
-  readonly models: Models;
-  /** Overrides the refusing sandbox in tests. */
-  readonly sandbox?: CodemodeSandboxBase;
-}): Promise<ReadOnlyRuntime> => {
-  const storage = await openNodeSqliteStorage(options.storePath);
-  const skills = SkillsCatalogue.make();
-  const installed = createDelegatesRegistry({
-    skills,
-    sandbox: options.sandbox ?? refusingSandbox(),
-  });
-  const harness = await Harness.open(
-    storage,
-    {
-      models: options.models,
-      registry: installed.registry,
-      readOnly: true,
-    },
-    BACKGROUND_CONTEXT,
-  );
-  // A fresh bridge and harness service per call: a read-only refusal is fatal
-  // to the bridge it crosses, so it must close that call's bridge and no other.
-  // The calls pass the background context straight through.
-  const run = <A, E>(effect: Effect.Effect<A, E, DurableHarness | DurableBridge>): Promise<A> =>
-    Effect.runPromise(
-      Effect.gen(function* () {
-        const bridge = DurableBridge.layer({
-          call: (operation) => operation(BACKGROUND_CONTEXT),
-        });
-        const context = yield* DurableHarness.layer(harness).pipe(
-          Layer.provide(bridge),
-          Layer.merge(bridge),
-          Layer.build,
-        );
-        return yield* Effect.provide(effect, context);
-      }).pipe(Effect.scoped),
-    );
-  return {
-    registry: installed.registry,
-    skills,
-    run,
-    close: async () => {
-      await harness.close(BACKGROUND_CONTEXT);
-      await installed.sandbox.close();
-    },
-  };
-};
+export const openReadOnlyReader = (path: string): ReadOnlyReaderHandle =>
+  bindReadOnlyReader(ReadOnlyReader.make(), path);
 
 /** One activation: a fresh inspector in its own scope, inside the session's graph. */
 export interface InspectorActivation {
@@ -593,11 +536,9 @@ export const supervisorControlPlanePath = (config: SupervisorConfig): string =>
  */
 export const readPlaneView = async (path: string): Promise<SessionView> =>
   Effect.runPromise(
-    ControlPlane.layerReadOnly(path).pipe(
-      Layer.build,
-      Effect.flatMap((built) => Context.get(built, ControlPlane).allRuns().pipe(Effect.orDie)),
-      Effect.map(sessionViewOf),
-      Effect.scoped,
+    Effect.map(
+      openReadOnlyReader(path).readPlane((tx) => tx.allRuns().pipe(Effect.orDie)),
+      sessionViewOf,
     ),
   );
 
@@ -614,18 +555,10 @@ export interface PlaneParks {
  */
 export const readPlaneParks = async (path: string): Promise<PlaneParks> =>
   Effect.runPromise(
-    ControlPlane.layerReadOnly(path).pipe(
-      Layer.build,
-      Effect.flatMap((built) =>
-        Effect.all(
-          {
-            gates: Context.get(built, ControlPlane).allGates(),
-            requests: Context.get(built, ControlPlane).allRequests(),
-          },
-          { concurrency: 1 },
-        ).pipe(Effect.orDie),
+    openReadOnlyReader(path).readPlane((tx) =>
+      Effect.all({ gates: tx.allGates(), requests: tx.allRequests() }, { concurrency: 1 }).pipe(
+        Effect.orDie,
       ),
-      Effect.scoped,
     ),
   );
 
@@ -738,6 +671,7 @@ export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLa
   );
   const base = Layer.mergeAll(
     ControlPlane.layer(controlPlanePath),
+    ReadOnlyReader.layer,
     LaunchCatalog.layer,
     domain,
     NodeFileSystem.layer,

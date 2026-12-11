@@ -15,6 +15,7 @@ import {
   type AgentDefinition,
 } from "./definitions.ts";
 import { CODING_EXTENSION, SKILLS_EXTENSION } from "./names.ts";
+import { AgentDoc } from "@earendil-works/pi-durable";
 import { RunDoc, RunIndexDoc } from "./run-records.ts";
 import { resolverFor } from "./run-records.ts";
 import { SkillsCatalogue } from "./skills.ts";
@@ -22,8 +23,7 @@ import { bindToolkit, ToolkitDoc, ToolkitUnresolved, type ToolkitResolver } from
 import { HostModelAdapter } from "../runtime/models.ts";
 import { createDelegatesRegistry } from "../runtime/extensions.ts";
 import { storePathFor, type SessionIdentity, type SessionRuntime } from "../runtime/session.ts";
-import { openReadOnlyRuntime } from "../layers.ts";
-import { DurableHarness } from "../runtime/harness.ts";
+import { openReadOnlyReader } from "../layers.ts";
 
 import { launch, type HostDefaults } from "./orchestration/launch.ts";
 import { viewRun } from "./view.ts";
@@ -432,7 +432,7 @@ it("a reopened session sees the new skill and keeps declared names", async () =>
   }
 });
 
-it("a viewer resolves the skills section from its own registry", async () => {
+it("the reader reads a stored agent that names the skills extension", async () => {
   const root = await skillRoot(["alpha"]);
   const identity = await identityFor("s-1");
   const first = await openPersistent(identity, [root]);
@@ -452,28 +452,18 @@ it("a viewer resolves the skills section from its own registry", async () => {
     await first.close();
   }
 
-  const viewer = await openReadOnlyRuntime({
-    storePath: storePathFor(identity),
-    models: new HostModelAdapter(stubHostSource()),
-  });
-  try {
-    const conversation = await viewer.run(
-      Effect.flatMap(DurableHarness, (harness) => harness.conversation(childId as never)),
-    );
-    assert.ok(conversation !== undefined);
-    const agent = await conversation.agent(BACKGROUND_CONTEXT);
-    assert.ok(
-      EffectArray.some(agent.extensions, (extension) => extension.name === SKILLS_EXTENSION),
-    );
-    const skills = Option.getOrUndefined(
-      EffectArray.findFirst(agent.sections, (entry) => entry.key === "skills"),
-    );
-    assert.ok(skills !== undefined);
-    // The viewer scanned no roots: the section exists but resolves nothing.
-    assert.strictEqual(await skills.render(promptInput(["alpha"]), BACKGROUND_CONTEXT), undefined);
-  } finally {
-    await viewer.close();
-  }
+  const reader = openReadOnlyReader(storePathFor(identity));
+  const agent = await Effect.runPromise(
+    reader.readStoredRun((read) => read.snapshot(AgentDoc, childId as never)),
+  );
+  assert.ok(agent !== undefined);
+  // The section is the registry's; the stored agent names it, and the reader scanned no roots.
+  const extensions = agent.extensions;
+  assert.ok(EffectArray.isArray(extensions), jsonText(extensions));
+  assert.ok(
+    EffectArray.some(extensions, (name) => name === SKILLS_EXTENSION),
+    jsonText(extensions),
+  );
 });
 
 it("a skill deleted after open joins the view's missing list", async () => {

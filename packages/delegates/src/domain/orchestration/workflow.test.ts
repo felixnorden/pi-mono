@@ -29,7 +29,7 @@ import { GateDoc, GateIndexDoc } from "./gates.ts";
 import { ToolkitDoc, ToolkitUnresolved, bindToolkit, type ToolkitResolver } from "../toolkit.ts";
 import { HostModelAdapter } from "../../runtime/models.ts";
 import { SessionRuntimeTag, type SessionRuntime } from "../../runtime/session.ts";
-import { openReadOnlyRuntime, type GraphOverlay } from "../../layers.ts";
+import { openReadOnlyReader, type GraphOverlay } from "../../layers.ts";
 import { DurableHarness } from "../../runtime/harness.ts";
 import { HarnessFailure } from "../../runtime/bridge.ts";
 import { CommitService } from "../../runtime/commit.ts";
@@ -407,9 +407,9 @@ it("the workflow section tells the model to pass the script", async () => {
   }
 }, 30_000);
 
-it("a read-only runtime starts no worker", async () => {
+it("the reader reads a workflow run and starts no worker", async () => {
   const source = workflowSource();
-  // No `storage` override: the store must survive the first runtime for the viewer to read it.
+  // No `storage` override: the store must survive the first runtime for the reader to read it.
   const runtime = await open({ source, store: true });
   let runId: string | undefined;
   try {
@@ -422,21 +422,11 @@ it("a read-only runtime starts no worker", async () => {
     await runtime.close();
   }
 
-  const sandbox = countingSandbox();
-  const readOnly = await openReadOnlyRuntime({
-    storePath: runtime.storePath,
-    models: new HostModelAdapter(stubHostSource()),
-    sandbox,
-  });
-  try {
-    const doc = await readOnly.run(
-      Effect.flatMap(DurableHarness, (harness) => harness.snapshot(RunDoc, runId!)),
-    );
-    assert.strictEqual(doc?.mode, "workflow");
-    assert.deepStrictEqual(sandbox.events, []);
-  } finally {
-    await readOnly.close();
-  }
+  // The reader builds no sandbox, so there is no worker it could start.
+  const doc = await Effect.runPromise(
+    openReadOnlyReader(runtime.storePath).readStoredRun((read) => read.snapshot(RunDoc, runId!)),
+  );
+  assert.strictEqual(doc?.mode, "workflow");
 }, 30_000);
 
 it("closing a runtime closes its sandbox", async () => {

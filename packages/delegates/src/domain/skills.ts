@@ -30,8 +30,7 @@ export class SkillsCatalogue extends Context.Service<
 >()("@ftrdotdev/pi-delegates/domain/skills/SkillsCatalogue") {
   /**
    * The catalogue value itself, for a caller in promise-land with no context:
-   * `openReadOnlyRuntime` and a test that asserts on the getters. Everywhere else,
-   * provide `layer`.
+   * a test that asserts on the getters. Everywhere else, provide `layer`.
    */
   static make(roots?: SkillRoots): SkillsCatalogue["Service"] {
     return serviceFor(roots);

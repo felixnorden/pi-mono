@@ -70,7 +70,15 @@ export class DurableBridge extends EffectContext.Service<
   }
 >()("@ftrdotdev/pi-delegates/runtime/bridge/DurableBridge") {
   static readonly layer = (calls: HarnessCalls): Layer.Layer<DurableBridge> =>
-    Layer.effect(DurableBridge, makeBridge(calls));
+    Layer.effect(DurableBridge, DurableBridge.make(calls));
+
+  /**
+   * The service value itself, for the read-only reader: it opens one store for
+   * one read and has no layer to build, so it takes the same bridge program the
+   * layer does without asking the composition root for a binding.
+   */
+  static readonly make = (calls: HarnessCalls): Effect.Effect<DurableBridge["Service"]> =>
+    makeBridge(calls);
 }
 
 /** The bridge's program; `layer` is the only public way to build it. */

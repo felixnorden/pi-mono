@@ -25,7 +25,7 @@ import { ProbeDoc } from "../../../test-support/probe-doc.ts";
 import { stubHostSource } from "../../../test-support/stub-model-source.ts";
 import { HostModelAdapter } from "../../runtime/models.ts";
 import { storePathFor, type SessionIdentity } from "../../runtime/session.ts";
-import { openReadOnlyRuntime } from "../../layers.ts";
+import { openReadOnlyReader } from "../../layers.ts";
 import { SessionAccess } from "../../runtime/access.ts";
 import { HarnessClosed } from "../../runtime/bridge.ts";
 import { CommitService, type Committer } from "../../runtime/commit.ts";
@@ -850,7 +850,7 @@ it("a pending request past its deadline reads as expired without a write", async
   }
 });
 
-it("the viewer lists a pending request read-only", async () => {
+it("the reader lists a pending request read-only", async () => {
   const identity = await identityFor("s-viewer");
   const runtime = await openAt(identity, () => 10_000);
   await seedLifecycle(runtime, {
@@ -861,15 +861,8 @@ it("the viewer lists a pending request read-only", async () => {
   });
   await runtime.close();
 
-  const viewer = await openReadOnlyRuntime({
-    storePath: storePathFor(identity),
-    models: new HostModelAdapter(stubHostSource()),
-  });
-  try {
-    const records = await viewer.run(requestRecords());
-    assert.strictEqual(records.length, 1);
-    assert.strictEqual(records[0]?.status, "pending");
-  } finally {
-    await viewer.close();
-  }
+  const reader = openReadOnlyReader(storePathFor(identity));
+  const records = await Effect.runPromise(reader.readStoredRun(() => requestRecords()));
+  assert.strictEqual(records.length, 1);
+  assert.strictEqual(records[0]?.status, "pending");
 });

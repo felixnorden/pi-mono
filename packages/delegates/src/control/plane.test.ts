@@ -4,6 +4,7 @@ import { assert, it } from "@effect/vitest";
 import { Context, Effect, Layer, Option, Result } from "effect";
 import type { RunLifecycle, RunRow } from "./schema.ts";
 import { ControlPlane } from "./plane.ts";
+import { ReadOnlyReader } from "../runtime/reader.ts";
 import { join, makeTempDir } from "../../test-support/platform.ts";
 import { layerKit } from "../../test-support/layer-kit.ts";
 
@@ -42,17 +43,18 @@ it.effect("a read-only plane answers its rows and refuses a write", () =>
       }),
     );
 
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        const context = yield* Layer.build(ControlPlane.layerReadOnly(path));
-        const plane = Context.get(context, ControlPlane);
-        const row = yield* plane.run("run-1");
-        assert.ok(Option.isSome(row));
-        assert.strictEqual(row.value.status, "claimed");
-        const written = yield* plane.upsertRun(runOf("run-2", "claimed")).pipe(Effect.result);
-        assert.ok(Result.isFailure(written));
-      }),
-    );
+    // The reader owns the read-only open; a write fails at SQLite's own gate.
+    const reader = yield* Effect.gen(function* () {
+      const built = yield* Layer.build(ReadOnlyReader.layer);
+      return Context.get(built, ReadOnlyReader);
+    }).pipe(Effect.scoped);
+    const row = yield* reader.readPlane(path, (tx) => tx.run("run-1"));
+    assert.ok(Option.isSome(row));
+    assert.strictEqual(row.value.status, "claimed");
+    const written = yield* reader
+      .readPlane(path, (tx) => tx.upsertRun(runOf("run-2", "claimed")))
+      .pipe(Effect.result);
+    assert.ok(Result.isFailure(written));
   }),
 );
 

@@ -9,7 +9,7 @@ import { Array as EffectArray, Effect, Schema, String as EffectString, Option } 
 import { assert, it } from "@effect/vitest";
 import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { rejects } from "../../test-support/assertions.ts";
-import type { SkillsCatalogue } from "../domain/skills.ts";
+import { SkillsCatalogue } from "../domain/skills.ts";
 import { join, makeDir, makeTempDir, readText, writeText } from "../../test-support/platform.ts";
 import { waitFor } from "../../test-support/wait.ts";
 import { stubHostSource } from "../../test-support/stub-model-source.ts";
@@ -19,7 +19,7 @@ import { launch } from "../domain/orchestration/launch.ts";
 import { refusingSandbox } from "../domain/orchestration/workflow.ts";
 import { resolverFor, RunIndexDoc } from "../domain/run-records.ts";
 import { bindToolkit, ToolkitUnresolved, type ToolkitResolver } from "../domain/toolkit.ts";
-import { viewRun, viewSession } from "../domain/view.ts";
+import { viewRun } from "../domain/view.ts";
 import { createDelegatesRegistry } from "./extensions.ts";
 import type { LogFields, LogLevel, LogSink } from "./log.ts";
 import { nullLogSink } from "./log.ts";
@@ -32,7 +32,7 @@ import {
 } from "./mcp.ts";
 import { HostModelAdapter } from "./models.ts";
 import { storePathFor, type SessionIdentity, type SessionRuntime } from "./session.ts";
-import { openReadOnlyRuntime } from "../layers.ts";
+import { openReadOnlyReader } from "../layers.ts";
 import { systemTimers, type Timers } from "./clock.ts";
 import { openTestSession, runIn, type TestSession } from "../../test-support/seams.ts";
 
@@ -1188,23 +1188,18 @@ it("the document records expanded names, not the pattern", async () => {
   }
 });
 
-it("a viewer does not report MCP names missing", async () => {
+it("a reader does not report MCP names missing", async () => {
   const { runtime, identity, result } = await launchWithMcp();
   await runtime.close();
-  const viewer = await openReadOnlyRuntime({
-    storePath: storePathFor(identity),
-    models: models(),
-  });
-  try {
-    const view = await viewer.run(viewSession(viewer));
-    const run = Option.getOrUndefined(
-      EffectArray.findFirst(view.runs, (entry) => entry.runId === result.view.runId),
-    );
-    assert.ok(run !== undefined);
-    assert.deepStrictEqual(run.missing, []);
-  } finally {
-    await viewer.close();
-  }
+  // The refused session's reader connects to nothing, so it cannot verify an MCP name.
+  const skills = SkillsCatalogue.make();
+  const installed = createDelegatesRegistry({ skills, sandbox: refusingSandbox() });
+  const view = await Effect.runPromise(
+    openReadOnlyReader(storePathFor(identity)).readStoredRun(() =>
+      viewRun(result.view.runId, { registry: installed.registry, skills }),
+    ),
+  );
+  assert.deepStrictEqual(view.missing, []);
 });
 
 it("an http entry builds an http transport", async () => {
@@ -1407,33 +1402,21 @@ it("a drop notifies once through the runtime", async () => {
   }
 });
 
-it("a viewer opens no connection", async () => {
-  const identity = await sessionIdentity("s-1");
-  const { runtime } = await openWithMcp({
+it("a reader opens no connection", async () => {
+  const { factory, asked } = fakeFactory(
+    async () => fakeClient({ tools: [{ name: "echo", inputSchema: {} }] }).client,
+  );
+  const { runtime, identity } = await openWithMcp({
     definitions: [definitionOf("echoer", ["mcp__demo__*"])],
     servers: { demo: { command: "node" } },
-    factory: fakeFactory(
-      async () => fakeClient({ tools: [{ name: "echo", inputSchema: {} }] }).client,
-    ).factory,
+    factory,
   });
   await runtime.close();
-  const viewer = await openReadOnlyRuntime({
-    storePath: storePathFor(identity),
-    models: models(),
-  });
-  try {
-    const installed = EffectArray.map(
-      viewer.registry.snapshot().installed(),
-      (extension) => extension.name,
-    );
-    assert.ok(!EffectArray.some(installed, (name) => EffectString.startsWith(name, "mcp:")));
-    assert.strictEqual(viewer.mcpPresence, undefined);
-    // The read-only path has no factory to spy on: it builds no MCP layer, which
-    // the resolver the viewer uses shows as no servers and no missing-name signal.
-    const resolver = resolverFor({ registry: viewer.registry.snapshot(), skills: viewer.skills });
-    assert.deepStrictEqual(resolver.mcpServers, []);
-    assert.strictEqual(resolver.unconnected, undefined);
-  } finally {
-    await viewer.close();
-  }
+  // The runtime's connection is the subject above; the reader owns no factory at all.
+  asked.length = 0;
+  const inspection = await Effect.runPromise(
+    openReadOnlyReader(storePathFor(identity)).readStoredRun((read) => read.inspect),
+  );
+  assert.deepStrictEqual(inspection.tasks, []);
+  assert.deepStrictEqual(asked, []);
 });

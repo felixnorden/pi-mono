@@ -33,9 +33,12 @@ const layerCall = /\.layer\(/;
 /** Anchored on the arrow, never on the key: a `readonly runtime: SessionRuntime` field is fine. */
 const handBuiltProvider = /\bruntime:\s*\(\s*\)\s*=>/;
 
-/** The only modules that may open a durable store: the composition root and the child. */
+/** The only modules that may open a durable store: the composition root, the child and the read-only reader. */
 const opensAStore = (path: string): boolean =>
-  path === "src/layers.ts" || path.startsWith("src/child/");
+  path === "src/layers.ts" || path.startsWith("src/child/") || path === "src/runtime/reader.ts";
+
+/** Either open: the Node file factory, or the storage class over a connection the caller opened. */
+const storeOpen = /\bopenNodeSqliteStorage\b|\bSqliteStorage\.open\b/;
 
 /** The one place a run task is installed; its declaration names the function itself. */
 const installsRunTasks = (path: string): boolean =>
@@ -71,8 +74,12 @@ export const scanHygiene = (
     if (layerCall.test(code)) report("layer-call", path, "a call site asks a module for a layer");
     if (handBuiltProvider.test(code))
       report("hand-built-provider", path, "a provider closure replaces the graph's context");
-    if (/\bopenNodeSqliteStorage\b/.test(code) && !opensAStore(path))
-      report("store-open", path, "only the composition root and the child open a store");
+    if (storeOpen.test(code) && !opensAStore(path))
+      report(
+        "store-open",
+        path,
+        "only the composition root, the child and the reader open a store",
+      );
     if (/\binstallRunTasks\b/.test(code) && !installsRunTasks(path))
       report("run-task-install", path, "only the child's builder installs a run task");
     if (/\bopenSessionRuntime\b/.test(code) && !opensTheSessionGraph(path))
