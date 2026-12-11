@@ -29,6 +29,11 @@ export interface DelegatesConfig {
     /** The idle window a run may go without a heartbeat before it is unreachable. */
     readonly idleMs: number;
   };
+  /** How long a closed run's store outlives its terminal fact. */
+  readonly retention: {
+    /** The window since `terminalAt` before the store, its trace rows and its lock file go. */
+    readonly windowMs: number;
+  };
   readonly diagnostics: readonly ConfigDiagnostic[];
 }
 
@@ -46,6 +51,10 @@ export const DEFAULTS: Omit<DelegatesConfig, "diagnostics"> = {
     controlAckTimeoutMs: 10_000,
     heartbeatMs: 5_000,
     idleMs: 600_000,
+  },
+  retention: {
+    // Thirty days: long enough that a person can read a closed run's own record.
+    windowMs: 2_592_000_000,
   },
 };
 
@@ -94,6 +103,7 @@ export const readDelegatesConfig = (
   const caps = Predicate.isObject(parsed.caps) ? parsed.caps : {};
   const defaults = Predicate.isObject(parsed.defaults) ? parsed.defaults : {};
   const process = Predicate.isObject(parsed.process) ? parsed.process : {};
+  const retention = Predicate.isObject(parsed.retention) ? parsed.retention : {};
   const diagnostics: ConfigDiagnostic[] = [];
   const pick = (value: unknown, fallback: number, name: string): number => {
     if (value === undefined) return fallback;
@@ -130,6 +140,9 @@ export const readDelegatesConfig = (
       ),
       heartbeatMs: pick(process.heartbeatMs, DEFAULTS.process.heartbeatMs, "process.heartbeatMs"),
       idleMs: pick(process.idleMs, DEFAULTS.process.idleMs, "process.idleMs"),
+    },
+    retention: {
+      windowMs: pick(retention.windowMs, DEFAULTS.retention.windowMs, "retention.windowMs"),
     },
     diagnostics,
   };

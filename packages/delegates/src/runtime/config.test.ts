@@ -21,6 +21,7 @@ it("delegates.json overrides the caps and default turn limit", async () => {
     maxTurnsCeiling: 400,
     launchWaitMs: 1000,
     process: DEFAULTS.process,
+    retention: DEFAULTS.retention,
     diagnostics: [],
   });
 });
@@ -101,4 +102,20 @@ it("the idle window comes from config when config names a value", () => {
   );
   assert.strictEqual(invalid.length, 1);
   assert.ok(EffectString.includes(invalid[0]?.detail ?? "", "process.idleMs"));
+});
+
+it("the retention window comes from config when config names a value", () => {
+  const named = readDelegatesConfig("/agent", () => jsonText({ retention: { windowMs: 60_000 } }));
+  assert.strictEqual(named.retention.windowMs, 60_000);
+
+  const malformed = readDelegatesConfig("/agent", () =>
+    jsonText({ retention: { windowMs: "a week" } }),
+  );
+  assert.strictEqual(malformed.retention.windowMs, DEFAULTS.retention.windowMs);
+  const invalid = EffectArray.filter(
+    malformed.diagnostics,
+    (entry) => entry.code === "config.invalid_value",
+  );
+  assert.strictEqual(invalid.length, 1);
+  assert.ok(EffectString.includes(invalid[0]?.detail ?? "", "retention.windowMs"));
 });

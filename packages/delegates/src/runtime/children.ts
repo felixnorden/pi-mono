@@ -419,7 +419,9 @@ export class Children extends Context.Service<
     return Layer.effect(
       Children,
       Effect.gen(function* () {
-        const table = yield* Ref.make(new Map<string, SpawnedChild>());
+        // The identity travels with the handle, so `list` answers the table the
+        // double holds instead of an empty one a retention test cannot populate.
+        const table = yield* Ref.make(new Map<string, ChildRecord>());
         const fake = (rows: number): Effect.Effect<SpawnedChild> =>
           Effect.gen(function* () {
             const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
@@ -435,10 +437,12 @@ export class Children extends Context.Service<
             recorder.ensured.push(identity.runId);
             const current = yield* Ref.get(table);
             const existing = current.get(identity.runId);
-            if (existing !== undefined) return existing;
+            if (existing !== undefined) return existing.handle;
             recorder.spawned.push(identity);
             const handle = yield* fake(current.size);
-            yield* Ref.update(table, (rows) => new Map(rows).set(identity.runId, handle));
+            yield* Ref.update(table, (rows) =>
+              new Map(rows).set(identity.runId, { identity, handle }),
+            );
             return handle;
           }),
           live: Effect.fn("Children.liveTest")(function* (runId: string) {
@@ -453,7 +457,9 @@ export class Children extends Context.Service<
               return next;
             });
           }),
-          list: Effect.sync((): readonly SpawnIdentity[] => []),
+          list: Effect.map(Ref.get(table), (rows) =>
+            EffectArray.map([...rows.values()], (row) => row.identity),
+          ),
           sweepOrphans: Effect.succeed({ reclaimed: 0, killed: 0 } satisfies OrphanSweep),
           reconcile: Effect.fn("Children.reconcileTest")(function* (runId: string) {
             yield* Effect.sync(() => {

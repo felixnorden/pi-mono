@@ -526,6 +526,14 @@ const readCursorSql = `SELECT feed_cursor AS cursor FROM runs WHERE run_id = ?`;
 
 const allRunsSql = `SELECT * FROM runs ORDER BY created_at ASC, run_id ASC`;
 
+const allStoresSql = `SELECT * FROM run_store ORDER BY run_id ASC`;
+
+// A retired run keeps its row and loses what only its child needed: its trace rows
+// and the row that names the store the pass removed with them.
+const deleteTraceSql = `DELETE FROM trace WHERE run_id = ?`;
+
+const deleteStoreSql = `DELETE FROM run_store WHERE run_id = ?`;
+
 // A group is never a process, so its own row takes no lane slot; its members do.
 const laneCountsSql = `SELECT lane, status, COUNT(*) AS count
 FROM runs
@@ -821,6 +829,22 @@ const make = (db: NodeSqliteDatabase) => {
       catch: failed,
     }).pipe(Effect.map((rows) => rows.map(runOf)));
 
+  const allStores = (): Effect.Effect<readonly RunStoreRow[], ControlPlaneFailed> =>
+    Effect.tryPromise({
+      try: () => db.all<RunStoreRecord>(allStoresSql),
+      catch: failed,
+    }).pipe(Effect.map((rows) => rows.map(storeOf)));
+
+  const purgeRun = (runId: string): Effect.Effect<void, ControlPlaneFailed> =>
+    Effect.tryPromise({
+      try: () =>
+        db.transaction(async (raw) => {
+          await raw.run(deleteTraceSql, runId);
+          await raw.run(deleteStoreSql, runId);
+        }),
+      catch: failed,
+    });
+
   const laneCounts = (): Effect.Effect<readonly LaneCount[], ControlPlaneFailed> =>
     Effect.tryPromise({
       try: () => db.all<LaneCount>(laneCountsSql),
@@ -1063,6 +1087,8 @@ const make = (db: NodeSqliteDatabase) => {
       }),
     upsertGroup,
     upsertGroupMember,
+    allStores,
+    purgeRun,
     traceRows,
     traceCount,
     enqueueControl,
@@ -1119,6 +1145,10 @@ export class ControlPlane extends Context.Service<
       runId: string,
     ) => Effect.Effect<Option.Option<RunStoreRow>, ControlPlaneFailed>;
     readonly allRuns: () => Effect.Effect<readonly RunRow[], ControlPlaneFailed>;
+    /** Every run-to-store row: one read, so a pass over the runs costs one query. */
+    readonly allStores: () => Effect.Effect<readonly RunStoreRow[], ControlPlaneFailed>;
+    /** Drop a run's trace rows and its run-to-store row in one transaction; the run row stays. */
+    readonly purgeRun: (runId: string) => Effect.Effect<void, ControlPlaneFailed>;
     readonly gateOf: (
       runId: string,
       gate: string,

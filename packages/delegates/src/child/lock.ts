@@ -37,6 +37,20 @@ export const lockRecordOf = (text: string): LockRecord | undefined => {
   }
 };
 
+/** What a lock file's text says about its writer: no record at all is a foreign file. */
+export type LockWriter = "live" | "dead" | "foreign";
+
+/**
+ * The writer a lock file's text names, read-only: the retention pass deletes
+ * nothing until it knows the pid is dead, and `reclaimIfDead` would remove the
+ * file before the pass could decide to take the store with it.
+ */
+export const lockWriterOf = (text: string): LockWriter => {
+  const record = lockRecordOf(text);
+  if (record === undefined) return "foreign";
+  return isAlive(record.pid) ? "live" : "dead";
+};
+
 /** A held lock: the descriptor stays open until `release`, which also unlinks the file. */
 export interface LockHandle {
   readonly path: string;
