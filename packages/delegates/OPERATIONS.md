@@ -50,7 +50,8 @@ Each entry has `ts`, `level`, `code` and primitive fields. `level` is `debug`,
 - `run.retry`, `run.failed` and `run.settled` for a run's lifecycle.
 - `child.<event>` for the spawn table: `child.spawned`, `child.exited`,
   `child.reaped`, `child.respawned` and `child.handshake_timeout`.
-- `lock.reclaimed`, `socket.stale` and `orphan.reaped` for the start sweep.
+- `lock.reclaimed`, `lock.held`, `socket.stale` and `orphan.reaped` for the lock
+  files and the start sweep.
 - `projection.gap` for a record whose fold could not reach its predecessor.
 - `control.unacked` for a control the child did not acknowledge in time.
 - `host.call_failed` for a host callback that threw.
@@ -144,8 +145,12 @@ of them.
   failed with `handshake_timeout` in the same pass. Fields: `runId`, `detail`
   (always the text `handshake_timeout`).
 - `lock.reclaimed` — `warn`: one line per lock file removed because the pid it
-  names was dead: at the start sweep, before a spawn a stale lock would refuse,
-  and at the reclaim a spawn attempt performs. Fields: `path`, `pid`.
+  names was dead: at the start sweep, in a spawn attempt that a stale lock would
+  otherwise refuse, and in a child's own acquire of a lock a dead writer left.
+  Fields: `path`, `pid`.
+- `lock.held` — `warn`: one line per acquire a live lock refused, from a second
+  process for the same run or from a file whose record cannot be read. Fields:
+  `path`, `pid` (`0` for a file with no readable record).
 - `socket.stale` — `warn`: one line per socket file removed at supervisor open
   because the pid in its name was dead. Fields: `path`, `pid`.
 - `orphan.reaped` — `warn`: one line per live pid the spawn table did not hold,
@@ -244,12 +249,13 @@ deleted. A person who wants its runs back runs the older package once.
 
 A closed run's store, its trace rows, its run-to-store row and its lock file are
 removed once `retention.windowMs` has passed since its terminal fact, by the pass
-that runs at supervisor open and after a terminal (debounced). Five guards keep a
-store something still needs: a row that is not terminal, a row with no store, a
-window still open, a run in the spawn table, an undelivered settle or control
-row, and a lock a live process holds. Every kept case writes one
-`retention.kept` line with its reason. The run's row keeps its rollup, so a
-pruned run still appears in `/delegates:list` with its answer and its lane count.
+that runs at supervisor open and after a terminal (debounced). Every guard that
+keeps a store writes one `retention.kept` line naming its reason: a row that is
+not terminal, a row with no store, a window still open, a run in the spawn table,
+an undelivered settle row, an undelivered control row, a lock a live process
+holds, a lock it cannot read, and a remove the file system refused. A run's row
+keeps its rollup, so a pruned run still appears in `/delegates:list` with its
+answer and its lane count.
 
 ### Cold start
 
