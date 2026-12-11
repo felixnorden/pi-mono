@@ -302,14 +302,35 @@ perTest("the spawn table", (it) => {
       yield* Deferred.await(started);
       yield* Fiber.interrupt(first);
 
-      // A slot the interrupt left behind would make this wait forever.
+      // A slot the interrupt left behind would make the next caller wait forever;
+      // the harness clock is the TestClock, so spending the guard's budget turns
+      // that hang into an assertion.
       registry.started = undefined;
       registry.gate = undefined;
-      const child = yield* children
+      const waiting = yield* children
         .ensure(identity("run-1"))
-        .pipe(Effect.timeoutOption(Duration.millis(1_000)));
+        .pipe(Effect.timeoutOption(Duration.millis(1_000)), Effect.forkChild);
+      yield* TestClock.adjust(Duration.millis(1_000));
+      const child = yield* Fiber.join(waiting);
       assert.ok(Option.isSome(child), "the interrupted spawn wedged the run");
       assert.strictEqual(registry.invocations.length, 1);
+    }),
+  );
+
+  it.effect("a child whose process ended never blocks the next spawn", () =>
+    Effect.gen(function* () {
+      reset();
+      const children = yield* Children;
+      const first = yield* children.ensure(identity("run-1"));
+
+      // The process ends. Whether the watcher or this caller wins the race, the run
+      // must be spawnable: a row whose handle is gone is not a child.
+      yield* first.kill;
+      registry.handles.clear();
+      const second = yield* children.ensure(identity("run-1"));
+
+      assert.strictEqual(registry.invocations.length, 2);
+      assert.notStrictEqual(second.pid, first.pid);
     }),
   );
 
@@ -367,6 +388,31 @@ timedPerTest("the spawn bound", (it) => {
       assert.ok(Result.isFailure(outcome));
       assert.strictEqual(outcome.failure._tag, "ChildSpawnFailed");
       assert.deepStrictEqual(signals, [{ pid: 7_777, signal: "SIGTERM" }]);
+    }),
+  );
+});
+
+timedPerTest("the spawn bound", (it) => {
+  it.effect("a lock naming this process is never signalled", () =>
+    Effect.gen(function* () {
+      reset();
+      const children = yield* Children;
+      const started = yield* Deferred.make<void>();
+      const gate = yield* Deferred.make<void>();
+      registry.started = started;
+      registry.gate = gate;
+      // A lock a reused or a hand-planted pid names: this process, and init.
+      live.add(process.pid);
+      live.add(1);
+      yield* Effect.promise(() => plantLock("run-1", process.pid));
+
+      const fiber = yield* children.ensure(identity("run-1")).pipe(Effect.result, Effect.forkChild);
+      yield* Deferred.await(started);
+      yield* TestClock.adjust(Duration.millis(50));
+      const outcome = yield* Fiber.join(fiber);
+
+      assert.ok(Result.isFailure(outcome));
+      assert.deepStrictEqual(signals, []);
     }),
   );
 });
