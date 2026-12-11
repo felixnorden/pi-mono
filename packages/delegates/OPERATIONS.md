@@ -51,6 +51,7 @@ Each entry has `ts`, `level`, `code` and primitive fields. `level` is `debug`,
 - `child.<event>` for the spawn table: `child.spawned`, `child.exited`,
   `child.reaped`, `child.respawned` and `child.handshake_timeout`.
 - `group.resumed` for a group the supervisor re-derived from its rows at open.
+- `expiry.swept` for a pass that marked pending gates and requests expired.
 - `lock.reclaimed`, `lock.held`, `socket.stale` and `orphan.reaped` for the lock
   files and the start sweep.
 - `projection.gap` for a record whose fold could not reach its predecessor.
@@ -170,6 +171,11 @@ of them.
   each. Fields: `runId`, `sequence`, `cursor`, `attempts` (always `3`). The gap
   is never skipped: one reconciliation read follows, the record stays unfolded,
   and the child's next publish carries it again.
+- `expiry.swept` — `info`: one line per expiry pass that changed at least one
+  row; a pass with nothing past its deadline writes none. The pass runs when the
+  supervisor opens and after a run reaches terminal, and marks the `gates` and
+  `requests` rows whose status is `pending`, whose deadline is above zero and not
+  after the supervisor's clock, both in one transaction. Fields: `count`.
 - `control.unacked` — `warn`: exactly one line per control the supervisor queued
   and the child did not apply inside `process.controlAckTimeoutMs` (10000 ms).
   Fields: `controlId`. The outbox row stays pending, so the child's next

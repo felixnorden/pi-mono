@@ -275,6 +275,92 @@ perTest("gates and requests", (it) => {
   );
 });
 
+perTest("expiry", (it) => {
+  it.effect("both tables expire at the deadline and leave zero and decided rows alone", () =>
+    Effect.gen(function* () {
+      const plane = yield* ControlPlane;
+      yield* plane.upsertGate({
+        runId: "run-1",
+        gate: "past",
+        status: "pending",
+        requestedAt: 0,
+        deadline: 100,
+      });
+      yield* plane.upsertGate({
+        runId: "run-1",
+        gate: "no-deadline",
+        status: "pending",
+        requestedAt: 0,
+        deadline: 0,
+      });
+      yield* plane.upsertGate({
+        runId: "run-1",
+        gate: "decided",
+        status: "approved",
+        requestedAt: 0,
+        deadline: 100,
+        decidedAt: 50,
+      });
+      yield* plane.upsertGate({
+        runId: "run-1",
+        gate: "future",
+        status: "pending",
+        requestedAt: 0,
+        deadline: 200,
+      });
+      yield* plane.upsertRequest({
+        runId: "run-1",
+        requestId: "past",
+        status: "pending",
+        questions: "{}",
+        requestedAt: 0,
+        deadline: 100,
+      });
+      yield* plane.upsertRequest({
+        runId: "run-1",
+        requestId: "no-deadline",
+        status: "pending",
+        questions: "{}",
+        requestedAt: 0,
+        deadline: 0,
+      });
+      yield* plane.upsertRequest({
+        runId: "run-1",
+        requestId: "answered",
+        status: "answered",
+        questions: "{}",
+        requestedAt: 0,
+        deadline: 100,
+        decidedAt: 50,
+        answer: "staging",
+      });
+
+      // The boundary is inclusive: `deadline == now` is expired.
+      const swept = yield* plane.sweepExpired(100);
+
+      assert.strictEqual(swept, 2);
+      const gate = yield* plane.gateOf("run-1", "past");
+      assert.ok(Option.isSome(gate));
+      assert.strictEqual(gate.value.status, "expired");
+      assert.strictEqual(gate.value.expiredAt, 100);
+      const noDeadline = yield* plane.gateOf("run-1", "no-deadline");
+      assert.strictEqual(Option.getOrUndefined(noDeadline)?.status, "pending");
+      const decided = yield* plane.gateOf("run-1", "decided");
+      assert.strictEqual(Option.getOrUndefined(decided)?.status, "approved");
+      const future = yield* plane.gateOf("run-1", "future");
+      assert.strictEqual(Option.getOrUndefined(future)?.status, "pending");
+      const request = yield* plane.requestOf("run-1", "past");
+      assert.ok(Option.isSome(request));
+      assert.strictEqual(request.value.status, "expired");
+      assert.strictEqual(request.value.expiredAt, 100);
+      const requestNoDeadline = yield* plane.requestOf("run-1", "no-deadline");
+      assert.strictEqual(Option.getOrUndefined(requestNoDeadline)?.status, "pending");
+      const answered = yield* plane.requestOf("run-1", "answered");
+      assert.strictEqual(Option.getOrUndefined(answered)?.status, "answered");
+    }),
+  );
+});
+
 perTest("settles", (it) => {
   it.effect("an undelivered settle row is listed until it is marked delivered", () =>
     Effect.gen(function* () {

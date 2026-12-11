@@ -417,6 +417,14 @@ const readPlanSql = `SELECT plan FROM plans WHERE run_id = ?`;
 
 const deletePlanSql = `DELETE FROM plans WHERE run_id = ?`;
 
+// Expiry is the supervisor's: a row past its deadline is marked at the sweep's own
+// clock, in the same transaction as the other table's. `deadline = 0` is no deadline.
+const sweepExpiredGatesSql = `UPDATE gates SET status = 'expired', expired_at = ?
+WHERE status = 'pending' AND deadline > 0 AND deadline <= ?`;
+
+const sweepExpiredRequestsSql = `UPDATE requests SET status = 'expired', expired_at = ?
+WHERE status = 'pending' AND deadline > 0 AND deadline <= ?`;
+
 const upsertGateSql = `INSERT INTO gates (
   run_id, gate, status, requested_at, deadline, child_run_ids, decided_at, expired_at
 )
@@ -927,6 +935,17 @@ const make = (db: NodeSqliteDatabase) => {
       catch: failed,
     });
 
+  const sweepExpired = (now: number): Effect.Effect<number, ControlPlaneFailed> =>
+    Effect.tryPromise({
+      try: () =>
+        db.transaction(async (tx) => {
+          const gates = await tx.runCounted(sweepExpiredGatesSql, now, now);
+          const requests = await tx.runCounted(sweepExpiredRequestsSql, now, now);
+          return gates + requests;
+        }),
+      catch: failed,
+    });
+
   const traceRows = (runId: string): Effect.Effect<readonly TraceRow[], ControlPlaneFailed> =>
     Effect.tryPromise({
       try: () =>
@@ -1093,6 +1112,7 @@ const make = (db: NodeSqliteDatabase) => {
     upsertPlan,
     readPlan,
     deletePlan,
+    sweepExpired,
     upsertGate: Effect.fnUntraced(function* (row: GateRow) {
       const children = yield* encodeChildIds(row.childRunIds ?? []).pipe(Effect.orDie);
       yield* Effect.tryPromise({
@@ -1215,6 +1235,8 @@ export class ControlPlane extends Context.Service<
     ) => Effect.Effect<void, ControlPlaneFailed>;
     readonly readPlan: (runId: string) => Effect.Effect<Option.Option<string>, ControlPlaneFailed>;
     readonly deletePlan: (runId: string) => Effect.Effect<void, ControlPlaneFailed>;
+    /** Mark every pending gate and request past its deadline expired; the rows changed. */
+    readonly sweepExpired: (now: number) => Effect.Effect<number, ControlPlaneFailed>;
     readonly upsertGate: (row: GateRow) => Effect.Effect<void, ControlPlaneFailed>;
     readonly upsertGroup: (row: GroupRow) => Effect.Effect<void, ControlPlaneFailed>;
     readonly upsertGroupMember: (row: GroupMemberRow) => Effect.Effect<void, ControlPlaneFailed>;

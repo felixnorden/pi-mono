@@ -10,6 +10,7 @@ import { SettleBus } from "./settle-bus.ts";
 import { RetentionSignal } from "./retention.ts";
 import { RunRouter } from "./router.ts";
 import { LogSinkService } from "./log.ts";
+import { ClockService } from "./clock.ts";
 import { GroupCoordinator } from "../domain/orchestration/group.ts";
 import type {
   BootstrapFrame,
@@ -113,6 +114,7 @@ const make = (
   router: RunRouter["Service"],
   groups: GroupCoordinator["Service"],
   log: LogSinkService["Service"],
+  now: ClockService["Service"],
 ): SessionServer["Service"] => ({
   bootstrap: Effect.fn("SessionServer.bootstrap")(function* (identity: SpawnIdentity) {
     const verified = yield* verify(plane, identity.runId, identity.token).pipe(Effect.orDie);
@@ -200,6 +202,10 @@ const make = (
         // The closed run schedules the retention pass; the burst is one pass.
         yield* signal.note;
         yield* settleBus.pass;
+        // A terminal fold is where a late decision would still be pending: one
+        // sweep on the supervisor's clock, and one line only when it changed a row.
+        const expired = yield* plane.sweepExpired(now()).pipe(Effect.orDie);
+        if (expired > 0) log.write("info", "expiry.swept", { count: expired });
       }
     }
     return Result.succeed({ runId: batch.runId, applied });
@@ -261,6 +267,7 @@ export class SessionServer extends Context.Service<
     | RunRouter
     | GroupCoordinator
     | LogSinkService
+    | ClockService
   > = Layer.effect(
     SessionServer,
     Effect.gen(function* () {
@@ -275,6 +282,7 @@ export class SessionServer extends Context.Service<
       const router = yield* RunRouter;
       const groups = yield* GroupCoordinator;
       const log = yield* LogSinkService;
+      const now = yield* ClockService;
       return SessionServer.of(
         make(
           plane,
@@ -288,6 +296,7 @@ export class SessionServer extends Context.Service<
           router,
           groups,
           log,
+          now,
         ),
       );
     }),

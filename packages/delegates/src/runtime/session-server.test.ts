@@ -1,7 +1,7 @@
 /* oxlint-disable effecttsgo/prefer-effect-array, effecttsgo/yield-in-call-argument -- a fixture asserts the yielded value in the same line it reads */
 /* oxlint-disable effecttsgo/global-json-in-effect -- a fixture seeds the persisted plan as the row stores it, a JSON string */
 import { assert, it } from "@effect/vitest";
-import { Effect, Layer, Option, Redacted, Result, Stream } from "effect";
+import { Array as EffectArray, Effect, Layer, Option, Redacted, Result, Stream } from "effect";
 import { ControlPlane } from "../control/plane.ts";
 import { Projection } from "../control/projection.ts";
 import type { LaunchPlan } from "../transport/contract.ts";
@@ -97,11 +97,14 @@ const groupCoordinator = GroupCoordinator.layerTest({
   resume: () => Effect.succeedNone,
 });
 
+/** The supervisor clock the expiry sweep reads. */
+let now = 1_000;
+
 const base = Layer.mergeAll(
   planeLayer,
   LaunchCatalog.layer,
   LogSinkService.layer(log),
-  ClockService.layer(() => 0),
+  ClockService.layer(() => now),
   Children.layerTest(),
   Broker.layerTest(),
   settleBus,
@@ -252,6 +255,58 @@ perTest("publish", (it) => {
         // `makeRetentionWatch` coalesces them, and `retention.test.ts` proves it.
         assert.strictEqual(terminals.length, 2);
       }),
+  );
+
+  it.effect("a terminal publish sweeps every pending park row past its deadline", () =>
+    Effect.gen(function* () {
+      log.lines.length = 0;
+      const plane = yield* ControlPlane;
+      const server = yield* SessionServer;
+      yield* claim(plane);
+      yield* plane.upsertGate({
+        runId: "run-1",
+        gate: "vault-access",
+        status: "pending",
+        requestedAt: 0,
+        deadline: 500,
+      });
+      yield* plane.upsertRequest({
+        runId: "run-1",
+        requestId: "req-1",
+        status: "pending",
+        questions: "{}",
+        requestedAt: 0,
+        deadline: 500,
+      });
+
+      yield* server.publish({
+        runId: "run-1",
+        token: "token-1",
+        records: [
+          {
+            kind: "state",
+            runId: "run-1",
+            sequence: 1,
+            at: 10,
+            status: "answered",
+            outcome: { status: "answered", answer: "alpha" },
+          },
+        ],
+      });
+
+      const gate = yield* plane.gateOf("run-1", "vault-access");
+      assert.ok(Option.isSome(gate));
+      assert.strictEqual(gate.value.status, "expired");
+      assert.strictEqual(gate.value.expiredAt, now);
+      const request = yield* plane.requestOf("run-1", "req-1");
+      assert.ok(Option.isSome(request));
+      assert.strictEqual(request.value.status, "expired");
+      const swept = EffectArray.filter(log.lines, (line) => line.code === "expiry.swept");
+      assert.deepStrictEqual(
+        swept.map((line) => line.fields),
+        [{ count: 2 }],
+      );
+    }),
   );
 
   it.effect("a run outside a group publishes without a reaction", () =>

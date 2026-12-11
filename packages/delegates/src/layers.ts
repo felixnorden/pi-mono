@@ -884,6 +884,13 @@ export const openSupervisorRuntime = async (
       yield* ControlPlane;
       yield* Effect.flatMap(Children, (children) => children.sweepOrphans);
       yield* Effect.flatMap(SettleBus, (bus) => bus.pass);
+      // Expiry moves to the supervisor: a pending gate or request past its deadline
+      // is marked at open, on the same clock the fold reads.
+      const clock = yield* ClockService;
+      const expired = yield* Effect.flatMap(ControlPlane, (plane) =>
+        plane.sweepExpired(clock()).pipe(Effect.orDie),
+      );
+      if (expired > 0) log.write("info", "expiry.swept", { count: expired });
       // A group holds no process, so a restart re-derives every open one from its
       // rows: only a member the rows still call queued is claimed, never twice.
       const groups = yield* GroupCoordinator;
