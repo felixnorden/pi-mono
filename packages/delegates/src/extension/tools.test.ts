@@ -1529,6 +1529,8 @@ it("a fanout opens a group through the coordinator and reads the group's row", a
           openedAt: 1,
         };
       }),
+    react: () => Effect.succeedNone,
+    resume: () => Effect.succeedNone,
   };
   const { stub, handle } = registerWithRouter(router.service, { groups });
   try {

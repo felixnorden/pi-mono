@@ -1,6 +1,6 @@
 /* oxlint-disable effecttsgo/node-builtin-import -- a group mints its own ids synchronously, before any Effect runtime exists */
 import { randomUUID } from "node:crypto";
-import { Array as EffectArray, Context, Effect, Layer, Result } from "effect";
+import { Array as EffectArray, Context, Effect, Layer, Match, Option, Result } from "effect";
 import { ControlPlane } from "../../control/plane.ts";
 import {
   isTerminalMemberStatus,
@@ -8,6 +8,7 @@ import {
   type GroupMemberStatus,
   type GroupPolicy,
   type GroupRow,
+  type RunRow,
 } from "../../control/schema.ts";
 import { AdmissionRefused, AdmissionService } from "../../runtime/admission-service.ts";
 import { ClockService } from "../../runtime/clock.ts";
@@ -51,6 +52,10 @@ export class GroupCoordinator extends Context.Service<
   {
     /** Write the group and its members, then admit them in order while there is room. */
     readonly open: (input: GroupOpenInput) => Effect.Effect<GroupRow>;
+    /** Fold one member's settle: fail fast, roll the group up, or admit the next member. */
+    readonly react: (input: { readonly runId: string }) => Effect.Effect<Option.Option<GroupRow>>;
+    /** Re-read the rows after a restart and claim only what they still say is owed. */
+    readonly resume: (groupId: string) => Effect.Effect<Option.Option<GroupRow>>;
   }
 >()("@ftrdotdev/pi-delegates/domain/orchestration/group/GroupCoordinator") {
   static layer(options: {
@@ -187,6 +192,56 @@ export class GroupCoordinator extends Context.Service<
           return terminal;
         });
 
+        /** Fail fast: stop every member left to reach, then write the group failed. */
+        const fail = Effect.fnUntraced(function* (
+          group: GroupRow,
+          failed: GroupMemberRow,
+          members: readonly GroupMemberRow[],
+        ) {
+          for (const other of members) {
+            if (other.position === failed.position) continue;
+            if (other.childRunId === undefined || isTerminalMemberStatus(other.status)) continue;
+            // A member already gone refuses as a value; the group never waits on it.
+            yield* router.act(other.childRunId, { kind: "stop" });
+          }
+          const terminal: GroupRow = {
+            ...group,
+            status: "failed",
+            diagnostic: `child ${failed.position} failed`,
+            terminalAt: now(),
+          };
+          yield* persist(terminal);
+          return terminal;
+        });
+
+        const groupForRun = (run: RunRow): Effect.Effect<Option.Option<GroupRow>> =>
+          run.parentRunId === undefined
+            ? Effect.succeedNone
+            : plane.groupByRun(run.parentRunId).pipe(Effect.orDie);
+
+        /** Adopt every member the plane's run rows can still speak for. */
+        const adopt = Effect.fnUntraced(function* (groupId: string) {
+          const members = yield* plane.membersOf(groupId);
+          for (const member of members) {
+            if (member.childRunId === undefined) continue;
+            const run = yield* plane.run(member.childRunId);
+            if (Option.isNone(run)) continue;
+            if (run.value.status === member.status) continue;
+            yield* plane.upsertGroupMember({
+              ...member,
+              status: run.value.status,
+              ...(run.value.answer === undefined ? {} : { answer: run.value.answer }),
+              ...(run.value.diagnostic === undefined ? {} : { diagnostic: run.value.diagnostic }),
+            });
+          }
+        }, Effect.orDie);
+
+        const readGroup = (groupId: string, fallback: GroupRow): Effect.Effect<GroupRow> =>
+          plane.groupOf(groupId).pipe(
+            Effect.orDie,
+            Effect.map((row) => Option.getOrElse(row, () => fallback)),
+          );
+
         const open = Effect.fn("GroupCoordinator.open")(function* (input: GroupOpenInput) {
           const group: GroupRow = {
             groupId: randomUUID(),
@@ -232,7 +287,79 @@ export class GroupCoordinator extends Context.Service<
           return group;
         });
 
-        return GroupCoordinator.of({ open });
+        const react = Effect.fn("GroupCoordinator.react")(function* (input: {
+          readonly runId: string;
+        }) {
+          const run = yield* plane.run(input.runId).pipe(Effect.orDie);
+          if (Option.isNone(run)) return Option.none<GroupRow>();
+          const found = yield* groupForRun(run.value);
+          if (Option.isNone(found)) return Option.none<GroupRow>();
+          const group = found.value;
+          const members = yield* plane.membersOf(group.groupId).pipe(Effect.orDie);
+          const settled = EffectArray.findFirst(
+            members,
+            (member) => member.childRunId === input.runId,
+          );
+          if (Option.isNone(settled)) return Option.none<GroupRow>();
+          const member: GroupMemberRow = {
+            ...settled.value,
+            status: run.value.status,
+            ...(run.value.answer === undefined ? {} : { answer: run.value.answer }),
+            ...(run.value.diagnostic === undefined ? {} : { diagnostic: run.value.diagnostic }),
+          };
+          yield* plane.upsertGroupMember(member).pipe(Effect.orDie);
+          const current = EffectArray.map(members, (entry) =>
+            entry.position === member.position ? member : entry,
+          );
+          // A settled member on a decided group changes no row: the group is terminal once.
+          if (group.status !== "open") return Option.some(group);
+
+          const failFast = Match.value(group.policy).pipe(
+            Match.when("failFast", () => true),
+            Match.when("allSettled", () => false),
+            Match.exhaustive,
+          );
+          if (failFast && run.value.status === "failed") {
+            const failed = yield* fail(group, member, current);
+            return Option.some(failed);
+          }
+          if (EffectArray.every(current, (entry) => isTerminalMemberStatus(entry.status))) {
+            const terminal = yield* rollup(group, current);
+            return Option.some(terminal);
+          }
+          const queued = EffectArray.findFirst(current, (entry) => entry.status === "queued");
+          if (Option.isSome(queued)) yield* claimMember(group, queued.value);
+          const latest = yield* readGroup(group.groupId, group);
+          return Option.some(latest);
+        });
+
+        const resume = Effect.fn("GroupCoordinator.resume")(function* (groupId: string) {
+          const found = yield* plane.groupOf(groupId).pipe(Effect.orDie);
+          if (Option.isNone(found)) return Option.none<GroupRow>();
+          const group = found.value;
+          yield* adopt(groupId);
+          if (group.status !== "open") {
+            const decided = yield* readGroup(groupId, group);
+            return Option.some(decided);
+          }
+
+          // Claim only what the rows say is owed: a queued member with no child never ran.
+          const owed = yield* plane.membersOf(groupId).pipe(Effect.orDie);
+          for (const member of owed) {
+            if (member.status !== "queued" || member.childRunId !== undefined) continue;
+            const admitted = yield* claimMember(group, member);
+            if (Result.isFailure(admitted)) break;
+          }
+          const members = yield* plane.membersOf(groupId).pipe(Effect.orDie);
+          if (EffectArray.every(members, (member) => isTerminalMemberStatus(member.status))) {
+            const terminal = yield* rollup(group, members);
+            return Option.some(terminal);
+          }
+          const latest = yield* readGroup(groupId, group);
+          return Option.some(latest);
+        });
+
+        return GroupCoordinator.of({ open, react, resume });
       }),
     );
   }

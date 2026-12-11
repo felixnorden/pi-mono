@@ -25,7 +25,11 @@ export const supervisorHandleFor = (options: {
     Layer.mergeAll(
       RunRouter.layerTest(options.router),
       GroupCoordinator.layerTest(
-        options.groups ?? { open: () => Effect.die("this handle opens no group") },
+        options.groups ?? {
+          open: () => Effect.die("this handle opens no group"),
+          react: () => Effect.succeedNone,
+          resume: () => Effect.succeedNone,
+        },
       ),
       ControlPlane.layerTest(),
       Broker.layer().pipe(Layer.provideMerge(sinks)),

@@ -8,6 +8,7 @@ import { Children } from "./children.ts";
 import { Broker } from "./broker.ts";
 import { SettleBus } from "./settle-bus.ts";
 import { RunRouter } from "./router.ts";
+import { GroupCoordinator } from "../domain/orchestration/group.ts";
 import type {
   BootstrapFrame,
   ControlMessage,
@@ -107,6 +108,7 @@ const make = (
   broker: Broker["Service"],
   settleBus: SettleBus["Service"],
   router: RunRouter["Service"],
+  groups: GroupCoordinator["Service"],
 ): SessionServer["Service"] => ({
   bootstrap: Effect.fn("SessionServer.bootstrap")(function* (identity: SpawnIdentity) {
     const verified = yield* verify(plane, identity.runId, identity.token).pipe(Effect.orDie);
@@ -142,6 +144,12 @@ const make = (
       onNone: () => verified.value.feedCursor,
       onSome: (row) => row.feedCursor,
     });
+    // A run whose parent names a group is one of its members: the fold is the settle
+    // fact the coordinator reacts to, and the rows are the only memory it reads.
+    if (Option.isSome(after) && after.value.parentRunId !== undefined) {
+      const group = yield* plane.groupByRun(after.value.parentRunId).pipe(Effect.orDie);
+      if (Option.isSome(group)) yield* groups.react({ runId: batch.runId });
+    }
     // A run that parks exits its child: the decision's ensure starts the next one.
     if (Option.isSome(after) && after.value.status === "parked") {
       yield* children.reap(batch.runId, "park");
@@ -226,6 +234,7 @@ export class SessionServer extends Context.Service<
     | Broker
     | SettleBus
     | RunRouter
+    | GroupCoordinator
   > = Layer.effect(
     SessionServer,
     Effect.gen(function* () {
@@ -237,8 +246,9 @@ export class SessionServer extends Context.Service<
       const broker = yield* Broker;
       const settleBus = yield* SettleBus;
       const router = yield* RunRouter;
+      const groups = yield* GroupCoordinator;
       return SessionServer.of(
-        make(plane, projection, catalog, outbox, children, broker, settleBus, router),
+        make(plane, projection, catalog, outbox, children, broker, settleBus, router, groups),
       );
     }),
   );

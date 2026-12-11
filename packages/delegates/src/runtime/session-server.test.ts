@@ -12,6 +12,7 @@ import { Children } from "./children.ts";
 import { Broker } from "./broker.ts";
 import { SettleBus } from "./settle-bus.ts";
 import { RunRouter, type ClaimOptions } from "./router.ts";
+import { GroupCoordinator } from "../domain/orchestration/group.ts";
 import { layerKit } from "../../test-support/layer-kit.ts";
 
 const log: LogSink = { write: () => {} };
@@ -54,6 +55,19 @@ const router = RunRouter.layerTest({
   act: () => Effect.die("the server never acts"),
 });
 
+/** The coordinator double: the fold's reaction is recorded, not run. */
+const reactions: { runId: string }[] = [];
+
+const groupCoordinator = GroupCoordinator.layerTest({
+  open: () => Effect.die("the server never opens a group"),
+  react: (input) =>
+    Effect.sync(() => {
+      reactions.push({ runId: input.runId });
+      return Option.none();
+    }),
+  resume: () => Effect.succeedNone,
+});
+
 const base = Layer.mergeAll(
   ControlPlane.layerTest(),
   LaunchCatalog.layer,
@@ -63,6 +77,7 @@ const base = Layer.mergeAll(
   Broker.layerTest(),
   settleBus,
   router,
+  groupCoordinator,
 );
 const outbox = ControlOutbox.layer({ feedDepth: 8, ackTimeoutMs: 1_000 }).pipe(
   Layer.provideMerge(base),
@@ -134,6 +149,69 @@ perTest("publish", (it) => {
       assert.strictEqual(row.value.status, "running");
       assert.strictEqual(row.value.feedCursor, 1);
       assert.strictEqual(yield* plane.traceCount("run-1"), 1);
+    }),
+  );
+
+  it.effect("a member's publish reacts to the group its parent names", () =>
+    Effect.gen(function* () {
+      reactions.length = 0;
+      const plane = yield* ControlPlane;
+      const server = yield* SessionServer;
+      yield* plane.upsertGroup({
+        groupId: "group-1",
+        runId: "run-group",
+        mode: "fanout",
+        lane: "audit",
+        policy: "allSettled",
+        status: "open",
+        openedAt: 0,
+      });
+      yield* claim(plane);
+      yield* plane.upsertRun({
+        runId: "run-1",
+        parentRunId: "run-group",
+        status: "claimed",
+        generation: "token-1",
+        feedCursor: 0,
+        appliedControl: 0,
+        createdAt: 0,
+        updatedAt: 0,
+      });
+
+      const outcome = yield* server.publish({
+        runId: "run-1",
+        token: "token-1",
+        records: [
+          {
+            kind: "state",
+            runId: "run-1",
+            sequence: 1,
+            at: 10,
+            status: "answered",
+            outcome: { status: "answered", answer: "alpha" },
+          },
+        ],
+      });
+
+      assert.ok(Result.isSuccess(outcome), String(outcome));
+      assert.deepStrictEqual(reactions, [{ runId: "run-1" }]);
+    }),
+  );
+
+  it.effect("a run outside a group publishes without a reaction", () =>
+    Effect.gen(function* () {
+      reactions.length = 0;
+      const plane = yield* ControlPlane;
+      const server = yield* SessionServer;
+      yield* claim(plane);
+
+      yield* server.publish({
+        runId: "run-1",
+        token: "token-1",
+        records: [{ kind: "state", runId: "run-1", sequence: 1, at: 10, status: "running" }],
+      });
+
+      assert.deepStrictEqual(reactions, []);
     }),
   );
 
