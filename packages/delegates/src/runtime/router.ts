@@ -247,6 +247,10 @@ export class RunRouter extends Context.Service<
         const read = Effect.fn("RunRouter.read")(function* (runId: string) {
           const row = yield* plane.run(runId);
           if (Option.isNone(row)) return Option.none<RunView>();
+          // A claim with no folded state is reconciled before it is answered: the
+          // plane still holds the row, and the child that owes the handshake is
+          // re-spawned from its recorded store. A read never wakes any other run.
+          if (row.value.status === "claimed") yield* children.reconcile(runId);
           // A group's children are its member rows; a single run has none.
           const group = yield* plane.groupByRun(runId);
           const members = Option.isNone(group) ? [] : yield* plane.membersOf(group.value.groupId);
@@ -261,6 +265,16 @@ export class RunRouter extends Context.Service<
           const store = yield* plane.store(runId).pipe(Effect.orDie);
           if (Option.isNone(store)) {
             return Result.fail(refusal("no_store", `Run ${runId} has no recorded store.`));
+          }
+          // An action on a stale claim reconciles it before anything is queued: a
+          // claim the child never acknowledged is a failure, not a live process.
+          if (row.value.status === "claimed") {
+            const reconciled = yield* children.reconcile(runId);
+            if (reconciled === "failed") {
+              return Result.fail(
+                refusal("handshake_timeout", `Run ${runId} never answered its handshake.`),
+              );
+            }
           }
           const at = now();
           const verdict = yield* verdictOf(plane, runId, verb, at);

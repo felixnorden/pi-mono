@@ -104,12 +104,81 @@ const perTest = it.layer(layerKit(router.pipe(Layer.provideMerge(base))), { buil
 const reset = () => {
   children.ensured.length = 0;
   children.reaped.length = 0;
+  children.reconciled.length = 0;
+  children.spawned.length = 0;
   outbox.drafts.length = 0;
   admissionAnswer = () => Result.succeed({ laneLive: 0, sessionLive: 0 });
 };
 
 const claim = (service: RunRouter["Service"], agent = "scout", task = "inspect the files") =>
   service.claim({ kind: "single", agent, task }, host);
+
+/** A paused run with a readable store beside it, as a restarted supervisor finds it. */
+const pausedRun = Effect.fnUntraced(function* (runId: string) {
+  const plane = yield* ControlPlane;
+  // An accepted decision resumes from the recorded store, so it has to be readable.
+  const storePath = join(
+    yield* Effect.promise(() => makeTempDir("delegates-router-")),
+    `${runId}.sqlite`,
+  );
+  yield* Effect.promise(() => createRunStore(storePath));
+  yield* plane.upsertRun({
+    runId,
+    sessionId: identity.sessionId,
+    lane: "default",
+    definition: "scout",
+    mode: "single",
+    execution: "wait",
+    status: "parked",
+    feedCursor: 3,
+    appliedControl: 0,
+    createdAt: 0,
+    updatedAt: 1,
+    generation: "gen-1",
+  });
+  yield* plane.upsertStore({
+    runId,
+    storePath,
+    lockPath: `${storePath}.lock`,
+    generation: "gen-1",
+  });
+  return { storePath, lockPath: `${storePath}.lock` };
+});
+
+/** The plane as a restarted supervisor finds it: rows written, no child alive. */
+const seededRows = [
+  { runId: "run-a", status: "running" as const },
+  { runId: "run-b", status: "parked" as const },
+  { runId: "run-c", status: "parked" as const },
+];
+
+/** One open over a plane that already holds non-terminal rows: the rows precede the build. */
+const openedOverRows = Layer.unwrap(
+  Effect.gen(function* () {
+    const plane = yield* ControlPlane;
+    for (const row of seededRows) {
+      yield* plane.upsertRun({
+        runId: row.runId,
+        sessionId: identity.sessionId,
+        lane: "default",
+        definition: "scout",
+        mode: "single",
+        execution: "wait",
+        status: row.status,
+        feedCursor: 2,
+        appliedControl: 0,
+        createdAt: 0,
+        updatedAt: 1,
+        generation: "gen-1",
+      });
+    }
+    return router;
+  }),
+);
+
+const openPerTest = it.layer(layerKit(openedOverRows.pipe(Layer.provideMerge(base))), {
+  buildPerTest: true,
+});
 
 perTest("claim", (it) => {
   it.effect("one claim row and one run-to-store record are written when every check passes", () =>
@@ -232,6 +301,38 @@ perTest("read", (it) => {
       assert.deepStrictEqual(children.ensured, []);
     }),
   );
+
+  it.effect(
+    "a read of a claimed run triggers reconciliation when it is past the handshake deadline",
+    () =>
+      Effect.gen(function* () {
+        reset();
+        const service = yield* RunRouter;
+        const plane = yield* ControlPlane;
+        yield* plane.upsertRun({
+          runId: "run-stale",
+          sessionId: identity.sessionId,
+          lane: "default",
+          definition: "scout",
+          mode: "single",
+          execution: "wait",
+          status: "claimed",
+          feedCursor: 0,
+          appliedControl: 0,
+          createdAt: 0,
+          updatedAt: 0,
+          generation: "gen-1",
+        });
+
+        const view = yield* service.read("run-stale");
+
+        // The claim is reconciled once, and the answer still comes from the plane.
+        assert.deepStrictEqual(children.reconciled, ["run-stale"]);
+        assert.ok(Option.isSome(view));
+        assert.strictEqual(view.value.runId, "run-stale");
+        assert.strictEqual(view.value.status, "queued");
+      }),
+  );
 });
 
 perTest("read group", (it) => {
@@ -304,87 +405,32 @@ perTest("act", (it) => {
     }),
   );
 
-  it.effect(
-    "a child is spawned from the recorded store path when the row is non-terminal and none is live",
-    () =>
-      Effect.gen(function* () {
-        reset();
-        const service = yield* RunRouter;
-        const plane = yield* ControlPlane;
-        yield* plane.upsertRun({
-          runId: "run-live",
-          sessionId: identity.sessionId,
-          lane: "default",
-          definition: "scout",
-          mode: "single",
-          execution: "wait",
-          status: "running",
-          feedCursor: 1,
-          appliedControl: 0,
-          createdAt: 0,
-          updatedAt: 1,
-          generation: "gen-1",
-        });
-        // The resume reads the recorded store first, so it has to exist and be readable.
-        const storePath = join(
-          yield* Effect.promise(() => makeTempDir("delegates-router-")),
-          "run-live.sqlite",
-        );
-        yield* Effect.promise(() => createRunStore(storePath));
-        yield* plane.upsertStore({
-          runId: "run-live",
-          storePath,
-          lockPath: `${storePath}.lock`,
-          generation: "gen-1",
-        });
+  it.effect("the child is re-spawned from the recorded store path when a resume is asked for", () =>
+    Effect.gen(function* () {
+      reset();
+      const service = yield* RunRouter;
+      const recorded = yield* pausedRun("run-resume");
 
-        const outcome = yield* service.act("run-live", { kind: "pause" });
+      const outcome = yield* service.act("run-resume", { kind: "pause" });
 
-        assert.ok(Result.isSuccess(outcome));
-        assert.deepStrictEqual(children.ensured, ["run-live"]);
-        assert.strictEqual(outbox.drafts.length, 1);
-        assert.strictEqual(outbox.drafts[0]?.runId, "run-live");
-      }),
+      assert.ok(Result.isSuccess(outcome));
+      // One spawn, from the recorded path, and the run id is the row's own.
+      assert.strictEqual(children.spawned.length, 1);
+      assert.strictEqual(children.spawned[0]?.runId, "run-resume");
+      assert.strictEqual(children.spawned[0]?.storePath, recorded.storePath);
+      assert.strictEqual(outbox.drafts.length, 1);
+      assert.strictEqual(outbox.drafts[0]?.runId, "run-resume");
+    }),
   );
 });
 
 perTest("act decisions", (it) => {
-  const parkedRun = Effect.fnUntraced(function* (runId: string) {
-    const plane = yield* ControlPlane;
-    // An accepted decision resumes from the recorded store, so it has to be readable.
-    const storePath = join(
-      yield* Effect.promise(() => makeTempDir("delegates-router-")),
-      `${runId}.sqlite`,
-    );
-    yield* Effect.promise(() => createRunStore(storePath));
-    yield* plane.upsertRun({
-      runId,
-      sessionId: identity.sessionId,
-      lane: "default",
-      definition: "scout",
-      mode: "single",
-      execution: "wait",
-      status: "parked",
-      feedCursor: 3,
-      appliedControl: 0,
-      createdAt: 0,
-      updatedAt: 1,
-      generation: "gen-1",
-    });
-    yield* plane.upsertStore({
-      runId,
-      storePath,
-      lockPath: `${storePath}.lock`,
-      generation: "gen-1",
-    });
-  });
-
   it.effect("a gate that is already decided is refused and writes no control row", () =>
     Effect.gen(function* () {
       reset();
       const service = yield* RunRouter;
       const plane = yield* ControlPlane;
-      yield* parkedRun("run-gate");
+      yield* pausedRun("run-gate");
       yield* plane.upsertGate({
         runId: "run-gate",
         gate: "vault-access",
@@ -412,7 +458,7 @@ perTest("act decisions", (it) => {
       reset();
       const service = yield* RunRouter;
       const plane = yield* ControlPlane;
-      yield* parkedRun("run-gate");
+      yield* pausedRun("run-gate");
       yield* plane.upsertGate({
         runId: "run-gate",
         gate: "vault-access",
@@ -443,7 +489,7 @@ perTest("act decisions", (it) => {
       reset();
       const service = yield* RunRouter;
       const plane = yield* ControlPlane;
-      yield* parkedRun("run-ask");
+      yield* pausedRun("run-ask");
       yield* plane.upsertRequest({
         runId: "run-ask",
         requestId: "req-1",
@@ -472,7 +518,7 @@ perTest("act decisions", (it) => {
       reset();
       const service = yield* RunRouter;
       const plane = yield* ControlPlane;
-      yield* parkedRun("run-ask");
+      yield* pausedRun("run-ask");
       yield* plane.upsertRequest({
         runId: "run-ask",
         requestId: "req-1",
@@ -498,7 +544,7 @@ perTest("act decisions", (it) => {
       reset();
       const service = yield* RunRouter;
       const plane = yield* ControlPlane;
-      yield* parkedRun("run-gate");
+      yield* pausedRun("run-gate");
       yield* plane.upsertGate({
         runId: "run-gate",
         gate: "vault-access",
@@ -527,6 +573,30 @@ perTest("act decisions", (it) => {
       assert.ok(Option.isSome(row));
       assert.strictEqual(row.value.status, "approved");
       assert.strictEqual(row.value.decidedAt, 1_000);
+    }),
+  );
+});
+
+openPerTest("open", (it) => {
+  it.effect("no child is spawned at open when the plane holds non-terminal rows", () =>
+    Effect.gen(function* () {
+      reset();
+      const plane = yield* ControlPlane;
+
+      const rows = yield* plane.allRuns();
+
+      // A non-terminal row is a claim, not a live process: the table stays empty.
+      assert.deepStrictEqual(
+        rows.map((row) => [row.runId, row.status]),
+        [
+          ["run-a", "running"],
+          ["run-b", "parked"],
+          ["run-c", "parked"],
+        ],
+      );
+      assert.deepStrictEqual(children.ensured, []);
+      assert.deepStrictEqual(children.spawned, []);
+      assert.deepStrictEqual(children.reconciled, []);
     }),
   );
 });
