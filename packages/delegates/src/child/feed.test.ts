@@ -2,6 +2,7 @@
 /* oxlint-disable effecttsgo/yield-in-call-argument -- a fixture asserts the yielded value in the same line it reads */
 import { assert, it } from "@effect/vitest";
 import { Effect, Redacted, Schema, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import { ChildLink } from "../runtime/link.ts";
 import type { LogSink } from "../runtime/log.ts";
 import type { BootstrapFrame, PublishedRecord } from "../transport/contract.ts";
@@ -94,6 +95,26 @@ perTest("publish", (it) => {
       assert.deepStrictEqual(
         served.map((row) => row.sequence),
         [3, 4],
+      );
+    }),
+  );
+
+  it.effect("a heartbeat is published on the clock interval while the run is live", () =>
+    Effect.gen(function* () {
+      const feed = yield* feedFor(8);
+      yield* Effect.forkScoped(feed.heartbeat(5_000));
+      // Let the heartbeat reach its sleep before the clock advances.
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+
+      yield* TestClock.adjust(5_000);
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+
+      const served = yield* feed.stream(0).pipe(Stream.take(1), Stream.runCollect);
+      assert.deepStrictEqual(
+        served.map((row) => row.kind),
+        ["heartbeat"],
       );
     }),
   );

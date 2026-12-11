@@ -64,10 +64,12 @@ const graph = (frame: BootstrapFrame, onState: () => void): ChildGraph => ({
   frame,
   runtime: {} as ChildGraph["runtime"],
   context: Context.empty() as ChildGraph["context"],
+  heartbeatMs: 5_000,
   feed: {
     publishState: () => Effect.sync(onState),
     publishControlApplied: () => Effect.void,
     publish: () => Effect.void,
+    heartbeat: () => Effect.void,
     stream: () => Stream.empty,
   },
 });

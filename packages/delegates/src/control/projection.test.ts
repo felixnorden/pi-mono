@@ -146,6 +146,36 @@ perTest("apply", (it) => {
     }),
   );
 
+  it.effect("a heartbeat writes last_seen_at and advances the cursor with no trace row", () =>
+    Effect.gen(function* () {
+      const plane = yield* ControlPlane;
+      const projection = yield* Projection;
+      yield* plane.upsertRun({
+        runId: "run-1",
+        status: "running",
+        feedCursor: 4,
+        appliedControl: 0,
+        createdAt: 0,
+        updatedAt: 4,
+        lastSeenAt: 4,
+      });
+
+      const outcome = yield* projection.apply({
+        kind: "heartbeat",
+        runId: "run-1",
+        sequence: 5,
+        at: 55,
+      });
+
+      assert.strictEqual(outcome, "applied");
+      const row = yield* plane.run("run-1");
+      assert.ok(Option.isSome(row));
+      assert.strictEqual(row.value.lastSeenAt, 55);
+      assert.strictEqual(row.value.feedCursor, 5);
+      assert.strictEqual(yield* plane.traceCount("run-1"), 0);
+    }),
+  );
+
   it.effect("a replay at or below the cursor writes nothing", () =>
     Effect.gen(function* () {
       const plane = yield* ControlPlane;

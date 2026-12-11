@@ -27,6 +27,8 @@ export interface ChildGraph {
   readonly frame: BootstrapFrame;
   readonly runtime: SessionRuntime;
   readonly context: Context.Context<SessionGraph>;
+  /** How often this child publishes a heartbeat. */
+  readonly heartbeatMs: number;
 }
 
 /** The seam that opens the run store and builds the child graph. */
@@ -108,6 +110,10 @@ export const bootstrap = (
       Effect.tapError(() => handle.release),
       Effect.orElseSucceed(() => undefined),
     );
+
+    // The heartbeat starts after readiness and stops at the terminal state: it is
+    // the only liveness signal the supervisor has.
+    yield* Effect.forkScoped(graph.feed.heartbeat(graph.heartbeatMs).pipe(Effect.ignore));
 
     return { frame, lock: handle, graph };
   });

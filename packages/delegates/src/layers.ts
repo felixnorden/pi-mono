@@ -573,6 +573,7 @@ const childGraphBuilder = (
     Effect.gen(function* () {
       const link = yield* ChildLink;
       const now = yield* ClockService;
+      const delegates = readDelegatesConfig(invocation.agentDir);
       const feed = yield* makeFeed({
         link,
         runId: invocation.runId,
@@ -597,7 +598,7 @@ const childGraphBuilder = (
               agentDir: invocation.agentDir,
             },
             models: resolved.success,
-            config: readDelegatesConfig(invocation.agentDir),
+            config: delegates,
             catalogue: createCatalogue([frame.plan.definition]),
             host: () => ({
               model: {
@@ -625,6 +626,7 @@ const childGraphBuilder = (
             frame,
             context,
             runtime: Context.get(context, SessionRuntimeTag),
+            heartbeatMs: delegates.process.heartbeatMs,
           };
         }),
       });

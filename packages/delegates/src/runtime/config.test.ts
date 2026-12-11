@@ -72,3 +72,33 @@ it("an unusable caps value falls back with one diagnostic", () => {
   assert.ok(EffectString.includes(details, "caps.maxTurns"), details);
   assert.ok(EffectString.includes(details, "defaults.maxTurns"), details);
 });
+
+it("the heartbeat interval comes from config when config names a value", () => {
+  const named = readDelegatesConfig("/agent", () => jsonText({ process: { heartbeatMs: 1_000 } }));
+  assert.strictEqual(named.process.heartbeatMs, 1_000);
+
+  const malformed = readDelegatesConfig("/agent", () =>
+    jsonText({ process: { heartbeatMs: "fast" } }),
+  );
+  assert.strictEqual(malformed.process.heartbeatMs, DEFAULTS.process.heartbeatMs);
+  const invalid = EffectArray.filter(
+    malformed.diagnostics,
+    (entry) => entry.code === "config.invalid_value",
+  );
+  assert.strictEqual(invalid.length, 1);
+  assert.ok(EffectString.includes(invalid[0]?.detail ?? "", "process.heartbeatMs"));
+});
+
+it("the idle window comes from config when config names a value", () => {
+  const named = readDelegatesConfig("/agent", () => jsonText({ process: { idleMs: 30_000 } }));
+  assert.strictEqual(named.process.idleMs, 30_000);
+
+  const malformed = readDelegatesConfig("/agent", () => jsonText({ process: { idleMs: 0 } }));
+  assert.strictEqual(malformed.process.idleMs, DEFAULTS.process.idleMs);
+  const invalid = EffectArray.filter(
+    malformed.diagnostics,
+    (entry) => entry.code === "config.invalid_value",
+  );
+  assert.strictEqual(invalid.length, 1);
+  assert.ok(EffectString.includes(invalid[0]?.detail ?? "", "process.idleMs"));
+});

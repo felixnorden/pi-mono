@@ -18,12 +18,16 @@ export interface DelegatesConfig {
   /** The one ceiling every resolved budget is clamped to. */
   readonly maxTurnsCeiling: number;
   readonly launchWaitMs: number;
-  /** The process boundary's timings: spawn, handshake and the feed's depth. */
+  /** The process boundary's timings: spawn, handshake, the feed's depth and the heartbeat. */
   readonly process: {
     readonly spawnTimeoutMs: number;
     readonly handshakeTimeoutMs: number;
     readonly feedDepth: number;
     readonly controlAckTimeoutMs: number;
+    /** How often the child publishes a heartbeat. */
+    readonly heartbeatMs: number;
+    /** The idle window a run may go without a heartbeat before it is unreachable. */
+    readonly idleMs: number;
   };
   readonly diagnostics: readonly ConfigDiagnostic[];
 }
@@ -40,6 +44,8 @@ export const DEFAULTS: Omit<DelegatesConfig, "diagnostics"> = {
     handshakeTimeoutMs: 5_000,
     feedDepth: 512,
     controlAckTimeoutMs: 10_000,
+    heartbeatMs: 5_000,
+    idleMs: 600_000,
   },
 };
 
@@ -122,6 +128,8 @@ export const readDelegatesConfig = (
         DEFAULTS.process.controlAckTimeoutMs,
         "process.controlAckTimeoutMs",
       ),
+      heartbeatMs: pick(process.heartbeatMs, DEFAULTS.process.heartbeatMs, "process.heartbeatMs"),
+      idleMs: pick(process.idleMs, DEFAULTS.process.idleMs, "process.idleMs"),
     },
     diagnostics,
   };

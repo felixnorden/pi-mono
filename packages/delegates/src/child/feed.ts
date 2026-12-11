@@ -1,5 +1,5 @@
-import { Array as EffectArray, Effect, PubSub, Ref, Schema, Stream } from "effect";
-import type { RunLifecycle } from "../control/schema.ts";
+import { Array as EffectArray, Duration, Effect, PubSub, Ref, Schema, Stream } from "effect";
+import { isTerminalLifecycle, type RunLifecycle } from "../control/schema.ts";
 import type { ChildLink, LinkClosed } from "../runtime/link.ts";
 import type { LogSink } from "../runtime/log.ts";
 import type { PublishedRecord } from "../transport/contract.ts";
@@ -19,6 +19,8 @@ export interface ChildFeed {
   ) => Effect.Effect<void, LinkClosed | FeedFull>;
   /** Publish one store commit's record; the order is the commit order. */
   readonly publish: (record: PublishedRecord) => Effect.Effect<void, LinkClosed | FeedFull>;
+  /** Publish a heartbeat every `intervalMs` on the Clock while the run is live. */
+  readonly heartbeat: (intervalMs: number) => Effect.Effect<void, LinkClosed | FeedFull>;
   /** Replay buffered records after `from`, then follow the live ones. */
   readonly stream: (from: number) => Stream.Stream<PublishedRecord>;
 }
@@ -43,6 +45,8 @@ export const makeFeed = (options: {
   Effect.gen(function* () {
     const sequence = yield* Ref.make(0);
     const buffer = yield* Ref.make<readonly PublishedRecord[]>([]);
+    /** A heartbeat is the only liveness signal, and a terminal state ends it. */
+    const alive = yield* Ref.make(true);
     const live = yield* PubSub.unbounded<PublishedRecord>();
     const depth = options.feedDepth ?? DEFAULT_FEED_DEPTH;
 
@@ -53,6 +57,9 @@ export const makeFeed = (options: {
         return yield* FeedFull.make({ sequence: record.sequence });
       }
       yield* Ref.update(buffer, (rows) => [...rows, record]);
+      if (record.kind === "state" && isTerminalLifecycle(record.status)) {
+        yield* Ref.set(alive, false);
+      }
       yield* PubSub.publish(live, record);
       yield* options.link.publish({
         runId: options.runId,
@@ -90,6 +97,24 @@ export const makeFeed = (options: {
       });
     });
 
+    const beat = Effect.gen(function* () {
+      if (!(yield* Ref.get(alive))) return;
+      const next = yield* Ref.updateAndGet(sequence, (current) => current + 1);
+      yield* publishRecord({
+        kind: "heartbeat",
+        runId: options.runId,
+        sequence: next,
+        at: options.now(),
+      });
+    });
+
+    const heartbeat = Effect.fn("ChildFeed.heartbeat")(function* (intervalMs: number) {
+      while (yield* Ref.get(alive)) {
+        yield* Effect.sleep(Duration.millis(intervalMs));
+        yield* beat;
+      }
+    });
+
     const stream = (from: number): Stream.Stream<PublishedRecord> =>
       Stream.unwrap(
         Effect.gen(function* () {
@@ -104,5 +129,5 @@ export const makeFeed = (options: {
         }),
       );
 
-    return { publishState, publishControlApplied, publish, stream };
+    return { publishState, publishControlApplied, publish, heartbeat, stream };
   });
