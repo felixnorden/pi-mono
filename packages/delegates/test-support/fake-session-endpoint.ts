@@ -1,6 +1,11 @@
 /* oxlint-disable effecttsgo/prefer-effect-array -- a fake serves a plain script; the Effect-native form adds no coverage */
 import { Effect, Result, Stream } from "effect";
-import type { BootstrapFrame, ControlMessage } from "../src/transport/contract.ts";
+import type {
+  BootstrapFrame,
+  ControlMessage,
+  Refusal,
+  SiblingLaunch,
+} from "../src/transport/contract.ts";
 import {
   FrameRefused,
   LinkClosed,
@@ -14,6 +19,10 @@ export interface EndpointScript {
   readonly messages?: readonly ControlMessage[];
   /** Refuse the identity instead of answering, to prove a stale child is refused. */
   readonly refuse?: boolean;
+  /** The supervisor's answer to a sibling launch; absent refuses it as a non-workflow caller. */
+  readonly launch?: (
+    sibling: SiblingLaunch,
+  ) => Effect.Effect<Result.Result<string, Refusal>, LinkClosed>;
 }
 
 export interface EndpointCall {
@@ -62,6 +71,7 @@ export const fakeSessionEndpoint = (script: EndpointScript): SessionEndpointFake
     },
     launchRun: (sibling) => {
       calls.push({ method: "launchRun", payload: sibling });
+      if (script.launch !== undefined) return script.launch(sibling);
       return closed
         ? Effect.fail(LinkClosed.make({ socketPath }))
         : Effect.succeed(Result.fail({ code: "not_workflow", detail: "not a workflow run" }));

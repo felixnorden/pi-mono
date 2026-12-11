@@ -33,6 +33,9 @@ export class FrameRefused extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("FrameRefused", { detail: Schema.String }) {}
 
+/** A sibling launch as the workflow asks for it: the link adds its own run id and token. */
+export type SiblingRequest = Omit<SiblingLaunch, "runId" | "token">;
+
 /** The transport a link is built on; the production one is the RPC client, the test one a fake. */
 export interface LinkOps {
   readonly bootstrap: (
@@ -67,8 +70,11 @@ const make = Effect.fnUntraced(function* (
   ops: LinkOps,
   socketPath: string,
   handshakeTimeoutMs: number,
+  seeded?: SpawnIdentity,
 ) {
-  const identity = yield* Ref.make<Option.Option<SpawnIdentity>>(Option.none());
+  const identity = yield* Ref.make<Option.Option<SpawnIdentity>>(
+    seeded === undefined ? Option.none() : Option.some(seeded),
+  );
   const closed = (): LinkClosed => LinkClosed.make({ socketPath });
 
   const bootstrap = Effect.fn("ChildLink.bootstrap")(function* (invocation: SpawnInvocation) {
@@ -100,8 +106,13 @@ const make = Effect.fnUntraced(function* (
     return outcome.success;
   });
 
-  const launchRun = Effect.fn("ChildLink.launchRun")(function* (sibling: SiblingLaunch) {
-    return yield* ops.launchRun(sibling).pipe(Effect.mapError(() => closed()));
+  // The identity is the link's own: the caller names what it wants, never its token.
+  const launchRun = Effect.fn("ChildLink.launchRun")(function* (sibling: SiblingRequest) {
+    const spawn = yield* Ref.get(identity);
+    if (Option.isNone(spawn)) return yield* closed();
+    return yield* ops
+      .launchRun({ ...sibling, runId: spawn.value.runId, token: spawn.value.token })
+      .pipe(Effect.mapError(() => closed()));
   });
 
   const subscribe = (from: number): Stream.Stream<ControlMessage, LinkClosed> =>
@@ -150,7 +161,7 @@ export class ChildLink extends Context.Service<
     ) => Effect.Effect<BootstrapFrame, LinkClosed | FrameRefused>;
     readonly publish: (batch: PublishBatch) => Effect.Effect<PublishAck, LinkClosed>;
     readonly launchRun: (
-      sibling: SiblingLaunch,
+      sibling: SiblingRequest,
     ) => Effect.Effect<Result.Result<string, Refusal>, LinkClosed>;
     readonly subscribe: (from: number) => Stream.Stream<ControlMessage, LinkClosed>;
   }
@@ -189,7 +200,12 @@ export class ChildLink extends Context.Service<
   /** The link's behaviour over a fake endpoint, which answers from a script. */
   static layerTest(
     endpoint: SessionEndpointFake,
-    options: { readonly socketPath?: string; readonly handshakeTimeoutMs?: number } = {},
+    options: {
+      readonly socketPath?: string;
+      readonly handshakeTimeoutMs?: number;
+      /** The identity a bootstrap would have recorded, for a graph that launches without booting. */
+      readonly identity?: SpawnIdentity;
+    } = {},
   ): Layer.Layer<ChildLink> {
     return Layer.effect(
       ChildLink,
@@ -204,6 +220,7 @@ export class ChildLink extends Context.Service<
           },
           options.socketPath ?? "test",
           options.handshakeTimeoutMs ?? 5_000,
+          options.identity,
         );
         return ChildLink.of(service);
       }),

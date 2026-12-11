@@ -693,8 +693,11 @@ const childGraphBuilder = (
             catch: () => BootFailed.make({ detail: "store open failed", exitCode: 1 }),
           });
           const current = Ref.makeUnsafe<HandleAccessor | undefined>(undefined);
+          // The child's one link is provided by name: a workflow script's launch crosses it.
           const context = yield* Layer.build(
-            makeSessionGraph(config, current, makeSessionSeams(config, { storage })),
+            makeSessionGraph(config, current, makeSessionSeams(config, { storage })).pipe(
+              Layer.provideMerge(Layer.succeed(ChildLink, link)),
+            ),
           ).pipe(
             Effect.mapError(() => BootFailed.make({ detail: "graph open failed", exitCode: 1 })),
           );

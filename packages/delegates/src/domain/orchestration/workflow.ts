@@ -16,12 +16,15 @@ import {
   Context as EffectContext,
   Effect,
   Layer,
+  Match,
+  Option,
   Ref,
   Result,
   Schema,
-  Option,
 } from "effect";
 import type { HandleAccessor } from "../../runtime/handle.ts";
+import { ChildLink, type SiblingRequest } from "../../runtime/link.ts";
+import { settleKey, SettleSignal, waitForSettle } from "../../child/settle.ts";
 import { SessionRuntimeTag } from "../../runtime/session-tag.ts";
 import type { SessionRuntime } from "../../runtime/session.ts";
 import { DurableHarness } from "../../runtime/harness.ts";
@@ -29,7 +32,13 @@ import { CommitService } from "../../runtime/commit.ts";
 import { type HarnessClosed, type HarnessFailure, requestId } from "../../runtime/bridge.ts";
 import { DefinitionNotFound, type AgentDefinition } from "../definitions.ts";
 import { RUN_TOOL_NAMES, RUNS_EXTENSION } from "../names.ts";
-import { resolverFor, RunDoc, RunIndexDoc, type RunMetadata } from "../run-records.ts";
+import {
+  resolverFor,
+  RunDoc,
+  RunIndexDoc,
+  type RunMetadata,
+  type RunResult,
+} from "../run-records.ts";
 import { bindToolkit, ToolkitDoc } from "../toolkit.ts";
 import { statusOf, viewRun, viewSession, LaneView, RunStatus } from "../view.ts";
 import { taskId as toTaskId } from "../ids.ts";
@@ -50,6 +59,11 @@ export const ChildOutcome = Schema.Struct({
 export type ChildOutcome = typeof ChildOutcome.Type;
 
 export const ChildOutcomes = Schema.Struct({ runs: Schema.Array(ChildOutcome) });
+
+/** What one scripted launch answers: the settled child, or the park that waits for its settle. */
+export type LaunchOutcome =
+  | { readonly kind: "settled"; readonly outcome: ChildOutcome }
+  | { readonly kind: "pending"; readonly key: string; readonly until: number };
 
 export const StatusEntry = Schema.Struct({
   run: Schema.String,
@@ -159,7 +173,7 @@ export class WorkflowService extends EffectContext.Service<
       args: typeof LaunchArgs.Type,
       api: ToolExecutionApi,
       context: Context,
-    ): Effect.Effect<ChildOutcome, WorkflowError>;
+    ): Effect.Effect<LaunchOutcome, WorkflowError>;
     launchMany(
       args: typeof ManyArgs.Type,
       api: ToolExecutionApi,
@@ -200,7 +214,9 @@ export class WorkflowService extends EffectContext.Service<
       // call, so the service's own type stays its purpose and not its dependencies.
       const harness = yield* DurableHarness;
       const commit = yield* CommitService;
-      return WorkflowService.of(workflowMethods(runtime, { harness, commit }));
+      // A child process holds the one link to the supervisor; an in-process graph holds none.
+      const link = yield* Effect.serviceOption(ChildLink);
+      return WorkflowService.of(workflowMethods(runtime, { harness, commit, link }));
     }),
   );
 }
@@ -209,6 +225,8 @@ export class WorkflowService extends EffectContext.Service<
 type WorkflowServices = {
   readonly harness: DurableHarness["Service"];
   readonly commit: CommitService["Service"];
+  /** The supervisor link a child process holds; absent in an in-process graph. */
+  readonly link: Option.Option<ChildLink["Service"]>;
 };
 
 /** One call's effect, with the two services the layer resolved for it. */
@@ -334,13 +352,96 @@ const ownerConversation = Effect.fnUntraced(function* (
   return owner.conversationId;
 });
 
-const launchChild = Effect.fnUntraced(function* (
+/** The run status a settled outcome reads as. */
+const statusOfResult = (result: RunResult): RunStatus =>
+  Match.value(result).pipe(
+    Match.discriminators("status")({
+      answered: () => "answered" as const,
+      failed: () => "failed" as const,
+      denied: () => "denied" as const,
+      stopped: () => "stopped" as const,
+    }),
+    Match.exhaustive,
+  );
+
+/** One settled sibling, as the script's `launch` reads it: no store of its own is opened. */
+const outcomeOfSettle = (runId: string, result: RunResult): ChildOutcome => ({
+  run: runId,
+  answer: result.status === "answered" ? result.answer : "",
+  status: statusOfResult(result),
+});
+
+/** A link refusal is the script's own refusal: the sibling never started. */
+const refusedSibling = (detail: string): WorkflowRefused =>
+  WorkflowRefused.make({ reason: "not-running", message: detail });
+
+/**
+ * The supervisor mints the sibling, and the script waits for its settle. The
+ * launch is memoised by the call, so a replay after a park never starts a second
+ * child; the settle arrives as a control message the child commits as a signal.
+ */
+const launchUpward = Effect.fnUntraced(function* (
   runtime: SessionRuntime,
   args: typeof LaunchArgs.Type,
   api: ToolExecutionApi,
   context: Context,
+  toolkit: WorkflowToolkit,
+  link: ChildLink["Service"],
+): Effect.fn.Return<LaunchOutcome, WorkflowError, DurableHarness | CommitService> {
+  const memoName = `launch.sibling.${api.callId}`;
+  const known = yield* step(() => api.memo<string>(memoName, context));
+  let runId = known;
+  if (runId === undefined) {
+    const request: SiblingRequest = {
+      request: {
+        kind: "single",
+        agent: args.agent,
+        task: args.task,
+        ...(args.maxTurns === undefined ? {} : { maxTurns: args.maxTurns }),
+        ...(args.execution === undefined ? {} : { execution: args.execution }),
+      },
+      host: runtime.host(),
+    };
+    const answer = yield* link
+      .launchRun(request)
+      .pipe(
+        Effect.mapError((failure) =>
+          refusedSibling(
+            `Run ${toolkit.runId} could not reach the supervisor to launch a sibling (${failure._tag}).`,
+          ),
+        ),
+      );
+    if (Result.isFailure(answer)) return yield* refusedSibling(answer.failure.detail);
+    // The durable winner is the id every replay reads, so one call starts one child.
+    runId = yield* step(() => api.memo(memoName, answer.success, context));
+  }
+  // A detached launch answers the run id, the opening status and an empty answer.
+  if (args.execution === "detached") {
+    return {
+      kind: "settled" as const,
+      outcome: { run: runId, answer: "", status: "queued" as const },
+    };
+  }
+  const until = yield* step(() =>
+    api.memo(`settle.deadline.${api.callId}`, api.now() + DAY_MS, context),
+  );
+  const settled = yield* waitForSettle(runtime, {
+    siblingRunId: runId,
+    taskId: api.taskId,
+  }).pipe(Effect.orDie);
+  return Option.match(settled, {
+    onNone: () => ({ kind: "pending" as const, key: settleKey(runId), until }),
+    onSome: (outcome) => ({ kind: "settled" as const, outcome: outcomeOfSettle(runId, outcome) }),
+  });
+});
+
+const launchLocal = Effect.fnUntraced(function* (
+  runtime: SessionRuntime,
+  args: typeof LaunchArgs.Type,
+  api: ToolExecutionApi,
+  context: Context,
+  toolkit: WorkflowToolkit,
 ): Effect.fn.Return<ChildOutcome, WorkflowError, DurableHarness | CommitService> {
-  const toolkit = yield* toolkitOf(api, context);
   const parent = yield* workflowDocOf(toolkit.runId);
   const plan = yield* planChild(runtime, api, args.agent, args.task);
   const lane = args.lane ?? parent.lane;
@@ -395,6 +496,28 @@ const launchChild = Effect.fnUntraced(function* (
   }
   yield* step(() => api.waitForTask(toTaskId(claimed.taskId), context));
   return yield* childOutcome(runtime, claimed.runId);
+});
+
+/**
+ * One scripted launch. A graph that holds the supervisor link mints the sibling
+ * upward and waits for its settle; a graph without one (the in-process host and
+ * its fixtures) claims the child in this store and waits on its task.
+ */
+const launchChild = Effect.fnUntraced(function* (
+  runtime: SessionRuntime,
+  args: typeof LaunchArgs.Type,
+  api: ToolExecutionApi,
+  context: Context,
+  link: Option.Option<ChildLink["Service"]>,
+): Effect.fn.Return<LaunchOutcome, WorkflowError, DurableHarness | CommitService> {
+  const toolkit = yield* toolkitOf(api, context);
+  if (Option.isSome(link)) {
+    return yield* launchUpward(runtime, args, api, context, toolkit, link.value);
+  }
+  return {
+    kind: "settled" as const,
+    outcome: yield* launchLocal(runtime, args, api, context, toolkit),
+  };
 });
 
 const laneView = Effect.fnUntraced(function* (
@@ -552,7 +675,8 @@ const workflowMethods = (
   runtime: SessionRuntime,
   services: WorkflowServices,
 ): WorkflowService["Service"] => ({
-  launch: (args, api, context) => withServices(launchChild(runtime, args, api, context), services),
+  launch: (args, api, context) =>
+    withServices(launchChild(runtime, args, api, context, services.link), services),
   launchMany: (args, api, context) =>
     withServices(launchManyOf(runtime, args, api, context), services),
   lane: (args) => withServices(laneView(runtime, args.name), services),
@@ -659,11 +783,22 @@ export const runTools = (
       "string and the opening status without waiting.",
     parameters: declared(LaunchArgs),
     output: declared(ChildOutcome),
-    execute: (args, api, context) =>
-      settle(
+    execute: async (args, api, context) => {
+      const settled = await settleOutcome(
         call(current, (service) => service.launch(args, api, context)),
-        (value) => value,
-      ),
+      );
+      if (Result.isFailure(settled)) return settled.failure;
+      const value = settled.success;
+      // A sibling that has not settled parks the task on the run's own signal.
+      return value.kind === "pending"
+        ? {
+            kind: "sleep",
+            checkpoint: { args: jsonOf(args) },
+            signals: [SettleSignal.key(value.key)],
+            until: value.until,
+          }
+        : { structuredOutput: jsonOf(value.outcome) };
+    },
   }),
   runTool({
     name: "launch_many",

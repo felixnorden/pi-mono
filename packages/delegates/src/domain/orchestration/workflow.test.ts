@@ -15,7 +15,9 @@ import {
   Layer,
   Option,
   Order,
+  Redacted,
   Ref,
+  Result,
   Schema,
   String as EffectString,
 } from "effect";
@@ -48,6 +50,10 @@ import {
   type WorkflowError,
 } from "./workflow.ts";
 import { openTestSession, runIn, type TestSession } from "../../../test-support/seams.ts";
+import { fakeSessionEndpoint } from "../../../test-support/fake-session-endpoint.ts";
+import { ChildLink } from "../../runtime/link.ts";
+import type { BootstrapFrame, SpawnIdentity } from "../../transport/contract.ts";
+import { deliverSettle, SettleDoc, settleKey, type SettleRecord } from "../../child/settle.ts";
 import { failingCommitHarness } from "../../../test-support/counting-runtime.ts";
 import type { HandleAccessor } from "../../runtime/handle.ts";
 
@@ -1554,3 +1560,127 @@ it("the script tool descriptions state the detached answer", () => {
     assert.ok(EffectString.includes(description, "empty"), description);
   }
 });
+
+/** A frame the link answers with; the upward launch path never reads it. */
+const bootstrapFrame = (): BootstrapFrame => ({
+  plan: {
+    request: { kind: "single", agent: "scout", task: "inspect" },
+    definition: {
+      name: "scout",
+      role: "explorer",
+      prompt: { role: "explore" },
+      tools: ["read"],
+      extensions: [],
+      approval: { gates: [] },
+    },
+    toolkit: {
+      definition: "scout",
+      runId: "run-1",
+      runTaskId: 1,
+      childRunId: "run-1",
+      approval: { gates: [] },
+      skills: [],
+    },
+    maxTurns: 40,
+    prompt: "inspect",
+  },
+  provider: { provider: "demo", model: "demo-model", apiKey: Redacted.make("sk-live-SECRET") },
+  resumeFrom: 0,
+  lastAppliedControl: 0,
+});
+
+const linkIdentity: SpawnIdentity = {
+  version: 1,
+  runId: "run-1",
+  sessionId: "s-1",
+  token: "token-1",
+  cwd: "/tmp/project",
+  storePath: "/tmp/runs/run-1.sqlite",
+  lockPath: "/tmp/runs/run-1.sqlite.lock",
+};
+
+/** The supervisor stand-in: the link answers each launch with one minted run id. */
+const linkOverlay = (runIds: readonly string[]): GraphOverlay => {
+  let launched = 0;
+  const endpoint = fakeSessionEndpoint({
+    frame: bootstrapFrame(),
+    launch: () => {
+      const runId = runIds[launched] ?? `run-sibling-${launched + 1}`;
+      launched += 1;
+      return Effect.succeed(Result.succeed(runId));
+    },
+  });
+  return {
+    workflow: WorkflowService.layer.pipe(
+      Layer.provide(ChildLink.layerTest(endpoint, { identity: linkIdentity })),
+    ),
+  };
+};
+
+/** The parked-task record for one sibling, read through the session's own graph. */
+const settleDoc = (
+  session: TestSession,
+  runId: string,
+): Promise<Readonly<SettleRecord> | undefined> =>
+  runIn(
+    session,
+    Effect.flatMap(DurableHarness, (harness) => harness.snapshot(SettleDoc, settleKey(runId))),
+  );
+
+const delivered = (session: TestSession, runId: string, answer: string) =>
+  runIn(
+    session,
+    deliverSettle({ runId, sequence: 9, outcome: { status: "answered", answer } }, session),
+  );
+
+it("the script's launch resumes when its sibling child settles", async () => {
+  const script =
+    'const a = await tools.launch({ agent: "scout", task: "a" }); ' +
+    'return [a.run, a.answer, a.status].join("|");';
+  const runtime = await open({
+    source: scriptedSource(script, (task) => `answer ${task}`),
+    overlay: linkOverlay(["run-sibling-1"]),
+  });
+  try {
+    const launched = runIn(
+      runtime,
+      launch({ kind: "workflow", agent: "composer", script }, deps(runtime)),
+    );
+    // The script parks on the sibling's run id; the settle then arrives as a control message would.
+    await waitFor(async () => {
+      const doc = await settleDoc(runtime, "run-sibling-1");
+      return doc !== undefined && doc.taskIds.length > 0 ? doc : undefined;
+    });
+    await delivered(runtime, "run-sibling-1", "alpha");
+
+    const result = await launched;
+    assert.strictEqual(result.view.status, "answered", result.view.diagnostic ?? "");
+    assert.match(result.view.answer ?? "", /run-sibling-1\|alpha\|answered/);
+  } finally {
+    await runtime.close();
+  }
+}, 60_000);
+
+it("the launch resumes from the plane when the settle arrived before the waiter", async () => {
+  const script = 'const a = await tools.launch({ agent: "scout", task: "b" }); return a.answer;';
+  const runtime = await open({
+    source: scriptedSource(script, (task) => `answer ${task}`),
+    overlay: linkOverlay(["run-sibling-2"]),
+  });
+  try {
+    // The settle landed before the script asked, so the wait answers from the document.
+    await delivered(runtime, "run-sibling-2", "beta");
+
+    const result = await runIn(
+      runtime,
+      launch({ kind: "workflow", agent: "composer", script }, deps(runtime)),
+    );
+
+    assert.strictEqual(result.view.status, "answered", result.view.diagnostic ?? "");
+    assert.match(result.view.answer ?? "", /beta/);
+    const doc = await settleDoc(runtime, "run-sibling-2");
+    assert.deepStrictEqual(doc?.taskIds, [], "the waiter never parked");
+  } finally {
+    await runtime.close();
+  }
+}, 60_000);
