@@ -28,10 +28,17 @@ marker and the orphan registry; a published heartbeat folds into the run row's
 `last_seen_at` and never into a trace row, and three missed beats reap an idle
 child, which a later action resumes from the recorded store.
 
+The resolved launch plan is persisted with the claim, in the control plane and
+without the provider credential, so a restarted supervisor can answer a child's
+bootstrap: a run resumes from its own store instead of stalling because the plan
+lived only in memory. Expiry is the supervisor's: an overdue gate or request is
+marked expired at open and after a run reaches terminal.
+
 Two config groups are new and are the supervisor's: `process` (`heartbeatMs`,
-`controlAckTimeoutMs`, `idleMs`, `handshakeTimeoutMs`, `spawnTimeoutMs`,
-`feedDepth`, `logMaxBytes`) and `retention` (`windowMs`). A child reads the file
-for its launch defaults and takes no part in those decisions.
+`controlAckTimeoutMs`, `idleMs` as the cap on the missed-beat window,
+`handshakeTimeoutMs`, `spawnTimeoutMs` as the cold-start gate's budget,
+`feedDepth`) and `retention` (`windowMs`). A child reads the file for its launch
+defaults and takes no part in those decisions.
 
 ### Deployment note
 

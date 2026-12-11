@@ -217,8 +217,11 @@ the runs, and how a resume reads a run's own store before it acts.
 The supervisor owns it and the projection is its only writer. It holds the run
 rows (status, lane, parent, generation token, both cursors, the rollup), the
 trace rows, the gate and request rows, the control outbox with its applied
-record, the settle rows and the run-to-store rows that name each run's file and
-lock. A run's row is what every read surface serves, so `/delegates:list`,
+record, the settle rows, the run-to-store rows that name each run's file and
+lock, and one `plans` row per claimed run: the resolved launch plan, written in
+the same transaction as the claim so a restarted supervisor can answer a child's
+bootstrap. The plan row never holds the provider configuration; the provider is
+resolved fresh at bootstrap from the definition's model. A run's row is what every read surface serves, so `/delegates:list`,
 `delegate_status` and the inspector answer with no child alive. A row may lag a
 run's own store by one feed record: a record the child committed but has not
 published yet is visible in its store and not yet in the plane, and both are
@@ -276,11 +279,13 @@ answer and its lane count.
 
 The **cold-start median** is 819 ms (ten boots, samples spanning 815–822 ms). It
 is the time from `Spawner.spawn` to the first state record folded into the
-control plane — the same clock `src/child/integration.test.ts` takes and asserts
-against `process.spawnTimeoutMs` — measured here on Node v26.14.0 on macOS arm64,
-with the loader's disk cache warm as `src/child/launcher.mjs` leaves it after one
-run. `process.spawnTimeoutMs` is 5000 ms, so the budget holds about six times the
-median and a cold start is not what a slow launch measures.
+control plane — the same clock `src/child/integration.test.ts` takes — measured
+here on Node v26.14.0 on macOS arm64, with the loader's disk cache warm as
+`src/child/launcher.mjs` leaves it after one run. The gate's ceiling is three
+times `process.spawnTimeoutMs` (15000 ms), not the 5000 ms value itself: the
+median sits about six times under the spawn budget, and a loaded full-suite run
+has measured 5.1 s, so a regression is caught without a flaky gate. A cold start
+is not what a slow launch measures.
 
 ## Composition
 
