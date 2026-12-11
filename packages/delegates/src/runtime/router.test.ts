@@ -11,11 +11,14 @@ import { childrenRecorder, Children } from "./children.ts";
 import { ClockService } from "./clock.ts";
 import { LogSinkService, type LogSink } from "./log.ts";
 import { ControlOutbox, type ControlDraft } from "./outbox.ts";
+import { ReadOnlyReader } from "./reader.ts";
 import { RunRouter } from "./router.ts";
 import { LaunchCatalog } from "./session-server.ts";
 import type { HostDefaults } from "../domain/orchestration/launch.ts";
 import type { ProviderConfiguration } from "../transport/contract.ts";
 import { layerKit } from "../../test-support/layer-kit.ts";
+import { join, makeTempDir } from "../../test-support/platform.ts";
+import { createRunStore } from "../../test-support/run-store.ts";
 
 const log: LogSink = { write: () => {} };
 const host: HostDefaults = {
@@ -78,6 +81,7 @@ const router = RunRouter.layer({
 
 const base = Layer.mergeAll(
   ControlPlane.layerTest(),
+  ReadOnlyReader.layer,
   Children.layerTest(children),
   ControlOutbox.layerTest({
     enqueue: (draft) => {
@@ -321,10 +325,16 @@ perTest("act", (it) => {
           updatedAt: 1,
           generation: "gen-1",
         });
+        // The resume reads the recorded store first, so it has to exist and be readable.
+        const storePath = join(
+          yield* Effect.promise(() => makeTempDir("delegates-router-")),
+          "run-live.sqlite",
+        );
+        yield* Effect.promise(() => createRunStore(storePath));
         yield* plane.upsertStore({
           runId: "run-live",
-          storePath: "/sessions/s/runs/run-live.sqlite",
-          lockPath: "/sessions/s/runs/run-live.lock",
+          storePath,
+          lockPath: `${storePath}.lock`,
           generation: "gen-1",
         });
 
@@ -341,6 +351,12 @@ perTest("act", (it) => {
 perTest("act decisions", (it) => {
   const parkedRun = Effect.fnUntraced(function* (runId: string) {
     const plane = yield* ControlPlane;
+    // An accepted decision resumes from the recorded store, so it has to be readable.
+    const storePath = join(
+      yield* Effect.promise(() => makeTempDir("delegates-router-")),
+      `${runId}.sqlite`,
+    );
+    yield* Effect.promise(() => createRunStore(storePath));
     yield* plane.upsertRun({
       runId,
       sessionId: identity.sessionId,
@@ -357,8 +373,8 @@ perTest("act decisions", (it) => {
     });
     yield* plane.upsertStore({
       runId,
-      storePath: `/sessions/s/runs/${runId}.sqlite`,
-      lockPath: `/sessions/s/runs/${runId}.lock`,
+      storePath,
+      lockPath: `${storePath}.lock`,
       generation: "gen-1",
     });
   });

@@ -16,6 +16,7 @@ import type { SkillsCatalogue } from "../domain/skills.ts";
 import type { McpPresence } from "./mcp.ts";
 import { isTerminalLifecycle, type RunRow } from "../control/schema.ts";
 import { ControlPlane } from "../control/plane.ts";
+import { ReadOnlyReader } from "./reader.ts";
 import { ControlOutbox, type ControlDraft, type ControlId } from "./outbox.ts";
 import { AdmissionService } from "./admission-service.ts";
 import { Children } from "./children.ts";
@@ -126,6 +127,7 @@ export class RunRouter extends Context.Service<
     RunRouter,
     never,
     | ControlPlane
+    | ReadOnlyReader
     | Children
     | ControlOutbox
     | AdmissionService
@@ -137,6 +139,7 @@ export class RunRouter extends Context.Service<
       RunRouter,
       Effect.gen(function* () {
         const plane = yield* ControlPlane;
+        const reader = yield* ReadOnlyReader;
         const children = yield* Children;
         const outbox = yield* ControlOutbox;
         const admission = yield* AdmissionService;
@@ -266,6 +269,16 @@ export class RunRouter extends Context.Service<
           if (!isTerminalLifecycle(row.value.status)) {
             const live = yield* children.live(runId);
             if (!live) {
+              // Resuming reads the recorded store first, through the reader: a
+              // store this build cannot read is a refusal, not a spawn.
+              const readable = yield* Effect.isSuccess(
+                reader.readStoredRun(store.value.storePath, (read) => read.inspect),
+              );
+              if (!readable) {
+                return Result.fail(
+                  refusal("no_store", `The recorded store for run ${runId} is not readable.`),
+                );
+              }
               const identity: SpawnIdentity = {
                 version: 1,
                 runId,
