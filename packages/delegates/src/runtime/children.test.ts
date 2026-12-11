@@ -73,6 +73,7 @@ const built = Layer.unwrap(
         cwd: "/tmp/project",
         runStoreDir: dir,
         handshakeTimeoutMs: DEFAULTS.process.handshakeTimeoutMs,
+        heartbeatMs: DEFAULTS.process.heartbeatMs,
         processes,
         log,
       });
@@ -115,6 +116,44 @@ const claimRow = (runId: string, at: number) =>
             appliedControl: 0,
             createdAt: at,
             updatedAt: at,
+          });
+          yield* tx.upsertStore({
+            runId,
+            storePath: identity(runId).storePath,
+            lockPath: identity(runId).lockPath,
+            generation: "gen-1",
+          });
+        }),
+      )
+      .pipe(Effect.orDie),
+  );
+
+/** A run row plus its recorded store, as the supervisor's fold and claim leave it. */
+const seedRow = (
+  runId: string,
+  at: number,
+  status: "running" | "parked" = "running",
+  reapReason?: string,
+) =>
+  Effect.flatMap(ControlPlane, (plane) =>
+    plane
+      .transaction((tx) =>
+        Effect.gen(function* () {
+          yield* tx.upsertRun({
+            runId,
+            sessionId: "s-1",
+            lane: "default",
+            definition: "scout",
+            mode: "single",
+            execution: "wait",
+            status,
+            generation: "gen-1",
+            feedCursor: 1,
+            appliedControl: 0,
+            createdAt: at,
+            updatedAt: at,
+            lastSeenAt: at,
+            ...(reapReason === undefined ? {} : { reapReason }),
           });
           yield* tx.upsertStore({
             runId,
@@ -342,5 +381,115 @@ perTest("the orphan sweep", (it) => {
           ["child.spawned", "child.respawned", "child.reaped", "child.handshake_timeout"],
         );
       }),
+  );
+});
+
+perTest("the idle reap", (it) => {
+  it.effect("a fresh heartbeat keeps the child", () =>
+    Effect.gen(function* () {
+      reset();
+      const children = yield* Children;
+      yield* seedRow("run-1", now);
+      yield* children.ensure(identity("run-1"));
+
+      const verdict = yield* children.evaluateIdle("run-1");
+
+      assert.strictEqual(verdict, "kept");
+      assert.strictEqual(yield* children.live("run-1"), true);
+      assert.deepStrictEqual(
+        codes().filter((code) => code === "child.reaped"),
+        [],
+      );
+    }),
+  );
+
+  it.effect("the child is reaped and its row stays running when three beats are missed", () =>
+    Effect.gen(function* () {
+      reset();
+      const children = yield* Children;
+      const plane = yield* ControlPlane;
+      yield* seedRow("run-1", 0);
+      const handle = yield* children.ensure(identity("run-1"));
+      now = DEFAULTS.process.heartbeatMs * 3 + 1;
+
+      const verdict = yield* children.evaluateIdle("run-1");
+
+      assert.strictEqual(verdict, "reaped");
+      assert.strictEqual(yield* children.live("run-1"), false);
+      // The reap killed the one child and awaited its exit.
+      assert.strictEqual(yield* Deferred.isDone(handle.exited), true);
+      const row = yield* plane.run("run-1").pipe(Effect.orDie);
+      assert.ok(Option.isSome(row));
+      assert.strictEqual(row.value.status, "running");
+      assert.strictEqual(row.value.reapReason, "idle");
+      assert.strictEqual(row.value.lastSeenAt, 0);
+      const reaped = log.lines.filter((line) => line.code === "child.reaped");
+      assert.strictEqual(reaped.length, 1);
+      assert.deepStrictEqual(reaped[0]?.fields, { runId: "run-1", reason: "idle" });
+    }),
+  );
+
+  it.effect("the child is kept when two beats are missed", () =>
+    Effect.gen(function* () {
+      reset();
+      const children = yield* Children;
+      yield* seedRow("run-1", 0);
+      yield* children.ensure(identity("run-1"));
+      now = DEFAULTS.process.heartbeatMs * 2;
+
+      const verdict = yield* children.evaluateIdle("run-1");
+
+      assert.strictEqual(verdict, "kept");
+      assert.strictEqual(yield* children.live("run-1"), true);
+      assert.strictEqual(registry.handles.has("run-1"), true);
+      assert.deepStrictEqual(
+        codes().filter((code) => code === "child.reaped"),
+        [],
+      );
+    }),
+  );
+
+  it.effect("a parked run is never a reap candidate", () =>
+    Effect.gen(function* () {
+      reset();
+      const children = yield* Children;
+      const plane = yield* ControlPlane;
+      yield* seedRow("run-1", 0, "parked");
+      // A stale process must still not make parking look idle: parking exits the child.
+      yield* children.ensure(identity("run-1"));
+      now = DEFAULTS.process.heartbeatMs * 3 + 1;
+
+      const verdict = yield* children.evaluateIdle("run-1");
+
+      assert.strictEqual(verdict, "kept");
+      assert.strictEqual(registry.handles.has("run-1"), true);
+      const row = yield* plane.run("run-1").pipe(Effect.orDie);
+      assert.ok(Option.isSome(row));
+      assert.strictEqual(row.value.status, "parked");
+      assert.strictEqual(row.value.reapReason, undefined);
+      assert.strictEqual(row.value.updatedAt, 0);
+      assert.deepStrictEqual(
+        codes().filter((code) => code === "child.reaped"),
+        [],
+      );
+    }),
+  );
+
+  it.effect("an idle-reaped run stays running and a later ensure re-derives from the store", () =>
+    Effect.gen(function* () {
+      reset();
+      const children = yield* Children;
+      const plane = yield* ControlPlane;
+      yield* seedRow("run-1", 0, "running", "idle");
+
+      yield* children.ensure(identity("run-1"));
+
+      assert.strictEqual(registry.invocations.length, 1);
+      assert.strictEqual(registry.invocations[0]?.storePath, identity("run-1").storePath);
+      const row = yield* plane.run("run-1").pipe(Effect.orDie);
+      assert.ok(Option.isSome(row));
+      assert.strictEqual(row.value.status, "running");
+      assert.strictEqual(row.value.reapReason, "idle");
+    }),
   );
 });

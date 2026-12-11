@@ -693,6 +693,7 @@ export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLa
     cwd: config.identity.cwd,
     runStoreDir: supervisorRunStoreDir(config),
     handshakeTimeoutMs: delegates.process.handshakeTimeoutMs,
+    heartbeatMs: delegates.process.heartbeatMs,
     log,
   }).pipe(Layer.provideMerge(Layer.mergeAll(spawner, base)));
   const broker = Broker.layer(config.notify === undefined ? {} : { notify: config.notify }).pipe(

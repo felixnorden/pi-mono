@@ -17,6 +17,7 @@ import * as Path from "effect/Path";
 import type { ChildProcessSpawner } from "effect/process";
 import type { SpawnIdentity } from "../transport/contract.ts";
 import { ControlPlane } from "../control/plane.ts";
+import { isUnresponsive } from "../domain/orchestration/liveness.ts";
 import { LOCK_SUFFIX, lockRecordOf, type LockRecord } from "../child/lock.ts";
 import { pidIsAlive } from "../transport/endpoint.ts";
 import { ClockService, TimersService, type Timers } from "./clock.ts";
@@ -46,8 +47,8 @@ export interface ChildRecord {
   readonly handle: SpawnedChild;
 }
 
-/** Why a process stopped: the run parked, the run was stopped, or the supervisor closed. */
-export type ReapReason = "park" | "stop" | "close";
+/** Why a process stopped: the run parked, was stopped, went idle, or the supervisor closed. */
+export type ReapReason = "park" | "stop" | "close" | "idle";
 
 /** What one orphan sweep found and did. */
 export interface OrphanSweep {
@@ -59,6 +60,9 @@ export interface OrphanSweep {
 
 /** What one stale-claim pass found and did. */
 export type ClaimReconcile = "respawned" | "failed" | "unchanged";
+
+/** What one idle check found and did. */
+export type IdleEvaluation = "reaped" | "kept";
 
 /** The failure a claim that never said a word is named with. */
 export const HANDSHAKE_TIMEOUT = "handshake_timeout";
@@ -113,6 +117,8 @@ export interface ChildrenOptions {
   readonly runStoreDir: string;
   /** A claim with no folded state past this age is stale: one re-spawn, then a failure. */
   readonly handshakeTimeoutMs: number;
+  /** How often a live child publishes a heartbeat, and three missed beats mark it unresponsive. */
+  readonly heartbeatMs: number;
   /** The host's process table, replaced so a sweep test signals no real process. */
   readonly processes?: ChildProcesses;
   readonly log?: LogSink;
@@ -139,6 +145,8 @@ export class Children extends Context.Service<
     readonly sweepOrphans: Effect.Effect<OrphanSweep>;
     /** One stale-claim pass: re-spawn once, then name the failure on the second look. */
     readonly reconcile: (runId: string) => Effect.Effect<ClaimReconcile>;
+    /** Reap a running child past three missed beats; a parked row is never a candidate. */
+    readonly evaluateIdle: (runId: string) => Effect.Effect<IdleEvaluation>;
   }
 >()("@ftrdotdev/pi-delegates/runtime/children") {
   /** The production table; its scope owns every forked exit watcher. */
@@ -365,6 +373,29 @@ export class Children extends Context.Service<
           return "failed" as const;
         });
 
+        const evaluateIdle = Effect.fn("Children.evaluateIdle")(function* (runId: string) {
+          const row = yield* plane.run(runId).pipe(Effect.orDie);
+          if (Option.isNone(row)) return "kept" as const;
+          // Parking already exited the child, and a terminal row has nothing to reap.
+          if (row.value.status !== "running") return "kept" as const;
+          const current = yield* Ref.get(table);
+          if (!current.has(runId)) return "kept" as const;
+          if (!isUnresponsive(row.value.lastSeenAt, now(), options.heartbeatMs)) {
+            return "kept" as const;
+          }
+          yield* reap(runId, "idle");
+          // The row stays running: a later ensure or action resumes from its store.
+          yield* plane
+            .upsertRun({
+              ...row.value,
+              status: "running",
+              reapReason: "idle",
+              updatedAt: now(),
+            })
+            .pipe(Effect.orDie);
+          return "reaped" as const;
+        });
+
         yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void).pipe(Effect.ignore));
         return {
           ensure,
@@ -373,6 +404,7 @@ export class Children extends Context.Service<
           list,
           sweepOrphans: sweep(),
           reconcile,
+          evaluateIdle,
         };
       }),
     );
@@ -424,6 +456,9 @@ export class Children extends Context.Service<
               recorder.reconciled.push(runId);
             });
             return "unchanged" as const;
+          }),
+          evaluateIdle: Effect.fn("Children.evaluateIdleTest")(function* (_runId: string) {
+            return "kept" as const;
           }),
         });
       }),
