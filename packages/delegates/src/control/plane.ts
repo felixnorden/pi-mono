@@ -9,6 +9,8 @@ import {
   type ControlRow,
   type DeliveryReason,
   type GateRow,
+  type GroupMemberRow,
+  type GroupRow,
   type RequestRow,
   type RunLifecycle,
   type RunRow,
@@ -76,6 +78,8 @@ export interface PlaneTransaction {
     at: number,
   ) => Effect.Effect<boolean, ControlPlaneFailed>;
   readonly upsertGate: (row: GateRow) => Effect.Effect<void, ControlPlaneFailed>;
+  readonly upsertGroup: (row: GroupRow) => Effect.Effect<void, ControlPlaneFailed>;
+  readonly upsertGroupMember: (row: GroupMemberRow) => Effect.Effect<void, ControlPlaneFailed>;
   readonly upsertRequest: (row: RequestRow) => Effect.Effect<void, ControlPlaneFailed>;
   readonly readGate: (
     runId: string,
@@ -159,6 +163,31 @@ interface GateRecord {
   readonly expired_at: number | null;
 }
 
+interface GroupRecord {
+  readonly group_id: string;
+  readonly run_id: string;
+  readonly mode: string;
+  readonly lane: string;
+  readonly policy: GroupRow["policy"];
+  readonly status: GroupRow["status"];
+  readonly answer: string | null;
+  readonly diagnostic: string | null;
+  readonly opened_at: number;
+  readonly terminal_at: number | null;
+}
+
+interface GroupMemberRecord {
+  readonly group_id: string;
+  readonly position: number;
+  readonly child_run_id: string | null;
+  readonly agent: string;
+  readonly task: string;
+  readonly max_turns: number | null;
+  readonly status: GroupMemberRow["status"];
+  readonly answer: string | null;
+  readonly diagnostic: string | null;
+}
+
 interface RequestRecord {
   readonly run_id: string;
   readonly request_id: string;
@@ -214,6 +243,31 @@ const gateRowOf = (row: GateRecord): GateRow => ({
   ...(row.child_run_ids === undefined ? {} : { childRunIds: childIdsOf(row.child_run_ids) }),
   ...(row.decided_at === null ? {} : { decidedAt: row.decided_at }),
   ...(row.expired_at === null ? {} : { expiredAt: row.expired_at }),
+});
+
+const groupRowOf = (row: GroupRecord): GroupRow => ({
+  groupId: row.group_id,
+  runId: row.run_id,
+  mode: row.mode,
+  lane: row.lane,
+  policy: row.policy,
+  status: row.status,
+  ...(row.answer === null ? {} : { answer: row.answer }),
+  ...(row.diagnostic === null ? {} : { diagnostic: row.diagnostic }),
+  openedAt: row.opened_at,
+  ...(row.terminal_at === null ? {} : { terminalAt: row.terminal_at }),
+});
+
+const groupMemberOf = (row: GroupMemberRecord): GroupMemberRow => ({
+  groupId: row.group_id,
+  position: Number(row.position),
+  ...(row.child_run_id === null ? {} : { childRunId: row.child_run_id }),
+  agent: row.agent,
+  task: row.task,
+  ...(row.max_turns === null ? {} : { maxTurns: Number(row.max_turns) }),
+  status: row.status,
+  ...(row.answer === null ? {} : { answer: row.answer }),
+  ...(row.diagnostic === null ? {} : { diagnostic: row.diagnostic }),
 });
 
 const requestRowOf = (row: RequestRecord): RequestRow => ({
@@ -365,6 +419,65 @@ ON CONFLICT(run_id, request_id) DO UPDATE SET
 
 const allGatesSql = `SELECT * FROM gates ORDER BY requested_at ASC, run_id ASC, gate ASC`;
 
+const upsertGroupSql = `INSERT INTO groups (
+  group_id, run_id, mode, lane, policy, status, answer, diagnostic, opened_at, terminal_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(group_id) DO UPDATE SET
+  run_id = excluded.run_id,
+  mode = excluded.mode,
+  lane = excluded.lane,
+  policy = excluded.policy,
+  status = CASE WHEN excluded.status = 'open' THEN groups.status ELSE excluded.status END,
+  answer = COALESCE(excluded.answer, groups.answer),
+  diagnostic = COALESCE(excluded.diagnostic, groups.diagnostic),
+  opened_at = MIN(groups.opened_at, excluded.opened_at),
+  terminal_at = COALESCE(groups.terminal_at, excluded.terminal_at)`;
+
+const upsertGroupMemberSql = `INSERT INTO group_members (
+  group_id, position, child_run_id, agent, task, max_turns, status, answer, diagnostic
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(group_id, position) DO UPDATE SET
+  child_run_id = COALESCE(excluded.child_run_id, group_members.child_run_id),
+  agent = excluded.agent,
+  task = excluded.task,
+  max_turns = COALESCE(excluded.max_turns, group_members.max_turns),
+  status = excluded.status,
+  answer = COALESCE(excluded.answer, group_members.answer),
+  diagnostic = COALESCE(excluded.diagnostic, group_members.diagnostic)`;
+
+const groupByIdSql = `SELECT * FROM groups WHERE group_id = ?`;
+
+const groupByRunSql = `SELECT * FROM groups WHERE run_id = ?`;
+
+const membersOfSql = `SELECT * FROM group_members WHERE group_id = ? ORDER BY position ASC`;
+
+const allGroupsSql = `SELECT * FROM groups ORDER BY opened_at ASC, group_id ASC`;
+
+const groupParams = (row: GroupRow): readonly (string | number | null)[] => [
+  row.groupId,
+  row.runId,
+  row.mode,
+  row.lane,
+  row.policy,
+  row.status,
+  row.answer ?? null,
+  row.diagnostic ?? null,
+  row.openedAt,
+  row.terminalAt ?? null,
+];
+
+const groupMemberParams = (row: GroupMemberRow): readonly (string | number | null)[] => [
+  row.groupId,
+  row.position,
+  row.childRunId ?? null,
+  row.agent,
+  row.task,
+  row.maxTurns ?? null,
+  row.status,
+  row.answer ?? null,
+  row.diagnostic ?? null,
+];
+
 const upsertSettleSql = `INSERT INTO settles (
   settled_run_id, finished_sequence, recipient_run_id, outcome, announced_at, delivered_at,
   delivery_reason
@@ -498,6 +611,16 @@ const transactionHandle = (raw: SqliteExecutor): PlaneTransaction => ({
         ),
       catch: failed,
     }),
+  upsertGroup: (row) =>
+    Effect.tryPromise({
+      try: () => raw.run(upsertGroupSql, ...groupParams(row)),
+      catch: failed,
+    }),
+  upsertGroupMember: (row) =>
+    Effect.tryPromise({
+      try: () => raw.run(upsertGroupMemberSql, ...groupMemberParams(row)),
+      catch: failed,
+    }),
   readGate: (runId, gate) =>
     Effect.tryPromise({
       try: () =>
@@ -617,6 +740,45 @@ const make = (db: NodeSqliteDatabase) => {
       try: () => db.all<RequestRecord>(allRequestsSql),
       catch: failed,
     }).pipe(Effect.map((rows) => rows.map(requestRowOf)));
+
+  const groupOf = (groupId: string): Effect.Effect<Option.Option<GroupRow>, ControlPlaneFailed> =>
+    Effect.tryPromise({
+      try: () => db.get<GroupRecord>(groupByIdSql, groupId),
+      catch: failed,
+    }).pipe(
+      Effect.map((row) => (row === undefined ? Option.none() : Option.some(groupRowOf(row)))),
+    );
+
+  const groupByRun = (runId: string): Effect.Effect<Option.Option<GroupRow>, ControlPlaneFailed> =>
+    Effect.tryPromise({
+      try: () => db.get<GroupRecord>(groupByRunSql, runId),
+      catch: failed,
+    }).pipe(
+      Effect.map((row) => (row === undefined ? Option.none() : Option.some(groupRowOf(row)))),
+    );
+
+  const membersOf = (
+    groupId: string,
+  ): Effect.Effect<readonly GroupMemberRow[], ControlPlaneFailed> =>
+    Effect.tryPromise({
+      try: () => db.all<GroupMemberRecord>(membersOfSql, groupId),
+      catch: failed,
+    }).pipe(Effect.map((rows) => rows.map(groupMemberOf)));
+
+  const allGroups = (): Effect.Effect<readonly GroupRow[], ControlPlaneFailed> =>
+    Effect.tryPromise({
+      try: () => db.all<GroupRecord>(allGroupsSql),
+      catch: failed,
+    }).pipe(Effect.map((rows) => rows.map(groupRowOf)));
+
+  const upsertGroup = (row: GroupRow): Effect.Effect<void, ControlPlaneFailed> =>
+    Effect.tryPromise({ try: () => db.run(upsertGroupSql, ...groupParams(row)), catch: failed });
+
+  const upsertGroupMember = (row: GroupMemberRow): Effect.Effect<void, ControlPlaneFailed> =>
+    Effect.tryPromise({
+      try: () => db.run(upsertGroupMemberSql, ...groupMemberParams(row)),
+      catch: failed,
+    });
 
   const allRuns = (): Effect.Effect<readonly RunRow[], ControlPlaneFailed> =>
     Effect.tryPromise({
@@ -818,6 +980,10 @@ const make = (db: NodeSqliteDatabase) => {
     requestOf,
     allGates,
     allRequests,
+    groupOf,
+    groupByRun,
+    membersOf,
+    allGroups,
     allRuns,
     laneCounts,
     spendByRun,
@@ -859,6 +1025,8 @@ const make = (db: NodeSqliteDatabase) => {
           ),
         catch: failed,
       }),
+    upsertGroup,
+    upsertGroupMember,
     traceRows,
     traceCount,
     enqueueControl,
@@ -925,7 +1093,20 @@ export class ControlPlane extends Context.Service<
     readonly upsertRun: (row: RunRow) => Effect.Effect<void, ControlPlaneFailed>;
     readonly upsertStore: (row: RunStoreRow) => Effect.Effect<void, ControlPlaneFailed>;
     readonly upsertGate: (row: GateRow) => Effect.Effect<void, ControlPlaneFailed>;
+    readonly upsertGroup: (row: GroupRow) => Effect.Effect<void, ControlPlaneFailed>;
+    readonly upsertGroupMember: (row: GroupMemberRow) => Effect.Effect<void, ControlPlaneFailed>;
     readonly upsertRequest: (row: RequestRow) => Effect.Effect<void, ControlPlaneFailed>;
+    readonly groupOf: (
+      groupId: string,
+    ) => Effect.Effect<Option.Option<GroupRow>, ControlPlaneFailed>;
+    /** The group whose own run row is `runId`; a member's parent names it. */
+    readonly groupByRun: (
+      runId: string,
+    ) => Effect.Effect<Option.Option<GroupRow>, ControlPlaneFailed>;
+    readonly membersOf: (
+      groupId: string,
+    ) => Effect.Effect<readonly GroupMemberRow[], ControlPlaneFailed>;
+    readonly allGroups: () => Effect.Effect<readonly GroupRow[], ControlPlaneFailed>;
     readonly traceRows: (runId: string) => Effect.Effect<readonly TraceRow[], ControlPlaneFailed>;
     readonly traceCount: (runId: string) => Effect.Effect<number, ControlPlaneFailed>;
     readonly enqueueControl: (row: {

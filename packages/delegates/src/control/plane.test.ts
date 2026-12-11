@@ -319,3 +319,64 @@ perTest("settles", (it) => {
     }),
   );
 });
+
+perTest("groups", (it) => {
+  it.effect(
+    "a group holds its members by position and a repeated upsert writes no second row",
+    () =>
+      Effect.gen(function* () {
+        const plane = yield* ControlPlane;
+        yield* plane.upsertGroup({
+          groupId: "group-1",
+          runId: "run-group",
+          mode: "fanout",
+          lane: "audit",
+          policy: "allSettled",
+          status: "open",
+          openedAt: 10,
+        });
+        yield* plane.upsertGroupMember({
+          groupId: "group-1",
+          position: 1,
+          agent: "scout",
+          task: "read alpha.txt",
+          status: "queued",
+        });
+        yield* plane.upsertGroupMember({
+          groupId: "group-1",
+          position: 2,
+          agent: "scout",
+          task: "read beta.txt",
+          status: "queued",
+        });
+
+        // The claim writes the child run id and the status a second time.
+        yield* plane.upsertGroupMember({
+          groupId: "group-1",
+          position: 1,
+          childRunId: "run-1",
+          agent: "scout",
+          task: "read alpha.txt",
+          status: "claimed",
+        });
+
+        const group = yield* plane.groupOf("group-1");
+        const byRun = yield* plane.groupByRun("run-group");
+        const members = yield* plane.membersOf("group-1");
+        const all = yield* plane.allGroups();
+
+        assert.ok(Option.isSome(group));
+        assert.strictEqual(group.value.policy, "allSettled");
+        assert.ok(Option.isSome(byRun));
+        assert.strictEqual(byRun.value.groupId, "group-1");
+        assert.deepStrictEqual(
+          members.map((member) => [member.position, member.childRunId, member.status]),
+          [
+            [1, "run-1", "claimed"],
+            [2, undefined, "queued"],
+          ],
+        );
+        assert.strictEqual(all.length, 1);
+      }),
+  );
+});

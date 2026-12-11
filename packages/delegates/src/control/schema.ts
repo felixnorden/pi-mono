@@ -116,6 +116,70 @@ export interface RequestRow {
   readonly answer?: string | undefined;
 }
 
+/** A group's life at the supervisor: opened, then one terminal state. */
+export const GroupStatus = Schema.Literals(["open", "answered", "failed"]);
+export type GroupStatus = typeof GroupStatus.Type;
+
+/** How a group treats its first failing member. */
+export const GroupPolicy = Schema.Literals(["allSettled", "failFast"]);
+export type GroupPolicy = typeof GroupPolicy.Type;
+
+/** A member is `queued` before the supervisor claims a child for it, then follows the run. */
+export const GroupMemberStatus = Schema.Literals([
+  "queued",
+  "claimed",
+  "running",
+  "parked",
+  "answered",
+  "failed",
+  "stopped",
+  "denied",
+]);
+export type GroupMemberStatus = typeof GroupMemberStatus.Type;
+
+const TERMINAL_MEMBER: ReadonlySet<GroupMemberStatus> = new Set([
+  "answered",
+  "failed",
+  "stopped",
+  "denied",
+]);
+
+export const isTerminalMemberStatus = (status: GroupMemberStatus): boolean =>
+  TERMINAL_MEMBER.has(status);
+
+/** One group: the run it speaks for, its lane, its policy and its terminal rollup. */
+export interface GroupRow {
+  readonly groupId: string;
+  /** The group's own run row; a member's `parent_run_id` names it. */
+  readonly runId: string;
+  /** `fanout` or `review`: the launch kind the group was opened for. */
+  readonly mode: string;
+  readonly lane: string;
+  readonly policy: GroupPolicy;
+  readonly status: GroupStatus;
+  readonly answer?: string | undefined;
+  readonly diagnostic?: string | undefined;
+  readonly openedAt: number;
+  readonly terminalAt?: number | undefined;
+}
+
+/**
+ * One member of a group, in the order the group names it. `childRunId` is absent
+ * until the supervisor claims a child, so `position` is the row's identity.
+ */
+export interface GroupMemberRow {
+  readonly groupId: string;
+  /** One-based, so `child <position> failed` names the member a person sees. */
+  readonly position: number;
+  readonly childRunId?: string | undefined;
+  readonly agent: string;
+  readonly task: string;
+  readonly maxTurns?: number | undefined;
+  readonly status: GroupMemberStatus;
+  readonly answer?: string | undefined;
+  readonly diagnostic?: string | undefined;
+}
+
 /** The ledger of which store belongs to which run; it survives a restart. */
 export interface RunStoreRow {
   readonly runId: string;
@@ -199,6 +263,36 @@ export const DDL: readonly string[] = [
     last_seen_at INTEGER,
     reap_reason TEXT
   )`,
+  `CREATE TABLE IF NOT EXISTS groups (
+    group_id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    lane TEXT NOT NULL,
+    policy TEXT NOT NULL,
+    status TEXT NOT NULL,
+    answer TEXT,
+    diagnostic TEXT,
+    opened_at INTEGER NOT NULL,
+    terminal_at INTEGER
+  )`,
+  `CREATE INDEX IF NOT EXISTS groups_by_run ON groups(run_id)`,
+  `CREATE TABLE IF NOT EXISTS group_members (
+    group_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    child_run_id TEXT,
+    agent TEXT NOT NULL,
+    task TEXT NOT NULL,
+    max_turns INTEGER,
+    status TEXT NOT NULL,
+    answer TEXT,
+    diagnostic TEXT,
+    PRIMARY KEY (group_id, position)
+  )`,
+  `CREATE VIEW IF NOT EXISTS group_children AS
+    SELECT m.group_id, m.position, m.agent, m.status AS member_status, m.child_run_id,
+      r.run_id, r.lane, r.definition, r.status AS run_status, r.created_at, r.updated_at,
+      r.terminal_at, r.answer AS run_answer, r.diagnostic AS run_diagnostic
+    FROM group_members m LEFT JOIN runs r ON r.run_id = m.child_run_id`,
   `CREATE TABLE IF NOT EXISTS run_store (
     run_id TEXT PRIMARY KEY REFERENCES runs(run_id) ON DELETE CASCADE,
     store_path TEXT NOT NULL,
