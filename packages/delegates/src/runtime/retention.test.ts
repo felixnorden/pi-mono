@@ -111,6 +111,8 @@ const plant = (
           generation: "gen-1",
         });
         yield* tx.insertTrace({ runId, sequence: 1, kind: "state", at: 2, payload: "{}" });
+        // The claim persists the plan, so a pruned run must lose that row too.
+        yield* tx.upsertPlan(runId, JSON.stringify({ runId }), 1);
       }),
     );
     yield* Effect.promise(() => writeText(storePath, `store of ${runId}`));
@@ -198,6 +200,7 @@ perTest("prune", (it) => {
         assert.strictEqual(yield* Effect.promise(() => existsPath(lockPathOf("run-old"))), false);
         assert.deepStrictEqual(yield* plane.traceRows("run-old"), []);
         assert.ok(Option.isNone(yield* plane.store("run-old")));
+        assert.ok(Option.isNone(yield* plane.readPlan("run-old")), "the plan row survived");
         // The rollup stays with the row: the run and its answer are still readable.
         const row = yield* plane.run("run-old");
         assert.ok(Option.isSome(row));

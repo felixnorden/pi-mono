@@ -3,6 +3,7 @@ import { Effect, Layer } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Socket from "effect/socket/Socket";
 import * as SocketServer from "effect/socket/SocketServer";
+import { nullLogSink, type LogSink } from "../runtime/log.ts";
 import { restrictSocket } from "./endpoint.ts";
 
 /**
@@ -19,12 +20,17 @@ import { restrictSocket } from "./endpoint.ts";
  */
 export const socketServerLayer = (
   path: string,
+  log?: LogSink,
 ): Layer.Layer<SocketServer.SocketServer, SocketServer.SocketServerError, FileSystem.FileSystem> =>
   Layer.effect(
     SocketServer.SocketServer,
     Effect.gen(function* () {
       const server = yield* NodeSocketServer.make({ path });
-      yield* restrictSocket(path);
+      const restricted = yield* restrictSocket(path);
+      // Best effort: a failure leaves the socket at the umask's mode and says so once.
+      if (!restricted) {
+        (log ?? nullLogSink).write("warn", "socket.mode_failed", { path });
+      }
       return server;
     }),
   );

@@ -63,14 +63,23 @@ export const pidOfSocketName = (name: string): number | undefined => {
   return Number.isSafeInteger(pid) && pid > 0 ? pid : undefined;
 };
 
-/** A unix socket is readable only by its owner; Windows has no such mode to set. */
+/**
+ * A unix socket is readable only by its owner; Windows has no such mode to set.
+ * `true` when the socket is restricted or the platform has no mode, `false` when
+ * the chmod failed, so the caller can say so rather than assume it.
+ */
 export const restrictSocket = (
   path: string,
   platform: PlatformKind = currentPlatform(),
-): Effect.Effect<void, never, FileSystem.FileSystem> =>
+): Effect.Effect<boolean, never, FileSystem.FileSystem> =>
   platform === "win32"
-    ? Effect.void
-    : Effect.flatMap(FileSystem.FileSystem, (fs) => fs.chmod(path, 0o600).pipe(Effect.ignore));
+    ? Effect.succeed(true)
+    : Effect.flatMap(FileSystem.FileSystem, (fs) =>
+        fs.chmod(path, 0o600).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        ),
+      );
 
 /** A live pid answers signal 0; `EPERM` means it exists and belongs to another user. */
 export const pidIsAlive = (pid: number): boolean => {

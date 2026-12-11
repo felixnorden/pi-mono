@@ -867,6 +867,8 @@ const make = (db: NodeSqliteDatabase) => {
         db.transaction(async (raw) => {
           await raw.run(deleteTraceSql, runId);
           await raw.run(deleteStoreSql, runId);
+          // The plan names the run's task and prompt: it goes with the run's rows.
+          await raw.run(deletePlanSql, runId);
         }),
       catch: failed,
     });

@@ -76,6 +76,15 @@ Each entry has `ts`, `level`, `code` and primitive fields. `level` is `debug`,
   fanout or review group writes no second line: the failed child writes its own.
 - `run.settled` — `info`: the headless settle notice, one line per coalesced
   batch. Fields: `runs`, `detail`.
+- `run.bootstrap_refused` — `warn`: exactly one line per bootstrap this
+  supervisor refused for lack of a plan, after the in-memory catalogue and the
+  persisted row both came up empty. The child exits, so the line is the one place
+  the reason is visible; the run row keeps its status. Fields: `runId`, `code`
+  (always `no_plan`).
+- `socket.mode_failed` — `warn`: one line when the bound unix socket could not be
+  narrowed to its owner (`0600`). The socket works at the umask's mode; the line
+  says the restriction is best effort. Fields: `path`. A Windows named pipe has no
+  mode and writes no line.
 - `run.rehydrated` — `info`: one line when a child's bootstrap finds no
   in-memory plan and the supervisor rebuilds it from the plan the claim
   persisted, so a restarted supervisor answers the frame. Fields: `runId`. The
@@ -102,8 +111,8 @@ Each entry has `ts`, `level`, `code` and primitive fields. `level` is `debug`,
   once and skipped. Fields: `runId` when a run is known, plus `error` and
   `detail`.
 - `retention.pruned` — `info`: exactly one line per prune pass that removed a
-  closed run's store file, its trace rows, its run-to-store row and its lock
-  file, so a pass over many runs is still one line. The pass runs when the
+  closed run's store file, its trace rows, its run-to-store row, its launch-plan
+  row and its lock file, so a pass over many runs is still one line. The pass runs when the
   supervisor opens and again after a run reaches terminal, debounced on the
   Effect Clock so a burst of terminals is one pass. `retention.windowMs` in
   `delegates.json` (`2592000000`, thirty days) is how long a closed run's store

@@ -81,6 +81,16 @@ it.effect("a unix socket is narrowed to its owner and a Windows pipe is left alo
   }).pipe(Effect.provide(platformLayer)),
 );
 
+it.effect("a socket that cannot be narrowed says so as a value", () =>
+  Effect.gen(function* () {
+    if (process.platform === "win32") return;
+    const dir = yield* Effect.promise(() => makeTempDir("delegates-socket-absent-"));
+    // A path that is not there is the failure the caller must be able to report.
+    const restricted = yield* restrictSocket(join(dir, "absent.sock"), "posix");
+    assert.strictEqual(restricted, false);
+  }).pipe(Effect.provide(platformLayer)),
+);
+
 describe("sweep", () => {
   const log: LogSink & { readonly lines: { code: string; fields?: unknown }[] } = {
     lines: [],

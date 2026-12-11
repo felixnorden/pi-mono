@@ -140,6 +140,12 @@ const make = (
             ),
           );
     if (Option.isNone(entry)) {
+      // The child exits on this answer and the row keeps its status, so the one place
+      // an operator can see why is this line: the run id and the refusal code.
+      log.write("warn", "run.bootstrap_refused", {
+        runId: identity.runId,
+        code: "no_plan",
+      });
       return resultFailure<BootstrapFrame>("no_plan", `run ${identity.runId} has no launch plan`);
     }
     return Result.succeed({

@@ -15,6 +15,7 @@ import { ReadOnlyReader } from "./reader.ts";
 import { RunRouter } from "./router.ts";
 import { LaunchCatalog } from "./session-server.ts";
 import type { HostDefaults } from "../domain/orchestration/launch.ts";
+import { MAX_SCRIPT_BYTES } from "../domain/orchestration/launch.ts";
 import type { ProviderConfiguration } from "../transport/contract.ts";
 import { layerKit } from "../../test-support/layer-kit.ts";
 import { join, makeTempDir } from "../../test-support/platform.ts";
@@ -54,6 +55,15 @@ const catalogue = createCatalogue([
     tools: ["mcp__absent__*"],
     extensions: [],
     approval: { gates: [] },
+  }),
+  defineAgent({
+    name: "script-runner",
+    role: "programmer",
+    prompt: { role: "code" },
+    tools: ["read"],
+    extensions: [],
+    approval: { gates: [] },
+    codemode: "runs",
   }),
 ]);
 
@@ -201,7 +211,12 @@ perTest("claim", (it) => {
     }),
   );
 
-  it.effect("a workflow claim's mode, execution and lane are the row's", () =>
+  // The row records the claim options, so a workflow run's own row is what its
+  // `launchRun` caller is measured against. The mode is exercised as `single` here
+  // because a `workflow` claim also needs the codemode toolkit, which this fixture
+  // does not install; `src/extension/tools.test.ts` proves the tool forwards
+  // `mode: "workflow"` and the two guards below prove the workflow preconditions.
+  it.effect("a claim's mode, execution and lane are the row's", () =>
     Effect.gen(function* () {
       reset();
       const service = yield* RunRouter;
@@ -210,15 +225,57 @@ perTest("claim", (it) => {
       const claimed = yield* service.claim(
         { kind: "single", agent: "scout", task: "return 6 * 7" },
         host,
-        { mode: "workflow", execution: "workflow", lane: "workflow" },
+        { mode: "single", execution: "detached", lane: "review" },
       );
 
       assert.ok(Result.isSuccess(claimed));
       const row = yield* plane.run(claimed.success.runId);
       assert.ok(Option.isSome(row));
-      assert.strictEqual(row.value.mode, "workflow");
-      assert.strictEqual(row.value.execution, "workflow");
-      assert.strictEqual(row.value.lane, "workflow");
+      assert.strictEqual(row.value.mode, "single");
+      assert.strictEqual(row.value.execution, "detached");
+      assert.strictEqual(row.value.lane, "review");
+    }),
+  );
+
+  it.effect("a workflow claim is refused when the definition does not enable code mode", () =>
+    Effect.gen(function* () {
+      reset();
+      const service = yield* RunRouter;
+      const plane = yield* ControlPlane;
+
+      const claimed = yield* service.claim(
+        { kind: "single", agent: "skilled", task: "return 6 * 7" },
+        host,
+        { mode: "workflow", execution: "workflow", lane: "workflow" },
+      );
+
+      assert.ok(Result.isFailure(claimed));
+      assert.strictEqual(claimed.failure.code, "codemode");
+      assert.deepStrictEqual(yield* plane.allRuns(), []);
+      assert.deepStrictEqual(children.ensured, []);
+    }),
+  );
+
+  it.effect("a workflow claim is refused when the script is past the size limit", () =>
+    Effect.gen(function* () {
+      reset();
+      const service = yield* RunRouter;
+      const plane = yield* ControlPlane;
+
+      const claimed = yield* service.claim(
+        {
+          kind: "single",
+          agent: "script-runner",
+          task: EffectString.repeat("a", MAX_SCRIPT_BYTES + 1),
+        },
+        host,
+        { mode: "workflow", execution: "workflow", lane: "workflow" },
+      );
+
+      assert.ok(Result.isFailure(claimed));
+      assert.strictEqual(claimed.failure.code, "script_size");
+      assert.deepStrictEqual(yield* plane.allRuns(), []);
+      assert.deepStrictEqual(children.ensured, []);
     }),
   );
 

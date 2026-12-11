@@ -6,6 +6,7 @@ import type { Registry } from "@earendil-works/pi-durable";
 import { bindToolkit, type BoundToolkit } from "../domain/toolkit.ts";
 import { resolverFor } from "../domain/run-records.ts";
 import {
+  MAX_SCRIPT_BYTES,
   planLaunch,
   type HostDefaults,
   type LaunchRequest,
@@ -175,6 +176,30 @@ export class RunRouter extends Context.Service<
             return Result.fail(refusal("definition", failureMessage(planned.failure)));
           }
           const definition = planned.success.definition;
+          // A workflow run executes a script, so its two preconditions belong here, where
+          // the resolved definition and the script are both in hand: a definition without
+          // `codemode: "runs"` cannot run one, and a script past the size limit is refused
+          // before a claim, a store or a process exists.
+          if (claimOptions.mode === "workflow") {
+            if (definition.codemode !== "runs") {
+              return Result.fail(
+                refusal(
+                  "codemode",
+                  `Definition "${definition.name}" does not enable code mode; a workflow ` +
+                    `launch needs codemode: "runs" on the registered definition.`,
+                ),
+              );
+            }
+            const bytes = new TextEncoder().encode(request.task).length;
+            if (bytes > MAX_SCRIPT_BYTES) {
+              return Result.fail(
+                refusal(
+                  "script_size",
+                  `The script is ${bytes} bytes; a workflow script may be at most ${MAX_SCRIPT_BYTES} bytes.`,
+                ),
+              );
+            }
+          }
           const bound = yield* bindToolkit(
             definition,
             resolverFor({

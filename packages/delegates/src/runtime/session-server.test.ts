@@ -433,7 +433,11 @@ perTest("bootstrap", (it) => {
 
       assert.ok(Result.isFailure(outcome));
       assert.strictEqual(outcome.failure.code, "no_plan");
-      assert.deepStrictEqual(log.lines, []);
+      // The child exits on this answer and the row keeps its status, so the line is
+      // the one place an operator can see why the run went nowhere.
+      assert.deepStrictEqual(log.lines, [
+        { code: "run.bootstrap_refused", fields: { runId: "run-1", code: "no_plan" } },
+      ]);
     }),
   );
 });

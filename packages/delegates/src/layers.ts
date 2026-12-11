@@ -833,7 +833,7 @@ export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLa
   );
   const protocol = RpcServer.layerProtocolSocketServer.pipe(
     Layer.provideMerge(
-      Layer.mergeAll(socketServerLayer(socketPath), RpcSerialization.layerSchemaBinary()),
+      Layer.mergeAll(socketServerLayer(socketPath, log), RpcSerialization.layerSchemaBinary()),
     ),
   );
   const bound = RpcServer.layer(SessionRpc).pipe(
@@ -877,9 +877,11 @@ export const openSupervisorRuntime = async (
   await sweeper.dispose();
 
   const managed = ManagedRuntime.make(makeSupervisorGraph(config));
-  // Open the plane first, then the two start passes over it: the sweep reads the
-  // lock files a dead supervisor's children left, and the settle pass redelivers
-  // what an applied-control cursor never reached. Neither starts a child.
+  // Open the plane first, then the start passes over it: the sweep reads the lock
+  // files a dead supervisor's children left, the settle pass redelivers what an
+  // applied-control cursor never reached, and the expiry pass marks what went past
+  // its deadline. None of them starts a child. The group pass below does: an open
+  // group is work this supervisor still owes, so a queued member is claimed now.
   await managed.runPromise(
     Effect.gen(function* () {
       yield* ControlPlane;
