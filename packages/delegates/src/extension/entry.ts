@@ -8,7 +8,12 @@ import { Array as EffectArray, Effect } from "effect";
 import type { SessionView } from "../domain/view.ts";
 import { fileLogSink, errorFields, nullLogSink, type LogSink } from "../runtime/log.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
-import { openSupervisorRuntime, readPlaneView, supervisorControlPlanePath } from "../layers.ts";
+import {
+  openSupervisorRuntime,
+  readPlaneParks,
+  readPlaneView,
+  supervisorControlPlanePath,
+} from "../layers.ts";
 import { McpHostService } from "../runtime/mcp.ts";
 import type {
   SupervisorConfig,
@@ -17,10 +22,12 @@ import type {
 } from "../runtime/supervisor.ts";
 import { DEFAULTS } from "../runtime/config.ts";
 import { registerDelegatesCommand } from "./commands.ts";
+import { startGateAlerts, type GateAlertWatch } from "./gate-alerts.ts";
 import { coexistenceVerdict } from "./guard.ts";
-import type { InspectorOverrides } from "./inspector-command.ts";
+import { hostFor, type InspectorOverrides } from "./inspector-command.ts";
 import { readHostSignals } from "./host-signals.ts";
 import { registerPromptSection } from "./prompt.ts";
+import { requestHostFor, startRequestAlerts, type RequestAlertWatch } from "./request-alerts.ts";
 import {
   closeWithin,
   reportRefusal,
@@ -63,6 +70,11 @@ export interface CreateDelegatesOptions {
   readonly revocationCloseMs?: number;
 }
 
+/** One activation's watchers, closed together: the gate alert and the request alert. */
+interface AlertWatch {
+  readonly close: () => Promise<void>;
+}
+
 /**
  * The only place that registers Pi surfaces: the three delegate tools, the
  * prompt section and `/delegates`. Pass custom definitions in
@@ -87,8 +99,10 @@ export const createDelegatesExtension =
       thinkingLevel: "low",
     };
     let currentHost: HostDefaults = fallbackHost;
-    void resolveInspectShortcut(options.inspectorShortcut);
+    const inspectShortcut = resolveInspectShortcut(options.inspectorShortcut);
     let handle: SupervisorHandle | undefined;
+    /** The two park watchers of this activation; they read the plane, never a store. */
+    let alerts: AlertWatch | undefined;
     const state: RevocationState = {};
     let surface: "none" | "commands" | "full" = "none";
     /** Runtimes whose close outlived the bound; `session_shutdown` drains them. */
@@ -96,6 +110,48 @@ export const createDelegatesExtension =
 
     const logFor = (ctx: ExtensionContext): LogSink =>
       fileLogSink(join(ctx.sessionManager.getSessionDir(), "delegates.log"));
+
+    /**
+     * The gate and request watchers of one activation. Each polls the
+     * supervisor's plane, so a parked row is announced whether or not the child
+     * that parked it is still running, and whether or not the inspector is on.
+     */
+    const startAlerts = (
+      ctx: ExtensionContext,
+      log: LogSink,
+      controlPlanePath: string,
+    ): AlertWatch => {
+      const host = hostFor(pi, ctx, () => log);
+      const read = (): ReturnType<typeof readPlaneParks> => readPlaneParks(controlPlanePath);
+      // oxlint-disable-next-line effecttsgo/global-date -- the watcher's own wall clock: this host callback runs outside any Effect runtime
+      const now = (): number => Date.now();
+      const gate: GateAlertWatch = startGateAlerts({
+        read,
+        host,
+        shortcut: inspectShortcut,
+        now,
+        log,
+      });
+      const request: RequestAlertWatch = startRequestAlerts({
+        read,
+        host: requestHostFor(ctx.mode, host, log),
+        now,
+        log,
+      });
+      return {
+        close: async () => {
+          await gate.close();
+          await request.close();
+        },
+      };
+    };
+
+    /** Stops both watchers before the graph they read closes. */
+    const stopAlerts = async (): Promise<void> => {
+      const watch = alerts;
+      alerts = undefined;
+      if (watch !== undefined) await watch.close();
+    };
 
     /** The refused-session read: the control plane opened for reads only (D3). */
     const readStore = async (ctx: ExtensionContext): Promise<SessionView | undefined> => {
@@ -164,6 +220,7 @@ export const createDelegatesExtension =
       }
       const previous = handle;
       handle = undefined;
+      await stopAlerts();
       if (previous === undefined) return;
       options.onRuntime?.(undefined);
       await closeWithin(
@@ -202,6 +259,7 @@ export const createDelegatesExtension =
       const previous = handle;
       if (previous !== undefined) {
         handle = undefined;
+        await stopAlerts();
         options.onRuntime?.(undefined);
         await previous.close();
       }
@@ -227,6 +285,7 @@ export const createDelegatesExtension =
         skillsRoots: pi.getSettings().skills ?? [],
       };
       handle = await openSupervisorRuntime(config);
+      alerts = startAlerts(ctx, log, supervisorControlPlanePath(config));
       options.onRuntime?.(handle.runtime);
       const failures = await Effect.runPromise(
         handle.run(Effect.map(McpHostService, (mcp) => mcp.failures)),
@@ -251,6 +310,7 @@ export const createDelegatesExtension =
     });
 
     pi.on("session_shutdown", async () => {
+      await stopAlerts();
       await handle?.close();
       handle = undefined;
       options.onRuntime?.(undefined);

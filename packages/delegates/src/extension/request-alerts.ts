@@ -1,18 +1,11 @@
-/* oxlint-disable effecttsgo/prefer-effect-array -- imports no Effect module, so the Effect-native form is unavailable */
-import type { Detach } from "../runtime/observe.ts";
-import { observeSessionDoc } from "../runtime/observe.ts";
-import {
-  RequestDoc,
-  RequestIndexDoc,
-  requestState,
-  type RequestRecord,
-} from "../domain/orchestration/requests.ts";
-import { errorFields, type LogSink } from "../runtime/log.ts";
-import type { SessionRuntime } from "../runtime/session.ts";
+import { Option, Schema } from "effect";
+import type { GateRow, RequestRow } from "../control/schema.ts";
 import type { RequestNotice } from "../presentation/wording.ts";
+import { systemTimers, type Timers } from "../runtime/clock.ts";
+import { errorFields, type LogSink } from "../runtime/log.ts";
 
-/** A retry only happens while a request index is absent; once attached, changes drive it. */
-export const REQUEST_ALERT_RETRY_MS = 1_000;
+/** How often the watcher re-reads the plane; a park appears within one tick. */
+export const REQUEST_ALERT_POLL_MS = 1_000;
 
 /** The surface request alerts need, independent of whether the inspector is active. */
 export interface RequestAlertHost {
@@ -22,45 +15,79 @@ export interface RequestAlertHost {
 }
 
 export interface RequestAlertDeps {
-  readonly runtime: SessionRuntime;
+  /** One read of the supervisor's plane rows; never a session store document. */
+  readonly read: () => Promise<{
+    readonly gates: readonly GateRow[];
+    readonly requests: readonly RequestRow[];
+  }>;
   readonly host: RequestAlertHost;
+  /** The supervisor's wall clock: a row past its deadline is expired, not new. */
+  readonly now: () => number;
+  readonly log: LogSink;
+  /** Overrides `REQUEST_ALERT_POLL_MS` in a test. */
+  readonly pollMs?: number;
+  /** The timer pair the poll arms; a test drives it instead of waiting. */
+  readonly timers?: Timers;
 }
 
 export interface RequestAlertWatch {
   readonly close: () => Promise<void>;
 }
 
-const noticeOf = (record: RequestRecord, id: string): RequestNotice => ({
+/** The questions as the child published them: one JSON string on the plane's row. */
+const RequestQuestions = Schema.Struct({
+  prompt: Schema.String,
+  options: Schema.Array(
+    Schema.Struct({
+      label: Schema.String,
+      description: Schema.NullOr(Schema.String),
+      recommended: Schema.Boolean,
+    }),
+  ),
+  allowOther: Schema.Boolean,
+});
+
+const decodeQuestions = Schema.decodeUnknownOption(Schema.fromJsonString(RequestQuestions));
+
+/** The alert identity: the plane row's own key, so a reload cannot rename it. */
+const requestAlertId = (row: RequestRow): string => `request:${row.runId}:${row.requestId}`;
+
+/** A pending row whose deadline has passed is expired at the supervisor, not a park to announce. */
+const isExpired = (row: RequestRow, now: number): boolean =>
+  row.deadline > 0 && now >= row.deadline;
+
+const noticeOf = (
+  row: RequestRow,
+  questions: typeof RequestQuestions.Type,
+  id: string,
+): RequestNotice => ({
   id,
-  runId: record.runId,
-  childRunId: record.childRunId,
-  requestId: record.requestId,
-  prompt: record.prompt,
-  options: record.options.map((option) => ({
-    label: option.label,
-    description: option.description,
-    recommended: option.recommended,
-  })),
-  allowOther: record.allowOther,
-  deadline: record.deadline,
+  runId: row.runId,
+  // The plane row names the run; a single launch's child shares it.
+  childRunId: row.runId,
+  requestId: row.requestId,
+  prompt: questions.prompt,
+  options: questions.options,
+  allowOther: questions.allowOther,
+  deadline: row.deadline,
 });
 
 /**
- * One session-level request watcher. It starts with the runtime, not with the
- * inspector, so turning the inspector off does not silence a question. The
- * request index attaches when it exists; while it is absent, one timer retries.
- * Announced ids are session entries, so a reload does not repeat an alert.
+ * One session-level request watcher. It starts with the supervisor, not with
+ * the inspector, so turning the inspector off does not silence a question. Each
+ * poll reads the plane once: a parked request is a projected row, and the child
+ * that asked may already be gone. Announced ids are session entries, so a reload
+ * does not repeat an alert.
  */
 export const startRequestAlerts = (deps: RequestAlertDeps): RequestAlertWatch => {
+  const timers = deps.timers ?? systemTimers;
   let closed = false;
-  let detach: Detach | undefined;
-  let retry: unknown;
-  let opening: Promise<void> = Promise.resolve();
+  let armed: unknown;
   let chain: Promise<void> = Promise.resolve();
   const announced = new Set<string>();
 
   const log = (error: unknown): void => {
-    deps.runtime.log.write("warn", "inspector.request_alert_failed", errorFields(error));
+    deps.log.write("warn", "inspector.request_alert_failed", errorFields(error));
   };
 
   try {
@@ -69,91 +96,69 @@ export const startRequestAlerts = (deps: RequestAlertDeps): RequestAlertWatch =>
     log(error);
   }
 
-  const check = (): Promise<void> => {
+  /** One alert pass: one notice per pending row, and nothing for a row already announced. */
+  const announce = async (): Promise<void> => {
+    const { requests } = await deps.read();
+    const now = deps.now();
+    for (const row of requests) {
+      if (closed) return;
+      if (row.status !== "pending") continue;
+      if (isExpired(row, now)) continue;
+      const id = requestAlertId(row);
+      if (announced.has(id)) continue;
+      const questions = decodeQuestions(row.questions);
+      if (Option.isNone(questions)) {
+        // A row whose questions do not decode still parks a run, so the id is
+        // left for a later pass rather than spent on a notice it cannot fill.
+        deps.log.write("warn", "inspector.request_alert_failed", {
+          runId: row.runId,
+          requestId: row.requestId,
+          detail: "the row's questions did not decode",
+        });
+        continue;
+      }
+      // The id is spent before the host is called: a refused surface is logged
+      // rather than retried, so one row never posts two notices.
+      announced.add(id);
+      try {
+        deps.host.notifyRequest(noticeOf(row, questions.value, id));
+        deps.host.appendRequestAlert(id);
+      } catch (error) {
+        log(error);
+      }
+    }
+  };
+
+  /** One poll: the pass, then the next arm. Awaiting it is what a test asserts on. */
+  const poll = (): void => {
+    armed = undefined;
     chain = chain
       .then(async () => {
         if (closed) return;
-        const index = await deps.runtime.snapshot(RequestIndexDoc);
-        if (index === undefined) return;
-        const now = deps.runtime.now();
-        const rows = [...index.rows].sort((left, right) => left.requestedAt - right.requestedAt);
-        for (const row of rows) {
-          if (closed) return;
-          if (requestState(row, now) !== "pending") continue;
-          const id = `request:${row.runId}:${row.requestId}`;
-          if (announced.has(id)) continue;
-          const record = await deps.runtime.snapshot(RequestDoc, row.key);
-          if (record === undefined || requestState(record, now) !== "pending") continue;
-          announced.add(id);
-          try {
-            deps.host.notifyRequest(noticeOf(record, id));
-            deps.host.appendRequestAlert(id);
-          } catch (error) {
-            log(error);
-          }
-        }
+        await announce();
       })
-      .catch(log);
-    return chain;
-  };
-
-  const scheduleAttach = (): void => {
-    if (closed || retry !== undefined) return;
-    retry = deps.runtime.timers.setTimeout(() => {
-      retry = undefined;
-      attach();
-    }, REQUEST_ALERT_RETRY_MS);
-  };
-
-  const attach = (): void => {
-    if (closed) return;
-    opening = observeSessionDoc(deps.runtime, RequestIndexDoc, {
-      advance: () => {
-        void check();
-      },
-      end: (kind, reason) => {
-        if (closed) return;
-        if (kind === "failed") log(reason ?? "the request index failed");
-        detach = undefined;
-        scheduleAttach();
-      },
-    })
-      .then((next) => {
-        if (closed) {
-          next?.();
-          return;
-        }
-        if (next === undefined) {
-          scheduleAttach();
-          return;
-        }
-        detach = next;
-      })
-      .catch((error) => {
-        log(error);
-        scheduleAttach();
+      .catch(log)
+      .then(() => {
+        arm();
       });
   };
 
-  const unsubscribe = deps.runtime.onState((state) => {
-    if (state.kind === "closed" || state.kind === "failing") void close();
-  });
+  const arm = (): void => {
+    if (closed || armed !== undefined) return;
+    armed = timers.setTimeout(poll, deps.pollMs ?? REQUEST_ALERT_POLL_MS);
+  };
 
   const close = async (): Promise<void> => {
     if (closed) return;
     closed = true;
-    unsubscribe();
-    if (retry !== undefined) {
-      deps.runtime.timers.clearTimeout(retry);
-      retry = undefined;
+    if (armed !== undefined) {
+      timers.clearTimeout(armed);
+      armed = undefined;
     }
-    await opening;
-    detach?.();
-    detach = undefined;
     await chain;
   };
 
-  attach();
+  arm();
   return { close };
 };
 

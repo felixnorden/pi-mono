@@ -109,6 +109,8 @@ export const GatePendingRecord = Schema.Struct({
   /** The gate document's own clock; the supervisor refuses a decision past it. */
   requestedAt: Schema.Finite,
   deadline: Schema.Finite,
+  /** Every child run whose conversation reached this gate; empty for a single launch. */
+  childRunIds: Schema.Array(Schema.String),
 });
 export type GatePendingRecord = typeof GatePendingRecord.Type;
 

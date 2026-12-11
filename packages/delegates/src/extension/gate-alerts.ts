@@ -1,13 +1,10 @@
-import type { Detach } from "../runtime/observe.ts";
-import { observeSessionDoc } from "../runtime/observe.ts";
-import { GateDoc, GateIndexDoc } from "../domain/orchestration/gates.ts";
-import { errorFields } from "../runtime/log.ts";
-import { READ_ATTEMPTS, READ_RETRY_MS } from "../runtime/retry.ts";
-import type { SessionRuntime } from "../runtime/session.ts";
+import type { GateRow, RequestRow } from "../control/schema.ts";
 import type { GateNotice } from "../presentation/wording.ts";
+import { systemTimers, type Timers } from "../runtime/clock.ts";
+import { errorFields, type LogSink } from "../runtime/log.ts";
 
-/** A retry only happens while the gate index is absent; once attached, changes drive it. */
-export const GATE_ALERT_RETRY_MS = 1_000;
+/** How often the watcher re-reads the plane; a park appears within one tick. */
+export const GATE_ALERT_POLL_MS = 1_000;
 
 /** The surface gate alerts need, independent of whether the inspector is active. */
 export interface GateAlertHost {
@@ -17,33 +14,48 @@ export interface GateAlertHost {
 }
 
 export interface GateAlertDeps {
-  readonly runtime: SessionRuntime;
+  /** One read of the supervisor's plane rows; never a session store document. */
+  readonly read: () => Promise<{
+    readonly gates: readonly GateRow[];
+    readonly requests: readonly RequestRow[];
+  }>;
   readonly host: GateAlertHost;
   readonly shortcut: string;
+  /** The supervisor's wall clock: a row past its deadline is expired, not new. */
+  readonly now: () => number;
+  readonly log: LogSink;
+  /** Overrides `GATE_ALERT_POLL_MS` in a test. */
+  readonly pollMs?: number;
+  /** The timer pair the poll arms; a test drives it instead of waiting. */
+  readonly timers?: Timers;
 }
 
 export interface GateAlertWatch {
   readonly close: () => Promise<void>;
 }
 
+/** The alert identity: the plane row's own key, so a reload cannot rename it. */
+const gateAlertId = (row: GateRow): string => `gate:${row.runId}:${row.gate}`;
+
+/** A pending row whose deadline has passed is expired at the supervisor, not a park to announce. */
+const isExpired = (row: GateRow, now: number): boolean => row.deadline > 0 && now >= row.deadline;
+
 /**
- * One session-level gate watcher. It starts with the runtime, not with the
- * inspector, so turning the inspector off does not silence an approval. The
- * gate index attaches when it exists; while it is absent, one timer retries.
- * A failed read pass retries on `runtime.retry`, so a transient failure does
- * not drop the alert until the next change. Announced ids are session entries,
- * so a reload does not repeat an alert.
+ * One session-level gate watcher. It starts with the supervisor, not with the
+ * inspector, so turning the inspector off does not silence an approval. Each
+ * poll reads the plane once: a parked gate is a projected row, and the child
+ * that parked it may already be gone. Announced ids are session entries, so a
+ * reload does not repeat an alert.
  */
 export const startGateAlerts = (deps: GateAlertDeps): GateAlertWatch => {
+  const timers = deps.timers ?? systemTimers;
   let closed = false;
-  let detach: Detach | undefined;
-  let retry: unknown;
-  let opening: Promise<void> = Promise.resolve();
+  let armed: unknown;
   let chain: Promise<void> = Promise.resolve();
   const announced = new Set<string>();
 
   const log = (error: unknown): void => {
-    deps.runtime.log.write("warn", "inspector.gate_alert_failed", errorFields(error));
+    deps.log.write("warn", "inspector.gate_alert_failed", errorFields(error));
   };
 
   try {
@@ -52,25 +64,26 @@ export const startGateAlerts = (deps: GateAlertDeps): GateAlertWatch => {
     log(error);
   }
 
-  /** One alert pass; a read that fails throws, so the retry re-runs the pass. */
+  /** One alert pass: one notice per pending row, and nothing for a row already announced. */
   const announce = async (): Promise<void> => {
-    if (closed) return;
-    const index = await deps.runtime.snapshot(GateIndexDoc);
-    if (index === undefined) return;
-    for (const key of index.keys) {
+    const { gates } = await deps.read();
+    const now = deps.now();
+    for (const row of gates) {
       if (closed) return;
-      const record = await deps.runtime.snapshot(GateDoc, key);
-      if (record?.status !== "pending") continue;
-      const id = `gate:${record.runId}:${record.gate}`;
+      if (row.status !== "pending") continue;
+      if (isExpired(row, now)) continue;
+      const id = gateAlertId(row);
       if (announced.has(id)) continue;
+      // The id is spent before the host is called: a refused surface is logged
+      // rather than retried, so one row never posts two notices.
       announced.add(id);
       try {
         deps.host.notifyGate(
           {
             id,
-            runId: record.runId,
-            gate: record.gate,
-            childRunIds: [...record.childRunIds],
+            runId: row.runId,
+            gate: row.gate,
+            childRunIds: row.childRunIds ?? [],
           },
           deps.shortcut,
         );
@@ -81,71 +94,35 @@ export const startGateAlerts = (deps: GateAlertDeps): GateAlertWatch => {
     }
   };
 
-  const check = (): Promise<void> => {
+  /** One poll: the pass, then the next arm. Awaiting it is what a test asserts on. */
+  const poll = (): void => {
+    armed = undefined;
     chain = chain
       .then(async () => {
-        await deps.runtime.retry(announce, { attempts: READ_ATTEMPTS, everyMs: READ_RETRY_MS });
-      })
-      .catch(log);
-    return chain;
-  };
-
-  const scheduleAttach = (): void => {
-    if (closed || retry !== undefined) return;
-    retry = deps.runtime.timers.setTimeout(() => {
-      retry = undefined;
-      attach();
-    }, GATE_ALERT_RETRY_MS);
-  };
-
-  const attach = (): void => {
-    if (closed) return;
-    opening = observeSessionDoc(deps.runtime, GateIndexDoc, {
-      advance: () => {
-        void check();
-      },
-      end: (kind, reason) => {
         if (closed) return;
-        if (kind === "failed") log(reason ?? "the gate index failed");
-        detach = undefined;
-        scheduleAttach();
-      },
-    })
-      .then((next) => {
-        if (closed) {
-          next?.();
-          return;
-        }
-        if (next === undefined) {
-          scheduleAttach();
-          return;
-        }
-        detach = next;
+        await announce();
       })
-      .catch((error) => {
-        log(error);
-        scheduleAttach();
+      .catch(log)
+      .then(() => {
+        arm();
       });
   };
 
-  const unsubscribe = deps.runtime.onState((state) => {
-    if (state.kind === "closed" || state.kind === "failing") void close();
-  });
+  const arm = (): void => {
+    if (closed || armed !== undefined) return;
+    armed = timers.setTimeout(poll, deps.pollMs ?? GATE_ALERT_POLL_MS);
+  };
 
   const close = async (): Promise<void> => {
     if (closed) return;
     closed = true;
-    unsubscribe();
-    if (retry !== undefined) {
-      deps.runtime.timers.clearTimeout(retry);
-      retry = undefined;
+    if (armed !== undefined) {
+      timers.clearTimeout(armed);
+      armed = undefined;
     }
-    await opening;
-    detach?.();
-    detach = undefined;
     await chain;
   };
 
-  attach();
+  arm();
   return { close };
 };

@@ -69,6 +69,8 @@ export interface GateRow {
   readonly status: GateStatus;
   readonly requestedAt: number;
   readonly deadline: number;
+  /** Every child run whose conversation reached this gate; absent when none. */
+  readonly childRunIds?: readonly string[] | undefined;
   /** When the supervisor decided it, or null while pending. */
   readonly decidedAt?: number | undefined;
   /** When the supervisor found it past its deadline. */
@@ -168,6 +170,7 @@ export const DDL: readonly string[] = [
     status TEXT NOT NULL,
     requested_at INTEGER NOT NULL,
     deadline INTEGER NOT NULL,
+    child_run_ids TEXT NOT NULL DEFAULT '[]',
     decided_at INTEGER,
     expired_at INTEGER,
     PRIMARY KEY (run_id, gate)

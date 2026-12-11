@@ -21,6 +21,7 @@ const GateValue = Schema.Struct({
   status: Schema.String,
   requestedAt: Schema.Finite,
   deadline: Schema.Finite,
+  childRunIds: Schema.Array(Schema.String),
 });
 
 const RequestOption = Schema.Struct({
@@ -73,6 +74,7 @@ const gateFact = (
     gate: gate.gate,
     requestedAt: gate.requestedAt,
     deadline: gate.deadline,
+    childRunIds: gate.childRunIds,
   });
 };
 

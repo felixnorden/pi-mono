@@ -136,6 +136,7 @@ interface GateRecord {
   readonly status: GateRow["status"];
   readonly requested_at: number;
   readonly deadline: number;
+  readonly child_run_ids: string;
   readonly decided_at: number | null;
   readonly expired_at: number | null;
 }
@@ -174,12 +175,25 @@ const controlOf = (row: ControlRecord): ControlRow => ({
   ...(row.applied_at === null ? {} : { appliedAt: row.applied_at }),
 });
 
+/** The gate's child ids, stored as one JSON array. */
+const ChildIds = Schema.Array(Schema.String).pipe(Schema.fromJsonString);
+
+/** A row written before the column existed reads as empty. */
+const childIdsOf = (raw: string): readonly string[] => {
+  const decoded = Schema.decodeOption(ChildIds)(raw);
+  return Option.isSome(decoded) ? decoded.value : [];
+};
+
+const encodeChildIds = (ids: readonly string[]): Effect.Effect<string, Schema.SchemaError> =>
+  Schema.encodeEffect(ChildIds)(ids);
+
 const gateRowOf = (row: GateRecord): GateRow => ({
   runId: row.run_id,
   gate: row.gate,
   status: row.status,
   requestedAt: row.requested_at,
   deadline: row.deadline,
+  ...(row.child_run_ids === undefined ? {} : { childRunIds: childIdsOf(row.child_run_ids) }),
   ...(row.decided_at === null ? {} : { decidedAt: row.decided_at }),
   ...(row.expired_at === null ? {} : { expiredAt: row.expired_at }),
 });
@@ -282,12 +296,15 @@ ON CONFLICT(run_id) DO UPDATE SET
   lock_path = excluded.lock_path,
   generation = excluded.generation`;
 
-const upsertGateSql = `INSERT INTO gates (run_id, gate, status, requested_at, deadline, decided_at, expired_at)
-VALUES (?, ?, ?, ?, ?, ?, ?)
+const upsertGateSql = `INSERT INTO gates (
+  run_id, gate, status, requested_at, deadline, child_run_ids, decided_at, expired_at
+)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(run_id, gate) DO UPDATE SET
   status = CASE WHEN excluded.status = 'pending' THEN gates.status ELSE excluded.status END,
   requested_at = MIN(gates.requested_at, excluded.requested_at),
   deadline = excluded.deadline,
+  child_run_ids = excluded.child_run_ids,
   decided_at = COALESCE(excluded.decided_at, gates.decided_at),
   expired_at = COALESCE(excluded.expired_at, gates.expired_at)`;
 
@@ -379,8 +396,9 @@ const transactionHandle = (raw: SqliteExecutor): PlaneTransaction => ({
         ),
       catch: failed,
     }).pipe(Effect.map((changes) => changes > 0)),
-  upsertGate: (row) =>
-    Effect.tryPromise({
+  upsertGate: Effect.fnUntraced(function* (row: GateRow) {
+    const children = yield* encodeChildIds(row.childRunIds ?? []).pipe(Effect.orDie);
+    yield* Effect.tryPromise({
       try: () =>
         raw.run(
           upsertGateSql,
@@ -389,11 +407,13 @@ const transactionHandle = (raw: SqliteExecutor): PlaneTransaction => ({
           row.status,
           row.requestedAt,
           row.deadline,
+          children,
           row.decidedAt ?? null,
           row.expiredAt ?? null,
         ),
       catch: failed,
-    }),
+    });
+  }),
   upsertRequest: (row) =>
     Effect.tryPromise({
       try: () =>
@@ -651,8 +671,9 @@ const make = (db: NodeSqliteDatabase) => {
     failuresByRun,
     upsertRun,
     upsertStore,
-    upsertGate: (row: GateRow): Effect.Effect<void, ControlPlaneFailed> =>
-      Effect.tryPromise({
+    upsertGate: Effect.fnUntraced(function* (row: GateRow) {
+      const children = yield* encodeChildIds(row.childRunIds ?? []).pipe(Effect.orDie);
+      yield* Effect.tryPromise({
         try: () =>
           db.run(
             upsertGateSql,
@@ -661,11 +682,13 @@ const make = (db: NodeSqliteDatabase) => {
             row.status,
             row.requestedAt,
             row.deadline,
+            children,
             row.decidedAt ?? null,
             row.expiredAt ?? null,
           ),
         catch: failed,
-      }),
+      });
+    }),
     upsertRequest: (row: RequestRow): Effect.Effect<void, ControlPlaneFailed> =>
       Effect.tryPromise({
         try: () =>

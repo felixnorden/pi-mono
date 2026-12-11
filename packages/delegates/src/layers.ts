@@ -20,6 +20,7 @@ import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodePath from "@effect/platform-node/NodePath";
 import { ControlPlane } from "./control/plane.ts";
 import { Projection } from "./control/projection.ts";
+import type { GateRow, RequestRow } from "./control/schema.ts";
 import { SessionRpc } from "./transport/contract.ts";
 import { sessionPathFor, sweep } from "./transport/endpoint.ts";
 import { socketServerLayer } from "./transport/socket.ts";
@@ -609,6 +610,34 @@ export const readPlaneView = async (path: string): Promise<SessionView> =>
       Layer.build,
       Effect.flatMap((built) => Context.get(built, ControlPlane).allRuns().pipe(Effect.orDie)),
       Effect.map(sessionViewOf),
+      Effect.scoped,
+    ),
+  );
+
+/** The park rows one read returns: both kinds, from the one plane. */
+export interface PlaneParks {
+  readonly gates: readonly GateRow[];
+  readonly requests: readonly RequestRow[];
+}
+
+/**
+ * A park alert's one read: the control plane opened read-only and its gate and
+ * request rows. The layer is built here, so a watcher in the extension never
+ * builds one from its own scope and never opens the supervisor's graph.
+ */
+export const readPlaneParks = async (path: string): Promise<PlaneParks> =>
+  Effect.runPromise(
+    ControlPlane.layerReadOnly(path).pipe(
+      Layer.build,
+      Effect.flatMap((built) =>
+        Effect.all(
+          {
+            gates: Context.get(built, ControlPlane).allGates(),
+            requests: Context.get(built, ControlPlane).allRequests(),
+          },
+          { concurrency: 1 },
+        ).pipe(Effect.orDie),
+      ),
       Effect.scoped,
     ),
   );

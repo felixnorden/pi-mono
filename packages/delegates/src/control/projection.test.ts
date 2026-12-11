@@ -31,6 +31,7 @@ const gate = (sequence: number, runId = "run-1"): PublishedRecord => ({
   gate: "vault-access",
   requestedAt: sequence * 10,
   deadline: 1_000,
+  childRunIds: [],
 });
 
 const request = (sequence: number, runId = "run-1"): PublishedRecord => ({

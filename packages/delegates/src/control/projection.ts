@@ -104,6 +104,7 @@ const fold = (
         status: "pending",
         requestedAt: record.requestedAt,
         deadline: record.deadline,
+        childRunIds: record.childRunIds,
       });
     }
     if (record.kind === "request") {

@@ -127,6 +127,7 @@ const publishedSamples: readonly PublishedRecord[] = [
     gate: "vault-access",
     requestedAt: 14,
     deadline: 100,
+    childRunIds: [],
   },
   {
     kind: "request",

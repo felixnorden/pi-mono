@@ -42,6 +42,7 @@ describe("parkedFacts", () => {
           tool: "bash",
           requestedAt: 5,
           deadline: 10,
+          childRunIds: [],
         }),
         "run-1",
         20,
@@ -56,6 +57,7 @@ describe("parkedFacts", () => {
           gate: "vault-access",
           requestedAt: 5,
           deadline: 10,
+          childRunIds: [],
         },
       ]);
     }),
