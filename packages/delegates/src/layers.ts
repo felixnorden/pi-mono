@@ -820,6 +820,7 @@ export const openSupervisorRuntime = async (
     controlPlanePath: supervisorControlPlanePath(config),
     runStoreDir,
     log,
+    config: delegates,
   };
   return {
     runtime,

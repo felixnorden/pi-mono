@@ -60,6 +60,8 @@ export interface SupervisorRuntime {
   readonly controlPlanePath: string;
   readonly runStoreDir: string;
   readonly log: LogSink;
+  /** The session's resolved config; a surface reads a wait bound from it. */
+  readonly config: import("./config.ts").DelegatesConfig;
 }
 
 export interface SupervisorHandle {

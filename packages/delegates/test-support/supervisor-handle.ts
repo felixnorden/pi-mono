@@ -5,6 +5,7 @@ import { ClockService } from "../src/runtime/clock.ts";
 import { LogSinkService, nullLogSink } from "../src/runtime/log.ts";
 import { RunRouter } from "../src/runtime/router.ts";
 import type { SupervisorGraph, SupervisorHandle } from "../src/runtime/supervisor.ts";
+import { DEFAULTS } from "../src/runtime/config.ts";
 
 /**
  * A supervisor handle over a real plane and a router double: the surface test
@@ -34,6 +35,7 @@ export const supervisorHandleFor = (options: {
       controlPlanePath: ":memory:",
       runStoreDir: "/tmp/pi-delegates-supervisor-test/runs",
       log: nullLogSink,
+      config: { ...DEFAULTS, diagnostics: [] },
     },
     run: <A, E>(effect: Effect.Effect<A, E, SupervisorGraph>): Effect.Effect<A, E> =>
       // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the managed runtime provides exactly the supervisor graph, which Effect cannot narrow through a context value

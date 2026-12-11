@@ -141,7 +141,7 @@ export const createDelegatesExtension =
         supervisor: () => handle,
         catalogue,
         host: { model: { provider: "", modelId: "" }, thinkingLevel: "low" },
-        launchWaitMs: () => DEFAULTS.launchWaitMs,
+        launchWaitMs: () => handle?.runtime.config.launchWaitMs ?? DEFAULTS.launchWaitMs,
         log: () => nullLogSink,
       });
     };
