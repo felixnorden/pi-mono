@@ -87,6 +87,8 @@ interface RunRecord {
   readonly created_at: number;
   readonly updated_at: number;
   readonly terminal_at: number | null;
+  readonly answer: string | null;
+  readonly diagnostic: string | null;
   readonly last_seen_at: number | null;
   readonly reap_reason: string | null;
 }
@@ -152,6 +154,8 @@ const runOf = (row: RunRecord): RunRow => ({
   createdAt: row.created_at,
   updatedAt: row.updated_at,
   ...(row.terminal_at === null ? {} : { terminalAt: row.terminal_at }),
+  ...(row.answer === null ? {} : { answer: row.answer }),
+  ...(row.diagnostic === null ? {} : { diagnostic: row.diagnostic }),
   ...(row.last_seen_at === null ? {} : { lastSeenAt: row.last_seen_at }),
   ...(row.reap_reason === null ? {} : { reapReason: row.reap_reason }),
 });
@@ -175,8 +179,9 @@ const failed = (cause: unknown): ControlPlaneFailed => ControlPlaneFailed.make({
 
 const upsertRunSql = `INSERT INTO runs (
   run_id, session_id, lane, definition, mode, execution, status, generation, feed_cursor,
-  applied_control, created_at, updated_at, terminal_at, last_seen_at, reap_reason
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  applied_control, created_at, updated_at, terminal_at, answer, diagnostic, last_seen_at,
+  reap_reason
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(run_id) DO UPDATE SET
   session_id = COALESCE(excluded.session_id, runs.session_id),
   lane = COALESCE(excluded.lane, runs.lane),
@@ -189,6 +194,8 @@ ON CONFLICT(run_id) DO UPDATE SET
   applied_control = MAX(runs.applied_control, excluded.applied_control),
   updated_at = excluded.updated_at,
   terminal_at = COALESCE(runs.terminal_at, excluded.terminal_at),
+  answer = COALESCE(excluded.answer, runs.answer),
+  diagnostic = COALESCE(excluded.diagnostic, runs.diagnostic),
   last_seen_at = COALESCE(excluded.last_seen_at, runs.last_seen_at),
   reap_reason = COALESCE(excluded.reap_reason, runs.reap_reason)`;
 
@@ -206,6 +213,8 @@ const runParams = (row: RunRow): readonly (string | number | null)[] => [
   row.createdAt,
   row.updatedAt,
   row.terminalAt ?? null,
+  row.answer ?? null,
+  row.diagnostic ?? null,
   row.lastSeenAt ?? null,
   row.reapReason ?? null,
 ];

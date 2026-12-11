@@ -58,8 +58,23 @@ const baseRow = (
       : previous?.terminalAt === undefined
         ? {}
         : { terminalAt: previous.terminalAt }),
+    ...(answerOf(record) === undefined ? {} : { answer: answerOf(record) }),
+    ...(diagnosticOf(record) === undefined ? {} : { diagnostic: diagnosticOf(record) }),
   };
 };
+
+const answerOf = (record: PublishedRecord): string | undefined =>
+  record.kind === "state" && record.outcome?.status === "answered"
+    ? record.outcome.answer
+    : undefined;
+
+const diagnosticOf = (record: PublishedRecord): string | undefined =>
+  record.kind === "state"
+    ? (record.diagnostic ??
+      (record.outcome?.status === "failed" || record.outcome?.status === "denied"
+        ? record.outcome.diagnostic
+        : undefined))
+    : undefined;
 
 const fold = (
   tx: PlaneTransaction,

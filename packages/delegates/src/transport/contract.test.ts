@@ -142,6 +142,44 @@ it("a published record keeps its kind and sequence, and there are exactly seven 
   assert.ok(Result.isFailure(decode(PublishedRecord, { kind: "absent" })));
 });
 
+it("a terminal state record carries the run's result or its fault text", () => {
+  const answered = decode(PublishedRecord, {
+    kind: "state",
+    runId: "run-1",
+    sequence: 8,
+    at: 17,
+    status: "answered",
+    outcome: { status: "answered", answer: "hello" },
+  });
+  assert.ok(Result.isSuccess(answered));
+  assert.strictEqual(
+    answered.success.kind === "state" ? answered.success.outcome?.status : undefined,
+    "answered",
+  );
+
+  const failed = decode(PublishedRecord, {
+    kind: "state",
+    runId: "run-1",
+    sequence: 9,
+    at: 18,
+    status: "failed",
+    diagnostic: "the child faulted",
+  });
+  assert.ok(Result.isSuccess(failed));
+  // A live state carries neither field, so an older child still decodes.
+  assert.ok(
+    Result.isSuccess(
+      decode(PublishedRecord, {
+        kind: "state",
+        runId: "run-1",
+        sequence: 10,
+        at: 19,
+        status: "running",
+      }),
+    ),
+  );
+});
+
 it("a refusal crosses as a value after the transport succeeded", () => {
   const refusal = { code: "not_workflow", detail: "only a workflow run may launch" };
   const decoded = decode(

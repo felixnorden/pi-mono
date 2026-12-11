@@ -72,12 +72,38 @@ perTest("apply", (it) => {
         sequence: 2,
         at: 20,
         status: "answered",
+        outcome: { status: "answered", answer: "hello" },
       });
 
       const row = yield* plane.run("run-1");
       assert.ok(Option.isSome(row));
       assert.strictEqual(row.value.status, "answered");
       assert.strictEqual(row.value.terminalAt, 20);
+      // The answer rides the terminal state record; a status read never opens the store.
+      assert.strictEqual(row.value.answer, "hello");
+    }),
+  );
+
+  it.effect("a failed state record keeps its diagnostic when no result exists", () =>
+    Effect.gen(function* () {
+      const plane = yield* ControlPlane;
+      const projection = yield* Projection;
+
+      yield* projection.apply(state(1));
+      yield* projection.apply({
+        kind: "state",
+        runId: "run-1",
+        sequence: 2,
+        at: 20,
+        status: "failed",
+        diagnostic: "the child faulted",
+      });
+
+      const row = yield* plane.run("run-1");
+      assert.ok(Option.isSome(row));
+      assert.strictEqual(row.value.status, "failed");
+      assert.strictEqual(row.value.diagnostic, "the child faulted");
+      assert.strictEqual(row.value.answer, undefined);
     }),
   );
 

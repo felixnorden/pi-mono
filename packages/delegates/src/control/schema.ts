@@ -51,6 +51,10 @@ export interface RunRow {
   readonly createdAt: number;
   readonly updatedAt: number;
   readonly terminalAt?: number | undefined;
+  /** The answer a completed run produced, folded from its terminal state record. */
+  readonly answer?: string | undefined;
+  /** The failure text a terminal record carried, when no result held one. */
+  readonly diagnostic?: string | undefined;
   readonly lastSeenAt?: number | undefined;
   readonly reapReason?: string | undefined;
 }
@@ -106,6 +110,8 @@ export const DDL: readonly string[] = [
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     terminal_at INTEGER,
+    answer TEXT,
+    diagnostic TEXT,
     last_seen_at INTEGER,
     reap_reason TEXT
   )`,

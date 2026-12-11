@@ -1,7 +1,7 @@
 import { Effect, Fiber, Match, Queue, Ref, Stream } from "effect";
 import type { CommitPublication, TaskRecord } from "@earendil-works/pi-durable";
 import type { TaskState } from "@earendil-works/pi-durable";
-import { RunDoc, type RunInput, type RunResult } from "../domain/run-records.ts";
+import { RunDoc, runResultOf, type RunInput, type RunResult } from "../domain/run-records.ts";
 import { waitForRun, type WaitOutcome } from "../domain/orchestration/run-wait.ts";
 import type { RunLifecycle } from "../control/schema.ts";
 import type { BootstrapFrame } from "../transport/contract.ts";
@@ -49,6 +49,21 @@ const lifecycleOf = (state: TaskState<unknown, RunResult>): RunLifecycle =>
     }),
     Match.exhaustive,
   ) as RunLifecycle;
+
+/** The terminal fact a commit carries: its result, or the fault's message. */
+const terminalOf = (
+  task: TaskRecord<RunInput, unknown, RunResult> | undefined,
+): { readonly outcome?: RunResult; readonly diagnostic?: string } => {
+  if (task?.state.status !== "terminal") return {};
+  const outcome = task.state.outcome;
+  if (outcome.status === "completed" || outcome.status === "aborted") {
+    const result = runResultOf(outcome.result);
+    return result === undefined ? {} : { outcome: result };
+  }
+  return {
+    diagnostic: outcome.status === "orphaned" ? outcome.reason : outcome.error.message,
+  };
+};
 
 const taskChangeOf = (
   publication: CommitPublication,
@@ -151,6 +166,7 @@ export const runChild = (
                 sequence: publication.seq,
                 at: runtime.now(),
                 status: current,
+                ...terminalOf(task),
               })
               .pipe(Effect.catchTag("FeedFull", (error) => Effect.die(error)));
           }),

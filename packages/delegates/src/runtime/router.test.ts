@@ -213,6 +213,8 @@ perTest("read", (it) => {
         createdAt: 0,
         updatedAt: 10,
         lastSeenAt: 10,
+        answer: "hello",
+        diagnostic: "waiting on vault-access",
       });
 
       const view = yield* service.read("run-paused");
@@ -220,6 +222,9 @@ perTest("read", (it) => {
       assert.ok(Option.isSome(view));
       assert.strictEqual(view.value.status, "waiting");
       assert.strictEqual(view.value.runId, "run-paused");
+      // The outcome is a row column; the read never contacts a child.
+      assert.strictEqual(view.value.answer, "hello");
+      assert.strictEqual(view.value.diagnostic, "waiting on vault-access");
       assert.deepStrictEqual(children.ensured, []);
     }),
   );

@@ -70,6 +70,10 @@ export const StateRecord = Schema.Struct({
   ...recordFields,
   kind: Schema.Literal("state"),
   status: RunLifecycle,
+  /** The terminal result a completed run produced; absent while live or after a fault. */
+  outcome: Schema.optional(RunResultSchema),
+  /** The failure text a failed or orphaned run recorded; absent otherwise. */
+  diagnostic: Schema.optional(Schema.String),
 });
 export type StateRecord = typeof StateRecord.Type;
 
