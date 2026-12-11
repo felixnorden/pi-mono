@@ -1,12 +1,36 @@
-/* oxlint-disable effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-string -- a fixture inspects plain values; the Effect-native forms add no coverage */
+/* oxlint-disable effecttsgo/global-json, effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-string, effecttsgo/yield-in-call-argument -- a fixture plants a lock file as the child writes it and inspects plain values; the Effect-native forms add no coverage */
 import { assert, it } from "@effect/vitest";
 import { ChildProcessSpawner } from "effect/process";
-import { Deferred, Effect, Layer, Record as EffectRecord } from "effect";
+import { Deferred, Effect, Layer, Option, Record as EffectRecord } from "effect";
 import type { SpawnIdentity } from "../transport/contract.ts";
-import { layerKit } from "../../test-support/layer-kit.ts";
-import { Children } from "./children.ts";
+import { platformLayer } from "../../test-support/layer-kit.ts";
+import { existsPath, join, makeTempDir, writeText } from "../../test-support/platform.ts";
+import { ControlPlane } from "../control/plane.ts";
+import { DEFAULTS } from "./config.ts";
+import { Children, HANDSHAKE_TIMEOUT, type ChildProcesses } from "./children.ts";
+import { ClockService, TimersService, systemTimers } from "./clock.ts";
 import { LogSinkService, type LogSink } from "./log.ts";
 import { Spawner, fakeSpawnRegistry, spawnEnv } from "./spawner.ts";
+
+/** Where the run stores and their lock files live; one fresh directory per build. */
+let runStoreDir = "";
+
+/** The host's `now`, moved by a test so a claim's deadline is a value it chooses. */
+let now = 1_000;
+
+/** The pids the fake process table reports alive; a kill removes one. */
+const live = new Set<number>();
+
+/** Every signal the sweep sent, in order: the test's proof that a kill happened once. */
+const signals: { pid: number; signal: string }[] = [];
+
+const processes: ChildProcesses = {
+  alive: (pid) => live.has(pid),
+  kill: (pid, signal) => {
+    signals.push({ pid, signal });
+    live.delete(pid);
+  },
+};
 
 const identity = (runId: string): SpawnIdentity => ({
   version: 1,
@@ -14,8 +38,8 @@ const identity = (runId: string): SpawnIdentity => ({
   sessionId: "s-1",
   token: `token-${runId}`,
   cwd: "/tmp/project",
-  storePath: `/tmp/sessions/runs/${runId}.sqlite`,
-  lockPath: `/tmp/sessions/runs/${runId}.sqlite.lock`,
+  storePath: join(runStoreDir, `${runId}.sqlite`),
+  lockPath: join(runStoreDir, `${runId}.sqlite.lock`),
 });
 
 const log: LogSink & { readonly lines: { code: string; fields?: unknown }[] } = {
@@ -26,20 +50,82 @@ const log: LogSink & { readonly lines: { code: string; fields?: unknown }[] } = 
 };
 
 const registry = fakeSpawnRegistry();
-const app = Children.layer({
-  entry: "/tmp/launcher.mjs",
-  socketPath: "/tmp/sessions/pi-delegates-s-1-7.sock",
-  agentDir: "/tmp/agent",
-  log,
-}).pipe(Layer.provideMerge(Layer.merge(Spawner.layerTest(registry), LogSinkService.layer(log))));
 
-const perTest = it.layer(layerKit(app), { buildPerTest: true });
+const base = Layer.mergeAll(
+  Spawner.layerTest(registry),
+  ControlPlane.layerTest(),
+  ClockService.layer(() => now),
+  TimersService.layer(systemTimers),
+  LogSinkService.layer(log),
+);
+
+/** One temp directory per build, so a lock file a test plants is this build's only registry. */
+const built = Layer.unwrap(
+  Effect.map(
+    Effect.promise(() => makeTempDir("delegates-children-")),
+    (dir) => {
+      runStoreDir = dir;
+      return Children.layer({
+        entry: "/tmp/launcher.mjs",
+        socketPath: "/tmp/sessions/pi-delegates-s-1-7.sock",
+        agentDir: "/tmp/agent",
+        sessionId: "s-1",
+        cwd: "/tmp/project",
+        runStoreDir: dir,
+        handshakeTimeoutMs: DEFAULTS.process.handshakeTimeoutMs,
+        processes,
+        log,
+      });
+    },
+  ),
+).pipe(Layer.provideMerge(Layer.mergeAll(base, platformLayer)));
+
+const perTest = it.layer(built, { buildPerTest: true });
 
 const reset = () => {
   registry.invocations.length = 0;
   registry.handles.clear();
   log.lines.length = 0;
+  signals.length = 0;
+  live.clear();
+  now = 1_000;
 };
+
+const codes = (): readonly string[] => log.lines.map((line) => line.code);
+
+/** One lock file as a child writes it: the record holds the pid the writer runs under. */
+const plantLock = (runId: string, pid: number): Promise<void> =>
+  writeText(identity(runId).lockPath, JSON.stringify({ pid, generation: "gen-1", runId }));
+
+const claimRow = (runId: string, at: number) =>
+  Effect.flatMap(ControlPlane, (plane) =>
+    plane
+      .transaction((tx) =>
+        Effect.gen(function* () {
+          yield* tx.upsertRun({
+            runId,
+            sessionId: "s-1",
+            lane: "default",
+            definition: "scout",
+            mode: "single",
+            execution: "wait",
+            status: "claimed",
+            generation: "gen-1",
+            feedCursor: 0,
+            appliedControl: 0,
+            createdAt: at,
+            updatedAt: at,
+          });
+          yield* tx.upsertStore({
+            runId,
+            storePath: identity(runId).storePath,
+            lockPath: identity(runId).lockPath,
+            generation: "gen-1",
+          });
+        }),
+      )
+      .pipe(Effect.orDie),
+  );
 
 perTest("the spawn table", (it) => {
   it.effect("a claim's ensure spawns one child from its identity and no credential", () =>
@@ -55,8 +141,8 @@ perTest("the spawn table", (it) => {
       assert.strictEqual(invocation.socketPath, "/tmp/sessions/pi-delegates-s-1-7.sock");
       assert.strictEqual(invocation.token, "token-run-1");
       assert.strictEqual(invocation.runId, "run-1");
-      assert.strictEqual(invocation.storePath, "/tmp/sessions/runs/run-1.sqlite");
-      assert.strictEqual(invocation.lockPath, "/tmp/sessions/runs/run-1.sqlite.lock");
+      assert.strictEqual(invocation.storePath, join(runStoreDir, "run-1.sqlite"));
+      assert.strictEqual(invocation.lockPath, join(runStoreDir, "run-1.sqlite.lock"));
       const env = spawnEnv(invocation);
       const secrets = EffectRecord.keys(env).filter((key) => /key/i.test(key));
       assert.deepStrictEqual(secrets, []);
@@ -105,5 +191,138 @@ perTest("the spawn table", (it) => {
       assert.ok(reaped !== undefined);
       assert.deepStrictEqual(reaped.fields, { runId: "run-1", reason: "park" });
     }),
+  );
+});
+
+perTest("the orphan sweep", (it) => {
+  it.effect("a dead pid's lock is reclaimed and nothing is killed when the supervisor starts", () =>
+    Effect.gen(function* () {
+      reset();
+      const children = yield* Children;
+      yield* claimRow("run-1", 0);
+      // The run row still owns the store, and the lock's writer is gone.
+      yield* Effect.promise(() => plantLock("run-1", 999_999_999));
+
+      const report = yield* children.sweepOrphans;
+
+      assert.deepStrictEqual(report, { reclaimed: 1, killed: 0 });
+      assert.deepStrictEqual(codes(), ["lock.reclaimed"]);
+      assert.strictEqual(
+        yield* Effect.promise(() => existsPath(identity("run-1").lockPath)),
+        false,
+      );
+      assert.deepStrictEqual(registry.invocations, []);
+    }),
+  );
+
+  it.effect("a live pid the current spawn table holds is not killed when the sweep runs", () =>
+    Effect.gen(function* () {
+      reset();
+      const children = yield* Children;
+      const handle = yield* children.ensure(identity("run-1"));
+      live.add(handle.pid);
+      yield* Effect.promise(() => plantLock("run-1", handle.pid));
+
+      const report = yield* children.sweepOrphans;
+
+      // The table, not the run row, is the evidence: this child is this supervisor's.
+      assert.deepStrictEqual(report, { reclaimed: 0, killed: 0 });
+      assert.deepStrictEqual(signals, []);
+      assert.deepStrictEqual(codes(), ["child.spawned"]);
+      assert.strictEqual(yield* Effect.promise(() => existsPath(identity("run-1").lockPath)), true);
+    }),
+  );
+
+  it.effect("a live pid that no run row accounts for is killed when the sweep runs", () =>
+    Effect.gen(function* () {
+      reset();
+      const children = yield* Children;
+      live.add(42_424);
+      yield* Effect.promise(() => plantLock("run-orphan", 42_424));
+
+      const report = yield* children.sweepOrphans;
+
+      assert.deepStrictEqual(report, { reclaimed: 0, killed: 1 });
+      assert.deepStrictEqual(signals, [{ pid: 42_424, signal: "SIGTERM" }]);
+      assert.deepStrictEqual(codes(), ["orphan.reaped"]);
+      assert.deepStrictEqual(log.lines[0]?.fields, {
+        path: identity("run-orphan").lockPath,
+        runId: "run-orphan",
+        pid: 42_424,
+      });
+      // Nothing is adopted: the service offers no member that would take a live pid over.
+      assert.strictEqual("adopt" in children, false);
+    }),
+  );
+
+  it.effect(
+    "a live pid that the current spawn table does not hold is killed even when a run row exists",
+    () =>
+      Effect.gen(function* () {
+        reset();
+        const children = yield* Children;
+        yield* claimRow("run-2", 0);
+        live.add(43_434);
+        yield* Effect.promise(() => plantLock("run-2", 43_434));
+
+        const report = yield* children.sweepOrphans;
+
+        // A spared orphan would hold the store lock and block every later spawn.
+        assert.deepStrictEqual(report, { reclaimed: 0, killed: 1 });
+        assert.deepStrictEqual(signals, [{ pid: 43_434, signal: "SIGTERM" }]);
+        assert.strictEqual(registry.invocations.length, 0);
+      }),
+  );
+
+  it.effect("a stale lock is reclaimed before a spawn attempt", () =>
+    Effect.gen(function* () {
+      reset();
+      const children = yield* Children;
+      yield* Effect.promise(() => plantLock("run-1", 999_999_999));
+
+      yield* children.ensure(identity("run-1"));
+
+      // The reclaim runs before each attempt, not only at start.
+      assert.deepStrictEqual(codes(), ["lock.reclaimed", "child.spawned"]);
+      assert.strictEqual(registry.invocations.length, 1);
+      assert.strictEqual(
+        yield* Effect.promise(() => existsPath(identity("run-1").lockPath)),
+        false,
+      );
+    }),
+  );
+
+  it.effect(
+    "a claimed run past its handshake deadline is re-spawned once then failed when reconciliation runs",
+    () =>
+      Effect.gen(function* () {
+        reset();
+        const children = yield* Children;
+        const plane = yield* ControlPlane;
+        yield* claimRow("run-1", now);
+        now = now + DEFAULTS.process.handshakeTimeoutMs + 1;
+
+        const first = yield* children.reconcile("run-1");
+
+        assert.strictEqual(first, "respawned");
+        assert.strictEqual(registry.invocations.length, 1);
+        assert.strictEqual(registry.invocations[0]?.storePath, identity("run-1").storePath);
+
+        const second = yield* children.reconcile("run-1");
+
+        assert.strictEqual(second, "failed");
+        // Zero further spawns: the same claim is only ever re-spawned once.
+        assert.strictEqual(registry.invocations.length, 1);
+        const row = yield* plane.run("run-1").pipe(Effect.orDie);
+        assert.ok(Option.isSome(row));
+        assert.strictEqual(row.value.status, "failed");
+        assert.strictEqual(row.value.diagnostic, HANDSHAKE_TIMEOUT);
+        // The forked exit watcher may log `child.exited` beside the reap; the
+        // reclaim, the one spawn and the named failure are the subject.
+        assert.deepStrictEqual(
+          codes().filter((code) => code !== "child.exited"),
+          ["child.spawned", "child.respawned", "child.reaped", "child.handshake_timeout"],
+        );
+      }),
   );
 });

@@ -11,6 +11,32 @@ export interface LockRecord {
   readonly runId: string;
 }
 
+/** The suffix every lock file's name carries: one file per run store, in the same directory. */
+export const LOCK_SUFFIX = ".lock";
+
+/**
+ * The record one lock file's text holds, or nothing when the text is not a
+ * record. The supervisor's sweep reads the pid the child wrote, never a guess.
+ */
+export const lockRecordOf = (text: string): LockRecord | undefined => {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (typeof parsed !== "object" || parsed === null) return undefined;
+    const { pid, generation, runId } = parsed as Partial<LockRecord>;
+    if (
+      typeof pid !== "number" ||
+      !Number.isSafeInteger(pid) ||
+      typeof generation !== "string" ||
+      typeof runId !== "string"
+    ) {
+      return undefined;
+    }
+    return { pid, generation, runId };
+  } catch {
+    return undefined;
+  }
+};
+
 /** A held lock: the descriptor stays open until `release`, which also unlinks the file. */
 export interface LockHandle {
   readonly path: string;
@@ -44,18 +70,7 @@ const isAlive = (pid: number): boolean => {
 
 const recordOf = (path: string): LockRecord | undefined => {
   try {
-    const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
-    if (typeof parsed !== "object" || parsed === null) return undefined;
-    const { pid, generation, runId } = parsed as Partial<LockRecord>;
-    if (
-      typeof pid !== "number" ||
-      !Number.isSafeInteger(pid) ||
-      typeof generation !== "string" ||
-      typeof runId !== "string"
-    ) {
-      return undefined;
-    }
-    return { pid, generation, runId };
+    return lockRecordOf(readFileSync(path, "utf8"));
   } catch {
     return undefined;
   }

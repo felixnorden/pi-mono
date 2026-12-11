@@ -687,6 +687,10 @@ export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLa
     entry: join(import.meta.dirname, "child/launcher.mjs"),
     socketPath,
     agentDir: config.identity.agentDir,
+    sessionId: config.identity.sessionId,
+    cwd: config.identity.cwd,
+    runStoreDir: supervisorRunStoreDir(config),
+    handshakeTimeoutMs: delegates.process.handshakeTimeoutMs,
     log,
   }).pipe(Layer.provideMerge(Layer.mergeAll(spawner, base)));
   const broker = Broker.layer(config.notify === undefined ? {} : { notify: config.notify }).pipe(
