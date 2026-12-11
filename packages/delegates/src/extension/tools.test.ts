@@ -149,6 +149,7 @@ const recordingRouter = (script: RouterScript = {}) => {
       calls.push({ kind: "read", runId });
       return script.read === undefined ? Effect.succeedNone : script.read(runId);
     },
+    rehydrate: () => Effect.succeedNone,
     act: (runId, verb) => {
       calls.push({ kind: "act", runId, verb: verb.kind });
       return script.act === undefined

@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest";
 import { createRegistry } from "@earendil-works/pi-durable";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
-import { Effect, Layer, Option, Redacted, Result, Stream } from "effect";
+import { Effect, Layer, Option, Redacted, Result, Stream, String as EffectString } from "effect";
 import { ControlPlane } from "../control/plane.ts";
 import { createCatalogue, defineAgent } from "../domain/definitions.ts";
 import { SkillsCatalogue } from "../domain/skills.ts";
@@ -201,6 +201,23 @@ perTest("claim", (it) => {
     }),
   );
 
+  it.effect("the claim persists the plan and never the provider configuration", () =>
+    Effect.gen(function* () {
+      reset();
+      const service = yield* RunRouter;
+      const plane = yield* ControlPlane;
+
+      const claimed = yield* claim(service);
+
+      assert.ok(Result.isSuccess(claimed));
+      const stored = yield* plane.readPlan(claimed.success.runId);
+      assert.ok(Option.isSome(stored));
+      // Only the LaunchPlan crosses into the row; the credential stays in memory.
+      assert.ok(!EffectString.includes(stored.value, "apiKey"), stored.value);
+      assert.ok(EffectString.includes(stored.value, "inspect the files"), stored.value);
+    }),
+  );
+
   it.effect("no claim is written when the definition name is unknown", () =>
     Effect.gen(function* () {
       reset();
@@ -264,6 +281,44 @@ perTest("claim", (it) => {
         assert.strictEqual(claimed.failure.retryAt, 2_000);
         assert.deepStrictEqual(yield* plane.allRuns(), []);
       }),
+  );
+});
+
+perTest("rehydrate", (it) => {
+  it.effect("the persisted plan rebuilds the entry when the catalogue is empty", () =>
+    Effect.gen(function* () {
+      reset();
+      const service = yield* RunRouter;
+      const catalog = yield* LaunchCatalog;
+
+      const claimed = yield* claim(service);
+      assert.ok(Result.isSuccess(claimed));
+      const runId = claimed.success.runId;
+      // A restarted supervisor holds no catalogue entry for the run.
+      yield* catalog.remove(runId);
+
+      const rebuilt = yield* service.rehydrate(runId);
+
+      assert.ok(Option.isSome(rebuilt));
+      assert.strictEqual(rebuilt.value.plan.definition.name, "scout");
+      assert.strictEqual(rebuilt.value.plan.maxTurns, 40);
+      assert.strictEqual(rebuilt.value.plan.prompt, "inspect the files");
+      assert.strictEqual(rebuilt.value.provider.model, "demo-model");
+      assert.strictEqual(Redacted.value(rebuilt.value.provider.apiKey), "sk-test");
+      // The rebuilt entry fills the catalogue, so the next bootstrap has no fallback.
+      assert.ok(Option.isSome(yield* catalog.get(runId)));
+    }),
+  );
+
+  it.effect("a run with no persisted plan rehydrates to nothing", () =>
+    Effect.gen(function* () {
+      reset();
+      const service = yield* RunRouter;
+
+      const rebuilt = yield* service.rehydrate("run-absent");
+
+      assert.ok(Option.isNone(rebuilt));
+    }),
   );
 });
 

@@ -238,6 +238,7 @@ const activationMarker = (active: boolean): SessionEntry =>
 const silentRouter: RunRouter["Service"] = {
   claim: () => Effect.succeed(Result.fail({ code: "unused", detail: "no claim in this test" })),
   read: () => Effect.succeedNone,
+  rehydrate: () => Effect.succeedNone,
   act: () => Effect.succeed(Result.fail({ code: "unused", detail: "no act in this test" })),
 };
 

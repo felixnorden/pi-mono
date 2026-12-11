@@ -99,6 +99,7 @@ const recordingRouter = (
       claim: () =>
         Effect.succeed(Result.fail({ code: "unused", detail: "the command surface never claims" })),
       read: () => Effect.succeedNone,
+      rehydrate: () => Effect.succeedNone,
       act: (runId, verb) => {
         acted.push({ runId, verb });
         return Effect.succeed(actAnswer);

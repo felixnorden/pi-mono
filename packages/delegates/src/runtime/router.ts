@@ -20,14 +20,14 @@ import { ReadOnlyReader } from "./reader.ts";
 import { ControlOutbox, type ControlDraft, type ControlId } from "./outbox.ts";
 import { AdmissionService } from "./admission-service.ts";
 import { Children } from "./children.ts";
-import { LaunchCatalog } from "./session-server.ts";
+import { LaunchCatalog, type LaunchEntry } from "./session-server.ts";
 import { ClockService } from "./clock.ts";
 import { LogSinkService } from "./log.ts";
-import type {
+import {
   LaunchPlan,
-  ProviderConfiguration,
-  Refusal,
-  SpawnIdentity,
+  type ProviderConfiguration,
+  type Refusal,
+  type SpawnIdentity,
 } from "../transport/contract.ts";
 import { viewOfRow, type RunView } from "../domain/view.ts";
 
@@ -116,6 +116,8 @@ export class RunRouter extends Context.Service<
       options?: ClaimOptions,
     ) => Effect.Effect<Result.Result<ClaimedRun, LaunchRefusal>>;
     readonly read: (runId: string) => Effect.Effect<Option.Option<RunView>>;
+    /** Rebuild the frame entry from the persisted plan after a supervisor restart. */
+    readonly rehydrate: (runId: string) => Effect.Effect<Option.Option<LaunchEntry>>;
     readonly act: (
       runId: string,
       verb: ControlVerb,
@@ -199,6 +201,9 @@ export class RunRouter extends Context.Service<
           const lockPath = `${storePath}.lock`;
           const generation = `${runId}-${at}`;
           const plan = planRecord(request, definition, bound.success, runId, options);
+          const planJson = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(
+            plan,
+          ).pipe(Effect.orDie);
           const row: RunRow = {
             runId,
             sessionId: options.identity.sessionId,
@@ -222,6 +227,9 @@ export class RunRouter extends Context.Service<
               Effect.gen(function* () {
                 yield* tx.upsertRun(row);
                 yield* tx.upsertStore({ runId, storePath, lockPath, generation });
+                // The plan travels in the bootstrap frame after a restart, so the row
+                // that names the run and the plan that describes it commit together.
+                yield* tx.upsertPlan(runId, planJson, at);
               }),
             )
             .pipe(Effect.orDie);
@@ -257,6 +265,24 @@ export class RunRouter extends Context.Service<
           const members = Option.isNone(group) ? [] : yield* plane.membersOf(group.value.groupId);
           return Option.some(viewOfRow(row.value, members));
         }, Effect.orDie);
+
+        // A restarted supervisor's catalogue is empty, so the frame is rebuilt from
+        // the plan the claim persisted and the provider the host resolves now. The
+        // provider configuration never reaches the row or the file: only the plan does.
+        const rehydrate = Effect.fn("RunRouter.rehydrate")(function* (runId: string) {
+          const stored = yield* plane.readPlan(runId).pipe(Effect.orDie);
+          if (Option.isNone(stored)) return Option.none<LaunchEntry>();
+          const decoded = Schema.decodeOption(Schema.fromJsonString(LaunchPlan))(stored.value);
+          if (Option.isNone(decoded)) return Option.none<LaunchEntry>();
+          const plan = decoded.value;
+          const model = plan.definition.model;
+          if (model === undefined) return Option.none<LaunchEntry>();
+          const provider = yield* options.providerFor(model).pipe(Effect.result);
+          if (Result.isFailure(provider)) return Option.none<LaunchEntry>();
+          const entry: LaunchEntry = { plan, provider: provider.success };
+          yield* catalogue.put(runId, entry);
+          return Option.some(entry);
+        });
 
         const act = Effect.fn("RunRouter.act")(function* (runId: string, verb: ControlVerb) {
           const row = yield* plane.run(runId).pipe(Effect.orDie);
@@ -336,7 +362,7 @@ export class RunRouter extends Context.Service<
           return Result.succeed({ controlId: queued.success, kind: verb.kind });
         });
 
-        return RunRouter.of({ claim, read, act });
+        return RunRouter.of({ claim, read, rehydrate, act });
       }),
     );
   }

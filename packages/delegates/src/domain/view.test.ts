@@ -57,6 +57,7 @@ const host: HostDefaults = {
 const routerStub: RunRouter["Service"] = {
   claim: () => Effect.succeed(Result.fail({ code: "test", detail: "no claim scripted" })),
   read: () => Effect.succeedNone,
+  rehydrate: () => Effect.succeedNone,
   act: () => Effect.succeed(Result.fail({ code: "test", detail: "no act scripted" })),
 };
 

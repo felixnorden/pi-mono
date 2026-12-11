@@ -9,6 +9,7 @@ import { Broker } from "./broker.ts";
 import { SettleBus } from "./settle-bus.ts";
 import { RetentionSignal } from "./retention.ts";
 import { RunRouter } from "./router.ts";
+import { LogSinkService } from "./log.ts";
 import { GroupCoordinator } from "../domain/orchestration/group.ts";
 import type {
   BootstrapFrame,
@@ -111,6 +112,7 @@ const make = (
   signal: RetentionSignal["Service"],
   router: RunRouter["Service"],
   groups: GroupCoordinator["Service"],
+  log: LogSinkService["Service"],
 ): SessionServer["Service"] => ({
   bootstrap: Effect.fn("SessionServer.bootstrap")(function* (identity: SpawnIdentity) {
     const verified = yield* verify(plane, identity.runId, identity.token).pipe(Effect.orDie);
@@ -120,7 +122,19 @@ const make = (
         `run ${identity.runId} does not own this token`,
       );
     }
-    const entry = yield* catalog.get(identity.runId);
+    // A restarted supervisor holds no catalogue, so the claim's persisted plan is
+    // the only record of what the child must execute. A plan the row still holds
+    // is rehydrated here; the provider configuration is resolved fresh and never read.
+    const catalogued = yield* catalog.get(identity.runId);
+    const entry = Option.isSome(catalogued)
+      ? catalogued
+      : yield* router.rehydrate(identity.runId).pipe(
+          Effect.tap((rehydrated) =>
+            Option.isSome(rehydrated)
+              ? Effect.sync(() => log.write("info", "run.rehydrated", { runId: identity.runId }))
+              : Effect.void,
+          ),
+        );
     if (Option.isNone(entry)) {
       return resultFailure<BootstrapFrame>("no_plan", `run ${identity.runId} has no launch plan`);
     }
@@ -246,6 +260,7 @@ export class SessionServer extends Context.Service<
     | RetentionSignal
     | RunRouter
     | GroupCoordinator
+    | LogSinkService
   > = Layer.effect(
     SessionServer,
     Effect.gen(function* () {
@@ -259,6 +274,7 @@ export class SessionServer extends Context.Service<
       const signal = yield* RetentionSignal;
       const router = yield* RunRouter;
       const groups = yield* GroupCoordinator;
+      const log = yield* LogSinkService;
       return SessionServer.of(
         make(
           plane,
@@ -271,6 +287,7 @@ export class SessionServer extends Context.Service<
           signal,
           router,
           groups,
+          log,
         ),
       );
     }),

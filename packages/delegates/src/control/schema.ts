@@ -302,6 +302,11 @@ export const DDL: readonly string[] = [
     lock_path TEXT NOT NULL,
     generation TEXT NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS plans (
+    run_id TEXT PRIMARY KEY,
+    plan TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS trace (
     run_id TEXT NOT NULL,
     sequence INTEGER NOT NULL,

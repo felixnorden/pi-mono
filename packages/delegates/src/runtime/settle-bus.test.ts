@@ -38,6 +38,7 @@ const services = Layer.mergeAll(planeLayer, clockLayer, sinkLayer, childrenLayer
 const routerLayer = RunRouter.layerTest({
   claim: () => Effect.die("the bus never claims"),
   read: () => Effect.succeedNone,
+  rehydrate: () => Effect.die("the bus never rehydrates"),
   act: () => Effect.die("the bus never acts"),
 });
 

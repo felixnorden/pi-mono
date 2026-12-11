@@ -107,6 +107,7 @@ const router = Layer.unwrap(
         });
       }, Effect.orDie),
       read: () => Effect.succeedNone,
+      rehydrate: () => Effect.succeedNone,
       act: (runId, verb) =>
         Effect.sync(() => {
           acts.push({ runId, verb: verb.kind });

@@ -63,6 +63,12 @@ export class ControlPlaneOpenFailed extends Schema.TaggedError<
 export interface PlaneTransaction {
   readonly upsertRun: (row: RunRow) => Effect.Effect<void, ControlPlaneFailed>;
   readonly upsertStore: (row: RunStoreRow) => Effect.Effect<void, ControlPlaneFailed>;
+  /** The launch plan JSON, written in the same transaction as the run row at claim. */
+  readonly upsertPlan: (
+    runId: string,
+    plan: string,
+    createdAt: number,
+  ) => Effect.Effect<void, ControlPlaneFailed>;
   /** `false` when the trace row already exists: the record is a replay. */
   readonly insertTrace: (row: TraceRow) => Effect.Effect<boolean, ControlPlaneFailed>;
   readonly setCursor: (
@@ -404,6 +410,13 @@ ON CONFLICT(run_id) DO UPDATE SET
   lock_path = excluded.lock_path,
   generation = excluded.generation`;
 
+const upsertPlanSql = `INSERT INTO plans (run_id, plan, created_at) VALUES (?, ?, ?)
+ON CONFLICT(run_id) DO UPDATE SET plan = excluded.plan`;
+
+const readPlanSql = `SELECT plan FROM plans WHERE run_id = ?`;
+
+const deletePlanSql = `DELETE FROM plans WHERE run_id = ?`;
+
 const upsertGateSql = `INSERT INTO gates (
   run_id, gate, status, requested_at, deadline, child_run_ids, decided_at, expired_at
 )
@@ -565,6 +578,11 @@ const transactionHandle = (raw: SqliteExecutor): PlaneTransaction => ({
   upsertStore: (row) =>
     Effect.tryPromise({
       try: () => raw.run(upsertStoreSql, row.runId, row.storePath, row.lockPath, row.generation),
+      catch: failed,
+    }),
+  upsertPlan: (runId, plan, createdAt) =>
+    Effect.tryPromise({
+      try: () => raw.run(upsertPlanSql, runId, plan, createdAt),
       catch: failed,
     }),
   insertTrace: (row) =>
@@ -887,6 +905,28 @@ const make = (db: NodeSqliteDatabase) => {
       catch: failed,
     });
 
+  const upsertPlan = (
+    runId: string,
+    plan: string,
+    createdAt: number,
+  ): Effect.Effect<void, ControlPlaneFailed> =>
+    Effect.tryPromise({
+      try: () => db.run(upsertPlanSql, runId, plan, createdAt),
+      catch: failed,
+    });
+
+  const readPlan = (runId: string): Effect.Effect<Option.Option<string>, ControlPlaneFailed> =>
+    Effect.tryPromise({
+      try: () => db.get<{ plan: string }>(readPlanSql, runId),
+      catch: failed,
+    }).pipe(Effect.map((row) => (row === undefined ? Option.none() : Option.some(row.plan))));
+
+  const deletePlan = (runId: string): Effect.Effect<void, ControlPlaneFailed> =>
+    Effect.tryPromise({
+      try: () => db.run(deletePlanSql, runId),
+      catch: failed,
+    });
+
   const traceRows = (runId: string): Effect.Effect<readonly TraceRow[], ControlPlaneFailed> =>
     Effect.tryPromise({
       try: () =>
@@ -1050,6 +1090,9 @@ const make = (db: NodeSqliteDatabase) => {
     failuresByRun,
     upsertRun,
     upsertStore,
+    upsertPlan,
+    readPlan,
+    deletePlan,
     upsertGate: Effect.fnUntraced(function* (row: GateRow) {
       const children = yield* encodeChildIds(row.childRunIds ?? []).pipe(Effect.orDie);
       yield* Effect.tryPromise({
@@ -1164,6 +1207,14 @@ export class ControlPlane extends Context.Service<
     readonly failuresByRun: () => Effect.Effect<readonly RunFailures[], ControlPlaneFailed>;
     readonly upsertRun: (row: RunRow) => Effect.Effect<void, ControlPlaneFailed>;
     readonly upsertStore: (row: RunStoreRow) => Effect.Effect<void, ControlPlaneFailed>;
+    /** The launch plan JSON a restart replays, never the provider configuration. */
+    readonly upsertPlan: (
+      runId: string,
+      plan: string,
+      createdAt: number,
+    ) => Effect.Effect<void, ControlPlaneFailed>;
+    readonly readPlan: (runId: string) => Effect.Effect<Option.Option<string>, ControlPlaneFailed>;
+    readonly deletePlan: (runId: string) => Effect.Effect<void, ControlPlaneFailed>;
     readonly upsertGate: (row: GateRow) => Effect.Effect<void, ControlPlaneFailed>;
     readonly upsertGroup: (row: GroupRow) => Effect.Effect<void, ControlPlaneFailed>;
     readonly upsertGroupMember: (row: GroupMemberRow) => Effect.Effect<void, ControlPlaneFailed>;

@@ -1,4 +1,5 @@
 /* oxlint-disable effecttsgo/prefer-effect-array, effecttsgo/yield-in-call-argument -- a fixture asserts the yielded value in the same line it reads */
+/* oxlint-disable effecttsgo/global-json-in-effect -- a fixture seeds the persisted plan as the row stores it, a JSON string */
 import { assert, it } from "@effect/vitest";
 import { Effect, Layer, Option, Redacted, Result, Stream } from "effect";
 import { ControlPlane } from "../control/plane.ts";
@@ -16,7 +17,12 @@ import { RunRouter, type ClaimOptions } from "./router.ts";
 import { GroupCoordinator } from "../domain/orchestration/group.ts";
 import { layerKit } from "../../test-support/layer-kit.ts";
 
-const log: LogSink = { write: () => {} };
+const log: LogSink & { readonly lines: { code: string; fields?: unknown }[] } = {
+  lines: [],
+  write: (_level, code, fields) => {
+    log.lines.push({ code, fields });
+  },
+};
 
 /** The settle bus double: it records what the fold announced and how often it passed. */
 const settles: { announcements: { runId: string; sequence: number }[]; passes: number } = {
@@ -52,20 +58,31 @@ const retentionSignal = RetentionSignal.layerTest({
 /** The router double: it records each claim and answers one claimed run. */
 const claims: { request: unknown; options: ClaimOptions | undefined }[] = [];
 
-const router = RunRouter.layerTest({
-  claim: (request, _host, options) =>
-    Effect.sync(() => {
-      claims.push({ request, options });
-      return Result.succeed({
-        runId: "run-9",
-        storePath: "/tmp/runs/run-9.sqlite",
-        lockPath: "/tmp/runs/run-9.sqlite.lock",
-        generation: "generation-9",
-      });
+const planeLayer = ControlPlane.layerTest();
+
+const router = Layer.unwrap(
+  Effect.map(ControlPlane, (plane) =>
+    RunRouter.layerTest({
+      claim: (request, _host, options) =>
+        Effect.sync(() => {
+          claims.push({ request, options });
+          return Result.succeed({
+            runId: "run-9",
+            storePath: "/tmp/runs/run-9.sqlite",
+            lockPath: "/tmp/runs/run-9.sqlite.lock",
+            generation: "generation-9",
+          });
+        }),
+      read: () => Effect.succeedNone,
+      // The real router reads the claim's persisted plan; this double mirrors that one read.
+      rehydrate: (runId) =>
+        plane
+          .readPlan(runId)
+          .pipe(Effect.orDie, Effect.map(Option.map(() => entry))),
+      act: () => Effect.die("the server never acts"),
     }),
-  read: () => Effect.succeedNone,
-  act: () => Effect.die("the server never acts"),
-});
+  ),
+).pipe(Layer.provideMerge(planeLayer));
 
 /** The coordinator double: the fold's reaction is recorded, not run. */
 const reactions: { runId: string }[] = [];
@@ -81,7 +98,7 @@ const groupCoordinator = GroupCoordinator.layerTest({
 });
 
 const base = Layer.mergeAll(
-  ControlPlane.layerTest(),
+  planeLayer,
   LaunchCatalog.layer,
   LogSinkService.layer(log),
   ClockService.layer(() => 0),
@@ -311,6 +328,59 @@ perTest("bootstrap", (it) => {
       assert.deepStrictEqual(outcome.success.plan, plan);
       assert.strictEqual(outcome.success.provider.model, "demo-model");
       assert.strictEqual(Redacted.value(outcome.success.provider.apiKey), "sk-live-SECRET");
+    }),
+  );
+
+  it.effect("a plan the claim persisted rehydrates the frame when the catalogue is empty", () =>
+    Effect.gen(function* () {
+      log.lines.length = 0;
+      const plane = yield* ControlPlane;
+      const server = yield* SessionServer;
+      yield* claim(plane);
+      // The supervisor restarted: the memory catalogue is empty, the row's plan is not.
+      yield* plane.upsertPlan("run-1", JSON.stringify(plan), 0);
+
+      const outcome = yield* server.bootstrap({
+        version: 1,
+        runId: "run-1",
+        sessionId: "s-1",
+        token: "token-1",
+        cwd: "/tmp/project",
+        storePath: "/tmp/runs/run-1.sqlite",
+        lockPath: "/tmp/runs/run-1.sqlite.lock",
+      });
+
+      assert.ok(Result.isSuccess(outcome), String(outcome));
+      assert.deepStrictEqual(outcome.success.plan, plan);
+      assert.strictEqual(outcome.success.provider.model, "demo-model");
+      // The fallback is named once.
+      assert.deepStrictEqual(
+        log.lines.map((line) => line.code),
+        ["run.rehydrated"],
+      );
+    }),
+  );
+
+  it.effect("the answer is no_plan when neither the catalogue nor the plane holds one", () =>
+    Effect.gen(function* () {
+      log.lines.length = 0;
+      const plane = yield* ControlPlane;
+      const server = yield* SessionServer;
+      yield* claim(plane);
+
+      const outcome = yield* server.bootstrap({
+        version: 1,
+        runId: "run-1",
+        sessionId: "s-1",
+        token: "token-1",
+        cwd: "/tmp/project",
+        storePath: "/tmp/runs/run-1.sqlite",
+        lockPath: "/tmp/runs/run-1.sqlite.lock",
+      });
+
+      assert.ok(Result.isFailure(outcome));
+      assert.strictEqual(outcome.failure.code, "no_plan");
+      assert.deepStrictEqual(log.lines, []);
     }),
   );
 });

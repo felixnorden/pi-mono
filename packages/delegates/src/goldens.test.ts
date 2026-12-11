@@ -171,6 +171,7 @@ const goldenRouter: RunRouter["Service"] = {
       }),
     ),
   read: () => Effect.succeedSome(goldenView),
+  rehydrate: () => Effect.succeedNone,
   act: (_runId, verb) => Effect.succeed(Result.succeed({ controlId: 1, kind: verb.kind })),
 };
 

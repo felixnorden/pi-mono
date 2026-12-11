@@ -219,6 +219,7 @@ const tokenDoubles = Layer.mergeAll(
         });
       }),
     read: () => Effect.succeedNone,
+    rehydrate: () => Effect.succeedNone,
     act: () =>
       Effect.succeed(
         Result.fail<LaunchRefusal>({

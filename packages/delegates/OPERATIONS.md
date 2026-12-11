@@ -47,7 +47,7 @@ Each entry has `ts`, `level`, `code` and primitive fields. `level` is `debug`,
 - `tool.not_ready`
 - `launch.host_model_missing`
 - `control.missing_names`
-- `run.retry`, `run.failed` and `run.settled` for a run's lifecycle.
+- `run.retry`, `run.failed`, `run.settled` and `run.rehydrated` for a run's lifecycle.
 - `child.<event>` for the spawn table: `child.spawned`, `child.exited`,
   `child.reaped`, `child.respawned` and `child.handshake_timeout`.
 - `lock.reclaimed`, `lock.held`, `socket.stale` and `orphan.reaped` for the lock
@@ -74,6 +74,10 @@ Each entry has `ts`, `level`, `code` and primitive fields. `level` is `debug`,
   fanout or review group writes no second line: the failed child writes its own.
 - `run.settled` — `info`: the headless settle notice, one line per coalesced
   batch. Fields: `runs`, `detail`.
+- `run.rehydrated` — `info`: one line when a child's bootstrap finds no
+  in-memory plan and the supervisor rebuilds it from the plan the claim
+  persisted, so a restarted supervisor answers the frame. Fields: `runId`. The
+  provider configuration is resolved fresh and never persisted with the plan.
 - `settle.skipped` — `info`: exactly one line per delivery pass that closed
   settle rows instead of delivering them, because the recipient run was already
   terminal. Fields: `count`, `recipients` (comma-joined run ids) and `reason`.
