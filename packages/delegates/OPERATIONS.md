@@ -50,10 +50,11 @@ Each entry has `ts`, `level`, `code` and primitive fields. `level` is `debug`,
   fanout or review group writes no second line: the failed child writes its own.
 - `run.settled` — `info`: the headless settle notice, one line per coalesced
   batch. Fields: `runs`, `detail`.
-- `settle.skipped` — `info`: exactly one line per settle row the delivery pass
-  closed instead of delivering, because the recipient run was already terminal.
-  Fields: `settledRunId`, `sequence`, `recipientRunId`, `reason`. The plane is the
-  backstop, so the row is marked delivered and the pass never repeats it.
+- `settle.skipped` — `info`: exactly one line per delivery pass that closed
+  settle rows instead of delivering them, because the recipient run was already
+  terminal. Fields: `count`, `recipients` (comma-joined run ids) and `reason`.
+  The plane is the backstop, so each row is marked delivered and the pass never
+  repeats it.
 - `settle.notify_failed` — `warn`: the host refused a settle message
   synchronously, so its rows stay pending for the next window, or the announced
   marker did not commit. The settle watcher retries a failed marker for at most
