@@ -5,7 +5,7 @@ import { Array as EffectArray, Context, Effect, Layer, Ref, Schema, Option } fro
 import { stubHostSource } from "../test-support/stub-model-source.ts";
 import { ClockService, systemTimers, TimersService } from "./runtime/clock.ts";
 import { HostModelAdapter } from "./runtime/models.ts";
-import { LogSinkService, nullLogSink } from "./runtime/log.ts";
+import { LogSinkService, nullLogSink, type LogSink } from "./runtime/log.ts";
 import { McpHostService } from "./runtime/mcp.ts";
 import type { SessionIdentity } from "./runtime/session.ts";
 import { SkillsCatalogue } from "./domain/skills.ts";
@@ -16,6 +16,7 @@ import {
   makeSessionSeams,
   openSessionRuntime,
   openSupervisorRuntime,
+  supervisorControlPlanePath,
 } from "./layers.ts";
 import type { HandleAccessor, SessionHandle } from "./runtime/handle.ts";
 import { SessionRuntimeTag } from "./runtime/session.ts";
@@ -396,6 +397,59 @@ it.effect("the idle watch asks the reap guard about every running row once per b
     assert.deepStrictEqual([...new Set(evaluated)], ["run-a", "run-b"]);
   }).pipe(Effect.provide([children, ControlPlane.layerTest()]), Effect.scoped);
 });
+
+it.effect("an open group claims what its rows owe when the supervisor opens", () =>
+  Effect.gen(function* () {
+    const identity = yield* nextIdentity("s-group");
+    const groupId = "group-1";
+    // The plane a restart finds: an open group with one queued member and no child.
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const context = yield* Layer.build(
+          ControlPlane.layer(supervisorControlPlanePath({ identity })),
+        );
+        const plane = Context.get(context, ControlPlane);
+        yield* plane.upsertGroup({
+          groupId,
+          runId: "run-group",
+          mode: "fanout",
+          lane: "audit",
+          policy: "allSettled",
+          status: "open",
+          openedAt: 0,
+        });
+        yield* plane.upsertGroupMember({
+          groupId,
+          position: 1,
+          agent: "absent-agent",
+          task: "read alpha",
+          status: "queued",
+        });
+      }),
+    );
+    const lines: { code: string; fields?: unknown }[] = [];
+    const sink: LogSink = {
+      write: (_level, code, fields) => {
+        lines.push({ code, fields });
+      },
+    };
+
+    const supervisor = yield* Effect.promise(() => openSupervisorRuntime({ identity, log: sink }));
+    try {
+      const members = yield* supervisor.run(
+        Effect.flatMap(ControlPlane, (plane) => plane.membersOf(groupId).pipe(Effect.orDie)),
+      );
+
+      // The queued member is claimed, or refused with the reason the claim gave.
+      assert.strictEqual(members.length, 1);
+      assert.strictEqual(members[0]?.status, "failed");
+      assert.match(members[0]?.diagnostic ?? "", /absent-agent/);
+      assert.strictEqual(EffectArray.filter(lines, (line) => line.code === "group.resumed").length, 1);
+    } finally {
+      yield* Effect.promise(() => supervisor.close());
+    }
+  }),
+);
 
 it.effect(
   "the run is answered from the plane and no child is spawned when a second supervisor opens",

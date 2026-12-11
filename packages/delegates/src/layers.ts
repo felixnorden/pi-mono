@@ -884,6 +884,16 @@ export const openSupervisorRuntime = async (
       yield* ControlPlane;
       yield* Effect.flatMap(Children, (children) => children.sweepOrphans);
       yield* Effect.flatMap(SettleBus, (bus) => bus.pass);
+      // A group holds no process, so a restart re-derives every open one from its
+      // rows: only a member the rows still call queued is claimed, never twice.
+      const groups = yield* GroupCoordinator;
+      for (const group of yield* Effect.flatMap(ControlPlane, (plane) =>
+        plane.allGroups().pipe(Effect.orDie),
+      )) {
+        if (group.status !== "open") continue;
+        yield* groups.resume(group.groupId);
+        log.write("info", "group.resumed", { groupId: group.groupId });
+      }
       // After the sweep and before the handle: a closed run whose window has
       // closed loses its store, its trace rows, its run-to-store row and its lock.
       yield* Effect.flatMap(Retention, (retention) => retention.prune);

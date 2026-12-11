@@ -50,6 +50,7 @@ Each entry has `ts`, `level`, `code` and primitive fields. `level` is `debug`,
 - `run.retry`, `run.failed`, `run.settled` and `run.rehydrated` for a run's lifecycle.
 - `child.<event>` for the spawn table: `child.spawned`, `child.exited`,
   `child.reaped`, `child.respawned` and `child.handshake_timeout`.
+- `group.resumed` for a group the supervisor re-derived from its rows at open.
 - `lock.reclaimed`, `lock.held`, `socket.stale` and `orphan.reaped` for the lock
   files and the start sweep.
 - `projection.gap` for a record whose fold could not reach its predecessor.
@@ -130,6 +131,10 @@ command.
 Every one of these is written by the supervisor's process. The child writes none
 of them.
 
+- `group.resumed` — `info`: one line per open group the supervisor re-derived at
+  open, after the orphan sweep and the settle pass. Fields: `groupId`. The
+  coordinator re-reads the plane and claims only the members its rows still call
+  queued, so a restarted supervisor never claims a member twice.
 - `child.spawned` — `info`: exactly one line per process this supervisor starts,
   a first spawn and a re-spawn alike. Fields: `runId`, `pid`.
 - `child.exited` — `info`: one line per process whose exit this supervisor
