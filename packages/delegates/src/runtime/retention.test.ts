@@ -4,6 +4,7 @@
 /* oxlint-disable effecttsgo/strict-effect-provide -- the debounce case builds the watch and its two doubles in the test's own scope, because the fork it starts is the subject */
 import { assert, it } from "@effect/vitest";
 import { Effect, Layer, Option, Result, Stream } from "effect";
+import * as FileSystem from "effect/FileSystem";
 import { TestClock } from "effect/testing";
 import { ControlPlane, type ControlPlaneFailed } from "../control/plane.ts";
 import type { ControlRow, RunLifecycle } from "../control/schema.ts";
@@ -327,6 +328,35 @@ perTest("prune", (it) => {
       assert.strictEqual(yield* Effect.promise(() => existsPath(storePathOf("run-other"))), true);
       assert.ok(Option.isSome(yield* plane.store("run-damaged")));
       assert.deepStrictEqual(codes(), ["retention.path_mismatch", "retention.kept"]);
+    }),
+  );
+
+  it.effect("the store is kept and its record stays when the file system refuses the delete", () =>
+    Effect.gen(function* () {
+      reset();
+      const plane = yield* ControlPlane;
+      const retention = yield* Retention;
+      const fs = yield* FileSystem.FileSystem;
+      yield* plant("run-stuck", { terminalAt: DAY });
+      // A directory nobody may write cannot lose a file: the pass must keep the row.
+      yield* fs.chmod(runStoreDir, 0o500).pipe(Effect.orDie);
+
+      const report = yield* Effect.ensuring(
+        retention.prune,
+        fs.chmod(runStoreDir, 0o700).pipe(Effect.orDie),
+      );
+
+      assert.deepStrictEqual(report.pruned, []);
+      assert.deepStrictEqual(report.kept, [{ runId: "run-stuck", reason: "remove_failed" }]);
+      // The record stays with the file, so the next pass retries the pair.
+      assert.ok(Option.isSome(yield* plane.store("run-stuck")));
+      assert.strictEqual(yield* Effect.promise(() => existsPath(storePathOf("run-stuck"))), true);
+      assert.deepStrictEqual(codes(), ["retention.kept"]);
+      assert.deepStrictEqual(log.lines[0]?.fields, {
+        count: 1,
+        runIds: "run-stuck",
+        reason: "remove_failed",
+      });
     }),
   );
 

@@ -32,7 +32,8 @@ export type RetentionKeep =
   | "control_undelivered"
   | "path_mismatch"
   | "lock_held"
-  | "lock_unreadable";
+  | "lock_unreadable"
+  | "remove_failed";
 
 /** What the lock file beside a store says about its writer. */
 export type RetentionLock = "absent" | "dead" | "live" | "foreign";
@@ -251,9 +252,18 @@ export class Retention extends Context.Service<
               continue;
             }
             // The four go together, and only now that no writer holds the lock.
-            yield* fs.remove(target.storePath).pipe(Effect.ignore);
+            yield* fs.remove(target.storePath).pipe(Effect.orElseSucceed(() => undefined));
+            const stillThere = yield* fs
+              .exists(target.storePath)
+              .pipe(Effect.orElseSucceed(() => true));
+            // A file system that refused the delete keeps the row: purging the record
+            // first would leave a file nothing names and nothing ever retries.
+            if (stillThere) {
+              kept.push({ runId: target.runId, reason: "remove_failed" });
+              continue;
+            }
             yield* plane.purgeRun(target.runId).pipe(Effect.orDie);
-            yield* fs.remove(target.lockPath).pipe(Effect.ignore);
+            yield* fs.remove(target.lockPath).pipe(Effect.orElseSucceed(() => undefined));
             pruned.push(target.runId);
           }
 

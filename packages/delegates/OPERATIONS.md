@@ -86,7 +86,7 @@ Each entry has `ts`, `level`, `code` and primitive fields. `level` is `debug`,
 - `retention.kept` — `info`: one line per kept reason per pass, never one per
   row. `reason` names the guard that held: `not_terminal`, `no_store`,
   `window_open`, `in_spawn_table`, `settle_undelivered`, `control_undelivered`,
-  `lock_held` or `lock_unreadable`. Fields: `reason`, `count`, `runIds`
+  `lock_held`, `lock_unreadable` or `remove_failed`. Fields: `reason`, `count`, `runIds`
   (comma-joined).
 
 `detail` holds the error message, at most 200 characters. It is for a person to
