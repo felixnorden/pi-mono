@@ -230,6 +230,57 @@ perTest("read", (it) => {
   );
 });
 
+perTest("read group", (it) => {
+  it.effect("a group's read carries its member rows as children", () =>
+    Effect.gen(function* () {
+      reset();
+      const service = yield* RunRouter;
+      const plane = yield* ControlPlane;
+      yield* plane.upsertGroup({
+        groupId: "group-1",
+        runId: "run-group",
+        mode: "fanout",
+        lane: "audit",
+        policy: "allSettled",
+        status: "answered",
+        answer: "2 children answered",
+        openedAt: 0,
+      });
+      yield* plane.upsertRun({
+        runId: "run-group",
+        sessionId: identity.sessionId,
+        lane: "audit",
+        definition: "fanout",
+        mode: "fanout",
+        status: "answered",
+        feedCursor: 2,
+        appliedControl: 0,
+        createdAt: 0,
+        updatedAt: 2,
+        terminalAt: 2,
+        answer: "2 children answered",
+      });
+      yield* plane.upsertGroupMember({
+        groupId: "group-1",
+        position: 1,
+        childRunId: "run-c0",
+        agent: "scout",
+        task: "read alpha",
+        status: "answered",
+        answer: "alpha",
+      });
+
+      const view = yield* service.read("run-group");
+
+      assert.ok(Option.isSome(view));
+      assert.deepStrictEqual(
+        view.value.children.map((child) => [child.child, child.runId, child.answer]),
+        [[0, "run-c0", "alpha"]],
+      );
+    }),
+  );
+});
+
 perTest("act", (it) => {
   it.effect("a control message is enqueued and offered when an action must reach a process", () =>
     Effect.gen(function* () {

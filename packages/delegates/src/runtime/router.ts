@@ -242,9 +242,13 @@ export class RunRouter extends Context.Service<
         });
 
         const read = Effect.fn("RunRouter.read")(function* (runId: string) {
-          const row = yield* plane.run(runId).pipe(Effect.orDie);
-          return Option.map(row, viewOfRow);
-        });
+          const row = yield* plane.run(runId);
+          if (Option.isNone(row)) return Option.none<RunView>();
+          // A group's children are its member rows; a single run has none.
+          const group = yield* plane.groupByRun(runId);
+          const members = Option.isNone(group) ? [] : yield* plane.membersOf(group.value.groupId);
+          return Option.some(viewOfRow(row.value, members));
+        }, Effect.orDie);
 
         const act = Effect.fn("RunRouter.act")(function* (runId: string, verb: ControlVerb) {
           const row = yield* plane.run(runId).pipe(Effect.orDie);

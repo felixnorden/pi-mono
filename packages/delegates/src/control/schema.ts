@@ -169,6 +169,8 @@ export interface GroupRow {
  */
 export interface GroupMemberRow {
   readonly groupId: string;
+  /** The group's own run id; filled by the session-wide read, absent in a per-group one. */
+  readonly groupRunId?: string | undefined;
   /** One-based, so `child <position> failed` names the member a person sees. */
   readonly position: number;
   readonly childRunId?: string | undefined;

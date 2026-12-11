@@ -239,7 +239,10 @@ export const printDelegatesListing = async (
       const rows = await Effect.runPromise(
         handle.run(Effect.flatMap(ControlPlane, (plane) => plane.allRuns())),
       );
-      const session = sessionViewOf(rows);
+      const members = await Effect.runPromise(
+        handle.run(Effect.flatMap(ControlPlane, (plane) => plane.allGroupMembers())),
+      );
+      const session = sessionViewOf(rows, members);
       if (session.runs.length > 0) lines.push("", ...runLines(session.runs));
       for (const lane of session.lanes) lines.push(laneLine(lane));
       const diagnostics = await Effect.runPromise(

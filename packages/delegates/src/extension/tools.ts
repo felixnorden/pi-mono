@@ -679,7 +679,8 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
             Effect.gen(function* () {
               const plane = yield* ControlPlane;
               const rows = yield* plane.allRuns();
-              return sessionViewOf(rows);
+              const members = yield* plane.allGroupMembers();
+              return sessionViewOf(rows, members);
             }),
           ),
         );

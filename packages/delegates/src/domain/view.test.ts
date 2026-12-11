@@ -29,7 +29,7 @@ import {
   type RunView,
   type SessionView,
 } from "./view.ts";
-import type { RunRow } from "../control/schema.ts";
+import type { GroupMemberRow, RunRow } from "../control/schema.ts";
 import { ControlPlane } from "../control/plane.ts";
 import { RunRouter } from "../runtime/router.ts";
 import { RunDoc, RunIndexDoc } from "./run-records.ts";
@@ -980,9 +980,129 @@ it("a session view from plane rows keeps the lane summary and the omitted count"
   assert.deepStrictEqual(session.gates, []);
   assert.strictEqual(session.omitted, undefined);
 
-  const bounded = sessionViewOf([row("a", "running", "x"), row("b", "running", "x")], 1);
+  const bounded = sessionViewOf([row("a", "running", "x"), row("b", "running", "x")], [], 1);
   assert.strictEqual(bounded.runs.length, 1);
   assert.strictEqual(bounded.omitted, 1);
+});
+
+it("a session view folds a group's members under the group row", () => {
+  const member = (
+    position: number,
+    childRunId: string,
+    groupRunId: string,
+    status: GroupMemberRow["status"],
+    answer?: string,
+  ): GroupMemberRow => ({
+    groupId: `group:${groupRunId}`,
+    groupRunId,
+    position,
+    childRunId,
+    agent: "scout",
+    task: `task ${position}`,
+    status,
+    ...(answer === undefined ? {} : { answer }),
+  });
+  const groupRun: RunRow = {
+    runId: "run:group",
+    lane: "audit",
+    definition: "fanout",
+    mode: "fanout",
+    execution: "wait",
+    status: "answered",
+    feedCursor: 2,
+    appliedControl: 0,
+    createdAt: 0,
+    updatedAt: 2,
+    terminalAt: 2,
+    answer: "2 children answered",
+  };
+  const childRow = (runId: string): RunRow => ({
+    runId,
+    lane: "audit",
+    parentRunId: "run:group",
+    status: "answered",
+    feedCursor: 1,
+    appliedControl: 0,
+    createdAt: 1,
+    updatedAt: 2,
+  });
+  const members = [
+    member(1, "run:child:0", "run:group", "answered", "alpha"),
+    member(2, "run:child:1", "run:group", "answered", "beta"),
+  ];
+
+  const session = sessionViewOf(
+    [groupRun, childRow("run:child:0"), childRow("run:child:1")],
+    members,
+  );
+
+  // The members are the group's children, not runs of their own.
+  assert.deepStrictEqual(
+    EffectArray.map(session.runs, (run) => run.runId),
+    ["run:group"],
+  );
+  assert.deepStrictEqual(
+    EffectArray.map(session.runs[0]?.children ?? [], (child) => [child.child, child.answer]),
+    [
+      [0, "alpha"],
+      [1, "beta"],
+    ],
+  );
+  // The lane counts follow the children, not the group row.
+  assert.deepStrictEqual(session.lanes, [{ name: "audit", running: 0, queued: 0, answered: 2 }]);
+  assert.deepStrictEqual(session.reviews, []);
+});
+
+it("a review group's session view carries the aggregate and its reviewer rows", () => {
+  const reviewRun: RunRow = {
+    runId: "run:review",
+    lane: "review",
+    definition: "review",
+    mode: "review",
+    status: "answered",
+    feedCursor: 2,
+    appliedControl: 0,
+    createdAt: 0,
+    updatedAt: 2,
+    terminalAt: 2,
+    answer: "changes_requested",
+  };
+  const members: readonly GroupMemberRow[] = [
+    {
+      groupId: "group:review",
+      groupRunId: "run:review",
+      position: 1,
+      childRunId: "run:r0",
+      agent: "reviewer",
+      task: "check alpha",
+      status: "answered",
+      answer: '{"disposition":"accepted"}',
+    },
+    {
+      groupId: "group:review",
+      groupRunId: "run:review",
+      position: 2,
+      childRunId: "run:r1",
+      agent: "reviewer",
+      task: "check beta",
+      status: "answered",
+      answer: '{"disposition":"changes_requested"}',
+    },
+  ];
+
+  const session = sessionViewOf([reviewRun], members);
+
+  assert.deepStrictEqual(
+    EffectArray.map(session.reviews, (review) => [review.runId, review.aggregate]),
+    [["run:review", "changes_requested"]],
+  );
+  assert.deepStrictEqual(
+    EffectArray.map(session.reviews[0]?.reviewers ?? [], (row) => [row.child, row.disposition]),
+    [
+      [0, "accepted"],
+      [1, "changes_requested"],
+    ],
+  );
 });
 
 it("statusOf reports failed when a terminal outcome is orphaned", () => {

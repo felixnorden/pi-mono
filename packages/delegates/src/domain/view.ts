@@ -1,6 +1,6 @@
 import type { Registry } from "@earendil-works/pi-durable";
 import { AgentDoc, type TaskRecord } from "@earendil-works/pi-durable";
-import { Array as EffectArray, Effect, Match, Schema } from "effect";
+import { Array as EffectArray, Effect, Match, Option, Schema } from "effect";
 import {
   answerText,
   resolverFor,
@@ -11,7 +11,7 @@ import {
   type RunResult,
 } from "./run-records.ts";
 import type { SkillsCatalogue } from "./skills.ts";
-import type { RunLifecycle, RunRow } from "../control/schema.ts";
+import type { GroupMemberRow, RunLifecycle, RunRow } from "../control/schema.ts";
 import { resolveStoredToolkit, ToolkitDoc, type ToolkitResolver } from "./toolkit.ts";
 import { GateDecision, GateRecord, pendingGates } from "./orchestration/gates.ts";
 import {
@@ -20,7 +20,7 @@ import {
   RequestDecided,
   RequestRecord,
 } from "./orchestration/requests.ts";
-import { ReviewDoc, ReviewRecord } from "./orchestration/review.ts";
+import { ReviewDoc, ReviewRecord, reviewRecord, reviewRow } from "./orchestration/review.ts";
 import { DurableHarness } from "../runtime/harness.ts";
 import type { McpPresence } from "../runtime/mcp.ts";
 import { conversationId as toConversationId, taskId as toTaskId } from "./ids.ts";
@@ -195,12 +195,34 @@ export const modeOfRow = (mode: string | undefined): RunMode =>
 export const executionOfRow = (execution: string | undefined): Execution =>
   execution === "detached" ? "detached" : "wait";
 
+/** A member's own lifecycle as the status a person reads; a claim reads as queued. */
+export const memberStatusOf = (status: GroupMemberRow["status"]): RunStatus => {
+  if (status === "queued") return "queued";
+  // A claimed member has a child that has not reported yet, so it reads as queued.
+  if (status === "claimed") return "queued";
+  return statusOfRow(status);
+};
+
+/** One group member as a child line: the store view's shape, from rows only. */
+export const childViewOf = (member: GroupMemberRow): ChildView => ({
+  child: member.position - 1,
+  runId: member.childRunId ?? "",
+  conversationId: null,
+  taskId: null,
+  agent: member.agent,
+  status: memberStatusOf(member.status),
+  answer: member.answer ?? null,
+  durationMs: null,
+  maxTurns: member.maxTurns ?? null,
+  failure: null,
+});
+
 /**
  * A projected run row as the unchanged `RunView`; no store is opened. The
  * fields the store view reads from documents stay empty until the feed carries
- * the records that fill them.
+ * the records that fill them. A group's children come from its member rows.
  */
-export const viewOfRow = (row: RunRow): RunView => ({
+export const viewOfRow = (row: RunRow, members: readonly GroupMemberRow[] = []): RunView => ({
   runId: row.runId,
   definition: row.definition ?? "",
   mode: modeOfRow(row.mode),
@@ -210,7 +232,10 @@ export const viewOfRow = (row: RunRow): RunView => ({
   status: statusOfRow(row.status),
   answer: row.answer ?? null,
   durationMs: row.terminalAt === undefined ? null : Math.max(0, row.terminalAt - row.createdAt),
-  children: [],
+  children: EffectArray.map(
+    EffectArray.filter(members, (member) => member.childRunId !== undefined),
+    childViewOf,
+  ),
   missing: [],
   gates: [],
   requests: [],
@@ -220,19 +245,58 @@ export const viewOfRow = (row: RunRow): RunView => ({
   failure: null,
 });
 
-/** A session listing from the plane's rows, newest last as the store view ordered them. */
+/**
+ * A session listing from the plane's rows, newest last as the store view
+ * ordered them. A group's members are its children, not runs of their own, so
+ * they are folded under the group row and the lane counts follow the children.
+ */
 export const sessionViewOf = (
   rows: readonly RunRow[],
+  members: readonly GroupMemberRow[] = [],
   limit: number = STATUS_RUN_LIMIT,
 ): SessionView => {
+  const childRunIds = new Set(
+    EffectArray.getSomes(
+      EffectArray.map(members, (member) =>
+        member.childRunId === undefined ? Option.none<string>() : Option.some(member.childRunId),
+      ),
+    ),
+  );
   const selected = rows.slice(-limit);
-  const runs = EffectArray.map(selected, viewOfRow);
+  const withMembers = (row: RunRow): RunView =>
+    viewOfRow(
+      row,
+      EffectArray.filter(members, (member) => member.groupRunId === row.runId),
+    );
+  const runs = EffectArray.map(
+    EffectArray.filter(selected, (row) => !childRunIds.has(row.runId)),
+    withMembers,
+  );
+  const reviews: ReviewRecord[] = [];
+  for (const run of runs) {
+    if (run.mode !== "review") continue;
+    const own = EffectArray.filter(members, (member) => member.groupRunId === run.runId);
+    if (own.length === 0) continue;
+    reviews.push(
+      reviewRecord(
+        run.runId,
+        EffectArray.map(own, (member) =>
+          reviewRow({
+            child: member.position - 1,
+            runId: member.childRunId ?? `child-${member.position}`,
+            answer: member.status === "answered" ? (member.answer ?? null) : null,
+            ...(member.status === "failed" ? { failure: member.diagnostic ?? "no answer" } : {}),
+          }),
+        ),
+      ),
+    );
+  }
   return {
     runs,
     lanes: laneViews(runs),
     gates: [],
     requests: [],
-    reviews: [],
+    reviews,
     ...(rows.length > selected.length ? { omitted: rows.length - selected.length } : {}),
   };
 };

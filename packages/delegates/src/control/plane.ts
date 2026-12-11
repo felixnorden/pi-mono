@@ -178,6 +178,8 @@ interface GroupRecord {
 
 interface GroupMemberRecord {
   readonly group_id: string;
+  /** Present only in the session-wide join. */
+  readonly group_run_id?: string | null;
   readonly position: number;
   readonly child_run_id: string | null;
   readonly agent: string;
@@ -260,6 +262,9 @@ const groupRowOf = (row: GroupRecord): GroupRow => ({
 
 const groupMemberOf = (row: GroupMemberRecord): GroupMemberRow => ({
   groupId: row.group_id,
+  ...(row.group_run_id === null || row.group_run_id === undefined
+    ? {}
+    : { groupRunId: row.group_run_id }),
   position: Number(row.position),
   ...(row.child_run_id === null ? {} : { childRunId: row.child_run_id }),
   agent: row.agent,
@@ -452,6 +457,8 @@ const groupByRunSql = `SELECT * FROM groups WHERE run_id = ?`;
 const membersOfSql = `SELECT * FROM group_members WHERE group_id = ? ORDER BY position ASC`;
 
 const allGroupsSql = `SELECT * FROM groups ORDER BY opened_at ASC, group_id ASC`;
+
+const allGroupMembersSql = `SELECT m.*, g.run_id AS group_run_id FROM group_members m JOIN groups g ON g.group_id = m.group_id ORDER BY m.group_id ASC, m.position ASC`;
 
 const groupParams = (row: GroupRow): readonly (string | number | null)[] => [
   row.groupId,
@@ -766,6 +773,12 @@ const make = (db: NodeSqliteDatabase) => {
       catch: failed,
     }).pipe(Effect.map((rows) => rows.map(groupMemberOf)));
 
+  const allGroupMembers = (): Effect.Effect<readonly GroupMemberRow[], ControlPlaneFailed> =>
+    Effect.tryPromise({
+      try: () => db.all<GroupMemberRecord>(allGroupMembersSql),
+      catch: failed,
+    }).pipe(Effect.map((rows) => rows.map(groupMemberOf)));
+
   const allGroups = (): Effect.Effect<readonly GroupRow[], ControlPlaneFailed> =>
     Effect.tryPromise({
       try: () => db.all<GroupRecord>(allGroupsSql),
@@ -985,6 +998,7 @@ const make = (db: NodeSqliteDatabase) => {
     groupByRun,
     membersOf,
     allGroups,
+    allGroupMembers,
     allRuns,
     laneCounts,
     spendByRun,
@@ -1108,6 +1122,8 @@ export class ControlPlane extends Context.Service<
       groupId: string,
     ) => Effect.Effect<readonly GroupMemberRow[], ControlPlaneFailed>;
     readonly allGroups: () => Effect.Effect<readonly GroupRow[], ControlPlaneFailed>;
+    /** Every member, with its group's run id: the session listing folds them under the group. */
+    readonly allGroupMembers: () => Effect.Effect<readonly GroupMemberRow[], ControlPlaneFailed>;
     readonly traceRows: (runId: string) => Effect.Effect<readonly TraceRow[], ControlPlaneFailed>;
     readonly traceCount: (runId: string) => Effect.Effect<number, ControlPlaneFailed>;
     readonly enqueueControl: (row: {
