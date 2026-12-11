@@ -32,6 +32,9 @@ export interface ChildRecord {
   readonly handle: SpawnedChild;
 }
 
+/** Why a process stopped: the run parked, the run was stopped, or the supervisor closed. */
+export type ReapReason = "park" | "stop" | "close";
+
 /** What a test reads out of the table after the router acted. */
 export interface ChildrenRecorder {
   readonly ensured: string[];
@@ -55,8 +58,8 @@ export class Children extends Context.Service<
     readonly ensure: (identity: SpawnIdentity) => Effect.Effect<SpawnedChild, ChildSpawnFailed>;
     /** A live process for the run, without starting one. */
     readonly live: (runId: string) => Effect.Effect<boolean>;
-    /** Kill and forget one run's process. */
-    readonly reap: (runId: string) => Effect.Effect<void>;
+    /** Kill and forget one run's process, naming why it stopped. */
+    readonly reap: (runId: string, reason: ReapReason) => Effect.Effect<void>;
     readonly list: Effect.Effect<readonly SpawnIdentity[]>;
   }
 >()("@ftrdotdev/pi-delegates/runtime/children") {
@@ -93,6 +96,30 @@ export class Children extends Context.Service<
           yield* Ref.update(table, (rows) =>
             new Map(rows).set(identity.runId, { identity, handle }),
           );
+          // The row leaves with the process: a later ensure starts the run's next child.
+          yield* Deferred.await(handle.exited).pipe(
+            Effect.flatMap((code) =>
+              Ref.modify(table, (rows) => {
+                const current = rows.get(identity.runId);
+                if (current?.handle !== handle) return [undefined, rows];
+                const next = new Map(rows);
+                next.delete(identity.runId);
+                return [code, next];
+              }),
+            ),
+            Effect.flatMap((code) =>
+              code === undefined
+                ? Effect.void
+                : Effect.sync(() => {
+                    log.write("info", "child.exited", {
+                      runId: identity.runId,
+                      code: Number(code),
+                    });
+                  }),
+            ),
+            Effect.ignore,
+            Effect.forkIn(scope),
+          );
           log.write("info", "child.spawned", { runId: identity.runId, pid: handle.pid });
           return handle;
         });
@@ -105,17 +132,18 @@ export class Children extends Context.Service<
             return yield* record.handle.isRunning;
           });
 
-        const reap = Effect.fn("Children.reap")(function* (runId: string) {
+        const reap = Effect.fn("Children.reap")(function* (runId: string, reason: ReapReason) {
           const current = yield* Ref.get(table);
           const record = current.get(runId);
           if (record === undefined) return;
           yield* record.handle.kill;
+          yield* Deferred.await(record.handle.exited);
           yield* Ref.update(table, (rows) => {
             const next = new Map(rows);
             next.delete(runId);
             return next;
           });
-          log.write("info", "child.reaped", { runId });
+          log.write("info", "child.reaped", { runId, reason });
         });
 
         const list: Effect.Effect<readonly SpawnIdentity[]> = Effect.map(Ref.get(table), (rows) =>
@@ -158,7 +186,7 @@ export class Children extends Context.Service<
             const rows = yield* Ref.get(table);
             return rows.has(runId);
           }),
-          reap: Effect.fn("Children.reapTest")(function* (runId: string) {
+          reap: Effect.fn("Children.reapTest")(function* (runId: string, _reason: ReapReason) {
             recorder.reaped.push(runId);
             yield* Ref.update(table, (rows) => {
               const next = new Map(rows);

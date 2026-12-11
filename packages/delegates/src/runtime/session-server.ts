@@ -3,6 +3,7 @@ import { ControlPlane, type ControlPlaneFailed } from "../control/plane.ts";
 import { Projection } from "../control/projection.ts";
 import type { RunRow } from "../control/schema.ts";
 import { ControlOutbox } from "./outbox.ts";
+import { Children } from "./children.ts";
 import type {
   BootstrapFrame,
   ControlMessage,
@@ -83,6 +84,7 @@ const make = (
   projection: Projection["Service"],
   catalog: LaunchCatalog["Service"],
   outbox: ControlOutbox["Service"],
+  children: Children["Service"],
 ): SessionServer["Service"] => ({
   bootstrap: Effect.fn("SessionServer.bootstrap")(function* (identity: SpawnIdentity) {
     const verified = yield* verify(plane, identity.runId, identity.token).pipe(Effect.orDie);
@@ -118,6 +120,10 @@ const make = (
       onNone: () => verified.value.feedCursor,
       onSome: (row) => row.feedCursor,
     });
+    // A run that parks exits its child: the decision's ensure starts the next one.
+    if (Option.isSome(after) && after.value.status === "parked") {
+      yield* children.reap(batch.runId, "park");
+    }
     return Result.succeed({ runId: batch.runId, applied });
   }),
 
@@ -156,7 +162,7 @@ export class SessionServer extends Context.Service<
   static readonly layer: Layer.Layer<
     SessionServer,
     never,
-    ControlPlane | Projection | LaunchCatalog | ControlOutbox
+    ControlPlane | Projection | LaunchCatalog | ControlOutbox | Children
   > = Layer.effect(
     SessionServer,
     Effect.gen(function* () {
@@ -164,7 +170,8 @@ export class SessionServer extends Context.Service<
       const projection = yield* Projection;
       const catalog = yield* LaunchCatalog;
       const outbox = yield* ControlOutbox;
-      return SessionServer.of(make(plane, projection, catalog, outbox));
+      const children = yield* Children;
+      return SessionServer.of(make(plane, projection, catalog, outbox, children));
     }),
   );
 

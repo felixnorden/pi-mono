@@ -729,17 +729,17 @@ export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLa
     feedDepth: delegates.process.feedDepth,
     ackTimeoutMs: delegates.process.controlAckTimeoutMs,
   }).pipe(Layer.provideMerge(base));
-  const sessionServer = SessionServer.layer.pipe(
-    Layer.provideMerge(Layer.mergeAll(projection, outbox, base)),
-  );
   const spawner = Spawner.layer.pipe(Layer.provideMerge(base));
-  const core = Layer.mergeAll(sessionServer, projection, outbox, spawner);
   const children = Children.layer({
     entry: join(import.meta.dirname, "child/launcher.mjs"),
     socketPath,
     agentDir: config.identity.agentDir,
     log,
-  }).pipe(Layer.provideMerge(core));
+  }).pipe(Layer.provideMerge(Layer.mergeAll(spawner, base)));
+  const sessionServer = SessionServer.layer.pipe(
+    Layer.provideMerge(Layer.mergeAll(projection, outbox, children, base)),
+  );
+  const core = Layer.mergeAll(sessionServer, projection, outbox, spawner, children);
   const admission = AdmissionService.layer({
     laneCap: delegates.laneCap,
     sessionCeiling: delegates.sessionCeiling,

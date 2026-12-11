@@ -8,6 +8,7 @@ import { ClockService } from "./clock.ts";
 import { LogSinkService, type LogSink } from "./log.ts";
 import { ControlOutbox } from "./outbox.ts";
 import { LaunchCatalog, SessionServer, type LaunchEntry } from "./session-server.ts";
+import { Children } from "./children.ts";
 import { layerKit } from "../../test-support/layer-kit.ts";
 
 const log: LogSink = { write: () => {} };
@@ -17,6 +18,7 @@ const base = Layer.mergeAll(
   LaunchCatalog.layer,
   LogSinkService.layer(log),
   ClockService.layer(() => 0),
+  Children.layerTest(),
 );
 const outbox = ControlOutbox.layer({ feedDepth: 8, ackTimeoutMs: 1_000 }).pipe(
   Layer.provideMerge(base),

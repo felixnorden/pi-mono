@@ -155,6 +155,16 @@ export class Spawner extends Context.Service<
             isRunning: Deferred.isDone(exited).pipe(Effect.map((done) => !done)),
           };
           registry.handles.set(invocation.runId, handle);
+          // The fake forgets a finished process, as the real one's pid stops existing.
+          yield* Deferred.await(exited).pipe(
+            Effect.flatMap(() =>
+              Effect.sync(() => {
+                registry.handles.delete(invocation.runId);
+              }),
+            ),
+            Effect.ignore,
+            Effect.forkScoped,
+          );
           return handle;
         }),
       }),
