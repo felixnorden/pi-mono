@@ -425,7 +425,7 @@ const launchUpward = Effect.fnUntraced(function* (
   const until = yield* step(() =>
     api.memo(`settle.deadline.${api.callId}`, api.now() + DAY_MS, context),
   );
-  const settled = yield* waitForSettle(runtime, {
+  const settled = yield* waitForSettle({
     siblingRunId: runId,
     taskId: api.taskId,
   }).pipe(Effect.orDie);

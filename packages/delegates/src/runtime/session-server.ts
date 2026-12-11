@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Option, Ref, Result, Stream } from "effect";
+import { Array as EffectArray, Context, Effect, Layer, Option, Ref, Result, Stream } from "effect";
 import { ControlPlane, type ControlPlaneFailed } from "../control/plane.ts";
 import { Projection } from "../control/projection.ts";
 import { isTerminalLifecycle, type RunRow } from "../control/schema.ts";
@@ -144,9 +144,13 @@ const make = (
       onNone: () => verified.value.feedCursor,
       onSome: (row) => row.feedCursor,
     });
-    // A run whose parent names a group is one of its members: the fold is the settle
-    // fact the coordinator reacts to, and the rows are the only memory it reads.
-    if (Option.isSome(after) && after.value.parentRunId !== undefined) {
+    // A run whose parent names a group is one of its members: a terminal state record
+    // is the settle fact the coordinator reacts to, and the rows are its only memory.
+    const settledMember = EffectArray.some(
+      batch.records,
+      (record) => record.kind === "state" && isTerminalLifecycle(record.status),
+    );
+    if (settledMember && Option.isSome(after) && after.value.parentRunId !== undefined) {
       const group = yield* plane.groupByRun(after.value.parentRunId).pipe(Effect.orDie);
       if (Option.isSome(group)) yield* groups.react({ runId: batch.runId });
     }

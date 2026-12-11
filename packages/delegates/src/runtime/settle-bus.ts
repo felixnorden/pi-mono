@@ -1,4 +1,14 @@
-import { Context, Duration, Effect, Layer, Option, Ref, Result, Schema } from "effect";
+import {
+  Array as EffectArray,
+  Context,
+  Duration,
+  Effect,
+  Layer,
+  Option,
+  Ref,
+  Result,
+  Schema,
+} from "effect";
 import { ControlPlane } from "../control/plane.ts";
 import { isTerminalLifecycle, settleRequestId, type SettleRow } from "../control/schema.ts";
 import { runResultOf, type RunResult } from "../domain/run-records.ts";
@@ -140,6 +150,7 @@ export class SettleBus extends Context.Service<
         pass: Effect.gen(function* () {
           const rows = yield* plane.undeliveredSettles().pipe(Effect.orDie);
           let enqueued = 0;
+          const skipped: string[] = [];
           for (const row of rows) {
             const recipient = yield* plane.run(row.recipientRunId).pipe(Effect.orDie);
             if (Option.exists(recipient, (value) => isTerminalLifecycle(value.status))) {
@@ -152,13 +163,8 @@ export class SettleBus extends Context.Service<
                   now(),
                 )
                 .pipe(Effect.orDie);
-              // One line per skip: the plane is the backstop, so this never loops.
-              log.write("info", "settle.skipped", {
-                settledRunId: row.settledRunId,
-                sequence: row.finishedSequence,
-                recipientRunId: row.recipientRunId,
-                reason: "terminal_recipient",
-              });
+              // The plane is the backstop, so this never loops.
+              skipped.push(row.recipientRunId);
               continue;
             }
             const live = yield* children.live(row.recipientRunId);
@@ -183,6 +189,14 @@ export class SettleBus extends Context.Service<
               outcome: outcomeOf(row),
             });
             if (Result.isSuccess(queued)) enqueued += 1;
+          }
+          // One line per pass: a workflow that settled first owes no message to anyone.
+          if (skipped.length > 0) {
+            log.write("info", "settle.skipped", {
+              count: skipped.length,
+              recipients: EffectArray.join(skipped, ","),
+              reason: "terminal_recipient",
+            });
           }
           return enqueued;
         }),

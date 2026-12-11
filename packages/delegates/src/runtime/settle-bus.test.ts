@@ -1,6 +1,6 @@
 /* oxlint-disable effecttsgo/prefer-effect-array, effecttsgo/yield-in-call-argument, effecttsgo/effect-fn-opportunity, effecttsgo/strict-effect-provide -- a fixture builds one bus over shared doubles and asserts over plain values */
 import { assert, it } from "@effect/vitest";
-import { Effect, Fiber, Layer, Result, Schema, Stream } from "effect";
+import { Effect, Fiber, Layer, Result, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { ControlPlane } from "../control/plane.ts";
 import { Projection } from "../control/projection.ts";
@@ -20,10 +20,6 @@ const log: LogSink & { readonly lines: { code: string; fields?: unknown }[] } = 
     log.lines.push({ code, fields });
   },
 };
-
-/** The JSON text an outbox row would carry, so two deliveries compare byte for byte. */
-const payloadOf = (draft: ControlDraft | undefined): string =>
-  Result.getOrThrow(Schema.encodeResult(Schema.fromJsonString(Schema.Unknown))(draft));
 
 const reset = () => {
   log.lines.length = 0;
@@ -112,7 +108,7 @@ it.effect("a parked host waiter is woken when its run settles", () => {
   }).pipe(Effect.provide(app), Effect.scoped);
 });
 
-it.effect("a repeated announcement is not new and wakes no second waiter", () => {
+it.effect("a repeated announcement is not new and wakes every parked waiter", () => {
   const app = busOver(outboxRecorder([]));
   return Effect.gen(function* () {
     reset();
@@ -178,9 +174,11 @@ it.effect("an undelivered settle enqueues one control message when the delivery 
   }).pipe(Effect.provide(app), Effect.scoped);
 });
 
-it.effect("a redelivery carries the same payload when the row is still undelivered", () => {
-  const drafts: ControlDraft[] = [];
-  const app = busOver(outboxRecorder(drafts));
+it.effect("a redelivery keeps one outbox row and the same request id", () => {
+  const outboxLayer = ControlOutbox.layer({ feedDepth: 8, ackTimeoutMs: 1_000 }).pipe(
+    Layer.provideMerge(Layer.mergeAll(planeLayer, clockLayer, sinkLayer)),
+  );
+  const app = busOver(outboxLayer);
   return Effect.gen(function* () {
     reset();
     const plane = yield* ControlPlane;
@@ -193,12 +191,17 @@ it.effect("a redelivery carries the same payload when the row is still undeliver
 
     // The child refuses the first delivery, so no applied record marks the row.
     yield* bus.pass;
-    assert.strictEqual((yield* plane.undeliveredSettles()).length, 1);
+    const first = yield* plane.pendingControls("run-1", 0);
     yield* bus.pass;
+    const second = yield* plane.pendingControls("run-1", 0);
 
-    assert.strictEqual(drafts.length, 2);
-    assert.deepStrictEqual(drafts[0], drafts[1]);
-    assert.strictEqual(payloadOf(drafts[0]), payloadOf(drafts[1]));
+    // The outbox keeps one row per settle: a second pass re-offers the same id and payload.
+    assert.strictEqual(first.length, 1);
+    assert.strictEqual(second.length, 1);
+    assert.strictEqual(second[0]?.id, first[0]?.id);
+    assert.strictEqual(second[0]?.payload, first[0]?.payload);
+    assert.strictEqual(second[0]?.requestId, settleRequestId("run-2", 4));
+    assert.strictEqual((yield* plane.undeliveredSettles()).length, 1);
 
     // The successful delivery's applied record closes the row.
     assert.strictEqual(yield* plane.markSettleDelivered("run-2", 4, "run-1", "applied", 60), true);

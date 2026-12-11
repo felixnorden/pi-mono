@@ -1661,14 +1661,14 @@ it("the script's launch resumes when its sibling child settles", async () => {
   }
 }, 60_000);
 
-it("the launch resumes from the plane when the settle arrived before the waiter", async () => {
+it("the launch resumes from its own store when the settle arrived before the waiter", async () => {
   const script = 'const a = await tools.launch({ agent: "scout", task: "b" }); return a.answer;';
   const runtime = await open({
     source: scriptedSource(script, (task) => `answer ${task}`),
     overlay: linkOverlay(["run-sibling-2"]),
   });
   try {
-    // The settle landed before the script asked, so the wait answers from the document.
+    // The settle landed in the child store before the script asked, so the wait answers at once.
     await delivered(runtime, "run-sibling-2", "beta");
 
     const result = await runIn(

@@ -432,6 +432,85 @@ it("a refused control returns one error row and the status still reads", async (
   }
 });
 
+it("a review group's status prints the aggregate and both reviewer rows", async () => {
+  const run: RunRow = {
+    runId: "run:review",
+    lane: "review",
+    definition: "review",
+    mode: "review",
+    execution: "wait",
+    status: "answered",
+    feedCursor: 2,
+    appliedControl: 0,
+    createdAt: 1,
+    updatedAt: 2,
+    terminalAt: 2,
+    answer: "changes_requested",
+  };
+  const router = recordingRouter({
+    claim: () => Effect.die("a status read never claims"),
+    read: () => Effect.succeedSome(viewOfRow(run)),
+  });
+  const { stub, handle } = registerWithRouter(router.service);
+  try {
+    await Effect.runPromise(
+      handle.run(
+        Effect.gen(function* () {
+          const plane = yield* ControlPlane;
+          yield* plane.upsertRun(run);
+          yield* plane.upsertGroup({
+            groupId: "group:review",
+            runId: run.runId,
+            mode: "review",
+            lane: "review",
+            policy: "allSettled",
+            status: "answered",
+            answer: "changes_requested",
+            openedAt: 1,
+          });
+          yield* plane.upsertGroupMember({
+            groupId: "group:review",
+            position: 1,
+            childRunId: "run:r0",
+            agent: "reviewer",
+            task: "check alpha",
+            status: "answered",
+            answer: '{"disposition":"accepted"}',
+          });
+          yield* plane.upsertGroupMember({
+            groupId: "group:review",
+            position: 2,
+            childRunId: "run:r1",
+            agent: "reviewer",
+            task: "check beta",
+            status: "answered",
+            answer: '{"disposition":"changes_requested"}',
+          });
+        }),
+      ),
+    );
+    const tool = stub.registrations.toolDefinitions.get("delegate_status") as {
+      execute: (
+        id: string,
+        params: unknown,
+        signal: undefined,
+        onUpdate: undefined,
+        ctx: unknown,
+      ) => Promise<{ content: readonly { readonly text: string }[] }>;
+    };
+    const result = await tool.execute("call-1", { run: run.runId }, undefined, undefined, {});
+    const text = EffectArray.join(
+      EffectArray.map(result.content, (part) => part.text),
+      "\n",
+    );
+    assert.match(text, /review run:review changes_requested/);
+    assert.match(text, /reviewer 0 run:r0 accepted/);
+    assert.match(text, /reviewer 1 run:r1 changes_requested/);
+  } finally {
+    await handle.close();
+  }
+});
+
 it("a launch answers the child's reply when the child settles", async () => {
   const row: RunRow = {
     runId: "run:hello",

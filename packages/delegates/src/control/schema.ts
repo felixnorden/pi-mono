@@ -232,7 +232,8 @@ export const settleRefOf = (requestId: string): SettleRef | undefined => {
   const prefix = "settle:";
   if (!EffectString.startsWith(requestId, prefix)) return undefined;
   const rest = EffectString.slice(requestId, prefix.length);
-  const colon = Option.getOrUndefined(EffectString.indexOf(rest, ":"));
+  // A run id may itself hold colons, so the last one separates the sequence.
+  const colon = Option.getOrUndefined(EffectString.lastIndexOf(rest, ":"));
   if (colon === undefined) return undefined;
   const settledRunId = EffectString.slice(rest, 0, colon);
   const finishedSequence = Number(EffectString.slice(rest, colon + 1));

@@ -21,6 +21,8 @@ import {
   RequestRecord,
 } from "./orchestration/requests.ts";
 import { ReviewDoc, ReviewRecord, reviewRecord, reviewRow } from "./orchestration/review.ts";
+
+export type { ReviewRecord } from "./orchestration/review.ts";
 import { DurableHarness } from "../runtime/harness.ts";
 import type { McpPresence } from "../runtime/mcp.ts";
 import { conversationId as toConversationId, taskId as toTaskId } from "./ids.ts";
@@ -245,6 +247,25 @@ export const viewOfRow = (row: RunRow, members: readonly GroupMemberRow[] = []):
   failure: null,
 });
 
+/** One review run's aggregate and reviewer rows, from its member rows. */
+export const reviewOfMembers = (
+  runId: string,
+  members: readonly GroupMemberRow[],
+): ReviewRecord | undefined => {
+  if (members.length === 0) return undefined;
+  return reviewRecord(
+    runId,
+    EffectArray.map(members, (member) =>
+      reviewRow({
+        child: member.position - 1,
+        runId: member.childRunId ?? `child-${member.position}`,
+        answer: member.status === "answered" ? (member.answer ?? null) : null,
+        ...(member.status === "failed" ? { failure: member.diagnostic ?? "no answer" } : {}),
+      }),
+    ),
+  );
+};
+
 /**
  * A session listing from the plane's rows, newest last as the store view
  * ordered them. A group's members are its children, not runs of their own, so
@@ -272,25 +293,18 @@ export const sessionViewOf = (
     EffectArray.filter(selected, (row) => !childRunIds.has(row.runId)),
     withMembers,
   );
-  const reviews: ReviewRecord[] = [];
-  for (const run of runs) {
-    if (run.mode !== "review") continue;
-    const own = EffectArray.filter(members, (member) => member.groupRunId === run.runId);
-    if (own.length === 0) continue;
-    reviews.push(
-      reviewRecord(
-        run.runId,
-        EffectArray.map(own, (member) =>
-          reviewRow({
-            child: member.position - 1,
-            runId: member.childRunId ?? `child-${member.position}`,
-            answer: member.status === "answered" ? (member.answer ?? null) : null,
-            ...(member.status === "failed" ? { failure: member.diagnostic ?? "no answer" } : {}),
-          }),
+  const reviews = EffectArray.getSomes(
+    EffectArray.map(
+      EffectArray.filter(runs, (run) => run.mode === "review"),
+      (run) =>
+        Option.fromUndefinedOr(
+          reviewOfMembers(
+            run.runId,
+            EffectArray.filter(members, (member) => member.groupRunId === run.runId),
+          ),
         ),
-      ),
-    );
-  }
+    ),
+  );
   return {
     runs,
     lanes: laneViews(runs),

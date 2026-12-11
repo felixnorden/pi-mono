@@ -127,7 +127,6 @@ export interface SettleWaitRequest {
  * `SettleSignal.key(siblingRunId)` and reads the outcome when the signal fires.
  */
 export const waitForSettle = Effect.fn("waitForSettle")(function* (
-  _runtime: SessionRuntime,
   request: SettleWaitRequest,
 ): Effect.fn.Return<
   Option.Option<RunResult>,

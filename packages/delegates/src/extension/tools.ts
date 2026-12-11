@@ -33,7 +33,9 @@ import { GroupCoordinator, type GroupOpenInput } from "../domain/orchestration/g
 import { REVIEW_INSTRUCTION } from "../domain/orchestration/review.ts";
 import {
   LaneView,
+  reviewOfMembers,
   sessionViewOf,
+  type ReviewRecord,
   RunView,
   type RunStatus,
   type SessionView,
@@ -647,11 +649,26 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
         const params = Result.getOrThrow(Schema.decodeUnknownResult(StatusParams)(rawParams));
         if (params.run !== undefined) {
           const handle = currentSupervisor(deps);
+          // One read of the run, plus the review record its member rows hold.
           const found = await Effect.runPromise(
             handle.run(
               Effect.gen(function* () {
                 const router = yield* RunRouter;
-                return yield* router.read(params.run as string);
+                const plane = yield* ControlPlane;
+                const row = yield* router.read(params.run as string);
+                if (Option.isNone(row))
+                  return Option.none<{
+                    readonly run: RunView;
+                    readonly review: ReviewRecord | undefined;
+                  }>();
+                const members = yield* plane.allGroupMembers();
+                return Option.some({
+                  run: row.value,
+                  review: reviewOfMembers(
+                    row.value.runId,
+                    EffectArray.filter(members, (member) => member.groupRunId === row.value.runId),
+                  ),
+                });
               }),
             ),
           );
@@ -661,12 +678,13 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
               details: { runs: [], lanes: [], gates: [], reviews: [] },
             };
           }
+          const { run, review } = found.value;
           const view: SessionView = {
-            runs: [found.value],
+            runs: [run],
             lanes: [],
             gates: [],
             requests: [],
-            reviews: [],
+            reviews: review === undefined ? [] : [review],
           };
           return {
             content: [{ type: "text", text: renderStatusText(view) }],

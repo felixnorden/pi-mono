@@ -291,7 +291,7 @@ it.effect(
     };
     return Effect.gen(function* () {
       // The waiting task parks on the sibling's run id before the delivery arrives.
-      const parked = yield* waitForSettle(fake.runtime, { siblingRunId: "run-2", taskId: 7 });
+      const parked = yield* waitForSettle({ siblingRunId: "run-2", taskId: 7 });
       assert.ok(Option.isNone(parked));
 
       const first = yield* applyControl(message, fake.runtime);

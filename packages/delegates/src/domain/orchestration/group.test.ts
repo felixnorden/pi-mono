@@ -187,7 +187,7 @@ perTest("react", (it) => {
           ["claimed", "run-2"],
         ],
       );
-      // The second claim happened on the settle: no timer polled a store.
+      // The second claim happened on the settle: the coordinator has no timer and no store.
       assert.strictEqual(claims.length, 2);
       assert.strictEqual(claims[1]?.options?.parentRunId, group.runId);
       assert.deepStrictEqual(acts, []);
@@ -213,6 +213,37 @@ perTest("react", (it) => {
       ]);
       const members = yield* plane.membersOf(group.groupId);
       assert.strictEqual(members[1]?.status, "failed");
+      const current = yield* plane.groupOf(group.groupId);
+      assert.ok(Option.isSome(current));
+      assert.strictEqual(current.value.status, "failed");
+      assert.strictEqual(current.value.diagnostic, "child 2 failed");
+      const run = yield* plane.run(group.runId);
+      assert.ok(Option.isSome(run));
+      assert.strictEqual(run.value.status, "failed");
+    }),
+  );
+
+  it.effect("one failed member fails the group under allSettled too", () =>
+    Effect.gen(function* () {
+      reset();
+      const coordinator = yield* GroupCoordinator;
+      const plane = yield* ControlPlane;
+      const group = yield* coordinator.open(twoMembers);
+      assert.strictEqual(claims.length, 2);
+
+      // The second member fails while the first still runs; the group stays open.
+      yield* plane.upsertRun({
+        ...runOf("run-2", "failed", group.runId),
+        diagnostic: "the model refused",
+      });
+      yield* coordinator.react({ runId: "run-2" });
+      const midway = yield* plane.groupOf(group.groupId);
+      assert.ok(Option.isSome(midway));
+      assert.strictEqual(midway.value.status, "open");
+
+      yield* plane.upsertRun(runOf("run-1", "answered", group.runId));
+      yield* coordinator.react({ runId: "run-1" });
+
       const current = yield* plane.groupOf(group.groupId);
       assert.ok(Option.isSome(current));
       assert.strictEqual(current.value.status, "failed");

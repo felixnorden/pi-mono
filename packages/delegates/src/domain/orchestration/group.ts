@@ -176,11 +176,25 @@ export class GroupCoordinator extends Context.Service<
           return Result.succeed(row);
         });
 
-        /** The terminal rollup: a fanout counts its answers, a review aggregates its rows. */
+        /**
+         * The terminal rollup: a fanout counts its answers, a review aggregates its
+         * rows, and one failed member fails the group and names it.
+         */
         const rollup = Effect.fnUntraced(function* (
           group: GroupRow,
           members: readonly GroupMemberRow[],
         ) {
+          const failed = EffectArray.findFirst(members, (member) => member.status === "failed");
+          if (Option.isSome(failed)) {
+            const terminal: GroupRow = {
+              ...group,
+              status: "failed",
+              diagnostic: `child ${failed.value.position} failed`,
+              terminalAt: now(),
+            };
+            yield* persist(terminal);
+            return terminal;
+          }
           const answered = EffectArray.filter(
             members,
             (member) => member.status === "answered",
@@ -362,7 +376,8 @@ export class GroupCoordinator extends Context.Service<
           for (const member of owed) {
             if (member.status !== "queued" || member.childRunId !== undefined) continue;
             const admitted = yield* claimMember(group, member);
-            if (Result.isFailure(admitted)) break;
+            // Capacity is the one refusal that clears itself: the next member may still fit.
+            if (Result.isFailure(admitted) && admitted.failure.code !== "admission") break;
           }
           const members = yield* plane.membersOf(groupId).pipe(Effect.orDie);
           if (EffectArray.every(members, (member) => isTerminalMemberStatus(member.status))) {
