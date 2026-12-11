@@ -7,6 +7,8 @@ import {
   SCHEMA_VERSION,
   SCHEMA_VERSION_KEY,
   type ControlRow,
+  type GateRow,
+  type RequestRow,
   type RunLifecycle,
   type RunRow,
   type RunStoreRow,
@@ -71,6 +73,16 @@ export interface PlaneTransaction {
     id: number,
     at: number,
   ) => Effect.Effect<boolean, ControlPlaneFailed>;
+  readonly upsertGate: (row: GateRow) => Effect.Effect<void, ControlPlaneFailed>;
+  readonly upsertRequest: (row: RequestRow) => Effect.Effect<void, ControlPlaneFailed>;
+  readonly readGate: (
+    runId: string,
+    gate: string,
+  ) => Effect.Effect<Option.Option<GateRow>, ControlPlaneFailed>;
+  readonly readRequest: (
+    runId: string,
+    requestId: string,
+  ) => Effect.Effect<Option.Option<RequestRow>, ControlPlaneFailed>;
 }
 
 interface RunRecord {
@@ -118,6 +130,28 @@ interface ControlRecord {
   readonly applied_at: number | null;
 }
 
+interface GateRecord {
+  readonly run_id: string;
+  readonly gate: string;
+  readonly status: GateRow["status"];
+  readonly requested_at: number;
+  readonly deadline: number;
+  readonly decided_at: number | null;
+  readonly expired_at: number | null;
+}
+
+interface RequestRecord {
+  readonly run_id: string;
+  readonly request_id: string;
+  readonly status: RequestRow["status"];
+  readonly questions: string;
+  readonly requested_at: number;
+  readonly deadline: number;
+  readonly decided_at: number | null;
+  readonly expired_at: number | null;
+  readonly answer: string | null;
+}
+
 interface SpendRecord {
   readonly run_id: string;
   readonly input: number;
@@ -138,6 +172,28 @@ const controlOf = (row: ControlRecord): ControlRow => ({
   requestId: row.request_id,
   createdAt: row.created_at,
   ...(row.applied_at === null ? {} : { appliedAt: row.applied_at }),
+});
+
+const gateRowOf = (row: GateRecord): GateRow => ({
+  runId: row.run_id,
+  gate: row.gate,
+  status: row.status,
+  requestedAt: row.requested_at,
+  deadline: row.deadline,
+  ...(row.decided_at === null ? {} : { decidedAt: row.decided_at }),
+  ...(row.expired_at === null ? {} : { expiredAt: row.expired_at }),
+});
+
+const requestRowOf = (row: RequestRecord): RequestRow => ({
+  runId: row.run_id,
+  requestId: row.request_id,
+  status: row.status,
+  questions: row.questions,
+  requestedAt: row.requested_at,
+  deadline: row.deadline,
+  ...(row.decided_at === null ? {} : { decidedAt: row.decided_at }),
+  ...(row.expired_at === null ? {} : { expiredAt: row.expired_at }),
+  ...(row.answer === null ? {} : { answer: row.answer }),
 });
 
 const runOf = (row: RunRecord): RunRow => ({
@@ -226,6 +282,31 @@ ON CONFLICT(run_id) DO UPDATE SET
   lock_path = excluded.lock_path,
   generation = excluded.generation`;
 
+const upsertGateSql = `INSERT INTO gates (run_id, gate, status, requested_at, deadline, decided_at, expired_at)
+VALUES (?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(run_id, gate) DO UPDATE SET
+  status = CASE WHEN excluded.status = 'pending' THEN gates.status ELSE excluded.status END,
+  requested_at = MIN(gates.requested_at, excluded.requested_at),
+  deadline = excluded.deadline,
+  decided_at = COALESCE(excluded.decided_at, gates.decided_at),
+  expired_at = COALESCE(excluded.expired_at, gates.expired_at)`;
+
+const upsertRequestSql = `INSERT INTO requests (
+  run_id, request_id, status, questions, requested_at, deadline, decided_at, expired_at, answer
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(run_id, request_id) DO UPDATE SET
+  status = CASE WHEN excluded.status = 'pending' THEN requests.status ELSE excluded.status END,
+  questions = excluded.questions,
+  requested_at = MIN(requests.requested_at, excluded.requested_at),
+  deadline = excluded.deadline,
+  decided_at = COALESCE(excluded.decided_at, requests.decided_at),
+  expired_at = COALESCE(excluded.expired_at, requests.expired_at),
+  answer = COALESCE(excluded.answer, requests.answer)`;
+
+const allGatesSql = `SELECT * FROM gates ORDER BY requested_at ASC, run_id ASC, gate ASC`;
+
+const allRequestsSql = `SELECT * FROM requests ORDER BY requested_at ASC, run_id ASC, request_id ASC`;
+
 const insertTraceSql = `INSERT OR IGNORE INTO trace (run_id, sequence, kind, at, payload)
 VALUES (?, ?, ?, ?, ?)`;
 
@@ -298,6 +379,56 @@ const transactionHandle = (raw: SqliteExecutor): PlaneTransaction => ({
         ),
       catch: failed,
     }).pipe(Effect.map((changes) => changes > 0)),
+  upsertGate: (row) =>
+    Effect.tryPromise({
+      try: () =>
+        raw.run(
+          upsertGateSql,
+          row.runId,
+          row.gate,
+          row.status,
+          row.requestedAt,
+          row.deadline,
+          row.decidedAt ?? null,
+          row.expiredAt ?? null,
+        ),
+      catch: failed,
+    }),
+  upsertRequest: (row) =>
+    Effect.tryPromise({
+      try: () =>
+        raw.run(
+          upsertRequestSql,
+          row.runId,
+          row.requestId,
+          row.status,
+          row.questions,
+          row.requestedAt,
+          row.deadline,
+          row.decidedAt ?? null,
+          row.expiredAt ?? null,
+          row.answer ?? null,
+        ),
+      catch: failed,
+    }),
+  readGate: (runId, gate) =>
+    Effect.tryPromise({
+      try: () =>
+        raw.get<GateRecord>(`SELECT * FROM gates WHERE run_id = ? AND gate = ?`, runId, gate),
+      catch: failed,
+    }).pipe(Effect.map((row) => (row === undefined ? Option.none() : Option.some(gateRowOf(row))))),
+  readRequest: (runId, requestId) =>
+    Effect.tryPromise({
+      try: () =>
+        raw.get<RequestRecord>(
+          `SELECT * FROM requests WHERE run_id = ? AND request_id = ?`,
+          runId,
+          requestId,
+        ),
+      catch: failed,
+    }).pipe(
+      Effect.map((row) => (row === undefined ? Option.none() : Option.some(requestRowOf(row)))),
+    ),
 });
 
 const make = (db: NodeSqliteDatabase) => {
@@ -323,6 +454,44 @@ const make = (db: NodeSqliteDatabase) => {
       try: () => db.get<RunStoreRecord>(`SELECT * FROM run_store WHERE run_id = ?`, runId),
       catch: failed,
     }).pipe(Effect.map((row) => (row === undefined ? Option.none() : Option.some(storeOf(row)))));
+
+  const gateOf = (
+    runId: string,
+    gate: string,
+  ): Effect.Effect<Option.Option<GateRow>, ControlPlaneFailed> =>
+    Effect.tryPromise({
+      try: () =>
+        db.get<GateRecord>(`SELECT * FROM gates WHERE run_id = ? AND gate = ?`, runId, gate),
+      catch: failed,
+    }).pipe(Effect.map((row) => (row === undefined ? Option.none() : Option.some(gateRowOf(row)))));
+
+  const requestOf = (
+    runId: string,
+    requestId: string,
+  ): Effect.Effect<Option.Option<RequestRow>, ControlPlaneFailed> =>
+    Effect.tryPromise({
+      try: () =>
+        db.get<RequestRecord>(
+          `SELECT * FROM requests WHERE run_id = ? AND request_id = ?`,
+          runId,
+          requestId,
+        ),
+      catch: failed,
+    }).pipe(
+      Effect.map((row) => (row === undefined ? Option.none() : Option.some(requestRowOf(row)))),
+    );
+
+  const allGates = (): Effect.Effect<readonly GateRow[], ControlPlaneFailed> =>
+    Effect.tryPromise({
+      try: () => db.all<GateRecord>(allGatesSql),
+      catch: failed,
+    }).pipe(Effect.map((rows) => rows.map(gateRowOf)));
+
+  const allRequests = (): Effect.Effect<readonly RequestRow[], ControlPlaneFailed> =>
+    Effect.tryPromise({
+      try: () => db.all<RequestRecord>(allRequestsSql),
+      catch: failed,
+    }).pipe(Effect.map((rows) => rows.map(requestRowOf)));
 
   const allRuns = (): Effect.Effect<readonly RunRow[], ControlPlaneFailed> =>
     Effect.tryPromise({
@@ -472,12 +641,48 @@ const make = (db: NodeSqliteDatabase) => {
     transaction,
     run,
     store,
+    gateOf,
+    requestOf,
+    allGates,
+    allRequests,
     allRuns,
     laneCounts,
     spendByRun,
     failuresByRun,
     upsertRun,
     upsertStore,
+    upsertGate: (row: GateRow): Effect.Effect<void, ControlPlaneFailed> =>
+      Effect.tryPromise({
+        try: () =>
+          db.run(
+            upsertGateSql,
+            row.runId,
+            row.gate,
+            row.status,
+            row.requestedAt,
+            row.deadline,
+            row.decidedAt ?? null,
+            row.expiredAt ?? null,
+          ),
+        catch: failed,
+      }),
+    upsertRequest: (row: RequestRow): Effect.Effect<void, ControlPlaneFailed> =>
+      Effect.tryPromise({
+        try: () =>
+          db.run(
+            upsertRequestSql,
+            row.runId,
+            row.requestId,
+            row.status,
+            row.questions,
+            row.requestedAt,
+            row.deadline,
+            row.decidedAt ?? null,
+            row.expiredAt ?? null,
+            row.answer ?? null,
+          ),
+        catch: failed,
+      }),
     traceRows,
     traceCount,
     enqueueControl,
@@ -524,11 +729,23 @@ export class ControlPlane extends Context.Service<
       runId: string,
     ) => Effect.Effect<Option.Option<RunStoreRow>, ControlPlaneFailed>;
     readonly allRuns: () => Effect.Effect<readonly RunRow[], ControlPlaneFailed>;
+    readonly gateOf: (
+      runId: string,
+      gate: string,
+    ) => Effect.Effect<Option.Option<GateRow>, ControlPlaneFailed>;
+    readonly requestOf: (
+      runId: string,
+      requestId: string,
+    ) => Effect.Effect<Option.Option<RequestRow>, ControlPlaneFailed>;
+    readonly allGates: () => Effect.Effect<readonly GateRow[], ControlPlaneFailed>;
+    readonly allRequests: () => Effect.Effect<readonly RequestRow[], ControlPlaneFailed>;
     readonly laneCounts: () => Effect.Effect<readonly LaneCount[], ControlPlaneFailed>;
     readonly spendByRun: () => Effect.Effect<readonly RunSpend[], ControlPlaneFailed>;
     readonly failuresByRun: () => Effect.Effect<readonly RunFailures[], ControlPlaneFailed>;
     readonly upsertRun: (row: RunRow) => Effect.Effect<void, ControlPlaneFailed>;
     readonly upsertStore: (row: RunStoreRow) => Effect.Effect<void, ControlPlaneFailed>;
+    readonly upsertGate: (row: GateRow) => Effect.Effect<void, ControlPlaneFailed>;
+    readonly upsertRequest: (row: RequestRow) => Effect.Effect<void, ControlPlaneFailed>;
     readonly traceRows: (runId: string) => Effect.Effect<readonly TraceRow[], ControlPlaneFailed>;
     readonly traceCount: (runId: string) => Effect.Effect<number, ControlPlaneFailed>;
     readonly enqueueControl: (row: {

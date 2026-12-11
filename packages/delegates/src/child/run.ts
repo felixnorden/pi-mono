@@ -9,6 +9,7 @@ import { CommitService } from "../runtime/commit.ts";
 import { operationContext } from "../runtime/context.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
 import type { ChildFeed } from "./feed.ts";
+import { parkedFacts } from "./parked.ts";
 
 /**
  * The child's run: commit the run task under the id the supervisor claimed,
@@ -158,17 +159,26 @@ export const runChild = (
           Effect.gen(function* () {
             const task = taskChangeOf(publication, taskId);
             if (task !== undefined) yield* Ref.set(status, lifecycleOf(task.state));
+            const at = runtime.now();
             const current = yield* Ref.get(status);
             yield* feed
               .publish({
                 kind: "state",
                 runId,
                 sequence: publication.seq,
-                at: runtime.now(),
+                at,
                 status: current,
                 ...terminalOf(task),
               })
               .pipe(Effect.catchTag("FeedFull", (error) => Effect.die(error)));
+            // The park fact shares the state's sequence: the fold folds it in the same
+            // position, so the supervisor can answer for a run whose child has exited.
+            const facts = yield* parkedFacts(publication, runId, at);
+            for (const fact of facts) {
+              yield* feed
+                .publish(fact)
+                .pipe(Effect.catchTag("FeedFull", (error) => Effect.die(error)));
+            }
           }),
         ),
       ),

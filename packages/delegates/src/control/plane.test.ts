@@ -159,3 +159,116 @@ perTest("runs", (it) => {
       }),
   );
 });
+
+perTest("gates and requests", (it) => {
+  it.effect("a gate row round-trips and a decided gate never regresses to pending", () =>
+    Effect.gen(function* () {
+      const plane = yield* ControlPlane;
+      yield* plane.upsertGate({
+        runId: "run-1",
+        gate: "vault-access",
+        status: "pending",
+        requestedAt: 10,
+        deadline: 100,
+      });
+      const pending = yield* plane.gateOf("run-1", "vault-access");
+      assert.ok(Option.isSome(pending), "the pending gate landed");
+      assert.strictEqual(pending.value.status, "pending");
+      assert.strictEqual(pending.value.deadline, 100);
+
+      yield* plane.upsertGate({
+        runId: "run-1",
+        gate: "vault-access",
+        status: "approved",
+        requestedAt: 10,
+        deadline: 100,
+        decidedAt: 20,
+      });
+      // A late child record still says pending; the supervisor's decision wins.
+      yield* plane.upsertGate({
+        runId: "run-1",
+        gate: "vault-access",
+        status: "pending",
+        requestedAt: 10,
+        deadline: 100,
+      });
+      const decided = yield* plane.gateOf("run-1", "vault-access");
+      assert.ok(Option.isSome(decided));
+      assert.strictEqual(decided.value.status, "approved");
+      assert.strictEqual(decided.value.decidedAt, 20);
+    }),
+  );
+
+  it.effect("a request row keeps its questions and its answer", () =>
+    Effect.gen(function* () {
+      const plane = yield* ControlPlane;
+      yield* plane.upsertRequest({
+        runId: "run-1",
+        requestId: "req-1",
+        status: "pending",
+        questions: `{"prompt":"Which environment?"}`,
+        requestedAt: 10,
+        deadline: 100,
+      });
+      yield* plane.upsertRequest({
+        runId: "run-1",
+        requestId: "req-1",
+        status: "answered",
+        questions: `{"prompt":"Which environment?"}`,
+        requestedAt: 10,
+        deadline: 100,
+        decidedAt: 30,
+        answer: "staging",
+      });
+
+      const row = yield* plane.requestOf("run-1", "req-1");
+      assert.ok(Option.isSome(row));
+      assert.strictEqual(row.value.status, "answered");
+      assert.strictEqual(row.value.answer, "staging");
+      assert.strictEqual(row.value.questions, `{"prompt":"Which environment?"}`);
+    }),
+  );
+
+  it.effect("the plane lists every gate and every request", () =>
+    Effect.gen(function* () {
+      const plane = yield* ControlPlane;
+      yield* plane.upsertGate({
+        runId: "run-1",
+        gate: "vault-access",
+        status: "pending",
+        requestedAt: 10,
+        deadline: 100,
+      });
+      yield* plane.upsertGate({
+        runId: "run-2",
+        gate: "deploy",
+        status: "denied",
+        requestedAt: 20,
+        deadline: 200,
+        decidedAt: 30,
+      });
+      yield* plane.upsertRequest({
+        runId: "run-1",
+        requestId: "req-1",
+        status: "pending",
+        questions: "{}",
+        requestedAt: 10,
+        deadline: 100,
+      });
+
+      const gates = yield* plane.allGates();
+      const requests = yield* plane.allRequests();
+      assert.deepStrictEqual(
+        gates.map((gate) => [gate.runId, gate.gate, gate.status]),
+        [
+          ["run-1", "vault-access", "pending"],
+          ["run-2", "deploy", "denied"],
+        ],
+      );
+      assert.deepStrictEqual(
+        requests.map((request) => [request.runId, request.requestId]),
+        [["run-1", "req-1"]],
+      );
+    }),
+  );
+});

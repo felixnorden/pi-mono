@@ -106,6 +106,9 @@ export const GatePendingRecord = Schema.Struct({
   ...recordFields,
   kind: Schema.Literal("gate"),
   gate: Schema.String,
+  /** The gate document's own clock; the supervisor refuses a decision past it. */
+  requestedAt: Schema.Finite,
+  deadline: Schema.Finite,
 });
 export type GatePendingRecord = typeof GatePendingRecord.Type;
 
@@ -115,6 +118,8 @@ export const RequestPendingRecord = Schema.Struct({
   requestId: Schema.String,
   /** The questions as the request document holds them. */
   questions: Schema.String,
+  requestedAt: Schema.Finite,
+  deadline: Schema.Finite,
 });
 export type RequestPendingRecord = typeof RequestPendingRecord.Type;
 

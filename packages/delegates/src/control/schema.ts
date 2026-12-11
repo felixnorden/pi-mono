@@ -59,6 +59,39 @@ export interface RunRow {
   readonly reapReason?: string | undefined;
 }
 
+/** A gate's life at the supervisor: the child's document decides, the plane records. */
+export type GateStatus = "pending" | "approved" | "denied" | "expired";
+
+/** One parked gate, folded from the child's pending record and the supervisor's decision. */
+export interface GateRow {
+  readonly runId: string;
+  readonly gate: string;
+  readonly status: GateStatus;
+  readonly requestedAt: number;
+  readonly deadline: number;
+  /** When the supervisor decided it, or null while pending. */
+  readonly decidedAt?: number | undefined;
+  /** When the supervisor found it past its deadline. */
+  readonly expiredAt?: number | undefined;
+}
+
+/** A request's life at the supervisor. */
+export type RequestStatus = "pending" | "answered" | "expired" | "cancelled";
+
+/** One parked request, folded from the child's pending record and the supervisor's answer. */
+export interface RequestRow {
+  readonly runId: string;
+  readonly requestId: string;
+  readonly status: RequestStatus;
+  /** The questions as the request document held them, one JSON string. */
+  readonly questions: string;
+  readonly requestedAt: number;
+  readonly deadline: number;
+  readonly decidedAt?: number | undefined;
+  readonly expiredAt?: number | undefined;
+  readonly answer?: string | undefined;
+}
+
 /** The ledger of which store belongs to which run; it survives a restart. */
 export interface RunStoreRow {
   readonly runId: string;
@@ -129,6 +162,33 @@ export const DDL: readonly string[] = [
     payload TEXT NOT NULL,
     PRIMARY KEY (run_id, sequence, kind)
   )`,
+  `CREATE TABLE IF NOT EXISTS gates (
+    run_id TEXT NOT NULL,
+    gate TEXT NOT NULL,
+    status TEXT NOT NULL,
+    requested_at INTEGER NOT NULL,
+    deadline INTEGER NOT NULL,
+    decided_at INTEGER,
+    expired_at INTEGER,
+    PRIMARY KEY (run_id, gate)
+  )`,
+  `CREATE TABLE IF NOT EXISTS requests (
+    run_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    questions TEXT NOT NULL,
+    requested_at INTEGER NOT NULL,
+    deadline INTEGER NOT NULL,
+    decided_at INTEGER,
+    expired_at INTEGER,
+    answer TEXT,
+    PRIMARY KEY (run_id, request_id)
+  )`,
+  `CREATE VIEW IF NOT EXISTS pending_gate AS
+    SELECT run_id, gate, status, requested_at, deadline FROM gates WHERE status = 'pending'`,
+  `CREATE VIEW IF NOT EXISTS pending_request AS
+    SELECT run_id, request_id, status, questions, requested_at, deadline
+    FROM requests WHERE status = 'pending'`,
   `CREATE TABLE IF NOT EXISTS control_outbox (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     run_id TEXT NOT NULL,

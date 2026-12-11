@@ -23,6 +23,27 @@ const state = (sequence: number, runId = "run-1"): PublishedRecord => ({
   status: "running",
 });
 
+const gate = (sequence: number, runId = "run-1"): PublishedRecord => ({
+  kind: "gate",
+  runId,
+  sequence,
+  at: sequence * 10,
+  gate: "vault-access",
+  requestedAt: sequence * 10,
+  deadline: 1_000,
+});
+
+const request = (sequence: number, runId = "run-1"): PublishedRecord => ({
+  kind: "request",
+  runId,
+  sequence,
+  at: sequence * 10,
+  requestId: "req-1",
+  questions: `{"prompt":"Which environment?"}`,
+  requestedAt: sequence * 10,
+  deadline: 1_000,
+});
+
 const services = Layer.mergeAll(ControlPlane.layerTest(), LogSinkService.layer(log));
 const projectionLayer = Projection.layer.pipe(Layer.provideMerge(services));
 const perTest = it.layer(layerKit(projectionLayer), { buildPerTest: true });
@@ -211,6 +232,47 @@ failingTest("apply", (it) => {
       assert.strictEqual(yield* underlying.traceCount("run-1"), 0);
       const row = yield* underlying.run("run-1");
       assert.ok(Option.isNone(row), "the cursor row did not land");
+    }),
+  );
+});
+
+perTest("park facts", (it) => {
+  it.effect("a gate record at the state's own sequence writes its row", () =>
+    Effect.gen(function* () {
+      const plane = yield* ControlPlane;
+      const projection = yield* Projection;
+
+      assert.strictEqual(yield* projection.apply(state(1)), "applied");
+      assert.strictEqual(yield* projection.apply(gate(1)), "applied");
+
+      const row = yield* plane.gateOf("run-1", "vault-access");
+      assert.ok(Option.isSome(row));
+      assert.strictEqual(row.value.status, "pending");
+      assert.strictEqual(row.value.deadline, 1_000);
+    }),
+  );
+
+  it.effect("a repeated gate record at the same sequence is a duplicate", () =>
+    Effect.gen(function* () {
+      const projection = yield* Projection;
+
+      assert.strictEqual(yield* projection.apply(state(1)), "applied");
+      assert.strictEqual(yield* projection.apply(gate(1)), "applied");
+      assert.strictEqual(yield* projection.apply(gate(1)), "duplicate");
+    }),
+  );
+
+  it.effect("a request record folds the questions it carried", () =>
+    Effect.gen(function* () {
+      const plane = yield* ControlPlane;
+      const projection = yield* Projection;
+
+      assert.strictEqual(yield* projection.apply(state(1)), "applied");
+      assert.strictEqual(yield* projection.apply(request(1)), "applied");
+
+      const row = yield* plane.requestOf("run-1", "req-1");
+      assert.ok(Option.isSome(row));
+      assert.strictEqual(row.value.questions, `{"prompt":"Which environment?"}`);
     }),
   );
 });

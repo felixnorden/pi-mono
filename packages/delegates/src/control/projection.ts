@@ -97,6 +97,26 @@ const fold = (
       if (!inserted) return "duplicate" as const;
     }
 
+    if (record.kind === "gate") {
+      yield* tx.upsertGate({
+        runId: record.runId,
+        gate: record.gate,
+        status: "pending",
+        requestedAt: record.requestedAt,
+        deadline: record.deadline,
+      });
+    }
+    if (record.kind === "request") {
+      yield* tx.upsertRequest({
+        runId: record.runId,
+        requestId: record.requestId,
+        status: "pending",
+        questions: record.questions,
+        requestedAt: record.requestedAt,
+        deadline: record.deadline,
+      });
+    }
+
     const status: RunLifecycle =
       record.kind === "state"
         ? record.status
@@ -116,6 +136,14 @@ const fold = (
     return "applied" as const;
   });
 
+/**
+ * A park fact may share its sequence with the state record that made it: one
+ * commit can write the parked task and the gate document it waits on, and both
+ * belong to the same cursor position.
+ */
+const ridesTheCursor = (record: PublishedRecord): boolean =>
+  record.kind === "gate" || record.kind === "request";
+
 /** One attempt; a missing predecessor reports `gap` without writing anything. */
 const attemptOnce = (
   plane: ControlPlane["Service"],
@@ -124,8 +152,9 @@ const attemptOnce = (
   plane.transaction((tx) =>
     Effect.gen(function* () {
       const cursor = yield* tx.readCursor(record.runId);
-      if (record.sequence <= cursor) return "duplicate" as const;
-      if (record.sequence !== cursor + 1) return "gap" as const;
+      if (record.sequence < cursor) return "duplicate" as const;
+      if (record.sequence === cursor && !ridesTheCursor(record)) return "duplicate" as const;
+      if (record.sequence > cursor + 1) return "gap" as const;
       return yield* fold(tx, record);
     }),
   );
