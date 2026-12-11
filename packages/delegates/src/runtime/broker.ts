@@ -1,4 +1,4 @@
-import { Context, Effect, Layer } from "effect";
+import { Context, Effect, Layer, Option, PubSub, Stream } from "effect";
 import type { RunResult } from "../domain/run-records.ts";
 import { LogSinkService } from "./log.ts";
 
@@ -26,6 +26,8 @@ export class Broker extends Context.Service<
   Broker,
   {
     readonly notifySettled: (notice: SettleNotice) => Effect.Effect<void>;
+    /** Resolves when the named run settles; it never times out on its own. */
+    readonly waitSettled: (runId: string) => Effect.Effect<SettleNotice>;
   }
 >()("@ftrdotdev/pi-delegates/runtime/broker") {
   /** Production: one log line per settle; the parent message lands in Slice 4. */
@@ -33,15 +35,31 @@ export class Broker extends Context.Service<
     Broker,
     Effect.gen(function* () {
       const sink = yield* LogSinkService;
+      const hub = yield* PubSub.unbounded<SettleNotice>();
       return Broker.of({
-        notifySettled: Effect.fn("Broker.notifySettled")((notice: SettleNotice) => {
-          sink.write("info", "run.settled", {
-            runId: notice.runId,
-            sequence: notice.sequence,
-            outcome: notice.outcome.status,
-          });
-          return Effect.void;
-        }),
+        notifySettled: Effect.fn("Broker.notifySettled")((notice: SettleNotice) =>
+          Effect.gen(function* () {
+            sink.write("info", "run.settled", {
+              runId: notice.runId,
+              sequence: notice.sequence,
+              outcome: notice.outcome.status,
+            });
+            yield* PubSub.publish(hub, notice);
+          }),
+        ),
+        waitSettled: Effect.fn("Broker.waitSettled")((runId: string) =>
+          hub.pipe(
+            PubSub.subscribe,
+            Effect.map((subscription) =>
+              Stream.fromSubscription(subscription).pipe(
+                Stream.filter((notice) => notice.runId === runId),
+              ),
+            ),
+            Stream.unwrap,
+            Stream.runHead,
+            Effect.map(Option.getOrThrow),
+          ),
+        ),
       });
     }),
   );
@@ -56,6 +74,7 @@ export class Broker extends Context.Service<
             recorder.notices.push(notice);
           }),
         ),
+        waitSettled: Effect.fn("Broker.waitSettledTest")(() => Effect.never),
       }),
     );
   }

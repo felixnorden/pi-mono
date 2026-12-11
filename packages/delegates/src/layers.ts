@@ -27,6 +27,11 @@ import { ChildLink } from "./runtime/link.ts";
 import { LaunchCatalog, SessionServer } from "./runtime/session-server.ts";
 import { ControlOutbox } from "./runtime/outbox.ts";
 import { Spawner, type SpawnInvocation } from "./runtime/spawner.ts";
+import { Children } from "./runtime/children.ts";
+import { AdmissionService } from "./runtime/admission-service.ts";
+import { RunRouter } from "./runtime/router.ts";
+import { Broker } from "./runtime/broker.ts";
+import { providerFor, providerUnavailable, unavailableModels } from "./runtime/provider.ts";
 import { StoreLock } from "./child/lock.ts";
 import { makeFeed } from "./child/feed.ts";
 import { BootFailed, ChildGraphBuilder } from "./child/main.ts";
@@ -59,7 +64,11 @@ import { conversationEnv } from "./runtime/execution-env.ts";
 import { logReport } from "./runtime/log.ts";
 import { makeSettleSignal } from "./domain/settlement.ts";
 import { WorkflowService } from "./domain/orchestration/workflow.ts";
-import { createDelegatesRegistry } from "./runtime/extensions.ts";
+import {
+  createDelegatesRegistry,
+  installRunTasks,
+  type DelegatesTasks,
+} from "./runtime/extensions.ts";
 import {
   buildSessionRuntime,
   isFamilyToken,
@@ -132,17 +141,24 @@ export interface SeamDoubles {
  * A doubled seam replaces the production default in place, so a test builds the
  * same graph the entry does and every other seam stays production.
  */
-export const makeSessionSeams = (
+export type DomainSeams =
+  | ClockService
+  | TimersService
+  | LogSinkService
+  | ModelSourceService
+  | SkillsCatalogue
+  | McpHostService;
+
+/**
+ * The seams a graph reads without a store: the clock, the timers, the sink,
+ * the model source, skills and MCP. The supervisor graph builds this alone, so
+ * a host read never opens a store.
+ */
+export const makeDomainSeams = (
   config: SessionConfig,
   doubles: SeamDoubles = {},
-): Layer.Layer<SessionSeams, StorageError> => {
-  const storage = doubles.storage;
+): Layer.Layer<DomainSeams> => {
   const base = Layer.mergeAll(
-    StorageService.layer(
-      storage === undefined
-        ? () => openNodeSqliteStorage(storePathFor(config.identity))
-        : () => Promise.resolve(storage),
-    ),
     ClockService.layer(doubles.now ?? Date.now),
     TimersService.layer(doubles.timers ?? systemTimers),
     LogSinkService.layer(doubles.log ?? nullLogSink),
@@ -162,6 +178,19 @@ export const makeSessionSeams = (
         })
       : McpHostService.adopt(doubles.mcp);
   return mcp.pipe(Layer.provideMerge(base));
+};
+
+export const makeSessionSeams = (
+  config: SessionConfig,
+  doubles: SeamDoubles = {},
+): Layer.Layer<SessionSeams, StorageError> => {
+  const storage = doubles.storage;
+  const storageLayer = StorageService.layer(
+    storage === undefined
+      ? () => openNodeSqliteStorage(storePathFor(config.identity))
+      : () => Promise.resolve(storage),
+  );
+  return Layer.mergeAll(storageLayer, makeDomainSeams(config, doubles));
 };
 
 /**
@@ -207,17 +236,32 @@ const openParts = (
       }),
       pollMs: 1000,
     };
-    const installed = createDelegatesRegistry({
-      admission,
-      skills,
-      ...(config.sandbox === undefined ? {} : { sandbox: config.sandbox }),
-      mcp,
-      log,
-      timers,
-      mcpPresence: () => holder.runtime?.mcpPresence,
-      session: current,
-      settle,
-    });
+    let installedTasks: DelegatesTasks | undefined;
+    const installed = createDelegatesRegistry(
+      {
+        skills,
+        ...(config.sandbox === undefined ? {} : { sandbox: config.sandbox }),
+        mcp,
+        log,
+        timers,
+        session: current,
+      },
+      (registry) => {
+        installedTasks = installRunTasks(registry, {
+          admission,
+          skills,
+          session: current,
+          mcpPresence: () => holder.runtime?.mcpPresence,
+          log,
+          settle,
+        });
+      },
+    );
+    const tasks =
+      installedTasks ??
+      (() => {
+        throw new Error("the run task install did not run");
+      })();
 
     let opened: Harness | undefined;
     const openedParts = yield* Effect.tryPromise({
@@ -307,7 +351,7 @@ const openParts = (
       config: delegatesConfig,
       log,
       registry: installed.registry,
-      tasks: installed.tasks,
+      tasks,
       catalogue,
       host: modelSource.host,
       sandbox: installed.sandbox,
@@ -449,11 +493,6 @@ export const openReadOnlyRuntime = async (options: {
   const storage = await openNodeSqliteStorage(options.storePath);
   const skills = SkillsCatalogue.make();
   const installed = createDelegatesRegistry({
-    admission: {
-      inspect: () => Promise.reject(new Error("a read-only viewer runs no task")),
-      caps: () => ({ laneCap: 0, sessionCeiling: 0 }),
-      pollMs: 1000,
-    },
     skills,
     sandbox: options.sandbox ?? refusingSandbox(),
   });
@@ -647,18 +686,30 @@ export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLa
   const log = config.log ?? nullLogSink;
   const socketPath = supervisorSocketPath(config);
   const controlPlanePath = supervisorControlPlanePath(config);
+  const delegates = config.config ?? readDelegatesConfig(config.identity.agentDir);
 
+  // The host reads skills and MCP through the same seams as a session, but no
+  // storage layer exists here, so no run store can open.
+  const domain = makeDomainSeams(
+    {
+      identity: config.identity,
+      models: config.models ?? unavailableModels,
+      ...(config.catalogue === undefined ? {} : { catalogue: config.catalogue }),
+      ...(config.host === undefined ? {} : { host: config.host }),
+      ...(config.skillsRoots === undefined ? {} : { skillsRoots: config.skillsRoots }),
+      ...(config.projectTrusted === undefined ? {} : { projectTrusted: config.projectTrusted }),
+      ...(config.notify === undefined ? {} : { notify: config.notify }),
+    },
+    { log },
+  );
   const base = Layer.mergeAll(
     ControlPlane.layer(controlPlanePath),
     LaunchCatalog.layer,
-    LogSinkService.layer(log),
-    ClockService.layer(config.now ?? Date.now),
-    TimersService.layer(systemTimers),
+    domain,
     NodeFileSystem.layer,
     NodePath.layer,
   );
   const projection = Projection.layer.pipe(Layer.provideMerge(base));
-  const delegates = config.config ?? readDelegatesConfig(config.identity.agentDir);
   const outbox = ControlOutbox.layer({
     feedDepth: delegates.process.feedDepth,
     ackTimeoutMs: delegates.process.controlAckTimeoutMs,
@@ -668,6 +719,39 @@ export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLa
   );
   const spawner = Spawner.layer.pipe(Layer.provideMerge(base));
   const core = Layer.mergeAll(sessionServer, projection, outbox, spawner);
+  const children = Children.layer({
+    entry: join(import.meta.dirname, "child/launcher.mjs"),
+    socketPath,
+    agentDir: config.identity.agentDir,
+    log,
+  }).pipe(Layer.provideMerge(core));
+  const admission = AdmissionService.layer({
+    laneCap: delegates.laneCap,
+    sessionCeiling: delegates.sessionCeiling,
+    pollMs: 1_000,
+  }).pipe(Layer.provideMerge(core));
+  const broker = Broker.layer.pipe(Layer.provideMerge(core));
+  const router = Layer.unwrap(
+    Effect.gen(function* () {
+      const skills = yield* SkillsCatalogue;
+      const mcp = yield* McpHostService;
+      const installed = createDelegatesRegistry({ skills, mcp, log });
+      return RunRouter.layer({
+        identity: config.identity,
+        host:
+          config.host ?? (() => ({ model: { provider: "", modelId: "" }, thinkingLevel: "low" })),
+        catalogue: config.catalogue ?? createCatalogue([]),
+        skills,
+        registry: installed.registry,
+        presence: mcp.presence,
+        childEntry: join(import.meta.dirname, "child/launcher.mjs"),
+        socketPath,
+        defaultMaxTurns: delegates.maxTurns,
+        providerFor: config.models === undefined ? providerUnavailable : providerFor(config.models),
+      });
+    }),
+  ).pipe(Layer.provideMerge(Layer.mergeAll(core, children, admission)));
+  const seams = Layer.mergeAll(core, children, admission, broker, router);
 
   const handlers = SessionRpc.toLayer(
     Effect.map(SessionServer, (server) => ({
@@ -686,7 +770,7 @@ export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLa
     Layer.provideMerge(protocol),
     Layer.provideMerge(handlers),
   );
-  return bound.pipe(Layer.provideMerge(core), Layer.orDie);
+  return bound.pipe(Layer.provideMerge(seams), Layer.orDie);
 };
 
 /**

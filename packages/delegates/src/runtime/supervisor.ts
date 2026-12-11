@@ -8,6 +8,16 @@ import type { LogSink, LogSinkService } from "./log.ts";
 import type { LaunchCatalog, SessionServer } from "./session-server.ts";
 import type { ControlOutbox } from "./outbox.ts";
 import type { Spawner } from "./spawner.ts";
+import type { RunRouter } from "./router.ts";
+import type { Children } from "./children.ts";
+import type { AdmissionService } from "./admission-service.ts";
+import type { Broker } from "./broker.ts";
+import type { ModelSourceService } from "../domain/model-source.ts";
+import type { SkillsCatalogue } from "../domain/skills.ts";
+import type { McpHostService } from "./mcp.ts";
+import type { DefinitionCatalogue } from "../domain/definitions.ts";
+import type { HostDefaults } from "../domain/orchestration/launch.ts";
+import type { Models } from "@earendil-works/pi-ai/models";
 
 /**
  * The supervisor's handle, as a leaf module. `runtime`, `domain` and
@@ -24,6 +34,13 @@ export type SupervisorSeams =
   | SessionServer
   | ControlOutbox
   | Spawner
+  | Children
+  | AdmissionService
+  | RunRouter
+  | Broker
+  | ModelSourceService
+  | SkillsCatalogue
+  | McpHostService
   | ClockService
   | TimersService
   | LogSinkService
@@ -66,4 +83,16 @@ export interface SupervisorConfig {
   readonly now?: () => number;
   /** The supervisor generation in the socket path; its pid by default. */
   readonly generation?: string;
+  /** The host's model source: the router resolves one credential per claim. */
+  readonly models?: Models;
+  /** The session's definitions; the router binds a claim's toolkit against them. */
+  readonly catalogue?: DefinitionCatalogue;
+  /** The host model a launch inherits when the definition names none. */
+  readonly host?: () => HostDefaults;
+  /** Extra skill paths; a child scans its own agent dir from the identity. */
+  readonly skillsRoots?: readonly string[];
+  /** The runtime reads `.pi/mcp.json` only when the project is trusted. */
+  readonly projectTrusted?: boolean;
+  /** A missing MCP server is a notice, as in the session graph. */
+  readonly notify?: (message: string) => void;
 }

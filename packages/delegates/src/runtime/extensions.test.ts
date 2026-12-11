@@ -13,7 +13,7 @@ import {
   SKILLS_EXTENSION,
   QUESTIONS_EXTENSION,
 } from "../domain/names.ts";
-import { createDelegatesRegistry } from "./extensions.ts";
+import { createDelegatesRegistry, installRunTasks } from "./extensions.ts";
 
 const skills: SkillsCatalogue["Service"] = {
   all: () => [],
@@ -31,7 +31,14 @@ const admission: AdmissionHost = {
 };
 
 /** One installation over the refusing sandbox, so no worker starts. */
-const install = () => createDelegatesRegistry({ admission, skills, sandbox: refusingSandbox() });
+const install = () => {
+  let tasks: ReturnType<typeof installRunTasks> | undefined;
+  const installed = createDelegatesRegistry({ skills, sandbox: refusingSandbox() }, (registry) => {
+    tasks = installRunTasks(registry, { admission, skills });
+  });
+  if (tasks === undefined) throw new Error("the run task install did not run");
+  return { ...installed, tasks };
+};
 
 it("the registry installs the eight extensions in contract order", () => {
   const installed = EffectArray.map(

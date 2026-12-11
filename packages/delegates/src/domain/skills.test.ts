@@ -61,13 +61,6 @@ const openPersistent = (identity: SessionIdentity, skillPaths: readonly string[]
     skills: { cwd: identity.cwd, agentDir: identity.agentDir, skillPaths },
   });
 
-/** An admission host for a registry a test only reads sections from. */
-const quiet = {
-  inspect: () => Promise.resolve({ tasks: [] }) as never,
-  caps: () => ({ laneCap: 0, sessionCeiling: 0 }),
-  pollMs: 1000,
-};
-
 /** A prompt input whose committed document read returns the given declared skills. */
 const promptInput = (skills: readonly string[]) =>
   ({
@@ -353,10 +346,7 @@ it("the toolkit document records the names and no bodies", async () => {
 });
 
 it("the skills section renders nothing without declared skills", async () => {
-  const registry = createDelegatesRegistry({
-    admission: quiet,
-    skills: SkillsCatalogue.make(),
-  }).registry;
+  const registry = createDelegatesRegistry({ skills: SkillsCatalogue.make() }).registry;
   const found = Option.getOrUndefined(
     EffectArray.findFirst(
       registry.snapshot().sections(),

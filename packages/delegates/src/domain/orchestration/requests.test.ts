@@ -40,7 +40,6 @@ import { defineAgent } from "../definitions.ts";
 import { refusingSandbox } from "./workflow-section.ts";
 import { idNumber } from "../ids.ts";
 import { createDelegatesRegistry } from "../../runtime/extensions.ts";
-import type { AdmissionHost } from "./admission.ts";
 import { DAY_MS } from "./gates.ts";
 import {
   askTool,
@@ -490,16 +489,7 @@ it("the registry installs ask under the questions extension", async () => {
     diagnostics: Effect.succeed([]),
     reload: Effect.succeed([]),
   };
-  const admission: AdmissionHost = {
-    inspect: () => Promise.reject(new Error("the install must not inspect the harness")),
-    caps: () => ({ laneCap: 1, sessionCeiling: 1 }),
-    pollMs: 10,
-  };
-  const registry = createDelegatesRegistry({
-    admission,
-    skills,
-    sandbox: refusingSandbox(),
-  }).registry;
+  const registry = createDelegatesRegistry({ skills, sandbox: refusingSandbox() }).registry;
   const snapshot = registry.snapshot();
   const extension = snapshot.extension(QUESTIONS_EXTENSION);
   assert.ok(extension !== undefined);

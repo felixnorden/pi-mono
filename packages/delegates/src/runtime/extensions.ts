@@ -46,7 +46,6 @@ import { Array as EffectArray } from "effect";
 import { mcpTool, type McpHost, type McpPresence } from "./mcp.ts";
 
 export interface RegistryDeps {
-  readonly admission: AdmissionHost;
   /** Slice 10 adds the gate rules. */
   readonly gates?: readonly unknown[];
   /** The one catalogue the run task binds skill names against. */
@@ -61,12 +60,22 @@ export interface RegistryDeps {
   readonly sandbox?: CodemodeSandboxBase;
   /** The connected MCP servers; absent when the runtime opens none. */
   readonly mcp?: McpHost;
-  /** Lazy MCP presence for the run task's binder; absent in the viewer. */
-  readonly mcpPresence?: () => McpPresence | undefined;
   /** The sink an MCP call writes a timeout to; default none. */
   readonly log?: LogSink;
   /** The timer source an MCP call bounds itself with; default `systemTimers`. */
   readonly timers?: Timers;
+}
+
+/** The child's task install: the one place a run task is created. */
+export interface RunTaskDeps {
+  readonly admission: AdmissionHost;
+  readonly skills: SkillsCatalogue["Service"];
+  /** The session the task phases commit through; the child passes its own. */
+  readonly session?: Ref.Ref<HandleAccessor | undefined>;
+  /** Lazy MCP presence for the run task's binder; absent in the viewer. */
+  readonly mcpPresence?: () => McpPresence | undefined;
+  /** The sink a task writes to; default none. */
+  readonly log?: LogSink;
   /** The session's settle signal, emitted by every terminal run commit. */
   readonly settle?: SettleSignal;
 }
@@ -78,7 +87,6 @@ export interface DelegatesTasks {
 
 export interface DelegatesInstallation {
   readonly registry: Registry;
-  readonly tasks: DelegatesTasks;
   readonly sandbox: CodemodeSandboxBase;
 }
 
@@ -99,29 +107,13 @@ const skillsSection = (skills: SkillsCatalogue["Service"]) =>
  * run tools and the run tasks. Install order is a contract: code mode comes
  * before the run tools, which it exposes to scripts.
  */
-export const createDelegatesRegistry = (deps: RegistryDeps): DelegatesInstallation => {
-  const log = deps.log ?? nullLogSink;
+export const createDelegatesRegistry = (
+  deps: RegistryDeps,
+  installTasks?: (registry: Registry) => void,
+): DelegatesInstallation => {
   // Tools are built before the graph exists; this reads the session at call time.
   const access = SessionAccess.make(deps.session);
-  // A task phase commits before the graph hands anything over, so it reads the one
-  // service it needs from the session the access value already holds.
-  const commitService = (): CommitService["Service"] => {
-    const session = access.current()?.runtime;
-    if (session === undefined) {
-      throw new Error("The delegation runtime is not ready; start a session first.");
-    }
-    return CommitService.make(session.bridge);
-  };
-  const run = createRunTask(
-    deps.admission,
-    deps.skills,
-    commitService,
-    deps.mcpPresence ?? (() => undefined),
-    log,
-    deps.settle,
-  );
   const sandbox = diagnosticSandbox(deps.sandbox ?? new CodemodeSandbox());
-  const fanout = createFanoutTask(deps.admission, run, commitService, deps.settle);
   const registry = createRegistry();
   registry.install(CodingTools);
   registry.install(
@@ -160,12 +152,41 @@ export const createDelegatesRegistry = (deps: RegistryDeps): DelegatesInstallati
     }),
   );
   registry.install(createRunsExtension(deps.session));
-  registry.install(defineExtension({ name: RUN_TASK_EXTENSION, tasks: [run, fanout] }));
+  // The child installs its tasks here, so the install order is the same in both graphs.
+  installTasks?.(registry);
   registry.install(
     defineExtension({
       name: QUESTIONS_EXTENSION,
       tools: [askTool(deps.log ?? nullLogSink, access)],
     }),
   );
-  return { registry, tasks: { run, fanout }, sandbox };
+  return { registry, sandbox };
+};
+
+/**
+ * The child's only task install: the run task (and, until the group coordinator
+ * lands, the fanout task). The supervisor graph never calls this, so no host
+ * path can execute a run.
+ */
+export const installRunTasks = (registry: Registry, deps: RunTaskDeps): DelegatesTasks => {
+  const log = deps.log ?? nullLogSink;
+  const access = SessionAccess.make(deps.session);
+  const commitService = (): CommitService["Service"] => {
+    const session = access.current()?.runtime;
+    if (session === undefined) {
+      throw new Error("The delegation runtime is not ready; start a session first.");
+    }
+    return CommitService.make(session.bridge);
+  };
+  const run = createRunTask(
+    deps.admission,
+    deps.skills,
+    commitService,
+    deps.mcpPresence ?? (() => undefined),
+    log,
+    deps.settle,
+  );
+  const fanout = createFanoutTask(deps.admission, run, commitService, deps.settle);
+  registry.install(defineExtension({ name: RUN_TASK_EXTENSION, tasks: [run, fanout] }));
+  return { run, fanout };
 };

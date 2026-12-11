@@ -15,7 +15,6 @@ import { waitFor } from "../../test-support/wait.ts";
 import { makeStubPi } from "../../test-support/stub-pi.ts";
 import { stubHostSource } from "../../test-support/stub-model-source.ts";
 import { createCatalogue, type AgentDefinition } from "../domain/definitions.ts";
-import type { AdmissionHost } from "../domain/orchestration/admission.ts";
 import type { HostDefaults } from "../domain/orchestration/launch.ts";
 import { launch } from "../domain/orchestration/launch.ts";
 import { refusingSandbox } from "../domain/orchestration/workflow.ts";
@@ -458,7 +457,6 @@ const registryFor = (
   options: { readonly log?: LogSink; readonly timers?: Timers } = {},
 ) =>
   createDelegatesRegistry({
-    admission,
     skills,
     sandbox: refusingSandbox(),
     mcp,
@@ -496,12 +494,6 @@ const skills: SkillsCatalogue["Service"] = {
   render: () => "",
   diagnostics: Effect.succeed([]),
   reload: Effect.succeed([]),
-};
-
-const admission: AdmissionHost = {
-  inspect: () => Promise.reject(new Error("the install must not inspect the harness")),
-  caps: () => ({ laneCap: 1, sessionCeiling: 1 }),
-  pollMs: 10,
 };
 
 /** A timer source this test fires by hand, so no test waits ten seconds. */

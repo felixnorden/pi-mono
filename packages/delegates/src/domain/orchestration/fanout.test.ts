@@ -24,7 +24,7 @@ import type { HandleAccessor } from "../../runtime/handle.ts";
 
 import { launch, type HostDefaults } from "./launch.ts";
 import { available, liveCounts, type AdmissionHost } from "./admission.ts";
-import { createDelegatesRegistry } from "../../runtime/extensions.ts";
+import { createDelegatesRegistry, installRunTasks } from "../../runtime/extensions.ts";
 import { SkillsCatalogue } from "../skills.ts";
 import {
   createFanoutTask,
@@ -352,11 +352,16 @@ it("a fanout reserves another fanout's created-but-pending children", async () =
     caps: () => ({ laneCap: 2, sessionCeiling: 2 }),
     pollMs: 60_000,
   };
-  const { registry, tasks } = createDelegatesRegistry({
+  const installed = createDelegatesRegistry({
+    skills: SkillsCatalogue.make(),
+    session: sessionAccessor(),
+  });
+  const tasks = installRunTasks(installed.registry, {
     admission,
     skills: SkillsCatalogue.make(),
     session: sessionAccessor(),
   });
+  const registry = installed.registry;
   const harness = await Harness.open(
     new MemoryStorage(),
     { models: new HostModelAdapter(stubHostSource()), registry },
