@@ -766,8 +766,9 @@ export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLa
 
 /**
  * One supervisor runtime: sweep what a dead supervisor left, bind the one
- * socket, open the plane, and expose the handle. The host calls this at
- * `session_start`; nothing spawns a child at open.
+ * socket, open the plane, reclaim and kill what no live table holds, deliver
+ * every settle the plane still owes, and expose the handle. The host calls
+ * this at `session_start`; nothing spawns a child at open.
  */
 export const openSupervisorRuntime = async (
   config: SupervisorConfig,
@@ -787,7 +788,16 @@ export const openSupervisorRuntime = async (
   await sweeper.dispose();
 
   const managed = ManagedRuntime.make(makeSupervisorGraph(config));
-  await managed.runPromise(Effect.flatMap(ControlPlane, () => Effect.void));
+  // Open the plane first, then the two start passes over it: the sweep reads the
+  // lock files a dead supervisor's children left, and the settle pass redelivers
+  // what an applied-control cursor never reached. Neither starts a child.
+  await managed.runPromise(
+    Effect.gen(function* () {
+      yield* ControlPlane;
+      yield* Effect.flatMap(Children, (children) => children.sweepOrphans);
+      yield* Effect.flatMap(SettleBus, (bus) => bus.pass);
+    }),
+  );
 
   const runtime: SupervisorRuntime = {
     sessionId: config.identity.sessionId,

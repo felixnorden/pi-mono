@@ -10,6 +10,7 @@ import type { ControlOutbox } from "./outbox.ts";
 import type { Spawner } from "./spawner.ts";
 import type { RunRouter } from "./router.ts";
 import type { Children } from "./children.ts";
+import type { SettleBus } from "./settle-bus.ts";
 import type { AdmissionService } from "./admission-service.ts";
 import type { GroupCoordinator } from "../domain/orchestration/group.ts";
 import type { Broker } from "./broker.ts";
@@ -38,6 +39,7 @@ export type SupervisorSeams =
   | Children
   | AdmissionService
   | RunRouter
+  | SettleBus
   | GroupCoordinator
   | Broker
   | ModelSourceService

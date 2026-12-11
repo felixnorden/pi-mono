@@ -84,7 +84,7 @@ export class SettleBus extends Context.Service<
       readonly runId: string;
       readonly waitMs: number;
     }) => Effect.Effect<SettleWait>;
-    /** One delivery pass: how many settle messages it enqueued. */
+    /** One delivery pass, count of what it enqueued; the open runs it before the first turn. */
     readonly pass: Effect.Effect<number>;
     readonly pending: Effect.Effect<readonly SettleRow[]>;
   }

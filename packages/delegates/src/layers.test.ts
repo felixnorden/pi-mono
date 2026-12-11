@@ -1,6 +1,6 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { assert, it } from "@effect/vitest";
-import { makeTempDir } from "../test-support/platform.ts";
+import { join, makeTempDir } from "../test-support/platform.ts";
 import { Array as EffectArray, Context, Effect, Layer, Ref, Schema, Option } from "effect";
 import { stubHostSource } from "../test-support/stub-model-source.ts";
 import { ClockService, systemTimers, TimersService } from "./runtime/clock.ts";
@@ -11,7 +11,7 @@ import type { SessionIdentity } from "./runtime/session.ts";
 import { SkillsCatalogue } from "./domain/skills.ts";
 import { ModelSourceService } from "./domain/model-source.ts";
 import { StorageError, StorageService } from "./runtime/storage.ts";
-import { makeSessionSeams, openSessionRuntime } from "./layers.ts";
+import { makeSessionSeams, openSessionRuntime, openSupervisorRuntime } from "./layers.ts";
 import type { HandleAccessor, SessionHandle } from "./runtime/handle.ts";
 import { SessionRuntimeTag } from "./runtime/session.ts";
 import { MemoryStorage } from "@earendil-works/pi-durable";
@@ -19,8 +19,52 @@ import { failingStorage } from "../test-support/failing-storage.ts";
 import { storePathFor } from "./runtime/session.ts";
 import { countingLayer } from "../test-support/counting-runtime.ts";
 import { runTools, WorkflowService } from "./domain/orchestration/workflow.ts";
+import { ControlPlane } from "./control/plane.ts";
+import { Children } from "./runtime/children.ts";
+import { RunRouter } from "./runtime/router.ts";
 
 const counted = countingLayer;
+
+/** One parked run as a closed supervisor left it: the row, its store and its gate. */
+const parkedRows = (sessionId: string, runId: string) =>
+  Effect.flatMap(ControlPlane, (plane) =>
+    plane
+      .transaction((tx) =>
+        Effect.gen(function* () {
+          yield* tx.upsertRun({
+            runId,
+            sessionId,
+            lane: "default",
+            definition: "vault-scout",
+            mode: "single",
+            execution: "wait",
+            status: "parked",
+            generation: `${runId}-1`,
+            feedCursor: 3,
+            appliedControl: 0,
+            createdAt: 0,
+            updatedAt: 30,
+            lastSeenAt: 30,
+            diagnostic: "waiting on gate vault-access",
+          });
+          yield* tx.upsertStore({
+            runId,
+            storePath: join("/tmp", `${runId}.sqlite`),
+            lockPath: join("/tmp", `${runId}.sqlite.lock`),
+            generation: `${runId}-1`,
+          });
+          yield* tx.upsertGate({
+            runId,
+            gate: "vault-access",
+            status: "pending",
+            requestedAt: 20,
+            deadline: 0,
+            childRunIds: [],
+          });
+        }),
+      )
+      .pipe(Effect.orDie),
+  );
 
 const identityFor = async (): Promise<SessionIdentity> => {
   const sessionDir = await makeTempDir("delegates-layers-");
@@ -311,4 +355,37 @@ it.effect("one more layer is built when a tool call runs after a session swap", 
       yield* Effect.promise(() => before.close());
     }
   }),
+);
+
+it.effect(
+  "the run is answered from the plane and no child is spawned when a second supervisor opens",
+  () =>
+    Effect.gen(function* () {
+      const identity = yield* nextIdentity("s-restart");
+      const runId = "run-gate";
+      const first = yield* Effect.promise(() => openSupervisorRuntime({ identity }));
+      yield* first.run(parkedRows(identity.sessionId, runId));
+      yield* Effect.promise(() => first.close());
+
+      // The same plane, a new supervisor: the rows are the record and the child is gone.
+      const second = yield* Effect.promise(() => openSupervisorRuntime({ identity }));
+      try {
+        const view = yield* second.run(Effect.flatMap(RunRouter, (router) => router.read(runId)));
+        const spawned = yield* second.run(Effect.flatMap(Children, (children) => children.list));
+        const rows = yield* second.run(
+          Effect.flatMap(ControlPlane, (plane) => plane.allRuns().pipe(Effect.orDie)),
+        );
+
+        assert.ok(Option.isSome(view));
+        assert.strictEqual(view.value.status, "waiting");
+        assert.strictEqual(view.value.diagnostic, "waiting on gate vault-access");
+        assert.deepStrictEqual(spawned, [], "a non-terminal row is a claim, not a live process");
+        assert.deepStrictEqual(
+          EffectArray.map(rows, (row) => [row.runId, row.status]),
+          [[runId, "parked"]],
+        );
+      } finally {
+        yield* Effect.promise(() => second.close());
+      }
+    }),
 );

@@ -112,7 +112,19 @@ seam stays production. The harness opens the store and runs the tasks. The bridg
 is the one path every harness call takes. The runtime is the session's public
 value: the store, the harness, the bridge and the effects a call site reads.
 
-`openSessionRuntime` owns the graph. It returns a `SessionHandle`
+The supervisor's open runs in one order, and
+[`openSupervisorRuntime`](./src/layers.ts) is the only caller.
+A supervisor that closed left its children gone, so the next one sweeps the
+session directory's stale sockets, opens the control plane, runs
+`Children.sweepOrphans`, and then one `SettleBus.pass`. The sweep reads the
+`<store>.lock` files the children wrote, not the run rows: it reclaims a lock
+whose pid is dead with one `lock.reclaimed` line, and it kills every live pid
+its spawn table does not hold with one `orphan.reaped` line. It adopts nothing,
+so a live pid a restart did not start is a process holding a store lock and
+goes. The settle pass then enqueues whatever an applied-control cursor never
+reached. Neither pass spawns a child: a run is answered from the plane at open,
+and its child comes back on the first read or action that needs one.
+`openSessionRuntime` owns the session graph. It returns a `SessionHandle`
 ([`src/runtime/handle.ts`](./src/runtime/handle.ts)), which holds `runtime`,
 `run` (one effect inside the graph's context) and `close`. The extension entry
 keeps the current handle in a `Ref` and never holds the `ManagedRuntime`. `close`

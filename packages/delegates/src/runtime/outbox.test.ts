@@ -1,6 +1,6 @@
 /* oxlint-disable effecttsgo/yield-in-call-argument, effecttsgo/prefer-effect-array -- a fixture asserts yielded values inline and collects plain ids */
 import { assert, it } from "@effect/vitest";
-import { Effect, Fiber, Layer, Result, Stream } from "effect";
+import { Context, Effect, Fiber, Layer, Result, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { ControlPlane } from "../control/plane.ts";
 import { ClockService } from "./clock.ts";
@@ -109,6 +109,47 @@ perTest("resume", (it) => {
 
       assert.deepStrictEqual(ids(served), [second.success]);
     }),
+  );
+
+  it.effect(
+    "an undelivered control row is redelivered from the applied cursor when a fresh outbox runs its stream",
+    () =>
+      Effect.gen(function* () {
+        const plane = yield* ControlPlane;
+        const box = yield* ControlOutbox;
+        // Five rows, the first three applied: the child's cursor is 3, and 4 and 5 wait.
+        const enqueued: number[] = [];
+        for (const requestId of ["c-1", "c-2", "c-3", "c-4", "c-5"]) {
+          const id = yield* box.enqueue(steer(requestId));
+          assert.ok(Result.isSuccess(id));
+          enqueued.push(id.success);
+          if (requestId !== "c-4" && requestId !== "c-5") {
+            assert.strictEqual(yield* box.markApplied(id.success), "applied");
+          }
+        }
+        assert.deepStrictEqual(enqueued, [1, 2, 3, 4, 5]);
+
+        // A restarted supervisor holds a fresh outbox over the same plane.
+        const ambient = yield* Effect.context<ControlPlane | LogSinkService | ClockService>();
+        const restarted = Context.get(
+          yield* Effect.scoped(
+            ControlOutbox.layer({ feedDepth: 2, ackTimeoutMs: 1_000 }).pipe(
+              Layer.build,
+              Effect.provide(ambient),
+            ),
+          ),
+          ControlOutbox,
+        );
+        const served = yield* restarted.stream("run-1", 3).pipe(Stream.take(2), Stream.runCollect);
+
+        // Both pending rows, in order, once each: a replay is a row, not a repeat.
+        assert.deepStrictEqual(ids(served), [4, 5]);
+        assert.deepStrictEqual(
+          served.map((message) => message.requestId),
+          ["c-4", "c-5"],
+        );
+        assert.strictEqual(yield* plane.countPendingControls("run-1"), 2);
+      }),
   );
 
   it.effect("a duplicate applied record is idempotent and resolves the waiter once", () =>

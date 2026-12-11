@@ -1,6 +1,6 @@
 /* oxlint-disable effecttsgo/effect-fn-opportunity, effecttsgo/global-json-in-effect, effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-string, effecttsgo/yield-in-call-argument -- a fixture wraps the plane's transaction and asserts over plain values */
 import { assert, it } from "@effect/vitest";
-import { Effect, Fiber, Layer, Option } from "effect";
+import { Context, Effect, Fiber, Layer, Option } from "effect";
 import { TestClock } from "effect/testing";
 import { LogSinkService, type LogSink } from "../runtime/log.ts";
 import type { PublishedRecord } from "../transport/contract.ts";
@@ -197,6 +197,46 @@ perTest("apply", (it) => {
       assert.strictEqual(row.value.feedCursor, 3, "a gap never writes backwards");
       assert.ok(JSON.stringify(log.lines[0]?.fields).includes(String(GAP_ATTEMPTS)));
     }),
+  );
+});
+
+perTest("cursor resume", (it) => {
+  it.effect(
+    "the fold continues from the plane's cursor when a fresh supervisor reads a resumed feed",
+    () =>
+      Effect.gen(function* () {
+        const plane = yield* ControlPlane;
+        const projection = yield* Projection;
+        for (const sequence of [1, 2, 3, 4]) {
+          assert.strictEqual(yield* projection.apply(state(sequence)), "applied");
+        }
+        const onceFolded = yield* plane.traceRows("run-1");
+
+        // A restarted supervisor holds a fresh projection over the same plane.
+        const ambient = yield* Effect.context<ControlPlane | LogSinkService>();
+        const resumed = Context.get(
+          yield* Effect.scoped(Projection.layer.pipe(Layer.build, Effect.provide(ambient))),
+          Projection,
+        );
+
+        // The feed resumes at 3, so 4 arrives again: it writes nothing.
+        const outcome = yield* resumed.applyBatch([state(4), state(5), state(6)]);
+
+        assert.strictEqual(outcome, "duplicate");
+        // 4 is a duplicate, 5 and 6 apply, and the row set holds one row per sequence.
+        assert.deepStrictEqual(
+          (yield* plane.traceRows("run-1")).map((row) => row.sequence),
+          [1, 2, 3, 4, 5, 6],
+        );
+        assert.deepStrictEqual(
+          (yield* plane.traceRows("run-1")).slice(0, onceFolded.length),
+          onceFolded,
+          "the replayed sequence 4 added no row",
+        );
+        const row = yield* plane.run("run-1");
+        assert.ok(Option.isSome(row));
+        assert.strictEqual(row.value.feedCursor, 6);
+      }),
   );
 });
 
