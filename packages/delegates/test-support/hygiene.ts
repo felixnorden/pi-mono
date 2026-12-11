@@ -1,7 +1,14 @@
 /* oxlint-disable effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-string -- imports no Effect module, so the Effect-native form is unavailable */
 /** One place the tree broke a composition rule. */
 export interface HygieneViolation {
-  readonly kind: "node-import" | "layer-build" | "layer-call" | "hand-built-provider";
+  readonly kind:
+    | "node-import"
+    | "layer-build"
+    | "layer-call"
+    | "hand-built-provider"
+    | "store-open"
+    | "run-task-install"
+    | "host-session-graph";
   readonly path: string;
   readonly detail: string;
 }
@@ -25,6 +32,18 @@ const layerCall = /\.layer\(/;
 
 /** Anchored on the arrow, never on the key: a `readonly runtime: SessionRuntime` field is fine. */
 const handBuiltProvider = /\bruntime:\s*\(\s*\)\s*=>/;
+
+/** The only modules that may open a durable store: the composition root and the child. */
+const opensAStore = (path: string): boolean =>
+  path === "src/layers.ts" || path.startsWith("src/child/");
+
+/** The one place a run task is installed; its declaration names the function itself. */
+const installsRunTasks = (path: string): boolean =>
+  path === "src/layers.ts" || path === "src/runtime/extensions.ts";
+
+/** The session graph is the child's; no host module may open it. */
+const opensTheSessionGraph = (path: string): boolean =>
+  path === "src/layers.ts" || path.startsWith("src/child/");
 
 /**
  * Pure: sources in, violations out. No file system, no globs, no allow-list
@@ -52,6 +71,12 @@ export const scanHygiene = (
     if (layerCall.test(code)) report("layer-call", path, "a call site asks a module for a layer");
     if (handBuiltProvider.test(code))
       report("hand-built-provider", path, "a provider closure replaces the graph's context");
+    if (/\bopenNodeSqliteStorage\b/.test(code) && !opensAStore(path))
+      report("store-open", path, "only the composition root and the child open a store");
+    if (/\binstallRunTasks\b/.test(code) && !installsRunTasks(path))
+      report("run-task-install", path, "only the child's builder installs a run task");
+    if (/\bopenSessionRuntime\b/.test(code) && !opensTheSessionGraph(path))
+      report("host-session-graph", path, "the host opens the supervisor graph, never a session");
   }
   return violations;
 };
