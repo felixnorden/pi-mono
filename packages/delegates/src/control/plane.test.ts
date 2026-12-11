@@ -408,6 +408,60 @@ perTest("settles", (it) => {
   );
 });
 
+perTest("purge", (it) => {
+  it.effect("purging a run takes its parks and settles with its trace and store", () =>
+    Effect.gen(function* () {
+      const plane = yield* ControlPlane;
+      yield* plane.upsertRun(runOf("run-1", "answered"));
+      yield* plane.upsertRun(runOf("run-2", "running"));
+      yield* plane.upsertGate({
+        runId: "run-1",
+        gate: "vault-access",
+        status: "pending",
+        requestedAt: 10,
+        deadline: 20,
+      });
+      yield* plane.upsertRequest({
+        runId: "run-1",
+        requestId: "ask-1",
+        status: "pending",
+        questions: "[]",
+        requestedAt: 10,
+        deadline: 20,
+      });
+      // One settle the run settled, one it is owed: both name it.
+      yield* plane.upsertSettle({
+        settledRunId: "run-1",
+        finishedSequence: 1,
+        recipientRunId: "run-2",
+        outcome: `{"status":"answered","answer":"hello"}`,
+        announcedAt: 10,
+      });
+      yield* plane.upsertSettle({
+        settledRunId: "run-2",
+        finishedSequence: 1,
+        recipientRunId: "run-1",
+        outcome: `{"status":"answered","answer":"there"}`,
+        announcedAt: 10,
+      });
+      yield* plane.upsertStore({
+        runId: "run-1",
+        storePath: "/tmp/runs/run-1.sqlite",
+        lockPath: "/tmp/runs/run-1.sqlite.lock",
+        generation: "gen-1",
+      });
+
+      yield* plane.purgeRun("run-1");
+
+      assert.deepStrictEqual(yield* plane.allGates(), []);
+      assert.deepStrictEqual(yield* plane.allRequests(), []);
+      assert.deepStrictEqual(yield* plane.allSettles(), []);
+      assert.deepStrictEqual(yield* plane.allStores(), []);
+      assert.ok(Option.isSome(yield* plane.run("run-1")), "the rollup row stays");
+    }),
+  );
+});
+
 perTest("groups", (it) => {
   it.effect(
     "a group holds its members by position and a repeated upsert writes no second row",

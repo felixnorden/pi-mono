@@ -26,7 +26,10 @@ export interface DelegatesConfig {
     readonly controlAckTimeoutMs: number;
     /** How often the child publishes a heartbeat. */
     readonly heartbeatMs: number;
-    /** The idle window a run may go without a heartbeat before it is unreachable. */
+    /**
+     * A cap on the missed-beat window: three `heartbeatMs` beats mark a child
+     * unresponsive, and this shortens that window when it is smaller.
+     */
     readonly idleMs: number;
   };
   /** How long a closed run's store outlives its terminal fact. */

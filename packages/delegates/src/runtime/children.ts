@@ -323,7 +323,7 @@ export class Children extends Context.Service<
             });
             if (Result.isFailure(outcome)) {
               yield* Deferred.fail(mine, outcome.failure).pipe(Effect.ignore);
-              return yield* Effect.fail(outcome.failure);
+              return yield* outcome.failure;
             }
             yield* Deferred.succeed(mine, outcome.success).pipe(Effect.ignore);
             return outcome.success;

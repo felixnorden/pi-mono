@@ -555,6 +555,14 @@ const deleteTraceSql = `DELETE FROM trace WHERE run_id = ?`;
 
 const deleteStoreSql = `DELETE FROM run_store WHERE run_id = ?`;
 
+// A purged run's parks and settles go too: a gate row for a run whose store is gone
+// has no surface that can act on it, and a settle row is a delivery nobody owes.
+const deleteGatesSql = `DELETE FROM gates WHERE run_id = ?`;
+
+const deleteRequestsSql = `DELETE FROM requests WHERE run_id = ?`;
+
+const deleteSettlesSql = `DELETE FROM settles WHERE settled_run_id = ? OR recipient_run_id = ?`;
+
 // A group is never a process, so its own row takes no lane slot; its members do.
 const laneCountsSql = `SELECT lane, status, COUNT(*) AS count
 FROM runs
@@ -869,6 +877,9 @@ const make = (db: NodeSqliteDatabase) => {
           await raw.run(deleteStoreSql, runId);
           // The plan names the run's task and prompt: it goes with the run's rows.
           await raw.run(deletePlanSql, runId);
+          await raw.run(deleteGatesSql, runId);
+          await raw.run(deleteRequestsSql, runId);
+          await raw.run(deleteSettlesSql, runId, runId);
         }),
       catch: failed,
     });

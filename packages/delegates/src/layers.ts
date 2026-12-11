@@ -541,7 +541,6 @@ export const supervisorSocketPath = (config: SupervisorConfig): string =>
 export const supervisorControlPlanePath = (config: SupervisorConfig): string =>
   join(config.identity.sessionDir, "delegates-control.sqlite");
 
-/** The directory the per-run stores live in. */
 /**
  * The refused session's one read: the control plane opened read-only, its rows
  * as the unchanged session view. The layer is built here, so the extension
@@ -575,6 +574,7 @@ export const readPlaneParks = async (path: string): Promise<PlaneParks> =>
     ),
   );
 
+/** The directory the per-run stores live in, and the sweep's lock registry. */
 export const supervisorRunStoreDir = (config: SupervisorConfig): string =>
   join(config.identity.sessionDir, "runs");
 
@@ -851,8 +851,10 @@ export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLa
 /**
  * One supervisor runtime: sweep what a dead supervisor left, bind the one
  * socket, open the plane, reclaim and kill what no live table holds, deliver
- * every settle the plane still owes, and expose the handle. The host calls
- * this at `session_start`; nothing spawns a child at open.
+ * every settle the plane still owes, and expose the handle. The host calls this
+ * at `session_start`; the start passes spawn nothing. The one exception is a
+ * group this supervisor still owes work: its rows are its only memory, so a
+ * queued member is claimed before the handle exists.
  */
 export const openSupervisorRuntime = async (
   config: SupervisorConfig,
@@ -873,7 +875,9 @@ export const openSupervisorRuntime = async (
       layout: `${supervisorControlPlanePath(config)} + ${join(runStoreDir, "<runId>.sqlite")}`,
     });
   }
-  mkdirSync(runStoreDir, { recursive: true });
+  // Owner-only: a run store holds the prompt, the answer and the tool output, and
+  // the session directory is not this package's to narrow.
+  mkdirSync(runStoreDir, { recursive: true, mode: 0o700 });
 
   const sweeper = ManagedRuntime.make(
     Layer.mergeAll(NodeFileSystem.layer, NodePath.layer, LogSinkService.layer(log)),

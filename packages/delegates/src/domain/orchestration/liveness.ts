@@ -3,9 +3,10 @@ export const MISSED_BEATS = 3;
 
 /**
  * Whether a run's last heartbeat is old enough to call its child unresponsive:
- * strictly more than `min(beatMs * MISSED_BEATS, idleMs)` since `lastSeenAt`. A
- * configured `idleMs` caps the window below three beats when it is shorter; a
- * row with no heartbeat has nothing to measure, so it is never unresponsive.
+ * strictly more than `min(beatMs * MISSED_BEATS, idleMs)` since `lastSeenAt`. The
+ * window is three beats; a configured `idleMs` can only shorten it, which is how a
+ * host asks for a faster reap than the beat interval allows. A row with no
+ * heartbeat has nothing to measure, so it is never unresponsive.
  */
 export const isUnresponsive = (
   lastSeenAt: number | undefined,

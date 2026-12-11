@@ -89,11 +89,12 @@ Each entry has `ts`, `level`, `code` and primitive fields. `level` is `debug`,
   in-memory plan and the supervisor rebuilds it from the plan the claim
   persisted, so a restarted supervisor answers the frame. Fields: `runId`. The
   provider configuration is resolved fresh and never persisted with the plan.
-- `settle.skipped` — `info`: exactly one line per delivery pass that closed
-  settle rows instead of delivering them, because the recipient run was already
-  terminal. Fields: `count`, `recipients` (comma-joined run ids) and `reason`.
-  The plane is the backstop, so each row is marked delivered and the pass never
-  repeats it.
+- `settle.skipped` — `info`: one line per reason per delivery pass that closed
+  settle rows instead of delivering them. `reason: "terminal_recipient"` means
+  the recipient run was already terminal; `"projection_only"` means no child
+  holds it, so the plane's row is the only record. Fields: `count`,
+  `recipients` (comma-joined run ids) and `reason`. The plane is the backstop, so
+  each row is marked delivered and the pass never repeats it.
 - `settle.notify_failed` — `warn`: the host refused a settle message
   synchronously, so its rows stay pending for the next window, or the announced
   marker did not commit. The settle watcher retries a failed marker for at most
@@ -153,9 +154,11 @@ of them.
   `child.exited`. Fields: `runId`, `code` (the exit code, `-1` when the signal
   left none).
 - `child.reaped` — `info`: exactly one line per reap, and a reap is one kill of
-  one process this supervisor holds. Fields: `runId`, `reason` (`park`, `stop`,
-  `close` or `idle`). A reap of a run the table does not hold writes nothing, so
-  a second stop of the same run adds no line.
+  one process this supervisor holds. Fields: `runId`, `reason` (`park`, `settle`,
+  `stop`, `close` or `idle`). `settle` is the reap a terminal state record
+  prompts, so the lock file leaves with the child and the retention pass can
+  prune the store. A reap of a run the table does not hold writes nothing, so a
+  second stop of the same run adds no line.
 - `child.respawned` — `warn`: exactly one line per claim this supervisor
   re-spawned because the run folded no state past `process.handshakeTimeoutMs`
   and the plane still showed it as claimed. Fields: `runId`.
@@ -215,6 +218,9 @@ A session keeps two kinds of store, and each file has exactly one writer:
   run's own child process;
 - **one lock file per run store**, `<sessionDir>/runs/<runId>.sqlite.lock`,
   written by the child before it opens the store.
+
+The directory the stores live in is created `0700`: a store holds the prompt, the
+answer and the tool output, and the supervisor narrows the one directory it owns.
 
 Every file above can be opened **read-only at the storage level** by
 [`openReadOnlyReader`](./src/runtime/session.ts), which runs no task, writes

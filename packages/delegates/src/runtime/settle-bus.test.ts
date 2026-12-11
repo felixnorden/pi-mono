@@ -254,6 +254,11 @@ it.effect("the row is marked delivered when the waiter came back after the fact"
       (yield* plane.allSettles()).map((row) => [row.deliveredAt, row.deliveryReason]),
       [[clock, "projection_only"]],
     );
+    // The silent close is reported too: an operator sees both ways a row is closed.
+    assert.deepStrictEqual(
+      log.lines.map((line) => [line.code, line.fields]),
+      [["settle.skipped", { count: 1, recipients: "run-1", reason: "projection_only" }]],
+    );
   }).pipe(Effect.provide(app), Effect.scoped);
 });
 
@@ -274,8 +279,8 @@ it.effect("nothing is delivered when the awaiting run is terminal", () => {
     assert.deepStrictEqual(drafts, []);
     assert.deepStrictEqual(yield* bus.pending, []);
     assert.deepStrictEqual(
-      log.lines.map((line) => line.code),
-      ["settle.skipped"],
+      log.lines.map((line) => [line.code, line.fields]),
+      [["settle.skipped", { count: 1, recipients: "run-1", reason: "terminal_recipient" }]],
     );
   }).pipe(Effect.provide(app), Effect.scoped);
 });

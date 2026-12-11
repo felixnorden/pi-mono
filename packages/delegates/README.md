@@ -469,11 +469,12 @@ and no budget goes below one round.
 tables that decide when a child is started, reaped, pruned or refused. Only the
 supervisor spawns, reaps, prunes and enforces the ack deadline, and only it reads
 these keys to decide.
-`process.heartbeatMs` is how often a child publishes a heartbeat,
-`process.idleMs` is how long a run may go without one before the idle guard
-reaps its child, `process.controlAckTimeoutMs` is how long a control may go
-unapplied, and `retention.windowMs` (thirty days) is how long a closed run's
-store outlives its terminal fact. A child process reads this file for its launch
+`process.heartbeatMs` is how often a child publishes a heartbeat, and three
+missed beats mark it unresponsive; `process.idleMs` can only shorten that
+window, never extend it. `process.spawnTimeoutMs` bounds the spawn call itself,
+`process.controlAckTimeoutMs` is how long a control may go unapplied, and
+`retention.windowMs` (thirty days) is how long a closed run's store outlives its
+terminal fact. A child process reads this file for its launch
 defaults, and takes no part in any of those decisions.
 
 ## Failure log

@@ -12,7 +12,7 @@ import { ControlOutbox } from "./outbox.ts";
 /**
  * The one delete pass: a closed run's per-run store, its trace rows, its
  * run-to-store row and its lock file go together once the retention window has
- * closed since the terminal fact, and only when five guards hold. The run row
+ * closed since the terminal fact, and only when every guard holds. The run row
  * keeps its rollup, so the listing still answers for a run whose store is gone.
  *
  * One report per pass: the deletions as one line and each kept reason as one
@@ -75,7 +75,7 @@ export interface RetentionReport {
 }
 
 /**
- * Whether a closed run's store may go: the five guards, in one pure function.
+ * Whether a closed run's store may go: the ordered guards, in one pure function.
  * The first guard that holds names the reason, so the report says one thing per
  * run. The lock file's writer is checked by the pass, because it is the file
  * system's answer rather than the row's.

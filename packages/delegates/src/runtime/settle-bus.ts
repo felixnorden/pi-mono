@@ -21,10 +21,12 @@ import { RunRouter } from "./router.ts";
 
 /**
  * The settle fact as one bus. A finished run is announced once, a host waiter
- * parked on it wakes, and the delivery pass owes every child of that run one
- * control message: enqueued while the child is live, marked delivered when the
- * child is gone or already terminal. The plane's row is the backstop, so a
- * missed announcement costs a wake and never the fact.
+ * parked on it wakes, and the delivery pass owes the run that launched it one
+ * control message: enqueued while the recipient is live, marked delivered when
+ * the recipient is gone or already terminal. A workflow's scripted wait parks on
+ * its sibling's settle, so the parent is the only recipient there is. The
+ * plane's row is the backstop, so a missed announcement costs a wake and never
+ * the fact.
  */
 
 /** The waiter's poll; the wait's deadline and this delay both run on the Clock. */
@@ -79,7 +81,7 @@ export class SettleBus extends Context.Service<
   {
     /** `false` when this `(runId, sequence)` was already announced. */
     readonly announce: (announcement: SettleAnnouncement) => Effect.Effect<boolean>;
-    /** Wakes on the announcement, or on the run's own terminal row; otherwise the deadline. */
+    /** Polls for the announcement or the run's terminal row, until the deadline. */
     readonly wait: (waiter: {
       readonly runId: string;
       readonly waitMs: number;
@@ -155,7 +157,7 @@ export class SettleBus extends Context.Service<
         pass: Effect.gen(function* () {
           const rows = yield* plane.undeliveredSettles().pipe(Effect.orDie);
           let enqueued = 0;
-          const skipped: string[] = [];
+          const closed = new Map<string, string[]>();
           for (const row of rows) {
             const recipient = yield* plane.run(row.recipientRunId).pipe(Effect.orDie);
             if (Option.exists(recipient, (value) => isTerminalLifecycle(value.status))) {
@@ -169,7 +171,8 @@ export class SettleBus extends Context.Service<
                 )
                 .pipe(Effect.orDie);
               // The plane is the backstop, so this never loops.
-              skipped.push(row.recipientRunId);
+              const listed = closed.get("terminal_recipient") ?? [];
+              closed.set("terminal_recipient", [...listed, row.recipientRunId]);
               continue;
             }
             const live = yield* children.live(row.recipientRunId);
@@ -183,6 +186,8 @@ export class SettleBus extends Context.Service<
                   now(),
                 )
                 .pipe(Effect.orDie);
+              const listed = closed.get("projection_only") ?? [];
+              closed.set("projection_only", [...listed, row.recipientRunId]);
               continue;
             }
             const queued = yield* outbox.enqueue({
@@ -195,12 +200,13 @@ export class SettleBus extends Context.Service<
             });
             if (Result.isSuccess(queued)) enqueued += 1;
           }
-          // One line per pass: a workflow that settled first owes no message to anyone.
-          if (skipped.length > 0) {
+          // One line per reason per pass: a workflow that settled first owes no message
+          // to anyone, and a recipient with no child left is answered by the plane.
+          for (const [reason, recipients] of closed) {
             log.write("info", "settle.skipped", {
-              count: skipped.length,
-              recipients: EffectArray.join(skipped, ","),
-              reason: "terminal_recipient",
+              count: recipients.length,
+              recipients: EffectArray.join(recipients, ","),
+              reason,
             });
           }
           return enqueued;
