@@ -139,11 +139,11 @@ interface RouterScript {
 const recordingRouter = (script: RouterScript = {}) => {
   const calls: RouterCall[] = [];
   const service: RunRouter["Service"] = {
-    claim: (request, host) => {
+    claim: (request, host, options) => {
       calls.push({ kind: "claim" });
       return script.claim === undefined
         ? Effect.succeed(Result.fail({ code: "test", detail: "no claim scripted" }))
-        : script.claim(request, host);
+        : script.claim(request, host, options);
     },
     read: (runId) => {
       calls.push({ kind: "read", runId });
@@ -1454,6 +1454,70 @@ it("status prints the detail after the reason on the run and child lines", async
     assert.strictEqual(EffectString.split(text, "failed (model_error)").length - 1, 1, text);
   } finally {
     await handle.close();
+  }
+});
+
+it("a workflow request claims one single run in the workflow mode and lane", async () => {
+  const seen: {
+    request: LaunchRequest;
+    options: { readonly mode?: string; readonly execution?: string; readonly lane?: string } | undefined;
+  }[] = [];
+  const router = recordingRouter({
+    claim: (request, _host, options) => {
+      seen.push({ request, options });
+      return Effect.succeed(Result.succeed(claimed("run:workflow")));
+    },
+    read: () =>
+      Effect.succeedSome(
+        runView({ runId: "run:workflow", mode: "workflow", lane: "workflow", answer: "42" }),
+      ),
+  });
+  const { stub, handle } = registerWithRouter(router.service);
+  try {
+    const launchTool = stub.registrations.toolDefinitions.get("delegate_launch") as {
+      execute: (
+        id: string,
+        params: unknown,
+        signal: undefined,
+        onUpdate: undefined,
+        ctx: unknown,
+      ) => Promise<{ content: readonly { readonly text: string }[] }>;
+    };
+    const result = await launchTool.execute(
+      "",
+      { request: { kind: "workflow", agent: "composer", script: "return 6 * 7" } },
+      undefined,
+      undefined,
+      stub.context,
+    );
+
+    assert.strictEqual(result.content[0]?.text, "42");
+    assert.deepStrictEqual(seen, [
+      {
+        request: { kind: "single", agent: "composer", task: "return 6 * 7" },
+        options: { mode: "workflow", execution: "workflow", lane: "workflow" },
+      },
+    ]);
+  } finally {
+    await handle.close();
+  }
+});
+
+it("the workflow wire schema accepts the kind the router now reaches", async () => {
+  const runtime = await open();
+  try {
+    const tool = registeredTools(runtime).registrations.toolDefinitions.get("delegate_launch") as {
+      parameters: object;
+    };
+    const validator = compile(tool.parameters);
+    assert.strictEqual(
+      validator.check({
+        request: { kind: "workflow", agent: "composer", script: "return 1", lane: "audit" },
+      }),
+      true,
+    );
+  } finally {
+    await runtime.close();
   }
 });
 

@@ -15,6 +15,7 @@ import type { SessionIdentity } from "./session.ts";
 import type { SkillsCatalogue } from "../domain/skills.ts";
 import type { McpPresence } from "./mcp.ts";
 import { isTerminalLifecycle, type RunRow } from "../control/schema.ts";
+import type { Execution } from "../domain/failure.ts";
 import { ControlPlane } from "../control/plane.ts";
 import { ReadOnlyReader } from "./reader.ts";
 import { ControlOutbox, type ControlDraft, type ControlId } from "./outbox.ts";
@@ -105,6 +106,10 @@ export interface ClaimOptions {
   readonly parentRunId?: string;
   /** The caller's lane; absent means `default`. */
   readonly lane?: string;
+  /** The launch mode the row records; absent means `single`. */
+  readonly mode?: "single" | "workflow";
+  /** The launch kind the row records; absent falls back to the request's `wait`. */
+  readonly execution?: Execution | "workflow";
 }
 
 export class RunRouter extends Context.Service<
@@ -209,8 +214,8 @@ export class RunRouter extends Context.Service<
             sessionId: options.identity.sessionId,
             lane,
             definition: definition.name,
-            mode: "single",
-            execution: request.execution ?? "wait",
+            mode: claimOptions.mode ?? "single",
+            execution: claimOptions.execution ?? request.execution ?? "wait",
             status: "claimed",
             generation,
             feedCursor: 0,

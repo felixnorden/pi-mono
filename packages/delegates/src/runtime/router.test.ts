@@ -201,6 +201,27 @@ perTest("claim", (it) => {
     }),
   );
 
+  it.effect("a workflow claim's mode, execution and lane are the row's", () =>
+    Effect.gen(function* () {
+      reset();
+      const service = yield* RunRouter;
+      const plane = yield* ControlPlane;
+
+      const claimed = yield* service.claim(
+        { kind: "single", agent: "scout", task: "return 6 * 7" },
+        host,
+        { mode: "workflow", execution: "workflow", lane: "workflow" },
+      );
+
+      assert.ok(Result.isSuccess(claimed));
+      const row = yield* plane.run(claimed.success.runId);
+      assert.ok(Option.isSome(row));
+      assert.strictEqual(row.value.mode, "workflow");
+      assert.strictEqual(row.value.execution, "workflow");
+      assert.strictEqual(row.value.lane, "workflow");
+    }),
+  );
+
   it.effect("the claim persists the plan and never the provider configuration", () =>
     Effect.gen(function* () {
       reset();

@@ -3,7 +3,7 @@ import { MODEL_THINKING_LEVELS } from "@earendil-works/pi-ai/providers/model-sch
 import { arr, lit, num, obj, oneOf, opt, str, union, type Static } from "@earendil-works/pi-schema";
 import { Array as EffectArray, Effect, Option, Predicate, Result, Schema } from "effect";
 import type { SupervisorHandle } from "../runtime/supervisor.ts";
-import { RunRouter, type ControlVerb } from "../runtime/router.ts";
+import { RunRouter, type ClaimOptions, type ControlVerb } from "../runtime/router.ts";
 import { ControlPlane } from "../control/plane.ts";
 import { waitForPlane } from "../runtime/plane-wait.ts";
 import {
@@ -412,13 +412,14 @@ const launchThroughRouter = (
     readonly host: HostDefaults;
     readonly waitMs: number;
     readonly signal?: AbortSignal;
+    readonly claimOptions?: ClaimOptions;
   },
 ): Promise<LaunchResult> =>
   Effect.runPromise(
     handle.run(
       Effect.gen(function* () {
         const router = yield* RunRouter;
-        const claimed = yield* router.claim(request, options.host);
+        const claimed = yield* router.claim(request, options.host, options.claimOptions);
         if (Result.isFailure(claimed)) {
           throw new Error(claimed.failure.detail);
         }
@@ -530,20 +531,33 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
           assertInlineDefinition(rawRequest.definition);
         }
         const { request } = Result.getOrThrow(Schema.decodeUnknownResult(LaunchParams)(rawParams));
-        if (request.kind === "workflow") {
-          throw new Error(`A "${request.kind}" launch is not available through this router yet.`);
-        }
+        const handle = currentSupervisor(deps);
+        const wait = {
+          waitMs: deps.launchWaitMs(),
+          ...(signal === undefined ? {} : { signal }),
+        };
         const result =
           request.kind === "single"
-            ? await launchThroughRouter(currentSupervisor(deps), request, {
+            ? await launchThroughRouter(handle, request, {
                 host: hostFrom(ctx, deps.host),
-                waitMs: deps.launchWaitMs(),
-                ...(signal === undefined ? {} : { signal }),
+                ...wait,
               })
-            : await launchGroupThroughCoordinator(currentSupervisor(deps), request, {
-                waitMs: deps.launchWaitMs(),
-                ...(signal === undefined ? {} : { signal }),
-              });
+            : request.kind === "workflow"
+              ? // A workflow is one single run whose task is the script, in its own lane.
+                await launchThroughRouter(
+                  handle,
+                  { kind: "single", agent: request.agent, task: request.script },
+                  {
+                    host: hostFrom(ctx, deps.host),
+                    ...wait,
+                    claimOptions: {
+                      mode: "workflow",
+                      execution: "workflow",
+                      lane: request.lane ?? "workflow",
+                    },
+                  },
+                )
+              : await launchGroupThroughCoordinator(handle, request, wait);
         if (deps.onRunCreated !== undefined) {
           try {
             await deps.onRunCreated(ctx);
