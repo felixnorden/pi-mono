@@ -48,6 +48,23 @@ export interface ChildRecord {
   readonly handle: SpawnedChild;
 }
 
+/**
+ * The table without one run's row, but only when that row still holds the handle the
+ * caller named. A reap's waits give a resume time to start the run's next child, and
+ * that child's row must survive the reap of the one before it.
+ */
+export const forgetRecord = (
+  rows: Map<string, ChildRecord>,
+  runId: string,
+  handle: SpawnedChild,
+): Map<string, ChildRecord> => {
+  const current = rows.get(runId);
+  if (current?.handle !== handle) return rows;
+  const next = new Map(rows);
+  next.delete(runId);
+  return next;
+};
+
 /** Why a process stopped: the run parked, settled, was stopped, went idle, or the supervisor closed. */
 export type ReapReason = "park" | "stop" | "close" | "idle" | "settle";
 
@@ -272,37 +289,39 @@ export class Children extends Context.Service<
             });
           }
           const handle = spawned.value;
-          yield* Ref.update(table, (rows) =>
-            new Map(rows).set(identity.runId, { identity, handle }),
-          );
-          // The row leaves with the process, so the common case costs no check. A
-          // watcher an interrupt never started costs one stale row, which the liveness
-          // check in `ensure` replaces and `live` never trusts.
-          yield* Deferred.await(handle.exited).pipe(
-            Effect.flatMap((code) =>
-              Ref.modify(table, (rows) => {
-                const current = rows.get(identity.runId);
-                if (current?.handle !== handle) return [undefined, rows];
-                const next = new Map(rows);
-                next.delete(identity.runId);
-                return [code, next];
-              }),
-            ),
-            Effect.flatMap((code) =>
-              code === undefined
-                ? Effect.void
-                : Effect.sync(() => {
+          // An interrupt from here on would leave a live child that nothing holds: kill
+          // it, so the lock it wrote is stale and the next attempt reclaims it.
+          return yield* Effect.onInterrupt(
+            Effect.gen(function* () {
+              yield* Ref.update(table, (rows) =>
+                new Map(rows).set(identity.runId, { identity, handle }),
+              );
+              // The row leaves with the process, so the common case costs no check. A
+              // watcher an interrupt never started costs one stale row, which the
+              // liveness check in `ensure` replaces and `live` never trusts.
+              yield* Deferred.await(handle.exited).pipe(
+                Effect.flatMap((code) =>
+                  Effect.gen(function* () {
+                    const forgotten = yield* Ref.modify(table, (rows) => {
+                      const next = forgetRecord(rows, identity.runId, handle);
+                      return [next !== rows, next] as const;
+                    });
+                    // A row a resume already replaced is that child's, not this one's.
+                    if (!forgotten) return;
                     log.write("info", "child.exited", {
                       runId: identity.runId,
                       code: Number(code),
                     });
                   }),
-            ),
-            Effect.ignore,
-            Effect.forkIn(scope),
+                ),
+                Effect.ignore,
+                Effect.forkIn(scope),
+              );
+              log.write("info", "child.spawned", { runId: identity.runId, pid: handle.pid });
+              return handle;
+            }),
+            () => terminate(handle.pid),
           );
-          log.write("info", "child.spawned", { runId: identity.runId, pid: handle.pid });
-          return handle;
         });
 
         /**
@@ -375,17 +394,19 @@ export class Children extends Context.Service<
             Effect.timeoutOption(Duration.millis(REAP_EXIT_MS)),
             Effect.ignore,
           );
-          yield* Ref.update(table, (rows) => {
-            const next = new Map(rows);
-            next.delete(runId);
-            return next;
-          });
+          // Only the row this reap killed may leave: deleting by run id would erase a
+          // child a resume started during the waits above.
+          yield* Ref.update(table, (rows) => forgetRecord(rows, runId, record.handle));
           log.write("info", "child.reaped", { runId, reason });
         });
 
-        const list: Effect.Effect<readonly SpawnIdentity[]> = Effect.map(Ref.get(table), (rows) =>
-          EffectArray.map([...rows.values()], (row) => row.identity),
-        );
+        // The same liveness rule `ensure` uses: a row whose process ended is not a
+        // child, and a caller that plans around this list must not see one.
+        const list: Effect.Effect<readonly SpawnIdentity[]> = Effect.gen(function* () {
+          const rows = [...(yield* Ref.get(table)).values()];
+          const held = yield* Effect.filter(rows, (row) => row.handle.isRunning);
+          return EffectArray.map(held, (row) => row.identity);
+        });
 
         const sweep = Effect.fn("Children.sweepOrphans")(function* () {
           const names = yield* fs

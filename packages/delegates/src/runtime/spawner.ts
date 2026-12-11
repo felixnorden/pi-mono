@@ -155,7 +155,16 @@ export class Spawner extends Context.Service<
           const handle: SpawnedChild = {
             pid: 1_000 + registry.invocations.length,
             exited,
-            kill: Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0)).pipe(Effect.orDie),
+            // A killed process is gone at once, so a test that kills a handle needs no
+            // second scheduler turn before the run may spawn again.
+            kill: Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0)).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  registry.handles.delete(invocation.runId);
+                }),
+              ),
+              Effect.orDie,
+            ),
             isRunning: Deferred.isDone(exited).pipe(Effect.map((done) => !done)),
           };
           registry.handles.set(invocation.runId, handle);

@@ -17,10 +17,10 @@ import { platformLayer } from "../../test-support/layer-kit.ts";
 import { existsPath, join, makeTempDir, writeText } from "../../test-support/platform.ts";
 import { ControlPlane } from "../control/plane.ts";
 import { DEFAULTS } from "./config.ts";
-import { Children, HANDSHAKE_TIMEOUT, type ChildProcesses } from "./children.ts";
+import { Children, HANDSHAKE_TIMEOUT, forgetRecord, type ChildProcesses } from "./children.ts";
 import { ClockService, TimersService, systemTimers } from "./clock.ts";
 import { LogSinkService, type LogSink } from "./log.ts";
-import { Spawner, fakeSpawnRegistry, spawnEnv } from "./spawner.ts";
+import { Spawner, fakeSpawnRegistry, spawnEnv, type SpawnedChild } from "./spawner.ts";
 
 /** Where the run stores and their lock files live; one fresh directory per build. */
 let runStoreDir = "";
@@ -289,27 +289,30 @@ perTest("the spawn table", (it) => {
     }),
   );
 
-  it.effect("an interrupted ensure frees the run for the next caller", () =>
-    Effect.gen(function* () {
-      reset();
-      const children = yield* Children;
-      const started = yield* Deferred.make<void>();
-      const gate = yield* Deferred.make<void>();
-      registry.started = started;
-      registry.gate = gate;
+  it.effect(
+    "an interrupted ensure frees the run for the next caller",
+    () =>
+      Effect.gen(function* () {
+        reset();
+        const children = yield* Children;
+        const started = yield* Deferred.make<void>();
+        const gate = yield* Deferred.make<void>();
+        registry.started = started;
+        registry.gate = gate;
 
-      const first = yield* children.ensure(identity("run-1")).pipe(Effect.forkChild);
-      yield* Deferred.await(started);
-      yield* Fiber.interrupt(first);
+        const first = yield* children.ensure(identity("run-1")).pipe(Effect.forkChild);
+        yield* Deferred.await(started);
+        yield* Fiber.interrupt(first);
 
-      // A slot the interrupt left behind would make this wait forever. No clock guard
-      // here: a budget spends before the spawn's file reads finish, so it fails a
-      // healthy run. This test's own timeout names the hang instead.
-      registry.started = undefined;
-      registry.gate = undefined;
-      yield* children.ensure(identity("run-1"));
-      assert.strictEqual(registry.invocations.length, 1);
-    }),
+        // A slot the interrupt left behind would make this wait forever. No clock guard
+        // here: a budget spends before the spawn's file reads finish, so it fails a
+        // healthy run. This test's own timeout names the hang instead.
+        registry.started = undefined;
+        registry.gate = undefined;
+        yield* children.ensure(identity("run-1"));
+        assert.strictEqual(registry.invocations.length, 1);
+      }),
+    2_000,
   );
 
   it.effect("a child whose process ended never blocks the next spawn", () =>
@@ -321,7 +324,6 @@ perTest("the spawn table", (it) => {
       // The process ends. Whether the watcher or this caller wins the race, the run
       // must be spawnable: a row whose handle is gone is not a child.
       yield* first.kill;
-      registry.handles.clear();
       const second = yield* children.ensure(identity("run-1"));
 
       assert.strictEqual(registry.invocations.length, 2);
@@ -385,9 +387,7 @@ timedPerTest("the spawn bound", (it) => {
       assert.deepStrictEqual(signals, [{ pid: 7_777, signal: "SIGTERM" }]);
     }),
   );
-});
 
-timedPerTest("the spawn bound", (it) => {
   it.effect("a lock naming this process is never signalled", () =>
     Effect.gen(function* () {
       reset();
@@ -410,6 +410,24 @@ timedPerTest("the spawn bound", (it) => {
       assert.deepStrictEqual(signals, []);
     }),
   );
+});
+
+perTest("the spawn table", (it) => {
+  it("a forgotten row is only the one the caller named", () => {
+    const child = (pid: number): SpawnedChild => ({
+      pid,
+      exited: undefined as never,
+      kill: Effect.void,
+      isRunning: Effect.succeed(true),
+    });
+    const old = child(1_001);
+    const fresh = child(1_002);
+    const rows = new Map([["run-1", { identity: identity("run-1"), handle: fresh }]]);
+
+    // Reaping the process a resume already replaced keeps the resumed child's row.
+    assert.strictEqual(forgetRecord(rows, "run-1", old), rows);
+    assert.strictEqual(forgetRecord(rows, "run-1", fresh).has("run-1"), false);
+  });
 });
 
 perTest("the orphan sweep", (it) => {
