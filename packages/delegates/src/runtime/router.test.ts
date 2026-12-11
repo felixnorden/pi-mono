@@ -411,15 +411,43 @@ perTest("act", (it) => {
       const service = yield* RunRouter;
       const recorded = yield* pausedRun("run-resume");
 
-      const outcome = yield* service.act("run-resume", { kind: "pause" });
+      const outcome = yield* service.act("run-resume", { kind: "resume" });
 
       assert.ok(Result.isSuccess(outcome));
       // One spawn, from the recorded path, and the run id is the row's own.
       assert.strictEqual(children.spawned.length, 1);
       assert.strictEqual(children.spawned[0]?.runId, "run-resume");
       assert.strictEqual(children.spawned[0]?.storePath, recorded.storePath);
-      assert.strictEqual(outbox.drafts.length, 1);
-      assert.strictEqual(outbox.drafts[0]?.runId, "run-resume");
+      // A resume holds no message: the spawn is the action.
+      assert.deepStrictEqual(outbox.drafts, []);
+    }),
+  );
+
+  it.effect("a resume of a terminal run is refused and spawns nothing", () =>
+    Effect.gen(function* () {
+      reset();
+      const service = yield* RunRouter;
+      yield* pausedRun("run-done");
+      const plane = yield* ControlPlane;
+      yield* plane.upsertRun({
+        runId: "run-done",
+        sessionId: identity.sessionId,
+        lane: "default",
+        definition: "scout",
+        mode: "single",
+        status: "answered",
+        feedCursor: 4,
+        appliedControl: 0,
+        createdAt: 0,
+        updatedAt: 1,
+        answer: "hello",
+      });
+
+      const outcome = yield* service.act("run-done", { kind: "resume" });
+
+      assert.ok(Result.isFailure(outcome));
+      assert.strictEqual(outcome.failure.code, "terminal");
+      assert.deepStrictEqual(children.spawned, []);
     }),
   );
 });

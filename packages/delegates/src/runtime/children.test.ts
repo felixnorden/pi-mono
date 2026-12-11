@@ -255,6 +255,24 @@ perTest("the orphan sweep", (it) => {
     }),
   );
 
+  it.effect("the sweep never signals this process or init", () =>
+    Effect.gen(function* () {
+      reset();
+      const children = yield* Children;
+      // A hand-planted lock naming the supervisor itself, and one naming init.
+      live.add(process.pid);
+      live.add(1);
+      yield* Effect.promise(() => plantLock("run-self", process.pid));
+      yield* Effect.promise(() => plantLock("run-init", 1));
+
+      const report = yield* children.sweepOrphans;
+
+      assert.deepStrictEqual(report, { reclaimed: 0, killed: 0 });
+      assert.deepStrictEqual(signals, []);
+      assert.deepStrictEqual(codes(), []);
+    }),
+  );
+
   it.effect(
     "a live pid that the current spawn table does not hold is killed even when a run row exists",
     () =>

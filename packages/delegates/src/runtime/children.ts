@@ -308,6 +308,9 @@ export class Children extends Context.Service<
             // A live pid this table holds is a child this supervisor started; any
             // other live pid is an orphan that a restart left holding the store.
             if (heldPids.has(record.pid)) continue;
+            // A lock must never name this process or init: a hand-planted or reused
+            // pid would otherwise take the supervisor down with it.
+            if (record.pid === process.pid || record.pid <= 1) continue;
             yield* terminate(record.pid);
             log.write("warn", "orphan.reaped", {
               path: lockPath,

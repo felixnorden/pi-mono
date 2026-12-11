@@ -44,7 +44,8 @@ export type ControlVerb =
   | { readonly kind: "stop" }
   | { readonly kind: "gate"; readonly gate: string; readonly decision: "approve" | "deny" }
   | { readonly kind: "answer"; readonly askId: string; readonly answer: string }
-  | { readonly kind: "decline"; readonly askId: string };
+  | { readonly kind: "decline"; readonly askId: string }
+  | { readonly kind: "resume" };
 
 /** A claim that was written, or an action that was queued. */
 export interface ClaimedRun {
@@ -304,6 +305,17 @@ export class RunRouter extends Context.Service<
               };
               yield* children.ensure(identity).pipe(Effect.result);
             }
+          }
+          // A resume holds no message: the spawn above is the action, and the row
+          // is already the state the child resumes from its own store.
+          if (verb.kind === "resume") {
+            if (isTerminalLifecycle(row.value.status)) {
+              return Result.fail(
+                refusal("terminal", `Run ${runId} is ${row.value.status}; it cannot resume.`),
+              );
+            }
+            log.write("info", "control.resumed", { runId });
+            return Result.succeed({ controlId: 0, kind: verb.kind });
           }
           const draft: ControlDraft =
             verb.kind === "steer"

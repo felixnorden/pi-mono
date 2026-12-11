@@ -378,9 +378,7 @@ const verbFor = (params: ControlRequest): Result.Result<ControlVerb, string> => 
     case "decline":
       return Result.succeed({ kind: "decline", askId: params.request });
     case "resume":
-      return Result.fail(
-        `Run ${params.run}: the "${params.action}" action needs the control bus that lands in a later slice.`,
-      );
+      return Result.succeed({ kind: "resume" });
   }
 };
 
