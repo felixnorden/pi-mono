@@ -513,9 +513,10 @@ const readCursorSql = `SELECT feed_cursor AS cursor FROM runs WHERE run_id = ?`;
 
 const allRunsSql = `SELECT * FROM runs ORDER BY created_at ASC, run_id ASC`;
 
+// A group is never a process, so its own row takes no lane slot; its members do.
 const laneCountsSql = `SELECT lane, status, COUNT(*) AS count
 FROM runs
-WHERE lane IS NOT NULL
+WHERE lane IS NOT NULL AND COALESCE(mode, 'single') NOT IN ('fanout', 'review')
 GROUP BY lane, status
 ORDER BY lane ASC, status ASC`;
 

@@ -124,6 +124,19 @@ export class GroupCoordinator extends Context.Service<
           group: GroupRow,
           member: GroupMemberRow,
         ): Effect.fn.Return<Result.Result<GroupMemberRow, MemberRefusal>> {
+          // The row is the truth: a member another reaction already claimed is never claimed twice.
+          const members = yield* plane.membersOf(group.groupId).pipe(Effect.orDie);
+          const fresh = EffectArray.findFirst(members, (row) => row.position === member.position);
+          if (
+            Option.isNone(fresh) ||
+            fresh.value.status !== "queued" ||
+            fresh.value.childRunId !== undefined
+          ) {
+            return Result.fail({
+              code: "claimed",
+              detail: `member ${member.position} is ${Option.match(fresh, { onNone: () => "gone", onSome: (row) => row.status })}`,
+            });
+          }
           const room = yield* roomFor(group.lane);
           if (Result.isFailure(room)) {
             const queued: GroupMemberRow = {

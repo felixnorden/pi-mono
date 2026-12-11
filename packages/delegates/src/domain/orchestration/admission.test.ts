@@ -55,6 +55,23 @@ perTest("counts", (it) => {
     }),
   );
 
+  it.effect("a group's own run row takes no slot, so its members decide the room", () =>
+    Effect.gen(function* () {
+      setCaps({ laneCap: 3, sessionCeiling: 9 });
+      const plane = yield* ControlPlane;
+      const admission = yield* AdmissionService;
+      yield* plane.upsertRun({ ...runOf("run-group", "running", "audit"), mode: "fanout" });
+      yield* plane.upsertRun({ ...runOf("run-review", "running", "audit"), mode: "review" });
+      yield* plane.upsertRun(runOf("run-1", "claimed", "audit"));
+      yield* plane.upsertRun({ ...runOf("run-workflow", "running", "audit"), mode: "workflow" });
+
+      const counts = yield* admission.counts("audit");
+
+      // The group rows hold nothing; the workflow row and the member still run.
+      assert.deepStrictEqual(counts, { laneLive: 2, sessionLive: 2 });
+    }),
+  );
+
   it.effect("a refusal names the reason and the re-check moment when the lane cap is reached", () =>
     Effect.gen(function* () {
       setCaps({ laneCap: 1, sessionCeiling: 9 });
