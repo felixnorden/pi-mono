@@ -82,6 +82,7 @@ const controlSamples: readonly ControlMessage[] = [
     decision: "approve",
   },
   { kind: "answer", id: 5, runId: "run-1", requestId: "c-5", askId: "a-1", answer: "staging" },
+  { kind: "decline", id: 7, runId: "run-1", requestId: "c-7", askId: "a-1" },
   {
     kind: "settle",
     id: 6,
@@ -101,6 +102,7 @@ const kindOf = (message: ControlMessage): string =>
       stop: () => "stop",
       gate: () => "gate",
       answer: () => "answer",
+      decline: () => "decline",
       settle: () => "settle",
     }),
     Match.exhaustive,

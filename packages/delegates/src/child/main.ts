@@ -4,6 +4,7 @@ import type { Scope } from "effect";
 import { StoreLock, type LockHandle } from "./lock.ts";
 import { runChild } from "./run.ts";
 import { guard } from "./guardian.ts";
+import { applyControl } from "./control.ts";
 import { type ChildFeed } from "./feed.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
 import type { SessionGraph } from "../runtime/handle.ts";
@@ -164,9 +165,13 @@ export const main = async (): Promise<void> => {
       );
       const link = yield* ChildLink;
       return yield* guard(link, booted.frame.lastAppliedControl, (message) =>
-        booted.graph.feed
-          .publishControlApplied(message.id, message.requestId)
-          .pipe(Effect.catchTag("FeedFull", (error) => Effect.die(error))),
+        applyControl(message, booted.graph.runtime).pipe(
+          Effect.provide(booted.graph.context),
+          Effect.flatMap(() =>
+            booted.graph.feed.publishControlApplied(message.id, message.requestId),
+          ),
+          Effect.catchTag("FeedFull", (error) => Effect.die(error)),
+        ),
       );
     }),
   );

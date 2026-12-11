@@ -400,6 +400,32 @@ perTest("act decisions", (it) => {
     }),
   );
 
+  it.effect("a decline queues one decline and cancels the request row", () =>
+    Effect.gen(function* () {
+      reset();
+      const service = yield* RunRouter;
+      const plane = yield* ControlPlane;
+      yield* parkedRun("run-ask");
+      yield* plane.upsertRequest({
+        runId: "run-ask",
+        requestId: "req-1",
+        status: "pending",
+        questions: "{}",
+        requestedAt: 0,
+        deadline: 5_000,
+      });
+
+      const outcome = yield* service.act("run-ask", { kind: "decline", askId: "req-1" });
+
+      assert.ok(Result.isSuccess(outcome));
+      assert.strictEqual(outbox.drafts.length, 1);
+      assert.strictEqual(outbox.drafts[0]?.kind, "decline");
+      const row = yield* plane.requestOf("run-ask", "req-1");
+      assert.ok(Option.isSome(row));
+      assert.strictEqual(row.value.status, "cancelled");
+    }),
+  );
+
   it.effect("an accepted decision spawns the child and the row records it", () =>
     Effect.gen(function* () {
       reset();

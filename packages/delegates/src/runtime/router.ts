@@ -42,7 +42,8 @@ export type ControlVerb =
   | { readonly kind: "pause" }
   | { readonly kind: "stop" }
   | { readonly kind: "gate"; readonly gate: string; readonly decision: "approve" | "deny" }
-  | { readonly kind: "answer"; readonly askId: string; readonly answer: string };
+  | { readonly kind: "answer"; readonly askId: string; readonly answer: string }
+  | { readonly kind: "decline"; readonly askId: string };
 
 /** A claim that was written, or an action that was queued. */
 export interface ClaimedRun {
@@ -267,7 +268,9 @@ export class RunRouter extends Context.Service<
                 ? { kind: "gate", runId, requestId, gate: verb.gate, decision: verb.decision }
                 : verb.kind === "answer"
                   ? { kind: "answer", runId, requestId, askId: verb.askId, answer: verb.answer }
-                  : { kind: verb.kind, runId, requestId };
+                  : verb.kind === "decline"
+                    ? { kind: "decline", runId, requestId, askId: verb.askId }
+                    : { kind: verb.kind, runId, requestId };
           const queued = yield* outbox.enqueue(draft);
           if (Result.isFailure(queued)) {
             return Result.fail(refusal(queued.failure.code, queued.failure.detail));
@@ -317,7 +320,7 @@ const verdictOf = (
       }
       return Option.none();
     }
-    if (verb.kind === "answer") {
+    if (verb.kind === "answer" || verb.kind === "decline") {
       const row = yield* plane.requestOf(runId, verb.askId);
       if (Option.isNone(row)) return Option.none();
       const request = row.value;
@@ -354,13 +357,13 @@ const recordDecision = (
         decidedAt: at,
       });
     }
-    if (verb.kind === "answer") {
+    if (verb.kind === "answer" || verb.kind === "decline") {
       const row = yield* plane.requestOf(runId, verb.askId);
       if (Option.isNone(row)) return;
       yield* plane.upsertRequest({
         ...row.value,
-        status: "answered",
-        answer: verb.answer,
+        status: verb.kind === "answer" ? "answered" : "cancelled",
+        ...(verb.kind === "answer" ? { answer: verb.answer } : {}),
         decidedAt: at,
       });
     }

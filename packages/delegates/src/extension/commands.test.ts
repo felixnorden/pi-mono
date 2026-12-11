@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/global-date, effecttsgo/global-json -- a fixture writes one plane row with a relative deadline and the questions JSON the child publishes */
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { assert, it } from "@effect/vitest";
 import { jsonValue } from "@ftrdotdev/pi-test-kit";
@@ -12,6 +13,7 @@ import type { RunLifecycle, RunRow } from "../control/schema.ts";
 import { nullLogSink, type LogSink } from "../runtime/log.ts";
 import type { ControlOutcome, ControlVerb, LaunchRefusal, RunRouter } from "../runtime/router.ts";
 import type { SupervisorHandle } from "../runtime/supervisor.ts";
+import type { RequestRow } from "../control/schema.ts";
 
 import { noticeFor, type RefusedVerdict } from "./revocation.ts";
 import { printDelegatesListing, parseAnswerArgs, registerDelegatesCommand } from "./commands.ts";
@@ -105,8 +107,13 @@ const recordingRouter = (
   };
 };
 
-/** The context one command handler reads: only `ui.notify`, and only what the test asserts. */
-const noticesOf = (): {
+/** The context one command handler reads: `ui.notify` and the two dialogs the picker opens. */
+const noticesOf = (
+  dialogs: {
+    readonly select?: (title: string, labels: readonly string[]) => Promise<string | undefined>;
+    readonly input?: (title: string, placeholder: string) => Promise<string | undefined>;
+  } = {},
+): {
   readonly ctx: ExtensionContext;
   readonly notices: { message: string; severity?: string }[];
 } => {
@@ -117,9 +124,38 @@ const noticesOf = (): {
       ui: {
         notify: (message: string, severity?: string) =>
           notices.push(severity === undefined ? { message } : { message, severity }),
+        select: (title: string, labels: readonly string[]) =>
+          dialogs.select === undefined ? Promise.resolve(undefined) : dialogs.select(title, labels),
+        input: (title: string, placeholder: string) =>
+          dialogs.input === undefined
+            ? Promise.resolve(undefined)
+            : dialogs.input(title, placeholder),
       },
     } as unknown as ExtensionContext,
   };
+};
+
+/** One pending request row as the plane folds it. */
+const requestRow = (
+  input: Partial<RequestRow> & Pick<RequestRow, "runId" | "requestId">,
+): RequestRow => ({
+  status: "pending",
+  questions: JSON.stringify({
+    prompt: "Which environment?",
+    options: [{ label: "staging", description: null, recommended: true }],
+    allowOther: true,
+  }),
+  requestedAt: 1,
+  deadline: Date.now() + 60_000,
+  ...input,
+});
+
+const seedRequest = async (handle: SupervisorHandle, row: RequestRow): Promise<void> => {
+  await Effect.runPromise(
+    handle.run(
+      Effect.flatMap(ControlPlane, (plane) => plane.upsertRequest(row).pipe(Effect.orDie)),
+    ),
+  );
 };
 
 it("the answer command parses run, request and the rest as the answer", () => {
@@ -370,6 +406,61 @@ it("a bare answer command prints that no request is waiting", async () => {
     assert.deepStrictEqual(notices, [
       { message: "No delegation request is waiting.", severity: "info" },
     ]);
+  } finally {
+    await handle.close();
+  }
+});
+
+it("a cancelled request picker acts on nothing", async () => {
+  const recording = recordingRouter(Result.succeed({ controlId: 1, kind: "decline" }));
+  const handle = supervisorHandleFor({ router: recording.router });
+  const stub = makeStubPi();
+  try {
+    await seedRequest(handle, requestRow({ runId: "run:1", requestId: "12:c1" }));
+    registerDelegatesCommand(stub.api, {
+      definitions: [],
+      supervisor: () => handle,
+      log: () => nullLogSink,
+    });
+    const handler = stub.registrations.commandHandlers.get("delegates:answer");
+    assert.ok(handler !== undefined);
+    const { ctx, notices } = noticesOf({ select: () => Promise.resolve(undefined) });
+    await handler("", ctx);
+
+    // The request picker is the first dialog; cancelling it ends the command.
+    assert.deepStrictEqual(recording.acted, []);
+    assert.deepStrictEqual(notices, []);
+  } finally {
+    await handle.close();
+  }
+});
+
+it("the picker declines the request when the answer option is cancelled", async () => {
+  const recording = recordingRouter(Result.succeed({ controlId: 1, kind: "decline" }));
+  const handle = supervisorHandleFor({ router: recording.router });
+  const stub = makeStubPi();
+  try {
+    await seedRequest(handle, requestRow({ runId: "run:1", requestId: "12:c1" }));
+    registerDelegatesCommand(stub.api, {
+      definitions: [],
+      supervisor: () => handle,
+      log: () => nullLogSink,
+    });
+    const handler = stub.registrations.commandHandlers.get("delegates:answer");
+    assert.ok(handler !== undefined);
+    let selects = 0;
+    const { ctx, notices } = noticesOf({
+      select: (_title, labels) => {
+        selects += 1;
+        return Promise.resolve(selects === 1 ? labels[0] : undefined);
+      },
+    });
+    await handler("", ctx);
+
+    assert.deepStrictEqual(recording.acted, [
+      { runId: "run:1", verb: { kind: "decline", askId: "12:c1" } },
+    ]);
+    assert.deepStrictEqual(notices, [{ message: "decline run:1: cancelled", severity: "info" }]);
   } finally {
     await handle.close();
   }

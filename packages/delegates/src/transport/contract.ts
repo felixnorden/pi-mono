@@ -188,6 +188,12 @@ export const GateDecisionMessage = Schema.Struct({
   gate: Schema.String,
   decision: Schema.Literals(["approve", "deny"]),
 });
+export const DeclineMessage = Schema.Struct({
+  ...controlFields,
+  kind: Schema.Literal("decline"),
+  /** The parked `ask` whose dialog was cancelled. */
+  askId: Schema.String,
+});
 export const AnswerMessage = Schema.Struct({
   ...controlFields,
   kind: Schema.Literal("answer"),
@@ -203,13 +209,14 @@ export const SettleMessage = Schema.Struct({
   outcome: RunResultSchema,
 });
 
-/** The closed downward union: steer, pause, stop, gate decision, answer, settle delivery. */
+/** The closed downward union: steer, pause, stop, gate decision, answer, decline, settle. */
 export const ControlMessage = Schema.Union([
   SteerMessage,
   PauseMessage,
   StopMessage,
   GateDecisionMessage,
   AnswerMessage,
+  DeclineMessage,
   SettleMessage,
 ]);
 export type ControlMessage = typeof ControlMessage.Type;

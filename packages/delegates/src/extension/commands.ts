@@ -4,6 +4,8 @@ import { join } from "node:path";
 import type { AgentDefinition } from "../domain/definitions.ts";
 import { sessionViewOf, type RunView, type SessionView } from "../domain/view.ts";
 import { requestState, type RequestRecord } from "../domain/orchestration/requests.ts";
+import type { RequestRow } from "../control/schema.ts";
+import { Schema } from "effect";
 import { detachedPart, laneLine, runStatusLine } from "../presentation/wording.ts";
 import { errorFields, fileLogSink, type LogSink } from "../runtime/log.ts";
 import type { SupervisorHandle } from "../runtime/supervisor.ts";
@@ -43,6 +45,67 @@ export const parseAnswerArgs = (
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
+const TYPE_SOMETHING = "Type something.";
+
+/** The questions a request row carries, as the child's document held them. */
+const Questions = Schema.Struct({
+  prompt: Schema.String,
+  options: Schema.Array(
+    Schema.Struct({
+      label: Schema.String,
+      description: Schema.NullOr(Schema.String),
+      recommended: Schema.Boolean,
+    }),
+  ),
+  allowOther: Schema.Boolean,
+});
+
+const questionsOf = (row: RequestRow): typeof Questions.Type | undefined => {
+  const decoded = Schema.decodeOption(Schema.fromJsonString(Questions))(row.questions);
+  return decoded._tag === "Some" ? decoded.value : undefined;
+};
+
+/** The answer a chosen row takes: a label, free text, or `undefined` for a cancelled dialog. */
+const pickAnswer = async (ctx: ExtensionContext, row: RequestRow): Promise<string | undefined> => {
+  const questions = questionsOf(row);
+  if (questions === undefined || questions.options.length === 0) {
+    return ctx.ui.input(`Answer request ${row.requestId}`, "Type the answer");
+  }
+  const labels = EffectArray.map(questions.options, (option) => option.label);
+  const chosen = await ctx.ui.select(`Answer request ${row.requestId}`, [
+    ...labels,
+    ...(questions.allowOther ? [TYPE_SOMETHING] : []),
+  ]);
+  if (chosen === undefined) return undefined;
+  if (chosen !== TYPE_SOMETHING) return chosen;
+  return ctx.ui.input(`Answer request ${row.requestId}`, "Type the answer");
+};
+
+/** The plane's pending requests, oldest first; an expired row is not offered. */
+const pendingRequests = async (handle: SupervisorHandle): Promise<readonly RequestRow[]> => {
+  const rows = await Effect.runPromise(
+    handle.run(Effect.flatMap(ControlPlane, (plane) => plane.allRequests().pipe(Effect.orDie))),
+  );
+  const now = nowMillis();
+  return EffectArray.filter(
+    rows,
+    (row) => row.status === "pending" && !(row.deadline > 0 && now >= row.deadline),
+  ).sort((left, right) => left.requestedAt - right.requestedAt);
+};
+
+const actOnRequest = async (
+  handle: SupervisorHandle,
+  runId: string,
+  verb:
+    | { readonly kind: "answer"; readonly askId: string; readonly answer: string }
+    | { readonly kind: "decline"; readonly askId: string },
+): Promise<void> => {
+  const acted = await Effect.runPromise(
+    handle.run(Effect.flatMap(RunRouter, (router) => router.act(runId, verb))),
+  );
+  if (Result.isFailure(acted)) throw new Error(acted.failure.detail);
+};
+
 /** The answer verb: one outbox row for the run, never a store write. */
 const answerFromCommand = async (
   ctx: ExtensionContext,
@@ -55,25 +118,47 @@ const answerFromCommand = async (
     return;
   }
   const parsed = parseAnswerArgs(text);
-  if (parsed === undefined) {
-    // The plane carries no request rows until the request feed lands, so no picker can open.
-    ctx.ui.notify("No delegation request is waiting.", "info");
+  if (parsed !== undefined) {
+    try {
+      await actOnRequest(handle, parsed.run, {
+        kind: "answer",
+        askId: parsed.request,
+        answer: parsed.answer,
+      });
+      ctx.ui.notify(`answer ${parsed.run}: answered`, "info");
+    } catch (error) {
+      deps.log().write("warn", "command.answer_failed", errorFields(error));
+      ctx.ui.notify(messageOf(error), "error");
+    }
     return;
   }
   try {
-    const acted = await Effect.runPromise(
-      handle.run(
-        Effect.flatMap(RunRouter, (router) =>
-          router.act(parsed.run, {
-            kind: "answer",
-            askId: parsed.request,
-            answer: parsed.answer,
-          }),
-        ),
-      ),
+    const pending = await pendingRequests(handle);
+    if (pending.length === 0) {
+      ctx.ui.notify("No delegation request is waiting.", "info");
+      return;
+    }
+    const labels = EffectArray.map(
+      pending,
+      (row) => `${row.runId} · ${row.requestId} · ${questionsOf(row)?.prompt ?? ""}`,
     );
-    if (Result.isFailure(acted)) throw new Error(acted.failure.detail);
-    ctx.ui.notify(`answer ${parsed.run}: answered`, "info");
+    const chosen = await ctx.ui.select("Answer which delegation request?", labels);
+    if (chosen === undefined) return;
+    const row = pending[labels.indexOf(chosen)];
+    if (row === undefined) return;
+    const answer = await pickAnswer(ctx, row);
+    if (answer === undefined) {
+      // A cancelled dialog declines the request; the run settles denied.
+      await actOnRequest(handle, row.runId, { kind: "decline", askId: row.requestId });
+      ctx.ui.notify(`decline ${row.runId}: cancelled`, "info");
+      return;
+    }
+    await actOnRequest(handle, row.runId, {
+      kind: "answer",
+      askId: row.requestId,
+      answer,
+    });
+    ctx.ui.notify(`answer ${row.runId}: answered`, "info");
   } catch (error) {
     deps.log().write("warn", "command.answer_failed", errorFields(error));
     ctx.ui.notify(messageOf(error), "error");
