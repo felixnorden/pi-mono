@@ -1,7 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import { Array as EffectArray, Effect } from "effect";
 import { throws } from "../../test-support/assertions.ts";
-import type { AdmissionHost } from "../domain/orchestration/admission.ts";
 import type { SkillsCatalogue } from "../domain/skills.ts";
 import { WORKFLOW_SECTION_KEY, refusingSandbox } from "../domain/orchestration/workflow-section.ts";
 import {
@@ -24,17 +23,11 @@ const skills: SkillsCatalogue["Service"] = {
   reload: Effect.succeed([]),
 };
 
-const admission: AdmissionHost = {
-  inspect: () => Promise.reject(new Error("the install must not inspect the harness")),
-  caps: () => ({ laneCap: 1, sessionCeiling: 1 }),
-  pollMs: 10,
-};
-
 /** One installation over the refusing sandbox, so no worker starts. */
 const install = () => {
   let tasks: ReturnType<typeof installRunTasks> | undefined;
   const installed = createDelegatesRegistry({ skills, sandbox: refusingSandbox() }, (registry) => {
-    tasks = installRunTasks(registry, { admission, skills });
+    tasks = installRunTasks(registry, { skills });
   });
   if (tasks === undefined) throw new Error("the run task install did not run");
   return { ...installed, tasks };

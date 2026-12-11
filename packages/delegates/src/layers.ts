@@ -60,7 +60,6 @@ import { DurableHarness } from "./runtime/harness.ts";
 import { makeRuntimeState } from "./runtime/runtime-state.ts";
 import { operationContext } from "./runtime/context.ts";
 import { reasonOf } from "./runtime/log.ts";
-import type { AdmissionHost } from "./domain/orchestration/admission.ts";
 import { readDelegatesConfig } from "./runtime/config.ts";
 import { conversationEnv } from "./runtime/execution-env.ts";
 import { logReport } from "./runtime/log.ts";
@@ -225,19 +224,6 @@ const openParts = (
 
     const holder: RuntimeHolder = {};
     const catalogue = config.catalogue ?? createCatalogue([]);
-    const admission: AdmissionHost = {
-      inspect: () => {
-        if (holder.runtime === undefined) {
-          return Promise.reject(new Error("the harness is not open"));
-        }
-        return holder.runtime.harness.inspect(BACKGROUND_CONTEXT);
-      },
-      caps: () => ({
-        laneCap: delegatesConfig.laneCap,
-        sessionCeiling: delegatesConfig.sessionCeiling,
-      }),
-      pollMs: 1000,
-    };
     let installedTasks: DelegatesTasks | undefined;
     const installed = createDelegatesRegistry(
       {
@@ -250,7 +236,6 @@ const openParts = (
       },
       (registry) => {
         installedTasks = installRunTasks(registry, {
-          admission,
           skills,
           session: current,
           mcpPresence: () => holder.runtime?.mcpPresence,

@@ -28,7 +28,6 @@ import {
   type RunResult,
   type RunState,
 } from "../domain/run-records.ts";
-import type { AdmissionHost } from "../domain/orchestration/admission.ts";
 import type { Ref } from "effect";
 import type { HandleAccessor } from "../runtime/handle.ts";
 import { SessionAccess } from "./access.ts";
@@ -62,7 +61,6 @@ export interface RegistryDeps {
 
 /** The child's task install: the one place a run task is created. */
 export interface RunTaskDeps {
-  readonly admission: AdmissionHost;
   readonly skills: SkillsCatalogue["Service"];
   /** The session the task phases commit through; the child passes its own. */
   readonly session?: Ref.Ref<HandleAccessor | undefined>;
@@ -172,7 +170,6 @@ export const installRunTasks = (registry: Registry, deps: RunTaskDeps): Delegate
     return CommitService.make(session.bridge);
   };
   const run = createRunTask(
-    deps.admission,
     deps.skills,
     commitService,
     deps.mcpPresence ?? (() => undefined),

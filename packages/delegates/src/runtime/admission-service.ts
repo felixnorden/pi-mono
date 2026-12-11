@@ -47,6 +47,8 @@ const liveOf = (
 export class AdmissionService extends Context.Service<
   AdmissionService,
   {
+    /** The lane and session counts, read from the run rows and nothing else. */
+    readonly counts: (lane: string) => Effect.Effect<AdmissionRoom>;
     readonly check: (lane: string) => Effect.Effect<Result.Result<AdmissionRoom, AdmissionRefused>>;
     readonly caps: () => AdmissionCaps;
   }
@@ -60,28 +62,30 @@ export class AdmissionService extends Context.Service<
         const plane = yield* ControlPlane;
         const now = yield* ClockService;
 
+        const counts = Effect.fn("AdmissionService.counts")(function* (lane: string) {
+          const rows = yield* plane.laneCounts().pipe(Effect.orDie);
+          return { laneLive: liveOf(rows, lane), sessionLive: liveOf(rows, undefined) };
+        });
+
         const check = Effect.fn("AdmissionService.check")(function* (lane: string) {
-          const counts = yield* plane.laneCounts().pipe(Effect.orDie);
-          const laneLive = liveOf(counts, lane);
-          const sessionLive = liveOf(counts, undefined);
-          const room = available(caps.laneCap, laneLive, caps.sessionCeiling, sessionLive);
-          if (room <= 0) {
+          const room = yield* counts(lane);
+          if (available(caps.laneCap, room.laneLive, caps.sessionCeiling, room.sessionLive) <= 0) {
             return Result.fail(
               AdmissionRefused.make({
-                message: `Lane "${lane}" is at its capacity: ${laneLive} of ${caps.laneCap} live, ${sessionLive} of ${caps.sessionCeiling} in the session.`,
+                message: `Lane "${lane}" is at its capacity: ${room.laneLive} of ${caps.laneCap} live, ${room.sessionLive} of ${caps.sessionCeiling} in the session.`,
                 retryAt: now() + caps.pollMs,
               }),
             );
           }
-          return Result.succeed({ laneLive, sessionLive });
+          return Result.succeed(room);
         });
 
-        return AdmissionService.of({ check, caps: () => caps });
+        return AdmissionService.of({ counts, check, caps: () => caps });
       }),
     );
   }
 
-  /** A scripted answer for a router test: the read half is the router's double. */
+  /** A scripted answer for a caller's test: the row read is the caller's double. */
   static layerTest(
     answer: (lane: string) => Result.Result<AdmissionRoom, AdmissionRefused>,
     caps: AdmissionCaps = { laneCap: 3, sessionCeiling: 9, pollMs: 1_000 },
@@ -89,6 +93,15 @@ export class AdmissionService extends Context.Service<
     return Layer.succeed(
       AdmissionService,
       AdmissionService.of({
+        // A refusal means the lane is full, so the counts it stands for sit at the cap.
+        counts: Effect.fn("AdmissionService.countsTest")((lane: string) =>
+          Effect.succeed(
+            Result.getOrElse(answer(lane), () => ({
+              laneLive: caps.laneCap,
+              sessionLive: caps.sessionCeiling,
+            })),
+          ),
+        ),
         check: Effect.fn("AdmissionService.checkTest")((lane: string) =>
           Effect.succeed(answer(lane)),
         ),

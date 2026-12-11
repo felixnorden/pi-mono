@@ -28,7 +28,6 @@ import { operationContext } from "../runtime/context.ts";
 import { type HarnessClosed, type HarnessFailure } from "../runtime/bridge.ts";
 import { AgentDefinition } from "./definitions.ts";
 import type { SkillsCatalogue } from "./skills.ts";
-import { available, liveCounts, type AdmissionHost } from "./orchestration/admission.ts";
 import {
   bindToolkit,
   createBoundChild,
@@ -384,11 +383,15 @@ const internalFailure = (
   });
 };
 
+/**
+ * Binding writes no admission row and sleeps on no cap: the supervisor admits a
+ * run in the plane before it spawns the child, so a task that reaches this phase
+ * has a slot already.
+ */
 const bind = (
   task: RunningTask<RunInput, Extract<RunState, { phase: "bind" }>, RunResult>,
   runtime: RunTaskRuntime,
   context: Context,
-  admission: AdmissionHost,
   skills: SkillsCatalogue["Service"],
   mcpPresence: () => McpPresence | undefined,
   log: LogSink,
@@ -396,24 +399,6 @@ const bind = (
 ): Effect.Effect<void, HarnessClosed | HarnessFailure, CommitService> =>
   Effect.gen(function* () {
     const commit = yield* CommitService;
-    const inspection = yield* Effect.promise(() => admission.inspect());
-    const ownedTasks = yield* Effect.promise(() => runtime.ownedTasks(context));
-    const counts = liveCounts(inspection, task.input.lane, {
-      excludeTaskId: runtime.taskId,
-      ownedTasks,
-    });
-    const caps = admission.caps();
-    if (available(caps.laneCap, counts.laneLive, caps.sessionCeiling, counts.sessionLive) <= 0) {
-      yield* commit.commit(taskCommitter(runtime), context, () =>
-        Effect.succeed({
-          status: "sleeping",
-          until: runtime.now() + admission.pollMs,
-          checkpoint: task.state.checkpoint,
-        }),
-      );
-      return;
-    }
-
     // Launch-time binding reads the live registry, not a snapshot: the task needs
     // the phase's own view. A view builds one `registry.snapshot()` instead.
     const presence = mcpPresence();
@@ -642,7 +627,6 @@ const settle = (
   });
 
 export const createRunTask = (
-  admission: AdmissionHost,
   skills: SkillsCatalogue["Service"],
   /** The commit service, read at commit time: the phase runs before the graph is asked for it. */
   commitService: () => CommitService["Service"],
@@ -660,7 +644,7 @@ export const createRunTask = (
     phases: {
       bind: (task, runtime, context) =>
         Effect.runPromise(
-          bind(task, runtime, context, admission, skills, mcpPresence, log, settleSignal).pipe(
+          bind(task, runtime, context, skills, mcpPresence, log, settleSignal).pipe(
             Effect.provideService(CommitService, commitService()),
           ),
         ),
