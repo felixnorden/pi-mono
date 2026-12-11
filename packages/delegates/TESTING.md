@@ -883,6 +883,30 @@ the reap exits the child and writes `reapReason: idle`, never a terminal state.
 Then `delegate_status` or a `delegate_control resume` starts a new child from the
 run's own store, and the run settles. Restore `delegates.json` afterwards.
 
+**`P2` — the scripted live checks.** The three checks above that need no model,
+in one command:
+
+```bash
+cd <checkout>/packages/delegates && bun scripts/live-check.ts
+```
+
+It builds its own temp session and agent dirs, so it never edits your config.
+Expect six lines and exit code 0:
+
+```text
+legacy=named once runs=0 stores=0
+heartbeat=folded <first> -> <later>
+idle=reaped reason=idle status=running
+retention=pruned run=live-old answer=kept
+codes=store.legacy,child.spawned,child.exited,child.reaped,retention.pruned,retention.kept
+live-check=ok
+```
+
+The first line is a pre-change store named once and resumed from zero times; the
+second is a live child's heartbeat folded and never a trace row; the third is a
+`SIGSTOP`ped child reaped for idleness with its row left `running`; the fourth is
+a closed run's store and lock gone while its answer stays readable.
+
 ## Automated-only checks
 
 These cases are proven by the suite, not by hand:

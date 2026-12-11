@@ -2,6 +2,7 @@ import {
   Array as EffectArray,
   Context,
   Deferred,
+  Duration,
   Effect,
   Exit,
   Layer,
@@ -66,6 +67,9 @@ export type IdleEvaluation = "reaped" | "kept";
 
 /** The failure a claim that never said a word is named with. */
 export const HANDSHAKE_TIMEOUT = "handshake_timeout";
+
+/** How long a reaped child's exit is waited for after the `SIGKILL` escalation. */
+const REAP_EXIT_MS = 2_000;
 
 /** How long an orphan gets after `SIGTERM` before the sweep escalates to `SIGKILL`. */
 export const ORPHAN_GRACE_MS = 500;
@@ -280,8 +284,18 @@ export class Children extends Context.Service<
           const current = yield* Ref.get(table);
           const record = current.get(runId);
           if (record === undefined) return;
-          yield* record.handle.kill;
-          yield* Deferred.await(record.handle.exited);
+          // The handle's own kill waits for the exit, so a stopped or wedged child
+          // would strand it. Bound it, then escalate by pid: one stuck child must
+          // not stall the watch that found it.
+          yield* record.handle.kill.pipe(
+            Effect.timeoutOption(Duration.millis(REAP_EXIT_MS)),
+            Effect.ignore,
+          );
+          yield* terminate(record.handle.pid);
+          yield* Deferred.await(record.handle.exited).pipe(
+            Effect.timeoutOption(Duration.millis(REAP_EXIT_MS)),
+            Effect.ignore,
+          );
           yield* Ref.update(table, (rows) => {
             const next = new Map(rows);
             next.delete(runId);
