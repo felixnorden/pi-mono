@@ -62,6 +62,50 @@ it("the manifest points Pi at paths that exist", async () => {
 
 const WORKSPACE_PACKAGES = ["inquiry", "qrspi", "test-kit", "tracker", "tui", "delegates"];
 
+/** The host's own manifest: the package whose jiti version a child inherits. */
+const hostManifestPath = async (): Promise<string> => {
+  for (const base of [PACKAGE_ROOT, WORKSPACE_ROOT]) {
+    const path = join(base, "node_modules/@earendil-works/pi-coding-agent/package.json");
+    if (await exists(path)) return path;
+  }
+  throw new Error("the host package is not installed");
+};
+
+/** Every path the manifest points Pi at: the two groups and the two exports. */
+const declaredPaths = (manifest: Manifest): readonly string[] => [
+  ...(manifest.pi?.extensions ?? []),
+  ...(manifest.pi?.skills ?? []),
+  ...EffectRecord.values(manifest.exports ?? {}),
+];
+
+it("the platform package is a runtime dependency when production code imports it", async () => {
+  const manifest = await readManifest(PACKAGE_MANIFEST);
+
+  // The socket and spawner bindings in `src/layers.ts` are production imports.
+  assert.strictEqual(manifest.dependencies?.["@effect/platform-node"], "catalog:effect");
+  assert.strictEqual(
+    manifest.devDependencies?.["@effect/platform-node"],
+    undefined,
+    "the platform package is not a dev dependency",
+  );
+});
+
+it("the loader is pinned to the version the host ships", async () => {
+  const manifest = await readManifest(PACKAGE_MANIFEST);
+  const host = await readManifest(await hostManifestPath());
+
+  // `src/child/launcher.mjs` transforms the entry at boot, so the loader's version
+  // is a production decision and must be the host's own pinned version.
+  assert.strictEqual(manifest.dependencies?.["jiti"], "2.7.0");
+  assert.strictEqual(manifest.dependencies?.["jiti"], host.dependencies?.["jiti"]);
+
+  const declared = declaredPaths(manifest);
+  assert.ok(declared.length > 0, "the manifest declares at least one entry");
+  for (const relative of declared) {
+    assert.ok(await exists(join(PACKAGE_ROOT, relative)), `${relative} exists`);
+  }
+});
+
 it("the manifest declares the house UI dependency and the host terminal peer", async () => {
   const manifest = await readManifest(PACKAGE_MANIFEST);
   const houseUi = await readManifest(join(WORKSPACE_ROOT, "packages/tui/package.json"));
