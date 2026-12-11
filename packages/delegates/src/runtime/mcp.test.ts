@@ -75,57 +75,58 @@ const textOf = (value: unknown): string => (typeof value === "string" ? value : 
 const codes = (result: ReturnType<typeof readMcpConfig>): readonly string[] =>
   EffectArray.map(result.diagnostics, (diagnostic) => diagnostic.code);
 
-it("a global entry is read and validated", async () => {
-  const workspace = await tempWorkspace({
+it("an entry is read and validated, and a trusted project entry wins or overrides", async () => {
+  // A global entry is read as written.
+  const global = await tempWorkspace({
     global: { mcpServers: { demo: { command: "node", args: ["server.js"] } } },
   });
-  const result = workspace.read();
-  assert.strictEqual(result.servers.length, 1);
-  const entry = result.servers[0]!;
-  assert.strictEqual(entry.name, "demo");
-  assert.strictEqual(entry.scope, "global");
-  assert.strictEqual((entry.config as { command?: string }).command, "node");
-  assert.deepStrictEqual(result.diagnostics, []);
-});
+  const read = global.read();
+  assert.strictEqual(read.servers.length, 1);
+  assert.strictEqual(read.servers[0]!.name, "demo");
+  assert.strictEqual(read.servers[0]!.scope, "global");
+  assert.strictEqual((read.servers[0]!.config as { command?: string }).command, "node");
+  assert.deepStrictEqual(read.diagnostics, []);
 
-it("a project entry replaces a global entry of the same name", async () => {
-  const workspace = await tempWorkspace({
+  // A trusted project entry replaces the global one of the same name.
+  const replaced = await tempWorkspace({
     global: { mcpServers: { demo: { command: "a" } } },
     project: { mcpServers: { demo: { command: "b" } } },
     projectTrusted: true,
   });
-  const result = workspace.read();
-  assert.strictEqual(result.servers.length, 1);
-  const entry = result.servers[0]!;
-  assert.strictEqual((entry.config as { command?: string }).command, "b");
-  assert.strictEqual(entry.scope, "project");
-});
+  const readReplaced = replaced.read();
+  assert.strictEqual(readReplaced.servers.length, 1, "a project entry replaces a global one");
+  assert.strictEqual(
+    (readReplaced.servers[0]!.config as { command?: string }).command,
+    "b",
+    "the project command wins",
+  );
+  assert.strictEqual(readReplaced.servers[0]!.scope, "project");
 
-it("an override-only entry keeps the global config", async () => {
-  const workspace = await tempWorkspace({
+  // An override-only entry keeps the global config and records where it came from.
+  const overrideOnly = await tempWorkspace({
     global: { mcpServers: { demo: { command: "a" } } },
     project: { mcpServers: { demo: { enabled: false } } },
     projectTrusted: true,
   });
-  const result = workspace.read();
-  assert.strictEqual(result.servers.length, 1);
-  const entry = result.servers[0]!;
-  assert.strictEqual((entry.config as { enabled?: boolean }).enabled, false);
-  assert.strictEqual((entry.config as { command?: string }).command, "a");
-  assert.strictEqual(entry.override, workspace.projectPath);
-});
+  const readOverride = overrideOnly.read();
+  assert.strictEqual(readOverride.servers.length, 1);
+  assert.strictEqual((readOverride.servers[0]!.config as { enabled?: boolean }).enabled, false);
+  assert.strictEqual((readOverride.servers[0]!.config as { command?: string }).command, "a");
+  assert.strictEqual(readOverride.servers[0]!.override, overrideOnly.projectPath);
 
-it("the project file is ignored without trust", async () => {
-  const workspace = await tempWorkspace({
+  // Without trust the project file is not read at all.
+  const untrusted = await tempWorkspace({
     global: { mcpServers: { demo: { command: "a" } } },
     project: { mcpServers: { demo: { enabled: false } } },
   });
-  const result = workspace.read(false);
-  assert.strictEqual(result.servers.length, 1);
-  assert.notStrictEqual((result.servers[0]!.config as { enabled?: boolean }).enabled, false);
+  assert.notStrictEqual(
+    (untrusted.read(false).servers[0]!.config as { enabled?: boolean }).enabled,
+    false,
+    "an untrusted project file is ignored",
+  );
 });
 
-it("a malformed file is a diagnostic, not a throw", async () => {
+it("a malformed file or container is a diagnostic, not a throw", async () => {
   const truncated = await tempWorkspace({ global: '{"mcpServers": ' });
   const first = truncated.read();
   assert.deepStrictEqual(first.servers, []);
@@ -143,24 +144,33 @@ it("a malformed file is a diagnostic, not a throw", async () => {
   assert.deepStrictEqual(
     EffectArray.map(second.servers, (entry) => entry.name),
     ["good"],
+    "one bad entry does not take the good one with it",
   );
   assert.deepStrictEqual(codes(second), ["mcp.server_invalid"]);
+
+  const shapes = await tempWorkspace({ global: { mcpServers: [] } });
+  const third = shapes.read();
+  assert.deepStrictEqual(third.servers, []);
+  assert.deepStrictEqual(codes(third), ["mcp.config_invalid"]);
+
+  const toggle = await tempWorkspace({ global: { autoEnableCodemode: "yes" } });
+  const fourth = toggle.read();
+  assert.deepStrictEqual(fourth.servers, []);
+  assert.deepStrictEqual(codes(fourth), ["mcp.config_invalid"]);
+  assert.ok(EffectString.includes(fourth.diagnostics[0]!.detail, "autoEnableCodemode"));
+
+  const nullToggle = await tempWorkspace({ global: { autoEnableCodemode: null } });
+  assert.deepStrictEqual(codes(nullToggle.read()), ["mcp.config_invalid"]);
 });
 
-it("a disabled server is kept with enabled false", async () => {
+it("a disabled server is kept with enabled false and writes no diagnostic", async () => {
   const workspace = await tempWorkspace({
     global: { mcpServers: { demo: { command: "node", enabled: false } } },
   });
   const result = workspace.read();
   assert.strictEqual(result.servers.length, 1);
   assert.strictEqual((result.servers[0]!.config as { enabled?: boolean }).enabled, false);
-});
-
-it("a disabled server writes no diagnostic", async () => {
-  const workspace = await tempWorkspace({
-    global: { mcpServers: { demo: { command: "node", enabled: false } } },
-  });
-  assert.deepStrictEqual(workspace.read().diagnostics, []);
+  assert.deepStrictEqual(result.diagnostics, []);
 });
 
 it("two servers that share a namespace are diagnosed", async () => {
@@ -178,77 +188,9 @@ it("two servers that share a namespace are diagnosed", async () => {
   assert.ok(EffectString.includes(detail, "a_b"), detail);
 });
 
-it("an override with an extra key is refused and the global entry stands", async () => {
-  const workspace = await tempWorkspace({
-    global: { mcpServers: { demo: { command: "a" } } },
-    project: { mcpServers: { demo: { enabled: false, headers: { A: "b" } } } },
-    projectTrusted: true,
-  });
-  const result = workspace.read();
-  assert.deepStrictEqual(codes(result), ["mcp.server_invalid"]);
-  const entry = result.servers[0]!;
-  assert.strictEqual((entry.config as { command?: string }).command, "a");
-  assert.notStrictEqual((entry.config as { enabled?: boolean }).enabled, false);
-});
-
-it("a project entry with auth is refused", async () => {
-  const workspace = await tempWorkspace({
-    project: {
-      mcpServers: { docs: { url: "https://example.test/mcp", auth: { provider: "x" } } },
-    },
-    projectTrusted: true,
-  });
-  const result = workspace.read();
-  assert.deepStrictEqual(result.servers, []);
-  assert.deepStrictEqual(codes(result), ["mcp.server_invalid"]);
-  assert.ok(
-    EffectString.includes(result.diagnostics[0]!.detail, "auth"),
-    result.diagnostics[0]!.detail,
-  );
-});
-
-it("a project stdio entry may set auth, which no transport reads", async () => {
-  const workspace = await tempWorkspace({
-    project: { mcpServers: { local: { command: "node", auth: { provider: "x" } } } },
-    projectTrusted: true,
-  });
-  const result = workspace.read();
-  // The host refuses auth only beside `url`; a stdio entry keeps the inert field.
-  assert.deepStrictEqual(codes(result), []);
-  assert.deepStrictEqual(
-    EffectArray.map(result.servers, (entry) => entry.name),
-    ["local"],
-  );
-});
-
-it("a project override without a global server is refused", async () => {
-  const workspace = await tempWorkspace({
-    project: { mcpServers: { demo: { enabled: false } } },
-    projectTrusted: true,
-  });
-  const result = workspace.read();
-  assert.deepStrictEqual(result.servers, []);
-  assert.deepStrictEqual(codes(result), ["mcp.override_without_server"]);
-});
-
-it("a malformed container is a diagnostic", async () => {
-  const shapes = await tempWorkspace({ global: { mcpServers: [] } });
-  const first = shapes.read();
-  assert.deepStrictEqual(first.servers, []);
-  assert.deepStrictEqual(codes(first), ["mcp.config_invalid"]);
-
-  const toggle = await tempWorkspace({ global: { autoEnableCodemode: "yes" } });
-  const second = toggle.read();
-  assert.deepStrictEqual(second.servers, []);
-  assert.deepStrictEqual(codes(second), ["mcp.config_invalid"]);
-  assert.ok(EffectString.includes(second.diagnostics[0]!.detail, "autoEnableCodemode"));
-
-  const nullToggle = await tempWorkspace({ global: { autoEnableCodemode: null } });
-  assert.deepStrictEqual(codes(nullToggle.read()), ["mcp.config_invalid"]);
-});
-
-it("a malformed entry never throws", async () => {
-  const workspace = await tempWorkspace({
+it("a bad entry field is one server_invalid diagnostic and never a throw", async () => {
+  // Every malformed shape is dropped with its own diagnostic.
+  const shapes = await tempWorkspace({
     global: {
       mcpServers: {
         text: "not an object",
@@ -259,65 +201,80 @@ it("a malformed entry never throws", async () => {
       },
     },
   });
-  const result = workspace.read();
+  const readShapes = shapes.read();
   assert.deepStrictEqual(
-    EffectArray.map(result.servers, (entry) => entry.name),
+    EffectArray.map(readShapes.servers, (entry) => entry.name),
     ["good"],
   );
-  assert.deepStrictEqual(codes(result), Array<string>(4).fill("mcp.server_invalid"));
-});
+  assert.deepStrictEqual(codes(readShapes), Array<string>(4).fill("mcp.server_invalid"));
 
-it("a malformed exposure value is refused without throwing", async () => {
-  const workspace = await tempWorkspace({
-    global: {
-      mcpServers: {
-        numberExposure: { command: "node", exposure: 42 },
-        listToolExposure: { command: "node", toolExposure: ["echo"] },
-        mixedToolExposure: { command: "node", toolExposure: { echo: 7, add: null, ok: "direct" } },
-      },
-    },
-  });
-  const result = workspace.read();
-  const byName = new Map(EffectArray.map(result.servers, (entry) => [entry.name, entry.config]));
-  assert.strictEqual(byName.get("numberExposure")?.exposure, "codemode");
-  assert.strictEqual(byName.get("listToolExposure")?.toolExposure, undefined);
-  assert.deepStrictEqual(byName.get("mixedToolExposure")?.toolExposure, { ok: "direct" });
-  assert.ok(
-    EffectArray.every(result.diagnostics, (diagnostic) => diagnostic.code === "mcp.server_invalid"),
-  );
-  // One for the number, one for the array, and one per bad tool value.
-  assert.strictEqual(result.diagnostics.length, 4);
-});
-
-it("a non-string env value is a diagnostic", async () => {
-  const workspace = await tempWorkspace({
+  const env = await tempWorkspace({
     global: { mcpServers: { demo: { command: "node", env: { TOKEN: 5 } } } },
   });
-  const result = workspace.read();
-  assert.deepStrictEqual(result.servers, []);
-  assert.deepStrictEqual(codes(result), ["mcp.server_invalid"]);
-});
+  assert.deepStrictEqual(env.read().servers, []);
+  assert.deepStrictEqual(codes(env.read()), ["mcp.server_invalid"]);
 
-it("a merged override is re-validated", async () => {
-  const workspace = await tempWorkspace({
+  // A merged override is re-validated, so the bad field never reaches the config.
+  const merged = await tempWorkspace({
     global: { mcpServers: { demo: { command: "a" } } },
     project: { mcpServers: { demo: { enabled: "yes" } } },
     projectTrusted: true,
   });
-  const result = workspace.read();
-  assert.deepStrictEqual(codes(result), ["mcp.server_invalid"]);
-  assert.strictEqual(result.servers[0]!.name, "demo");
-  assert.strictEqual((result.servers[0]!.config as { enabled?: unknown }).enabled, undefined);
+  const readMerged = merged.read();
+  assert.deepStrictEqual(codes(readMerged), ["mcp.server_invalid"]);
+  assert.strictEqual(readMerged.servers[0]!.name, "demo");
+  assert.strictEqual((readMerged.servers[0]!.config as { enabled?: unknown }).enabled, undefined);
+
+  // A field only an override may not add is refused and the global entry stands.
+  const extra = await tempWorkspace({
+    global: { mcpServers: { demo: { command: "a" } } },
+    project: { mcpServers: { demo: { enabled: false, headers: { A: "b" } } } },
+    projectTrusted: true,
+  });
+  const readExtra = extra.read();
+  assert.deepStrictEqual(codes(readExtra), ["mcp.server_invalid"]);
+  assert.strictEqual((readExtra.servers[0]!.config as { command?: string }).command, "a");
+  assert.notStrictEqual((readExtra.servers[0]!.config as { enabled?: boolean }).enabled, false);
+
+  // An override with nothing to override is its own diagnostic.
+  const orphan = await tempWorkspace({
+    project: { mcpServers: { demo: { enabled: false } } },
+    projectTrusted: true,
+  });
+  const readOrphan = orphan.read();
+  assert.deepStrictEqual(readOrphan.servers, []);
+  assert.deepStrictEqual(codes(readOrphan), ["mcp.override_without_server"]);
 });
 
-it("a missing mcpServers key is empty", async () => {
-  const workspace = await tempWorkspace({ global: {} });
-  const result = workspace.read();
-  assert.deepStrictEqual(result.servers, []);
-  assert.deepStrictEqual(result.diagnostics, []);
+it("auth is refused beside a url and inert beside a command", async () => {
+  const remote = await tempWorkspace({
+    project: {
+      mcpServers: { docs: { url: "https://example.test/mcp", auth: { provider: "x" } } },
+    },
+    projectTrusted: true,
+  });
+  const refused = remote.read();
+  assert.deepStrictEqual(refused.servers, []);
+  assert.deepStrictEqual(codes(refused), ["mcp.server_invalid"]);
+  assert.ok(
+    EffectString.includes(refused.diagnostics[0]!.detail, "auth"),
+    refused.diagnostics[0]!.detail,
+  );
+
+  // The host refuses auth only beside `url`; a stdio entry keeps the inert field.
+  const local = await tempWorkspace({
+    project: { mcpServers: { local: { command: "node", auth: { provider: "x" } } } },
+    projectTrusted: true,
+  });
+  const kept = local.read();
+  assert.deepStrictEqual(codes(kept), []);
+  assert.deepStrictEqual(
+    EffectArray.map(kept.servers, (entry) => entry.name),
+    ["local"],
+  );
 });
 
-it("an exposure value is normalized", async () => {
+it("an exposure value is normalized and a bad one is refused without throwing", async () => {
   const workspace = await tempWorkspace({
     global: {
       mcpServers: {
@@ -328,6 +285,9 @@ it("an exposure value is normalized", async () => {
           command: "d",
           toolExposure: { echo: "codemode-deferred", add: "hiddenn" },
         },
+        numberExposure: { command: "node", exposure: 42 },
+        listToolExposure: { command: "node", toolExposure: ["echo"] },
+        mixedToolExposure: { command: "node", toolExposure: { echo: 7, add: null, ok: "direct" } },
       },
     },
   });
@@ -337,7 +297,18 @@ it("an exposure value is normalized", async () => {
   assert.strictEqual((byName.get("plain") as { exposure?: string }).exposure, "codemode");
   const tools = byName.get("tools") as { toolExposure?: Record<string, string> };
   assert.deepStrictEqual(tools.toolExposure, { echo: "deferred" });
-  assert.deepStrictEqual(codes(result), ["mcp.server_invalid", "mcp.server_invalid"]);
+
+  // A value the host does not know keeps the default shape and names the field.
+  assert.strictEqual(byName.get("numberExposure")?.exposure, "codemode");
+  assert.strictEqual(byName.get("listToolExposure")?.toolExposure, undefined);
+  assert.deepStrictEqual(byName.get("mixedToolExposure")?.toolExposure, { ok: "direct" });
+
+  // One diagnostic for the number, one for the array, one for the unknown name, and
+  // one per bad tool value.
+  assert.ok(
+    EffectArray.every(result.diagnostics, (diagnostic) => diagnostic.code === "mcp.server_invalid"),
+  );
+  assert.strictEqual(result.diagnostics.length, 6);
   const details = EffectArray.join(
     EffectArray.map(result.diagnostics, (diagnostic) => diagnostic.detail),
     " ",
@@ -345,6 +316,13 @@ it("an exposure value is normalized", async () => {
   assert.ok(EffectString.includes(details, "hiddenn"), details);
   assert.ok(EffectString.includes(details, "toolExposure"), details);
   assert.ok(EffectString.includes(details, "add"), details);
+});
+
+it("a missing mcpServers key is empty", async () => {
+  const workspace = await tempWorkspace({ global: {} });
+  const result = workspace.read();
+  assert.deepStrictEqual(result.servers, []);
+  assert.deepStrictEqual(result.diagnostics, []);
 });
 
 interface FakeClient {

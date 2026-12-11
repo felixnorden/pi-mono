@@ -567,38 +567,14 @@ it("the session status returns the newest 50 runs and counts the rest", async ()
   }
 });
 
-it("an old run document reads with mode single and no parent", async () => {
+it("a version 1 document reads with mode single, and one that recorded a mode keeps it", async () => {
+  // Both v1 shapes migrate through the same path: a run that never recorded a mode
+  // reads as single, and a workflow run keeps the mode and the parent it wrote.
   const runtime = await openView();
   try {
     await runtime.harness.commit(async (tx) => {
-      const doc = await tx.doc(RunDocV1, "run:old", { definition: "scout", lane: "default" });
-      doc.requestedAgent = "scout";
-      const index = await tx.doc(RunIndexDoc);
-      index.runIds.push("run:old");
-    }, BACKGROUND_CONTEXT);
-
-    const view = await runIn(runtime, viewRun("run:old", runtime));
-    assert.strictEqual(view.mode, "single");
-
-    const doc = await runtime.snapshot(RunDoc, "run:old");
-    assert.strictEqual(doc?.mode, "single");
-    assert.strictEqual(doc?.parentRunId, null);
-    assert.strictEqual(doc?.execution, "wait");
-    assert.strictEqual(doc?.maxTurns, null);
-    assert.strictEqual(doc?.resolution, null);
-    assert.strictEqual(doc?.failure, null);
-    assert.strictEqual(doc?.settledTaskId, null);
-    assert.strictEqual(doc?.retryCount, 0);
-    assert.strictEqual(doc?.noticePending, false);
-  } finally {
-    await runtime.close();
-  }
-});
-
-it("a version 1 workflow run keeps its mode and parent", async () => {
-  const runtime = await openView();
-  try {
-    await runtime.harness.commit(async (tx) => {
+      const old = await tx.doc(RunDocV1, "run:old", { definition: "scout", lane: "default" });
+      old.requestedAgent = "scout";
       const parent = await tx.doc(RunDocV1WithMode, "run:wf", {
         definition: "composer",
         lane: "workflow",
@@ -613,12 +589,23 @@ it("a version 1 workflow run keeps its mode and parent", async () => {
       });
       child.requestedAgent = "scout";
       const index = await tx.doc(RunIndexDoc);
-      index.runIds.push("run:wf", "run:wf#1");
+      index.runIds.push("run:old", "run:wf", "run:wf#1");
     }, BACKGROUND_CONTEXT);
 
-    const view = await runIn(runtime, viewRun("run:wf", runtime));
-    assert.strictEqual(view.mode, "workflow");
-    assert.strictEqual(view.children.length, 1);
+    assert.strictEqual((await runIn(runtime, viewRun("run:old", runtime))).mode, "single");
+    const old = await runtime.snapshot(RunDoc, "run:old");
+    assert.strictEqual(old?.parentRunId, null, "no mode recorded keeps no parent");
+    assert.strictEqual(old?.execution, "wait");
+    assert.strictEqual(old?.maxTurns, null);
+    assert.strictEqual(old?.resolution, null);
+    assert.strictEqual(old?.failure, null);
+    assert.strictEqual(old?.settledTaskId, null);
+    assert.strictEqual(old?.retryCount, 0);
+    assert.strictEqual(old?.noticePending, false);
+
+    const parent = await runIn(runtime, viewRun("run:wf", runtime));
+    assert.strictEqual(parent.mode, "workflow");
+    assert.strictEqual(parent.children.length, 1);
     const child = await runtime.snapshot(RunDoc, "run:wf#1");
     assert.strictEqual(child?.parentRunId, "run:wf");
     assert.strictEqual(child?.mode, "single");
@@ -626,44 +613,24 @@ it("a version 1 workflow run keeps its mode and parent", async () => {
     assert.strictEqual(child?.resolution, null);
     assert.strictEqual(child?.retryCount, 0);
     const session = await runIn(runtime, viewSession(runtime));
+    // The group's child stays under its parent, so the session lists two of three rows.
     assert.deepStrictEqual(
       EffectArray.map(session.runs, (run) => run.runId),
-      ["run:wf"],
+      ["run:old", "run:wf"],
     );
   } finally {
     await runtime.close();
   }
 });
 
-it("an older run document reads with the new facts absent", async () => {
+it("an older document reads with the new facts absent and a v3 detached run keeps its notice", async () => {
+  // A v2 document gains the facts its version never wrote, and a v3 document's
+  // settle notice follows its execution: detached owes one, wait does not.
   const runtime = await openView();
   try {
     await runtime.harness.commit(async (tx) => {
-      const doc = await tx.doc(RunDocV2, "run:v2", { definition: "scout", lane: "default" });
-      doc.requestedAgent = "scout";
-      const index = await tx.doc(RunIndexDoc);
-      index.runIds.push("run:v2");
-    }, BACKGROUND_CONTEXT);
-
-    const doc = await runtime.snapshot(RunDoc, "run:v2");
-    assert.strictEqual(doc?.maxTurns, null);
-    assert.strictEqual(doc?.resolution, null);
-    assert.strictEqual(doc?.failure, null);
-    assert.strictEqual(doc?.settledTaskId, null);
-    assert.strictEqual(doc?.retryCount, 0);
-    assert.strictEqual(doc?.execution, "wait");
-    assert.strictEqual(doc?.noticePending, false);
-    const view = await runIn(runtime, viewRun("run:v2", runtime));
-    assert.strictEqual(view.status, "queued");
-  } finally {
-    await runtime.close();
-  }
-});
-
-it("a version 3 detached run keeps its settle notice and a wait run gains none", async () => {
-  const runtime = await openView();
-  try {
-    await runtime.harness.commit(async (tx) => {
+      const v2 = await tx.doc(RunDocV2, "run:v2", { definition: "scout", lane: "default" });
+      v2.requestedAgent = "scout";
       const detached = await tx.doc(RunDocV3, "run:v3-detached", {
         definition: "scout",
         lane: "default",
@@ -676,8 +643,18 @@ it("a version 3 detached run keeps its settle notice and a wait run gains none",
       });
       awaited.requestedAgent = "scout";
       const index = await tx.doc(RunIndexDoc);
-      index.runIds.push("run:v3-detached", "run:v3-wait");
+      index.runIds.push("run:v2", "run:v3-detached", "run:v3-wait");
     }, BACKGROUND_CONTEXT);
+
+    const v2 = await runtime.snapshot(RunDoc, "run:v2");
+    assert.strictEqual(v2?.maxTurns, null);
+    assert.strictEqual(v2?.resolution, null);
+    assert.strictEqual(v2?.failure, null);
+    assert.strictEqual(v2?.settledTaskId, null);
+    assert.strictEqual(v2?.retryCount, 0);
+    assert.strictEqual(v2?.execution, "wait");
+    assert.strictEqual(v2?.noticePending, false);
+    assert.strictEqual((await runIn(runtime, viewRun("run:v2", runtime))).status, "queued");
 
     const detached = await runtime.snapshot(RunDoc, "run:v3-detached");
     assert.strictEqual(detached?.execution, "detached");

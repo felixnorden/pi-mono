@@ -2,7 +2,7 @@
 /* oxlint-disable effecttsgo/strict-effect-provide -- the settle delivery case provides the harness and commit doubles this one test needs, and builds no entry point */
 import { assert, describe, it } from "@effect/vitest";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
-import { Arbitrary, Effect, Match, Option, Redacted, Result, Schema } from "effect";
+import { Arbitrary, Effect, Option, Redacted, Result, Schema } from "effect";
 import { fakeDocRuntime } from "../../test-support/fake-doc-runtime.ts";
 import { applyControl } from "../child/control.ts";
 import { waitForSettle } from "../child/settle.ts";
@@ -98,28 +98,6 @@ const controlSamples: readonly ControlMessage[] = [
   },
 ];
 
-const kindOf = (message: ControlMessage): string =>
-  Match.value(message).pipe(
-    Match.discriminators("kind")({
-      steer: () => "steer",
-      pause: () => "pause",
-      stop: () => "stop",
-      gate: () => "gate",
-      answer: () => "answer",
-      decline: () => "decline",
-      settle: () => "settle",
-    }),
-    Match.exhaustive,
-  );
-
-it("every control message decodes to its own arm", () => {
-  for (const sample of controlSamples) {
-    const decoded = decode(ControlMessage, sample);
-    assert.ok(Result.isSuccess(decoded), `${sample.kind}: ${String(decoded)}`);
-    assert.strictEqual(kindOf(decoded.success), sample.kind);
-  }
-});
-
 const publishedSamples: readonly PublishedRecord[] = [
   { kind: "state", runId: "run-1", sequence: 1, at: 10, status: "running" },
   { kind: "heartbeat", runId: "run-1", sequence: 2, at: 11 },
@@ -155,64 +133,79 @@ const publishedSamples: readonly PublishedRecord[] = [
   },
 ];
 
-it("a published record keeps its kind and sequence, and there are exactly seven kinds", () => {
+const decodedKind = <A extends { readonly kind: string }, I>(
+  schema: Schema.Codec<A, I>,
+  sample: unknown,
+): string | undefined => {
+  const decoded = decode(schema, sample);
+  return Result.isSuccess(decoded) ? decoded.success.kind : undefined;
+};
+
+it("every wire value decodes to its own arm and keeps its optional fields", () => {
+  // The control arms name themselves.
+  for (const sample of controlSamples) {
+    assert.strictEqual(decodedKind(ControlMessage, sample), sample.kind, sample.kind);
+  }
+
+  // Seven record kinds, each keeping its kind and sequence; an unknown kind is refused.
   assert.strictEqual(new Set(publishedSamples.map((sample) => sample.kind)).size, 7);
   for (const sample of publishedSamples) {
     const decoded = decode(PublishedRecord, sample);
     assert.ok(Result.isSuccess(decoded), `${sample.kind}: ${String(decoded)}`);
-    assert.strictEqual(decoded.success.sequence, sample.sequence);
-    assert.strictEqual(decoded.success.kind, sample.kind);
+    assert.strictEqual(decoded.success.sequence, sample.sequence, sample.kind);
+    assert.strictEqual(decoded.success.kind, sample.kind, sample.kind);
   }
   assert.ok(Result.isFailure(decode(PublishedRecord, { kind: "absent" })));
-});
 
-it("a terminal state record carries the run's result or its fault text", () => {
-  const answered = decode(PublishedRecord, {
-    kind: "state",
-    runId: "run-1",
-    sequence: 8,
-    at: 17,
-    status: "answered",
-    outcome: { status: "answered", answer: "hello" },
-  });
-  assert.ok(Result.isSuccess(answered));
-  assert.strictEqual(
-    answered.success.kind === "state" ? answered.success.outcome?.status : undefined,
-    "answered",
-  );
-
-  const failed = decode(PublishedRecord, {
-    kind: "state",
-    runId: "run-1",
-    sequence: 9,
-    at: 18,
-    status: "failed",
-    diagnostic: "the child faulted",
-  });
-  assert.ok(Result.isSuccess(failed));
-  // A live state carries neither field, so an older child still decodes.
-  assert.ok(
-    Result.isSuccess(
-      decode(PublishedRecord, {
+  // A terminal state carries the run's result or its fault text; a live one carries
+  // neither, so an older child still decodes.
+  const terminal: readonly (readonly [string, unknown, string | undefined])[] = [
+    [
+      "answered",
+      {
         kind: "state",
         runId: "run-1",
-        sequence: 10,
-        at: 19,
-        status: "running",
-      }),
-    ),
-  );
-});
+        sequence: 8,
+        at: 17,
+        status: "answered",
+        outcome: { status: "answered", answer: "hello" },
+      },
+      "answered",
+    ],
+    [
+      "failed",
+      {
+        kind: "state",
+        runId: "run-1",
+        sequence: 9,
+        at: 18,
+        status: "failed",
+        diagnostic: "the child faulted",
+      },
+      undefined,
+    ],
+    [
+      "running",
+      { kind: "state", runId: "run-1", sequence: 10, at: 19, status: "running" },
+      undefined,
+    ],
+  ];
+  for (const [name, sample, outcome] of terminal) {
+    const decoded = decode(PublishedRecord, sample);
+    assert.ok(Result.isSuccess(decoded), name);
+    const state = decoded.success.kind === "state" ? decoded.success : undefined;
+    assert.strictEqual(state?.outcome?.status, outcome, name);
+  }
 
-it("a refusal crosses as a value after the transport succeeded", () => {
+  // A refusal crosses as a value after the transport succeeded.
   const refusal = { code: "not_workflow", detail: "only a workflow run may launch" };
-  const decoded = decode(
+  const crossed = decode(
     Schema.Result(Schema.String, Schema.Struct({ code: Schema.String, detail: Schema.String })),
     Result.fail(refusal),
   );
-  assert.ok(Result.isSuccess(decoded), String(decoded));
-  assert.ok(Result.isFailure(decoded.success));
-  assert.deepStrictEqual(decoded.success.failure, refusal);
+  assert.ok(Result.isSuccess(crossed), String(crossed));
+  assert.ok(Result.isFailure(crossed.success));
+  assert.deepStrictEqual(crossed.success.failure, refusal);
 });
 
 describe("every call payload carries the run id and the generation token", () => {

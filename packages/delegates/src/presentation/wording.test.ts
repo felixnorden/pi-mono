@@ -433,46 +433,46 @@ it("a failed turn limit omits the budget clause when the run recorded none", () 
   );
 });
 
-it("a group's turn limit keeps today's line", () => {
-  for (const mode of ["fanout", "review"] as const) {
-    assert.strictEqual(
-      textFor(statusRow({ status: "failed", mode, diagnostic: "turn_limit", failure: null })),
-      "Run r1 failed: turn_limit.",
-    );
-  }
-});
-
-it("another failure reason keeps today's line", () => {
-  assert.strictEqual(
-    textFor(
-      statusRow({
+it("every failed row without a budget clause keeps today's line", () => {
+  // Four shapes reach the same plain line: a group's limit, another reason, a limit
+  // with unresolved names, and a row whose failure fact never landed.
+  const cases = [
+    {
+      name: "a group's turn limit",
+      row: statusRow({ status: "failed", mode: "fanout", diagnostic: "turn_limit", failure: null }),
+      line: "Run r1 failed: turn_limit.",
+    },
+    {
+      name: "a review's turn limit",
+      row: statusRow({ status: "failed", mode: "review", diagnostic: "turn_limit", failure: null }),
+      line: "Run r1 failed: turn_limit.",
+    },
+    {
+      name: "another failure reason",
+      row: statusRow({
         status: "failed",
         diagnostic: "model_error",
         failure: { reason: "model_error", detail: "429" },
       }),
-    ),
-    "Run r1 failed: model_error.",
-  );
-});
-
-it("a turn limit with unresolved names keeps today's line", () => {
-  assert.strictEqual(
-    textFor(
-      statusRow({
+      line: "Run r1 failed: model_error.",
+    },
+    {
+      name: "a turn limit with unresolved names",
+      row: statusRow({
         status: "failed",
         diagnostic: "turn_limit",
         maxTurns: 40,
         missing: ["gone"],
         failure: { reason: "turn_limit", detail: "40 turns" },
       }),
-    ),
-    "Run r1 failed: turn_limit.",
-  );
-});
+      line: "Run r1 failed: turn_limit.",
+    },
+    {
+      name: "a failed run without a failure fact",
+      row: statusRow({ status: "failed", diagnostic: null, failure: null }),
+      line: "Run r1 failed: unknown reason.",
+    },
+  ] as const;
 
-it("a failed run without a failure fact keeps the unknown-reason fallback", () => {
-  assert.strictEqual(
-    textFor(statusRow({ status: "failed", diagnostic: null, failure: null })),
-    "Run r1 failed: unknown reason.",
-  );
+  for (const item of cases) assert.strictEqual(textFor(item.row), item.line, item.name);
 });

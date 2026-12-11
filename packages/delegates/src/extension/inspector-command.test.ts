@@ -374,31 +374,52 @@ it("the mount requests one render per published revision and drops the replay", 
   }
 });
 
-it("a second press deactivates everything once", async () => {
+it("each press toggles: off on the second, back on at revision 1 on the third", async () => {
   const stub = makeStubPi({ mode: "tui" });
   const runtime = await openRuntime();
   const fake = fakeObservations();
-  const views = sequence([liveView()]);
+  const views = sequence([liveView("first"), liveView("second")]);
   try {
     const deps = depsOf(stub, runtime, { observe: fake, view: views.read });
-    await runDelegatesCommand(deps, ctxOf(stub));
-    const reads = views.reads();
-    await runDelegatesCommand(deps, ctxOf(stub));
-
-    assert.strictEqual(stub.widgetCalls.at(-1)?.content, undefined);
-    assert.deepStrictEqual(
+    const markers = () =>
       EffectArray.map(
         markerEntries(stub),
         (entry) => (entry as { data?: { active?: boolean } }).data,
-      ),
-      [{ active: true }, { active: false }],
-    );
+      );
+
+    // The first press turns the inspector on.
+    await runDelegatesCommand(deps, ctxOf(stub));
+    const firstAttaches = fake.attaches.length;
+    assert.ok(firstAttaches > 0);
+    assert.deepStrictEqual(markers(), [{ active: true }]);
+
+    // The second press ends it: the widget goes, every attachment detaches once, and
+    // a later publication does not re-read the view.
+    const reads = views.reads();
+    await runDelegatesCommand(deps, ctxOf(stub));
+    assert.strictEqual(stub.widgetCalls.at(-1)?.content, undefined);
+    assert.deepStrictEqual(markers(), [{ active: true }, { active: false }]);
     assert.strictEqual(new Set(fake.detaches).size, fake.detaches.length);
     assert.deepStrictEqual(fake.attached(), []);
-
     fake.push(RUN_INDEX_ADDRESS);
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.strictEqual(views.reads(), reads);
+    const detachesAfterOff = fake.detaches.length;
+
+    // The third press starts a new activation at revision 1, so the widget reads the
+    // second view and two mounts have served content.
+    await runDelegatesCommand(deps, ctxOf(stub));
+    assert.strictEqual(fake.attaches.length, firstAttaches * 2);
+    assert.strictEqual(fake.detaches.length, detachesAfterOff);
+    assert.deepStrictEqual(markers(), [{ active: true }, { active: false }, { active: true }]);
+    assert.strictEqual(
+      EffectArray.filter(stub.widgetCalls, (call) => call.content !== undefined).length,
+      2,
+    );
+    const component = widgetFactory(stub)(makeStubTui(), plainTheme);
+    const lines = component.render(80);
+    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
+    assert.ok(lines[2]?.includes("second"), String(lines[2]));
   } finally {
     await reset();
     await runtime.close();
@@ -452,36 +473,6 @@ it("a teardown waits for an activation that is still building", async () => {
     assert.strictEqual(fake.detaches.length, fake.attaches.length);
     assert.deepStrictEqual(fake.attached(), []);
     assert.strictEqual(stub.widgetCalls.at(-1)?.content, undefined);
-  } finally {
-    await reset();
-    await runtime.close();
-  }
-});
-
-it("a third press reactivates at revision 1", async () => {
-  const stub = makeStubPi({ mode: "tui" });
-  const runtime = await openRuntime();
-  const fake = fakeObservations();
-  const views = sequence([liveView("first"), liveView("second")]);
-  try {
-    const deps = depsOf(stub, runtime, { observe: fake, view: views.read });
-    await runDelegatesCommand(deps, ctxOf(stub));
-    const firstAttaches = fake.attaches.length;
-    await runDelegatesCommand(deps, ctxOf(stub));
-    const detachesAfterOff = fake.detaches.length;
-
-    await runDelegatesCommand(deps, ctxOf(stub));
-    assert.strictEqual(fake.attaches.length, firstAttaches * 2);
-    assert.strictEqual(fake.detaches.length, detachesAfterOff);
-    assert.strictEqual(
-      EffectArray.filter(stub.widgetCalls, (call) => call.content !== undefined).length,
-      2,
-    );
-
-    const component = widgetFactory(stub)(makeStubTui(), plainTheme);
-    const lines = component.render(80);
-    // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
-    assert.ok(lines[2]?.includes("second"), String(lines[2]));
   } finally {
     await reset();
     await runtime.close();
@@ -1172,29 +1163,6 @@ it("a second verb while one is in flight is dispatched and the last result wins"
     assert.ok(
       !EffectArray.some(lines, (line) => EffectString.includes(line, "approved gate deploy")),
       EffectArray.join(lines, "\n"),
-    );
-  } finally {
-    await reset();
-    await runtime.close();
-  }
-});
-
-it("three toggles append three markers", async () => {
-  const stub = makeStubPi({ mode: "tui" });
-  const runtime = await openRuntime();
-  const fake = fakeObservations();
-  const views = sequence([liveView("one"), liveView("two"), liveView("three")]);
-  try {
-    const deps = depsOf(stub, runtime, { observe: fake, view: views.read });
-    await runDelegatesCommand(deps, ctxOf(stub));
-    await runDelegatesCommand(deps, ctxOf(stub));
-    await runDelegatesCommand(deps, ctxOf(stub));
-    assert.deepStrictEqual(
-      EffectArray.map(
-        markerEntries(stub),
-        (entry) => (entry as { data?: { active?: boolean } }).data,
-      ),
-      [{ active: true }, { active: false }, { active: true }],
     );
   } finally {
     await reset();

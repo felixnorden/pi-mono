@@ -1232,7 +1232,23 @@ it("control names run last when the action is complete but the run is absent", a
 const childAgent = async (runtime: SessionRuntime, childId: number) =>
   runtime.harness.snapshot(AgentDoc, childId as never, BACKGROUND_CONTEXT);
 
-it("resume refuses a budget that does not raise the recorded budget", async () => {
+/**
+ * The resume budget is checked against what the run recorded, in every direction:
+ * an equal budget is refused, the ceiling is named and clamped, a migrated document
+ * falls back to its stored input, no budget keeps the child's document, and a chained
+ * resume takes the budget the previous one wrote. Each case opens its own session
+ * because its ceiling and model behaviour are its subject.
+ */
+it("a resume's budget follows what the run recorded", async () => {
+  await resumeRefusesAnEqualBudget();
+  await resumeNamesTheCeiling();
+  await resumeAboveTheCeilingClamps();
+  await resumeFallsBackToStoredInput();
+  await resumeWithoutABudgetKeepsTheChildDocument();
+  await chainedResumeTakesTheNewBaseline();
+}, 180_000);
+
+const resumeRefusesAnEqualBudget = async (): Promise<void> => {
   const runtime = await openTestSession({
     identity: await identityFor("s-budget"),
     models: new HostModelAdapter(
@@ -1276,9 +1292,9 @@ it("resume refuses a budget that does not raise the recorded budget", async () =
   } finally {
     await runtime.close();
   }
-}, 20_000);
+};
 
-it("a resume that cannot add rounds is refused naming the ceiling", async () => {
+const resumeNamesTheCeiling = async (): Promise<void> => {
   const hold = deferred();
   const runtime = await openTestSession({
     identity: await identityFor("s-ceiling"),
@@ -1329,9 +1345,9 @@ it("a resume that cannot add rounds is refused naming the ceiling", async () => 
   } finally {
     await runtime.close();
   }
-}, 30_000);
+};
 
-it("a resume above the ceiling clamps when the run recorded less than the ceiling", async () => {
+const resumeAboveTheCeilingClamps = async (): Promise<void> => {
   const hold = deferred();
   const runtime = await openTestSession({
     identity: await identityFor("s-clamp"),
@@ -1369,9 +1385,9 @@ it("a resume above the ceiling clamps when the run recorded less than the ceilin
   } finally {
     await runtime.close();
   }
-}, 30_000);
+};
 
-it("a resume falls back to the stored input when the run document recorded no budget", async () => {
+const resumeFallsBackToStoredInput = async (): Promise<void> => {
   const runtime = await openTestSession({
     identity: await identityFor("s-legacy"),
     models: new HostModelAdapter(
@@ -1426,9 +1442,9 @@ it("a resume falls back to the stored input when the run document recorded no bu
   } finally {
     await runtime.close();
   }
-}, 30_000);
+};
 
-it("a resume without a budget leaves the reused child's agent document unchanged", async () => {
+const resumeWithoutABudgetKeepsTheChildDocument = async (): Promise<void> => {
   const hold = deferred();
   const runtime = await openTestSession({
     identity: await identityFor("s-nobudget"),
@@ -1469,9 +1485,9 @@ it("a resume without a budget leaves the reused child's agent document unchanged
   } finally {
     await runtime.close();
   }
-}, 30_000);
+};
 
-it("a chained resume takes its baseline from the budget the previous resume wrote", async () => {
+const chainedResumeTakesTheNewBaseline = async (): Promise<void> => {
   const runtime = await openTestSession({
     identity: await identityFor("s-chained"),
     models: new HostModelAdapter(
@@ -1538,4 +1554,4 @@ it("a chained resume takes its baseline from the budget the previous resume wrot
   } finally {
     await runtime.close();
   }
-}, 40_000);
+};
