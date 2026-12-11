@@ -457,9 +457,9 @@ export class Children extends Context.Service<
             });
             return "unchanged" as const;
           }),
-          evaluateIdle: Effect.fn("Children.evaluateIdleTest")(function* (_runId: string) {
-            return "kept" as const;
-          }),
+          evaluateIdle: Effect.fn("Children.evaluateIdleTest")((_runId: string) =>
+            Effect.succeed("kept" as const),
+          ),
         });
       }),
     );
