@@ -46,7 +46,7 @@ import { createCatalogue, type DefinitionCatalogue } from "./domain/definitions.
 import { ModelSourceService } from "./domain/model-source.ts";
 import type { HostDefaults } from "./domain/orchestration/launch.ts";
 import { SkillsCatalogue, type SkillRoots } from "./domain/skills.ts";
-import type { ViewPort } from "./domain/view.ts";
+import { sessionViewOf, type SessionView, type ViewPort } from "./domain/view.ts";
 import { refusingSandbox } from "./domain/orchestration/workflow-section.ts";
 import type { DelegatesConfig } from "./runtime/config.ts";
 import { ClockService, systemTimers, TimersService, type Timers } from "./runtime/clock.ts";
@@ -598,6 +598,21 @@ export const supervisorControlPlanePath = (config: SupervisorConfig): string =>
   join(config.identity.sessionDir, "delegates-control.sqlite");
 
 /** The directory the per-run stores live in. */
+/**
+ * The refused session's one read: the control plane opened read-only, its rows
+ * as the unchanged session view. The layer is built here, so the extension
+ * never builds one from its own scope.
+ */
+export const readPlaneView = async (path: string): Promise<SessionView> =>
+  Effect.runPromise(
+    ControlPlane.layerReadOnly(path).pipe(
+      Layer.build,
+      Effect.flatMap((built) => Context.get(built, ControlPlane).allRuns().pipe(Effect.orDie)),
+      Effect.map(sessionViewOf),
+      Effect.scoped,
+    ),
+  );
+
 export const supervisorRunStoreDir = (config: SupervisorConfig): string =>
   join(config.identity.sessionDir, "runs");
 

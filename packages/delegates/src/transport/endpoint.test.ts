@@ -7,10 +7,12 @@ import { layerKit } from "../../test-support/layer-kit.ts";
 import { existsPath, join, makeTempDir, writeText } from "../../test-support/platform.ts";
 import { render, sessionPathFor, sweep } from "./endpoint.ts";
 
+// A session id and a generation are file-name components: Pi's id is a uuid and
+// the generation is a pid, so the property constrains them to the same alphabet.
 const pathArbitrary = Arbitrary.schema(
   Schema.Struct({
-    sessionId: Schema.String.check(Schema.isMaxLength(16)),
-    generation: Schema.String.check(Schema.isMaxLength(8)),
+    sessionId: Schema.String.check(Schema.isMaxLength(16), Schema.isPattern(/^[A-Za-z0-9._-]+$/)),
+    generation: Schema.String.check(Schema.isMaxLength(8), Schema.isPattern(/^[A-Za-z0-9._-]+$/)),
   }),
 );
 

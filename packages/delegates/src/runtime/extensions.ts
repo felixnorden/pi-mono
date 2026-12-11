@@ -28,12 +28,6 @@ import {
   type RunResult,
   type RunState,
 } from "../domain/run-records.ts";
-import {
-  createFanoutTask,
-  type FanoutHooks,
-  type FanoutInput,
-  type FanoutState,
-} from "../domain/orchestration/fanout.ts";
 import type { AdmissionHost } from "../domain/orchestration/admission.ts";
 import type { Ref } from "effect";
 import type { HandleAccessor } from "../runtime/handle.ts";
@@ -82,7 +76,6 @@ export interface RunTaskDeps {
 
 export interface DelegatesTasks {
   readonly run: Task<RunInput, RunState, RunResult, Record<never, never>>;
-  readonly fanout: Task<FanoutInput, FanoutState, RunResult, FanoutHooks>;
 }
 
 export interface DelegatesInstallation {
@@ -164,9 +157,9 @@ export const createDelegatesRegistry = (
 };
 
 /**
- * The child's only task install: the run task (and, until the group coordinator
- * lands, the fanout task). The supervisor graph never calls this, so no host
- * path can execute a run.
+ * The child's only task install: the run task. The supervisor graph never calls
+ * this, so no host path can execute a run; a group is the coordinator's, never
+ * a task in one store.
  */
 export const installRunTasks = (registry: Registry, deps: RunTaskDeps): DelegatesTasks => {
   const log = deps.log ?? nullLogSink;
@@ -186,7 +179,6 @@ export const installRunTasks = (registry: Registry, deps: RunTaskDeps): Delegate
     log,
     deps.settle,
   );
-  const fanout = createFanoutTask(deps.admission, run, commitService, deps.settle);
-  registry.install(defineExtension({ name: RUN_TASK_EXTENSION, tasks: [run, fanout] }));
-  return { run, fanout };
+  registry.install(defineExtension({ name: RUN_TASK_EXTENSION, tasks: [run] }));
+  return { run };
 };

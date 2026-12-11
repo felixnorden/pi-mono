@@ -2,16 +2,16 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { AgentDoc, MemoryStorage, type Harness, type Storage } from "@earendil-works/pi-durable";
 import { compile } from "@earendil-works/pi-schema";
 import { assert, it } from "@effect/vitest";
-import { jsonText } from "@ftrdotdev/pi-test-kit";
+
 import { rejects } from "../../test-support/assertions.ts";
 import { makeTempDir } from "../../test-support/platform.ts";
-import { countingRuntime } from "../../test-support/counting-runtime.ts";
 import { stubHostSource, type StubModelSource } from "../../test-support/stub-model-source.ts";
 import { makeStubPi } from "../../test-support/stub-pi.ts";
+import { supervisorHandleFor } from "../../test-support/supervisor-handle.ts";
 import { createCatalogue, defineAgent, type DefinitionCatalogue } from "../domain/definitions.ts";
 import { registerDelegateTools } from "./tools.ts";
-import type { RunView } from "../domain/view.ts";
-import { launch, type HostDefaults } from "../domain/orchestration/launch.ts";
+import { viewOfRow, type ChildView, type RunView } from "../domain/view.ts";
+import { launch, type HostDefaults, type LaunchRequest } from "../domain/orchestration/launch.ts";
 import { RunDoc, RunIndexDoc } from "../domain/run-records.ts";
 import { ToolkitDoc } from "../domain/toolkit.ts";
 import { CODING_EXTENSION, GATE_GUARD_EXTENSION } from "../domain/names.ts";
@@ -19,15 +19,16 @@ import { nullLogSink, type LogFields, type LogLevel, type LogSink } from "../run
 import { HostModelAdapter } from "../runtime/models.ts";
 import { storePathFor, type SessionIdentity, type SessionRuntime } from "../runtime/session.ts";
 import { openTestSession, runIn, type TestSession } from "../../test-support/seams.ts";
-import type { HandleAccessor } from "../runtime/handle.ts";
-import { handleFor } from "../../test-support/session-handle.ts";
+import { RunRouter, type ClaimedRun, type ControlVerb } from "../runtime/router.ts";
+import { ControlPlane } from "../control/plane.ts";
+import type { RunRow } from "../control/schema.ts";
 import {
   Array as EffectArray,
   Effect,
-  Ref,
   Record as EffectRecord,
   String as EffectString,
   Option,
+  Result,
 } from "effect";
 
 const host: HostDefaults = {
@@ -79,10 +80,111 @@ const depsFor = (runtime: SessionRuntime, waitMs = 5_000) => ({
 const childAgent = (harness: Harness, childId: number) =>
   harness.snapshot(AgentDoc, childId as never, BACKGROUND_CONTEXT);
 
-const registeredTools = (runtime: SessionRuntime, definitions = createCatalogue()) => {
+/** A view literal: the row projections fill only a few fields, so a render test states the rest. */
+const runView = (overrides: Partial<RunView> = {}): RunView => ({
+  runId: "run:1",
+  definition: "scout",
+  mode: "single",
+  lane: "default",
+  conversationId: null,
+  taskId: null,
+  status: "answered",
+  answer: "done",
+  durationMs: null,
+  children: [],
+  missing: [],
+  gates: [],
+  requests: [],
+  diagnostic: null,
+  execution: "wait",
+  maxTurns: null,
+  failure: null,
+  ...overrides,
+});
+
+const childView = (overrides: Partial<ChildView> = {}): ChildView => ({
+  child: 0,
+  runId: "run:1:child:0",
+  conversationId: null,
+  taskId: null,
+  agent: "scout",
+  status: "answered",
+  answer: null,
+  durationMs: null,
+  maxTurns: null,
+  failure: null,
+  ...overrides,
+});
+
+const claimed = (runId: string): ClaimedRun => ({
+  runId,
+  storePath: `/tmp/${runId}.sqlite`,
+  lockPath: `/tmp/${runId}.sqlite.lock`,
+  generation: `${runId}-1`,
+});
+
+type RouterCall =
+  | { readonly kind: "claim" }
+  | { readonly kind: "read"; readonly runId: string }
+  | { readonly kind: "act"; readonly runId: string; readonly verb: ControlVerb["kind"] };
+
+interface RouterScript {
+  readonly claim?: RunRouter["Service"]["claim"];
+  readonly read?: RunRouter["Service"]["read"];
+  readonly act?: RunRouter["Service"]["act"];
+}
+
+/** A router double that records every crossing, so a read can be shown to touch no child. */
+const recordingRouter = (script: RouterScript = {}) => {
+  const calls: RouterCall[] = [];
+  const service: RunRouter["Service"] = {
+    claim: (request, host) => {
+      calls.push({ kind: "claim" });
+      return script.claim === undefined
+        ? Effect.succeed(Result.fail({ code: "test", detail: "no claim scripted" }))
+        : script.claim(request, host);
+    },
+    read: (runId) => {
+      calls.push({ kind: "read", runId });
+      return script.read === undefined ? Effect.succeedNone : script.read(runId);
+    },
+    act: (runId, verb) => {
+      calls.push({ kind: "act", runId, verb: verb.kind });
+      return script.act === undefined
+        ? Effect.succeed(Result.succeed({ controlId: 1, kind: verb.kind }))
+        : script.act(runId, verb);
+    },
+  };
+  return { service, calls };
+};
+
+/** One supervisor handle over the scripted router; the caller closes it. */
+const registerWithRouter = (
+  router: RunRouter["Service"],
+  options: {
+    readonly catalogue?: DefinitionCatalogue;
+    readonly onRunCreated?: Parameters<typeof registerDelegateTools>[1]["onRunCreated"];
+    readonly log?: () => LogSink;
+    readonly launchWaitMs?: () => number;
+  } = {},
+) => {
+  const stub = makeStubPi({ settings: { packages: [] } });
+  const handle = supervisorHandleFor({ router });
+  registerDelegateTools(stub.api, {
+    supervisor: () => handle,
+    catalogue: options.catalogue ?? createCatalogue(),
+    host,
+    launchWaitMs: options.launchWaitMs ?? (() => 0),
+    log: options.log ?? (() => nullLogSink),
+    ...(options.onRunCreated === undefined ? {} : { onRunCreated: options.onRunCreated }),
+  });
+  return { stub, handle };
+};
+
+const registeredTools = (_runtime?: SessionRuntime, definitions = createCatalogue()) => {
   const stub = makeStubPi({ settings: { packages: [] } });
   registerDelegateTools(stub.api, {
-    session: Ref.makeUnsafe<HandleAccessor | undefined>(handleFor(runtime)),
+    supervisor: () => undefined,
     catalogue: definitions,
     host,
     launchWaitMs: () => 5_000,
@@ -90,54 +192,6 @@ const registeredTools = (runtime: SessionRuntime, definitions = createCatalogue(
   });
   return stub;
 };
-
-it("delegate_launch accepts a workflow request", async () => {
-  const composer = defineAgent({
-    name: "composer",
-    role: "Workflow composer",
-    prompt: { role: "You compose workflows." },
-    tools: ["read"],
-    extensions: [CODING_EXTENSION],
-    approval: { gates: [] },
-    codemode: "runs",
-  });
-  const source = stubHostSource({
-    respond: ({ systemPrompt, messages }) => {
-      if (!EffectString.includes(systemPrompt, "verbatim")) return { text: "child" };
-      const answered = EffectArray.some(messages, (message) => message.role === "toolResult");
-      return answered
-        ? { text: "42" }
-        : { toolCall: { name: "codemode", arguments: { code: "return 6 * 7" } } };
-    },
-  });
-  const runtime = await open({ source, catalogue: createCatalogue([composer]) });
-  try {
-    const stub = registeredTools(runtime, createCatalogue([composer]));
-    const tool = stub.registrations.toolDefinitions.get("delegate_launch") as {
-      parameters: object;
-      execute: (
-        id: string,
-        params: unknown,
-        signal: undefined,
-        onUpdate: undefined,
-        ctx: unknown,
-      ) => Promise<{
-        content: readonly { readonly text: string }[];
-        details?: { readonly run?: { readonly mode: string } };
-      }>;
-    };
-    const validator = compile(tool.parameters);
-    const request = {
-      request: { kind: "workflow", agent: "composer", script: "return 6 * 7" },
-    };
-    assert.strictEqual(validator.check(request), true);
-    const result = await tool.execute("", request, undefined, undefined, stub.context);
-    assert.strictEqual(result.content[0]?.text, "42");
-    assert.strictEqual(result.details?.run?.mode, "workflow");
-  } finally {
-    await runtime.close();
-  }
-}, 30_000);
 
 /** Every `maxTurns` description the schema carries, wherever a request shape nests it. */
 const maxTurnsDescriptions = (value: unknown, found: string[] = []): string[] => {
@@ -265,83 +319,6 @@ it("the control resume action admits an optional budget", async () => {
   }
 });
 
-it("a turn-limit run resumed through the tools raises the child budget, keeps the conversation and continues on it", async () => {
-  const transcripts: { readonly callNumber: number; readonly roles: readonly string[] }[] = [];
-  const source = stubHostSource({
-    respond: ({ callNumber, messages }) => {
-      transcripts.push({ callNumber, roles: EffectArray.map(messages, (message) => message.role) });
-      return callNumber <= 3
-        ? { toolCall: { name: "read", arguments: { path: `f${callNumber}` } } }
-        : { text: "resumed and done" };
-    },
-  });
-  const runtime = await open({ source });
-  try {
-    const stub = registeredTools(runtime);
-    type ToolHandle = {
-      execute: (
-        id: string,
-        params: unknown,
-        signal: undefined,
-        onUpdate: undefined,
-        ctx: unknown,
-      ) => Promise<{ details?: { readonly run?: RunView } }>;
-    };
-    const launchTool = stub.registrations.toolDefinitions.get("delegate_launch") as ToolHandle;
-    const controlTool = stub.registrations.toolDefinitions.get("delegate_control") as ToolHandle;
-
-    const launched = await launchTool.execute(
-      "",
-      { request: { kind: "single", agent: "scout", task: "look", maxTurns: 1 } },
-      undefined,
-      undefined,
-      stub.context,
-    );
-    const runId = launched.details?.run?.runId;
-    assert.ok(runId !== undefined, "the launch returned a run id");
-    const before = await runtime.snapshot(RunDoc, runId);
-    const childId = before?.childConversationId;
-    assert.ok(childId !== null && childId !== undefined, "the launch bound a child conversation");
-    assert.strictEqual(launched.details?.run?.status, "failed");
-    assert.deepStrictEqual(before?.failure, { reason: "turn_limit", detail: "1 turn" });
-    assert.strictEqual(before?.maxTurns, 1);
-    assert.strictEqual((await childAgent(runtime.harness, childId))?.maxTurns, 1);
-
-    const resumed = await controlTool.execute(
-      "",
-      { action: "resume", run: runId, maxTurns: 5 },
-      undefined,
-      undefined,
-      stub.context,
-    );
-    const view = resumed.details?.run;
-    assert.strictEqual(view?.status, "answered");
-    assert.strictEqual(view?.answer, "resumed and done");
-    assert.strictEqual(view?.maxTurns, 5);
-    const after = await runtime.snapshot(RunDoc, runId);
-    assert.strictEqual(after?.childConversationId, childId);
-    assert.strictEqual((await childAgent(runtime.harness, childId))?.maxTurns, 5);
-
-    // The resumed attempt continues the conversation: generation 2 receives the
-    // tool result the failed attempt produced; generation 1 received none.
-    assert.strictEqual(
-      Option.getOrUndefined(
-        EffectArray.findFirst(transcripts, (entry) => entry.callNumber === 1),
-      )?.roles.includes("toolResult"),
-      false,
-    );
-    assert.strictEqual(
-      Option.getOrUndefined(
-        EffectArray.findFirst(transcripts, (entry) => entry.callNumber === 2),
-      )?.roles.includes("toolResult"),
-      true,
-    );
-    assert.strictEqual(source.calls.length, 4, "four rounds ran under the raised budget");
-  } finally {
-    await runtime.close();
-  }
-}, 30_000);
-
 it("the control card reads a decline or refusal line instead of a launch placeholder", async () => {
   const runtime = await open();
   try {
@@ -404,9 +381,13 @@ it("the control card reads a decline or refusal line instead of a launch placeho
 });
 
 it("a refused control returns one error row and the status still reads", async () => {
-  const runtime = await open({ text: "done" });
+  const router = recordingRouter({
+    act: () =>
+      Effect.succeed(Result.fail({ code: "not_found", detail: "Run r-1 is not in the plane." })),
+    read: () => Effect.succeedNone,
+  });
+  const { stub, handle } = registerWithRouter(router.service);
   try {
-    const stub = registeredTools(runtime);
     const controlTool = stub.registrations.toolDefinitions.get("delegate_control") as {
       execute: (
         id: string,
@@ -418,14 +399,14 @@ it("a refused control returns one error row and the status still reads", async (
     };
     const result = await controlTool.execute(
       "",
-      { action: "steer", run: "r-1" },
+      { action: "steer", run: "r-1", message: "go" },
       undefined,
       undefined,
       stub.context,
     );
     assert.strictEqual(result.content.length, 1);
-    assert.match(result.content[0]?.text ?? "", /steer/);
-    assert.match(result.content[0]?.text ?? "", /message/);
+    assert.match(result.content[0]?.text ?? "", /r-1/);
+    assert.match(result.content[0]?.text ?? "", /not in the plane/);
 
     const statusTool = stub.registrations.toolDefinitions.get("delegate_status") as {
       execute: (
@@ -440,69 +421,82 @@ it("a refused control returns one error row and the status still reads", async (
     assert.strictEqual(status.content.length, 1);
     // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
     assert.ok(!(status.content[0]?.text ?? "").includes("Session failed"));
+    assert.deepStrictEqual(router.calls, [{ kind: "act", runId: "r-1", verb: "steer" }]);
   } finally {
-    await runtime.close();
+    await handle.close();
   }
 });
 
-it("status prints the answer of an answered single run", async () => {
-  const runtime = await open({ text: "done" });
+it("a launch answers the child's reply when the child settles", async () => {
+  const row: RunRow = {
+    runId: "run:hello",
+    lane: "default",
+    definition: "scout",
+    mode: "single",
+    execution: "wait",
+    status: "answered",
+    feedCursor: 1,
+    appliedControl: 0,
+    createdAt: 1,
+    updatedAt: 2,
+    terminalAt: 2,
+    answer: "hello",
+  };
+  const router = recordingRouter({
+    claim: () => Effect.succeed(Result.succeed(claimed(row.runId))),
+    read: () => Effect.succeedSome(viewOfRow(row)),
+  });
+  const { stub, handle } = registerWithRouter(router.service);
   try {
-    const result = await runIn(
-      runtime,
-      launch({ kind: "single", agent: "scout", task: "look around" }, depsFor(runtime)),
+    await Effect.runPromise(
+      handle.run(Effect.flatMap(ControlPlane, (plane) => plane.upsertRun(row))),
     );
-    const stub = registeredTools(runtime);
-    const statusTool = stub.registrations.toolDefinitions.get("delegate_status") as {
+    const tool = stub.registrations.toolDefinitions.get("delegate_launch") as {
       execute: (
         id: string,
         params: unknown,
         signal: undefined,
         onUpdate: undefined,
         ctx: unknown,
-      ) => Promise<{ content: readonly { readonly text: string }[] }>;
+      ) => Promise<{
+        content: readonly { readonly text: string }[];
+        details?: { readonly run?: { readonly runId: string } };
+      }>;
     };
-    const status = await statusTool.execute(
+    const result = await tool.execute(
       "",
-      { run: result.view.runId },
+      { request: { kind: "single", agent: "scout", task: "look" } },
       undefined,
       undefined,
       stub.context,
     );
-    assert.ok(
-      // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
-      (status.content[0]?.text ?? "").includes(
-        `${result.view.runId} scout · answered · turns 120: done`,
-      ),
-      status.content[0]?.text ?? "",
+    assert.strictEqual(result.content[0]?.text, "hello");
+    assert.strictEqual(result.details?.run?.runId, row.runId);
+    assert.deepStrictEqual(
+      EffectArray.map(router.calls, (call) => call.kind),
+      ["claim", "read"],
     );
   } finally {
-    await runtime.close();
+    await handle.close();
   }
 });
 
-it("status for a single run prints no lane line", async () => {
-  const runtime = await open({ text: "done" });
+it("a status read contacts no child when the run is paused", async () => {
+  const row: RunRow = {
+    runId: "run:paused",
+    lane: "default",
+    definition: "scout",
+    mode: "single",
+    execution: "wait",
+    status: "parked",
+    feedCursor: 1,
+    appliedControl: 0,
+    createdAt: 1,
+    updatedAt: 2,
+  };
+  const router = recordingRouter({ read: () => Effect.succeedSome(viewOfRow(row)) });
+  const { stub, handle } = registerWithRouter(router.service);
   try {
-    await runIn(
-      runtime,
-      launch({ kind: "single", agent: "scout", task: "look around" }, depsFor(runtime)),
-    );
-    const fanout = await runIn(
-      runtime,
-      launch(
-        {
-          kind: "fanout",
-          lane: "review",
-          agents: [
-            { agent: "scout", task: "first" },
-            { agent: "scout", task: "second" },
-          ],
-        },
-        depsFor(runtime),
-      ),
-    );
-    const stub = registeredTools(runtime);
     const statusTool = stub.registrations.toolDefinitions.get("delegate_status") as {
       execute: (
         id: string,
@@ -514,7 +508,87 @@ it("status for a single run prints no lane line", async () => {
     };
     const status = await statusTool.execute(
       "",
-      { run: fanout.view.runId },
+      { run: row.runId },
+      undefined,
+      undefined,
+      stub.context,
+    );
+    const text = status.content[0]?.text ?? "";
+    assert.ok(EffectString.includes(text, `${row.runId} scout · waiting`), text);
+    assert.deepStrictEqual(router.calls, [{ kind: "read", runId: row.runId }]);
+  } finally {
+    await handle.close();
+  }
+});
+
+it("status prints the answer of an answered single run", async () => {
+  const row: RunRow = {
+    runId: "run:answered",
+    lane: "default",
+    definition: "scout",
+    mode: "single",
+    execution: "wait",
+    status: "answered",
+    feedCursor: 1,
+    appliedControl: 0,
+    createdAt: 1,
+    updatedAt: 2,
+    terminalAt: 2,
+    answer: "done",
+  };
+  const router = recordingRouter({ read: () => Effect.succeedSome(viewOfRow(row)) });
+  const { stub, handle } = registerWithRouter(router.service);
+  try {
+    const statusTool = stub.registrations.toolDefinitions.get("delegate_status") as {
+      execute: (
+        id: string,
+        params: unknown,
+        signal: undefined,
+        onUpdate: undefined,
+        ctx: unknown,
+      ) => Promise<{ content: readonly { readonly text: string }[] }>;
+    };
+    const status = await statusTool.execute(
+      "",
+      { run: row.runId },
+      undefined,
+      undefined,
+      stub.context,
+    );
+    const text = status.content[0]?.text ?? "";
+    assert.ok(EffectString.includes(text, `${row.runId} scout · answered: done`), text);
+  } finally {
+    await handle.close();
+  }
+});
+
+it("status for a single run prints no lane line", async () => {
+  const view = runView({
+    runId: "run:fanout",
+    mode: "fanout",
+    lane: "review",
+    status: "waiting",
+    answer: null,
+    children: [
+      childView({ child: 0, runId: "run:fanout:child:0", status: "waiting" }),
+      childView({ child: 1, runId: "run:fanout:child:1", status: "waiting" }),
+    ],
+  });
+  const router = recordingRouter({ read: () => Effect.succeedSome(view) });
+  const { stub, handle } = registerWithRouter(router.service);
+  try {
+    const statusTool = stub.registrations.toolDefinitions.get("delegate_status") as {
+      execute: (
+        id: string,
+        params: unknown,
+        signal: undefined,
+        onUpdate: undefined,
+        ctx: unknown,
+      ) => Promise<{ content: readonly { readonly text: string }[] }>;
+    };
+    const status = await statusTool.execute(
+      "",
+      { run: view.runId },
       undefined,
       undefined,
       stub.context,
@@ -523,7 +597,7 @@ it("status for a single run prints no lane line", async () => {
     assert.ok(!/running \d+, queued/.test(text), text);
     assert.ok(!EffectString.includes(text, "review:"), text);
   } finally {
-    await runtime.close();
+    await handle.close();
   }
 });
 
@@ -582,16 +656,16 @@ it("an unknown definition name fails and lists the valid names", async () => {
 });
 
 it("delegate_launch accepts an inline definition", async () => {
-  const runtime = await open({ text: "inline answer" });
+  const seen: LaunchRequest[] = [];
+  const router = recordingRouter({
+    claim: (request) => {
+      seen.push(request);
+      return Effect.succeed(Result.succeed(claimed("run:inline")));
+    },
+    read: () => Effect.succeedSome(runView({ runId: "run:inline", answer: "inline answer" })),
+  });
+  const { stub, handle } = registerWithRouter(router.service);
   try {
-    const stub = makeStubPi({ settings: { packages: [] } });
-    registerDelegateTools(stub.api, {
-      session: Ref.makeUnsafe<HandleAccessor | undefined>(handleFor(runtime)),
-      catalogue: createCatalogue(),
-      host,
-      launchWaitMs: () => 5_000,
-      log: () => nullLogSink,
-    });
     const tool = stub.registrations.toolDefinitions.get("delegate_launch") as {
       execute: (
         id: string,
@@ -621,26 +695,32 @@ it("delegate_launch accepts an inline definition", async () => {
       stub.context,
     );
     assert.strictEqual(result.content[0]?.text, "inline answer");
+    const request = seen[0];
+    assert.ok(request !== undefined);
+    assert.strictEqual(request.kind, "single");
+    if (request.kind === "single") assert.strictEqual(request.definition?.name, "nomad");
   } finally {
-    await runtime.close();
+    await handle.close();
   }
 });
 
 it("delegate_launch calls the inspector hook only after a run is committed", async () => {
-  const runtime = await open({ text: "ok" });
+  const seen: unknown[] = [];
+  const router = recordingRouter({
+    claim: (request) =>
+      Effect.succeed(
+        request.kind === "single" && request.agent === "nope"
+          ? Result.fail({ code: "definition", detail: 'Definition "nope" not found.' })
+          : Result.succeed(claimed("run:ok")),
+      ),
+    read: () => Effect.succeedSome(runView({ runId: "run:ok", answer: "ok" })),
+  });
+  const { stub, handle } = registerWithRouter(router.service, {
+    onRunCreated: (ctx) => {
+      seen.push(ctx);
+    },
+  });
   try {
-    const seen: unknown[] = [];
-    const stub = makeStubPi({ settings: { packages: [] } });
-    registerDelegateTools(stub.api, {
-      session: Ref.makeUnsafe<HandleAccessor | undefined>(handleFor(runtime)),
-      catalogue: createCatalogue(),
-      host,
-      launchWaitMs: () => 5_000,
-      log: () => nullLogSink,
-      onRunCreated: (ctx) => {
-        seen.push(ctx);
-      },
-    });
     const tool = stub.registrations.toolDefinitions.get("delegate_launch") as {
       execute: (
         id: string,
@@ -671,7 +751,7 @@ it("delegate_launch calls the inspector hook only after a run is committed", asy
     assert.match(refused.content[0]?.text ?? "", /not found/);
     assert.strictEqual(seen.length, 1);
   } finally {
-    await runtime.close();
+    await handle.close();
   }
 });
 
@@ -719,17 +799,17 @@ it("an inline definition tolerates unknown fields and names owner fields", async
   }
 });
 
-it("an inline definition drops unknown fields before the request identity", async () => {
-  const runtime = await open({ hang: true });
+it("an inline definition drops unknown fields before the claim", async () => {
+  const seen: LaunchRequest[] = [];
+  const router = recordingRouter({
+    claim: (request) => {
+      seen.push(request);
+      return Effect.succeed(Result.succeed(claimed("run:strip")));
+    },
+    read: () => Effect.succeedSome(runView({ runId: "run:strip", answer: "ok" })),
+  });
+  const { stub, handle } = registerWithRouter(router.service);
   try {
-    const stub = makeStubPi({ settings: { packages: [] } });
-    registerDelegateTools(stub.api, {
-      session: Ref.makeUnsafe<HandleAccessor | undefined>(handleFor(runtime)),
-      catalogue: createCatalogue(),
-      host,
-      launchWaitMs: () => 50,
-      log: () => nullLogSink,
-    });
     const tool = stub.registrations.toolDefinitions.get("delegate_launch") as {
       execute: (
         id: string,
@@ -737,10 +817,7 @@ it("an inline definition drops unknown fields before the request identity", asyn
         signal: undefined,
         onUpdate: undefined,
         ctx: unknown,
-      ) => Promise<{
-        content: readonly { readonly text: string }[];
-        details?: { readonly run?: { readonly runId: string } };
-      }>;
+      ) => Promise<{ details?: { readonly run?: { readonly runId: string } } }>;
     };
     const definition = {
       name: "nomad",
@@ -758,13 +835,19 @@ it("an inline definition drops unknown fields before the request identity", asyn
       );
     const first = await launchOnce({ ...definition, extra: true });
     const second = await launchOnce(definition);
-    assert.ok(first.details?.run?.runId);
-    assert.ok(second.details?.run?.runId);
-    assert.strictEqual(first.details?.run?.runId, second.details?.run?.runId);
-    const index = await runtime.snapshot(RunIndexDoc);
-    assert.strictEqual(index?.runIds.length, 1);
+    assert.strictEqual(first.details?.run?.runId, "run:strip");
+    assert.strictEqual(second.details?.run?.runId, "run:strip");
+    assert.strictEqual(seen.length, 2);
+    for (const request of seen) {
+      assert.strictEqual(request.kind, "single");
+      if (request.kind === "single") {
+        const value = request.definition as Record<string, unknown> | undefined;
+        assert.ok(value !== undefined);
+        assert.ok(!("extra" in value));
+      }
+    }
   } finally {
-    await runtime.close();
+    await handle.close();
   }
 });
 
@@ -1013,7 +1096,7 @@ it("each delegate tool logs its name and the error", async () => {
   const { sink, entries } = recordingSink();
   const stub = makeStubPi({ settings: { packages: [] } });
   registerDelegateTools(stub.api, {
-    session: Ref.makeUnsafe<HandleAccessor | undefined>(undefined),
+    supervisor: () => undefined,
     catalogue: createCatalogue(),
     host,
     launchWaitMs: () => 5_000,
@@ -1064,7 +1147,7 @@ it("malformed tool arguments are refused and logged", async () => {
   try {
     const stub = makeStubPi({ settings: { packages: [] } });
     registerDelegateTools(stub.api, {
-      session: Ref.makeUnsafe<HandleAccessor | undefined>(handleFor(runtime)),
+      supervisor: () => undefined,
       catalogue: createCatalogue(),
       host,
       launchWaitMs: () => 5_000,
@@ -1107,8 +1190,7 @@ it("malformed tool arguments are refused and logged", async () => {
   }
 });
 
-const runStatus = async (runtime: SessionRuntime, params: unknown) => {
-  const stub = registeredTools(runtime);
+const runStatus = async (stub: ReturnType<typeof makeStubPi>, params: unknown) => {
   const tool = stub.registrations.toolDefinitions.get("delegate_status") as {
     execute: (
       id: string,
@@ -1125,68 +1207,37 @@ const runStatus = async (runtime: SessionRuntime, params: unknown) => {
 };
 
 it("status reads only the requested run", async () => {
-  const runtime = await open({ text: "done" });
+  const views = new Map([
+    ["run:first", runView({ runId: "run:first", taskId: 1 })],
+    ["run:target", runView({ runId: "run:target", taskId: 2 })],
+    ["run:third", runView({ runId: "run:third", taskId: 3 })],
+  ]);
+  const router = recordingRouter({
+    read: (runId) => {
+      const view = views.get(runId);
+      return Effect.succeed(view === undefined ? Option.none() : Option.some(view));
+    },
+  });
+  const { stub, handle } = registerWithRouter(router.service);
   try {
-    const first = await runIn(
-      runtime,
-      launch({ kind: "single", agent: "scout", task: "first" }, depsFor(runtime)),
-    );
-    const target = await runIn(
-      runtime,
-      launch({ kind: "single", agent: "scout", task: "second" }, depsFor(runtime)),
-    );
-    const third = await runIn(
-      runtime,
-      launch({ kind: "single", agent: "scout", task: "third" }, depsFor(runtime)),
-    );
-
-    const counted = countingRuntime(runtime);
-    const status = await runStatus(counted.runtime, { run: target.view.runId });
+    const status = await runStatus(stub, { run: "run:target" });
     const text = status.content[0]?.text ?? "";
-    assert.ok(
-      EffectString.includes(text, `${target.view.runId} scout · answered · turns 120: done`),
-      text,
-    );
-    for (const other of [first.view.runId, third.view.runId]) {
-      assert.strictEqual(counted.count("delegates.run", other), 0, other);
-    }
+    assert.ok(EffectString.includes(text, "run:target scout · answered: done"), text);
+    assert.deepStrictEqual(router.calls, [{ kind: "read", runId: "run:target" }]);
   } finally {
-    await runtime.close();
-  }
-});
-
-it("status shows the run's reviews without reading other reviews", async () => {
-  const runtime = await open({ text: '{"disposition":"accepted"}' });
-  try {
-    const reviewers = [{ agent: "reviewer" }, { agent: "reviewer" }];
-    const first = await runIn(
-      runtime,
-      launch({ kind: "review", task: "first", reviewers }, depsFor(runtime, 20_000)),
-    );
-    const second = await runIn(
-      runtime,
-      launch({ kind: "review", task: "second", reviewers }, depsFor(runtime, 20_000)),
-    );
-
-    const counted = countingRuntime(runtime);
-    const status = await runStatus(counted.runtime, { run: first.view.runId });
-    const text = status.content[0]?.text ?? "";
-    assert.ok(EffectString.includes(text, "reviewer 0"), text);
-    assert.ok(EffectString.includes(text, "reviewer 1"), text);
-    assert.strictEqual(counted.count("delegates.review", second.view.runId), 0);
-  } finally {
-    await runtime.close();
+    await handle.close();
   }
 });
 
 it("status for an unknown run returns not found", async () => {
-  const runtime = await open();
+  const router = recordingRouter({ read: () => Effect.succeedNone });
+  const { stub, handle } = registerWithRouter(router.service);
   try {
-    const missing = await runStatus(runtime, { run: "run:missing" });
+    const missing = await runStatus(stub, { run: "run:missing" });
     assert.strictEqual(missing.content[0]?.text, "Run run:missing not found.");
     assert.deepStrictEqual(missing.details?.runs, []);
   } finally {
-    await runtime.close();
+    await handle.close();
   }
 });
 
@@ -1233,17 +1284,25 @@ it("the launch card prints the run mode in both forms", async () => {
   }
 });
 
-it("a tool call registered before a swap runs in the new session", async () => {
-  const first = await open();
-  const second = await open({ identity: await identityFor("s-2") });
+it("a tool call registered before a swap runs in the new supervisor", async () => {
+  const first = recordingRouter({
+    claim: () => Effect.succeed(Result.succeed(claimed("run:first"))),
+    read: () => Effect.succeedSome(runView({ runId: "run:first" })),
+  });
+  const second = recordingRouter({
+    claim: () => Effect.succeed(Result.succeed(claimed("run:second"))),
+    read: () => Effect.succeedSome(runView({ runId: "run:second" })),
+  });
+  const firstHandle = supervisorHandleFor({ router: first.service });
+  const secondHandle = supervisorHandleFor({ router: second.service });
   try {
     const stub = makeStubPi({ settings: { packages: [] } });
-    const current = Ref.makeUnsafe<HandleAccessor | undefined>(handleFor(first));
+    let current = firstHandle;
     registerDelegateTools(stub.api, {
-      session: current,
+      supervisor: () => current,
       catalogue: createCatalogue(),
       host,
-      launchWaitMs: () => 5_000,
+      launchWaitMs: () => 0,
       log: () => nullLogSink,
     });
     const tool = stub.registrations.toolDefinitions.get("delegate_launch") as {
@@ -1256,9 +1315,9 @@ it("a tool call registered before a swap runs in the new session", async () => {
       ) => Promise<{ details?: { readonly run?: { readonly runId: string } } }>;
     };
 
-    // The registration stays; only the Ref moves to the replacement session.
+    // The registration stays; only the accessor moves to the replacement supervisor.
     const registered = tool.execute.bind(tool);
-    await Effect.runPromise(Ref.set(current, handleFor(second)));
+    current = secondHandle;
     const result = await registered(
       "",
       { request: { kind: "single", agent: "scout", task: "look around" } },
@@ -1267,70 +1326,49 @@ it("a tool call registered before a swap runs in the new session", async () => {
       stub.context,
     );
 
-    const runId = result.details?.run?.runId;
-    assert.ok(runId !== undefined && runId.length > 0, jsonText(result));
-    assert.ok((await second.snapshot(RunDoc, runId)) !== undefined);
-    assert.strictEqual(await first.snapshot(RunDoc, runId), undefined);
+    assert.strictEqual(result.details?.run?.runId, "run:second");
+    assert.deepStrictEqual(first.calls, []);
+    assert.deepStrictEqual(
+      EffectArray.map(second.calls, (call) => call.kind),
+      ["claim", "read"],
+    );
   } finally {
-    await first.close();
-    await second.close();
+    await firstHandle.close();
+    await secondHandle.close();
   }
 }, 20_000);
 
 it("status prints the detail after the reason on the run and child lines", async () => {
-  const { sink, entries } = recordingSink();
-  const runtime = await open({
-    text: "ok",
-    failAt: [2],
-    failMessage: "invalid request: unknown field",
-    log: sink,
+  const view = runView({
+    runId: "run:fanout",
+    mode: "fanout",
+    lane: "review",
+    status: "failed",
+    answer: null,
+    children: [
+      childView({ child: 0, runId: "run:fanout:child:0" }),
+      childView({
+        child: 1,
+        runId: "run:fanout:child:1",
+        status: "failed",
+        failure: { reason: "model_error", detail: "invalid request: unknown field" },
+      }),
+    ],
   });
+  const router = recordingRouter({ read: () => Effect.succeedSome(view) });
+  const { stub, handle } = registerWithRouter(router.service);
   try {
-    const fanout = await runIn(
-      runtime,
-      launch(
-        {
-          kind: "fanout",
-          lane: "review",
-          agents: [
-            { agent: "scout", task: "first" },
-            { agent: "scout", task: "second" },
-          ],
-        },
-        depsFor(runtime),
-      ),
-    );
-    const stub = registeredTools(runtime);
-    const statusTool = stub.registrations.toolDefinitions.get("delegate_status") as {
-      execute: (
-        id: string,
-        params: unknown,
-        signal: undefined,
-        onUpdate: undefined,
-        ctx: unknown,
-      ) => Promise<{ content: readonly { readonly text: string }[] }>;
-    };
-    const status = await statusTool.execute(
-      "",
-      { run: fanout.view.runId },
-      undefined,
-      undefined,
-      stub.context,
-    );
+    const status = await runStatus(stub, { run: view.runId });
     const text = status.content[0]?.text ?? "";
     assert.ok(
       new RegExp(
-        `child 1 ${fanout.view.runId}:child:1 scout failed \\(model_error\\): invalid request: unknown field`,
+        "child 1 run:fanout:child:1 scout failed \\(model_error\\): invalid request: unknown field",
       ).test(text),
       text,
     );
     assert.strictEqual(EffectString.split(text, "failed (model_error)").length - 1, 1, text);
-    assert.strictEqual(
-      EffectArray.filter(entries, (entry) => entry.code === "run.failed").length,
-      1,
-    );
   } finally {
-    await runtime.close();
+    await handle.close();
   }
 });
 
@@ -1362,83 +1400,47 @@ it("the launch wire schema accepts execution and rejects an unknown value", asyn
 });
 
 it("status prints the resolved budget on the child line", async () => {
-  const runtime = await open({ text: "done" });
+  const view = runView({
+    runId: "run:fanout",
+    mode: "fanout",
+    lane: "review",
+    status: "answered",
+    answer: "done",
+    children: [
+      childView({ child: 0, runId: "run:fanout:child:0", maxTurns: 120 }),
+      childView({ child: 1, runId: "run:fanout:child:1", maxTurns: 120 }),
+    ],
+  });
+  const router = recordingRouter({ read: () => Effect.succeedSome(view) });
+  const { stub, handle } = registerWithRouter(router.service);
   try {
-    const fanout = await runIn(
-      runtime,
-      launch(
-        {
-          kind: "fanout",
-          lane: "review",
-          agents: [
-            { agent: "scout", task: "first" },
-            { agent: "scout", task: "second" },
-          ],
-        },
-        depsFor(runtime),
-      ),
-    );
-    const stub = registeredTools(runtime);
-    const statusTool = stub.registrations.toolDefinitions.get("delegate_status") as {
-      execute: (
-        id: string,
-        params: unknown,
-        signal: undefined,
-        onUpdate: undefined,
-        ctx: unknown,
-      ) => Promise<{ content: readonly { readonly text: string }[] }>;
-    };
-    const status = await statusTool.execute(
-      "",
-      { run: fanout.view.runId },
-      undefined,
-      undefined,
-      stub.context,
-    );
+    const status = await runStatus(stub, { run: view.runId });
     const text = status.content[0]?.text ?? "";
     for (const child of [0, 1]) {
       assert.ok(
         EffectString.includes(
           text,
-          `child ${child} ${fanout.view.runId}:child:${child} scout answered · turns 120`,
+          `child ${child} run:fanout:child:${child} scout answered · turns 120`,
         ),
         text,
       );
     }
   } finally {
-    await runtime.close();
+    await handle.close();
   }
 });
 
 it("status prints a single run's budget on its run line", async () => {
-  const runtime = await open({ text: "done" });
+  const view = runView({ runId: "run:budget", status: "answered", answer: "done", maxTurns: 60 });
+  const router = recordingRouter({ read: () => Effect.succeedSome(view) });
+  const { stub, handle } = registerWithRouter(router.service);
   try {
-    const single = await runIn(
-      runtime,
-      launch({ kind: "single", agent: "scout", task: "look", maxTurns: 60 }, depsFor(runtime)),
-    );
-    const stub = registeredTools(runtime);
-    const statusTool = stub.registrations.toolDefinitions.get("delegate_status") as {
-      execute: (
-        id: string,
-        params: unknown,
-        signal: undefined,
-        onUpdate: undefined,
-        ctx: unknown,
-      ) => Promise<{ content: readonly { readonly text: string }[] }>;
-    };
-    const status = await statusTool.execute(
-      "",
-      { run: single.view.runId },
-      undefined,
-      undefined,
-      stub.context,
-    );
+    const status = await runStatus(stub, { run: view.runId });
     const text = status.content[0]?.text ?? "";
     // A single run prints no child line, so its budget rides on the run line.
     assert.ok(EffectString.includes(text, "scout · answered · turns 60: done"), text);
   } finally {
-    await runtime.close();
+    await handle.close();
   }
 });
 

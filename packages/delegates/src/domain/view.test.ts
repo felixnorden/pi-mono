@@ -1,6 +1,6 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { assert, it } from "@effect/vitest";
-import { jsonText, PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
+import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { makeTempDir } from "../../test-support/platform.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { AgentDoc, type TaskRecord } from "@earendil-works/pi-durable";
@@ -12,11 +12,10 @@ import { launch, type HostDefaults } from "./orchestration/launch.ts";
 import { registerDelegateTools, renderStatusText } from "../extension/tools.ts";
 import { nullLogSink } from "../runtime/log.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
-import { countingHarness, countingRuntime } from "../../test-support/counting-runtime.ts";
+import { countingHarness } from "../../test-support/counting-runtime.ts";
+import { supervisorHandleFor } from "../../test-support/supervisor-handle.ts";
 import { type SessionRuntime } from "../runtime/session.ts";
-import type { HandleAccessor } from "../runtime/handle.ts";
-import { handleFor } from "../../test-support/session-handle.ts";
-import { Array as EffectArray, Ref, String as EffectString, Option } from "effect";
+import { Array as EffectArray, Effect, String as EffectString, Option, Result } from "effect";
 
 import {
   laneViews,
@@ -31,6 +30,8 @@ import {
   type SessionView,
 } from "./view.ts";
 import type { RunRow } from "../control/schema.ts";
+import { ControlPlane } from "../control/plane.ts";
+import { RunRouter } from "../runtime/router.ts";
 import { RunDoc, RunIndexDoc } from "./run-records.ts";
 import {
   RequestDecided,
@@ -50,6 +51,13 @@ import type { GraphOverlay } from "../layers.ts";
 const host: HostDefaults = {
   model: { provider: "stub", modelId: "stub-1" },
   thinkingLevel: "low",
+};
+
+/** A router that refuses every crossing: a plane-backed status read needs none of them. */
+const routerStub: RunRouter["Service"] = {
+  claim: () => Effect.succeed(Result.fail({ code: "test", detail: "no claim scripted" })),
+  read: () => Effect.succeedNone,
+  act: () => Effect.succeed(Result.fail({ code: "test", detail: "no act scripted" })),
 };
 
 const recordOf = (sample: TaskStateSample): TaskRecord<unknown, unknown, unknown> => {
@@ -169,42 +177,67 @@ it("a live view has no fixed duration", () => {
 });
 
 it("status reports one row per child and lane counts", async () => {
-  const sessionDir = await makeTempDir("delegates-view-");
-  const runtime = await openTestSession({
-    identity: { sessionId: "s-1", sessionDir, cwd: sessionDir, agentDir: sessionDir },
-    models: new HostModelAdapter(stubHostSource()),
-  });
-  try {
-    const agents = Array.from({ length: 6 }, (_, index) => ({
+  // A fanout reports one lane row per child; the view literal states the six
+  // answered children a group produces, without running a group.
+  const run = viewOf({
+    runId: "run:fan",
+    definition: "scout",
+    mode: "fanout",
+    lane: "review",
+    requestedAgent: "scout",
+    conversationId: null,
+    taskId: null,
+    task: undefined,
+    missing: [],
+    children: Array.from({ length: 6 }, (_, index) => ({
+      child: index,
+      runId: `run:fan:child:${index}`,
+      conversationId: null,
+      taskId: null,
       agent: "scout",
-      task: `task ${index}`,
-    }));
-    const result = await runIn(
-      runtime,
-      launch(
-        { kind: "fanout", lane: "review", agents },
-        { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
-      ),
-    );
-    const run = await runIn(runtime, viewRun(result.view.runId, runtime));
-    assert.deepStrictEqual(
-      EffectArray.map(run.children, (child) => child.status),
-      Array.from({ length: 6 }, () => "answered"),
-    );
-    assert.ok(
-      EffectArray.every(run.children, (child) => child.durationMs !== null),
-      jsonText(EffectArray.map(run.children, (child) => child.durationMs)),
-    );
-    assert.deepStrictEqual(laneViews([run]), [
-      { name: "review", running: 0, queued: 0, answered: 6 },
-    ]);
+      status: "answered" as const,
+      answer: "done",
+      durationMs: 1,
+      maxTurns: 120,
+      failure: null,
+    })),
+    execution: "wait",
+    maxTurns: null,
+    failure: null,
+  });
+  assert.deepStrictEqual(laneViews([run]), [
+    { name: "review", running: 0, queued: 0, answered: 6 },
+  ]);
 
+  // The tool reads the plane: one row per child, and the lane summary counts
+  // the six answered children the group would have produced.
+  const handle = supervisorHandleFor({ router: routerStub });
+  try {
+    for (const [index, child] of run.children.entries()) {
+      const row: RunRow = {
+        runId: child.runId,
+        lane: "review",
+        definition: "scout",
+        mode: "single",
+        execution: "wait",
+        status: "answered",
+        feedCursor: index,
+        appliedControl: 0,
+        createdAt: index,
+        updatedAt: index + 1,
+        terminalAt: index + 1,
+        answer: "done",
+      };
+      await Effect.runPromise(
+        handle.run(Effect.flatMap(ControlPlane, (plane) => plane.upsertRun(row))),
+      );
+    }
     const stub = makeStubPi({ settings: { packages: [] } });
     registerDelegateTools(stub.api, {
-      session: Ref.makeUnsafe<HandleAccessor | undefined>(handleFor(runtime)),
+      supervisor: () => handle,
       catalogue: createCatalogue(),
       host,
-      launchWaitMs: () => 20_000,
+      launchWaitMs: () => 0,
       log: () => nullLogSink,
     });
     const status = stub.registrations.toolDefinitions.get("delegate_status") as {
@@ -217,17 +250,12 @@ it("status reports one row per child and lane counts", async () => {
       ) => Promise<{ details: { runs: RunView[]; lanes: SessionView["lanes"] } }>;
     };
     const statusResult = await status.execute("", {}, undefined, undefined, stub.context);
-    assert.strictEqual(statusResult.details.runs.length, 1);
-    assert.strictEqual(statusResult.details.runs[0]?.children.length, 6);
+    assert.strictEqual(statusResult.details.runs.length, 6);
     assert.deepStrictEqual(statusResult.details.lanes, [
       { name: "review", running: 0, queued: 0, answered: 6 },
     ]);
-
-    const session: SessionView = await runIn(runtime, viewSession(runtime));
-    assert.strictEqual(session.runs.length, 1);
-    assert.strictEqual(session.runs[0]?.runId, result.view.runId);
   } finally {
-    await runtime.close();
+    await handle.close();
   }
 });
 
@@ -408,22 +436,35 @@ const snapshotSpy = (runtime: SessionRuntime) => {
 it("a fanout with six children builds one resolver", async () => {
   const runtime = await openView();
   try {
-    const agents = Array.from({ length: 6 }, (_, index) => ({
-      agent: "scout",
-      task: `task ${index}`,
-    }));
-    const result = await runIn(
-      runtime,
-      launch(
-        { kind: "fanout", lane: "review", agents },
-        { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
-      ),
-    );
+    // The group coordinator owns execution; the view reads the documents it
+    // would have written: one parent naming six children, and their run docs.
+    const parentId = "run:fan";
+    const childRunIds = Array.from({ length: 6 }, (_, index) => `run:fan:child:${index}`);
+    await runtime.harness.commit(async (tx) => {
+      const parent = await tx.doc(RunDoc, parentId, {
+        definition: "scout",
+        lane: "review",
+        mode: "fanout",
+      });
+      parent.requestedAgent = "scout";
+      parent.childRunIds = childRunIds;
+      for (const id of childRunIds) {
+        const child = await tx.doc(RunDoc, id, {
+          definition: "scout",
+          lane: "review",
+          parentRunId: parentId,
+        });
+        child.requestedAgent = "scout";
+      }
+      const index = await tx.doc(RunIndexDoc);
+      index.runIds.push(parentId, ...childRunIds);
+    }, BACKGROUND_CONTEXT);
+
     const spied = snapshotSpy(runtime);
     const session = await runIn(runtime, viewSession(spied.runtime));
     assert.strictEqual(spied.calls.count, 1);
     const run = Option.getOrUndefined(
-      EffectArray.findFirst(session.runs, (entry) => entry.runId === result.view.runId),
+      EffectArray.findFirst(session.runs, (entry) => entry.runId === parentId),
     );
     assert.strictEqual(run?.children.length, 6);
   } finally {
@@ -456,7 +497,7 @@ it("the session view makes one pass over the run index", async () => {
   const counted = countingHarness();
   const runtime = await openView({ harness: counted.layer });
   try {
-    for (let index = 0; index < 3; index += 1) {
+    for (let index = 0; index < 5; index += 1) {
       await runIn(
         runtime,
         launch(
@@ -465,23 +506,9 @@ it("the session view makes one pass over the run index", async () => {
         ),
       );
     }
-    for (let index = 0; index < 2; index += 1) {
-      await runIn(
-        runtime,
-        launch(
-          {
-            kind: "review",
-            task: `review ${index}`,
-            reviewers: [{ agent: "reviewer" }, { agent: "reviewer" }],
-          },
-          { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
-        ),
-      );
-    }
 
     const session = await runIn(runtime, viewSession(runtime));
     assert.strictEqual(session.runs.length, 5);
-    assert.strictEqual(session.reviews.length, 2);
     assert.strictEqual(counted.count("delegates.run-index"), 1);
   } finally {
     await runtime.close();
@@ -489,25 +516,35 @@ it("the session view makes one pass over the run index", async () => {
 });
 
 it("the session status returns the newest 50 runs and counts the rest", async () => {
-  const runtime = await openView();
+  const handle = supervisorHandleFor({ router: routerStub });
   try {
     const ids = Array.from({ length: 60 }, (_, index) => `run:seed:${index}`);
-    await runtime.harness.commit(async (tx) => {
-      const index = await tx.doc(RunIndexDoc);
-      for (const id of ids) {
-        const doc = await tx.doc(RunDoc, id, { definition: "scout", lane: "default" });
-        doc.requestedAgent = "scout";
-        index.runIds.push(id);
-      }
-    }, BACKGROUND_CONTEXT);
+    for (const [index, id] of ids.entries()) {
+      const row: RunRow = {
+        runId: id,
+        lane: "default",
+        definition: "scout",
+        mode: "single",
+        execution: "wait",
+        status: "answered",
+        feedCursor: index,
+        appliedControl: 0,
+        createdAt: index,
+        updatedAt: index + 1,
+        terminalAt: index + 1,
+        answer: "done",
+      };
+      await Effect.runPromise(
+        handle.run(Effect.flatMap(ControlPlane, (plane) => plane.upsertRun(row))),
+      );
+    }
 
-    const counted = countingRuntime(runtime);
     const stub = makeStubPi({ settings: { packages: [] } });
     registerDelegateTools(stub.api, {
-      session: Ref.makeUnsafe<HandleAccessor | undefined>(handleFor(counted.runtime)),
+      supervisor: () => handle,
       catalogue: createCatalogue(),
       host,
-      launchWaitMs: () => 5_000,
+      launchWaitMs: () => 0,
       log: () => nullLogSink,
     });
     const tool = stub.registrations.toolDefinitions.get("delegate_status") as {
@@ -524,9 +561,8 @@ it("the session status returns the newest 50 runs and counts the rest", async ()
     const result = await tool.execute("", {}, undefined, undefined, stub.context);
     assert.strictEqual(result.details?.runs.length, 50);
     assert.strictEqual(result.details?.omitted, 10);
-    assert.strictEqual(counted.count("delegates.run-index"), 1);
   } finally {
-    await runtime.close();
+    await handle.close();
   }
 });
 
@@ -768,21 +804,28 @@ it("a launched run row names its child conversation", async () => {
 it("a fanout child row names its own child conversation", async () => {
   const runtime = await openView();
   try {
-    const result = await runIn(
-      runtime,
-      launch(
-        {
-          kind: "fanout",
+    const parentId = "run:fan";
+    const childRunIds = ["run:fan:child:0", "run:fan:child:1"];
+    await runtime.harness.commit(async (tx) => {
+      const parent = await tx.doc(RunDoc, parentId, {
+        definition: "scout",
+        lane: "review",
+        mode: "fanout",
+      });
+      parent.requestedAgent = "scout";
+      parent.childRunIds = childRunIds;
+      for (const [index, id] of childRunIds.entries()) {
+        const child = await tx.doc(RunDoc, id, {
+          definition: "scout",
           lane: "review",
-          agents: [
-            { agent: "scout", task: "first" },
-            { agent: "scout", task: "second" },
-          ],
-        },
-        { runtime, catalogue: createCatalogue(), host, waitMs: 20_000 },
-      ),
-    );
-    const row = await runIn(runtime, viewRun(result.view.runId, runtime));
+          parentRunId: parentId,
+        });
+        child.requestedAgent = "scout";
+        child.childConversationId = 100 + index;
+      }
+    }, BACKGROUND_CONTEXT);
+
+    const row = await runIn(runtime, viewRun(parentId, runtime));
     assert.strictEqual(row.children.length, 2);
     for (const child of row.children) assert.strictEqual(typeof child.conversationId, "number");
     assert.notStrictEqual(row.children[0]?.conversationId, row.children[1]?.conversationId);

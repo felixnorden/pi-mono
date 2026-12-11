@@ -1,9 +1,8 @@
 /* oxlint-disable effecttsgo/global-timers -- these waits run on real timers because they wait on a Promise-shaped host double, never on the test Clock */
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { MemoryStorage } from "@earendil-works/pi-durable";
-import { Array as EffectArray, Effect, Ref, String as EffectString, Option } from "effect";
+import { Array as EffectArray, Effect, Ref, String as EffectString, Option, Result } from "effect";
 import { assert, beforeEach, it } from "@effect/vitest";
 import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { makeTempDir } from "../../test-support/platform.ts";
@@ -17,10 +16,9 @@ import { registerDelegatesCommand } from "./commands.ts";
 import { createCatalogue, defineAgent } from "../domain/definitions.ts";
 import { CODING_EXTENSION } from "../domain/names.ts";
 import { launch, type HostDefaults } from "../domain/orchestration/launch.ts";
-import { GateDoc, GateIndexDoc, type GateRecord } from "../domain/orchestration/gates.ts";
-import { RunDoc, RunIndexDoc } from "../domain/run-records.ts";
+import { type GateRecord } from "../domain/orchestration/gates.ts";
 import type { ChildView, RunStatus, RunView, SessionView } from "../domain/view.ts";
-import type { LogFields, LogLevel, LogSink } from "../runtime/log.ts";
+import { nullLogSink, type LogFields, type LogLevel, type LogSink } from "../runtime/log.ts";
 import type { ActionResult } from "../presentation/actions.ts";
 import {
   isLiveStatus,
@@ -31,7 +29,10 @@ import {
 } from "../presentation/inspector.ts";
 import { STRIP_KEY, STRIP_PLACEMENT } from "../presentation/strip.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
-import { type SessionRuntime } from "../runtime/session.ts";
+import { ControlPlane } from "../control/plane.ts";
+import type { RunRow } from "../control/schema.ts";
+import type { RunRouter } from "../runtime/router.ts";
+import { supervisorHandleFor } from "../../test-support/supervisor-handle.ts";
 
 import {
   ACTIVATION_ENTRY,
@@ -233,18 +234,30 @@ const markerEntries = (stub: StubPi): SessionEntry[] =>
 const activationMarker = (active: boolean): SessionEntry =>
   ({ type: "custom", customType: ACTIVATION_ENTRY, data: { active } }) as SessionEntry;
 
-const seedListing = async (runtime: SessionRuntime): Promise<void> => {
-  await runtime.harness.commit(async (tx) => {
-    const index = await tx.doc(RunIndexDoc);
-    const doc = await tx.doc(RunDoc, "run:seed", { definition: "scout", lane: "coding" });
-    doc.requestedAgent = "scout";
-    index.runIds.push("run:seed");
-    const gates = await tx.doc(GateIndexDoc);
-    const gate = await tx.doc(GateDoc, "run:seed:deploy", { runId: "run:seed", gate: "deploy" });
-    gate.status = "pending";
-    gate.requestedAt = 1_000;
-    gates.keys.push("run:seed:deploy");
-  }, BACKGROUND_CONTEXT);
+/** A router double for the command surface: the listing reads the plane, never the router. */
+const silentRouter: RunRouter["Service"] = {
+  claim: () => Effect.succeed(Result.fail({ code: "unused", detail: "no claim in this test" })),
+  read: () => Effect.succeedNone,
+  act: () => Effect.succeed(Result.fail({ code: "unused", detail: "no act in this test" })),
+};
+
+/** The row the listing reads: the plane is the only store a command opens. */
+const seededRow: RunRow = {
+  runId: "run:seed",
+  definition: "scout",
+  lane: "coding",
+  mode: "single",
+  status: "running",
+  feedCursor: 0,
+  appliedControl: 0,
+  createdAt: 1_000,
+  updatedAt: 1_000,
+};
+
+const seedListing = async (handle: ReturnType<typeof supervisorHandleFor>): Promise<void> => {
+  await Effect.runPromise(
+    handle.run(Effect.flatMap(ControlPlane, (plane) => plane.upsertRun(seededRow))),
+  );
 };
 
 const reset = async (): Promise<void> => {
@@ -538,14 +551,14 @@ it("the strip mounts on live work and hides when the run settles", async () => {
 
 it("the command prints today's listing outside tui mode and touches nothing", async () => {
   const stub = makeStubPi({ mode: "rpc" });
-  const runtime = await openRuntime();
+  const handle = supervisorHandleFor({ router: silentRouter });
   let inspectorCalls = 0;
   try {
-    await seedListing(runtime);
+    await seedListing(handle);
     registerDelegatesCommand(stub.api, {
       definitions: createCatalogue().all,
-      session: Ref.makeUnsafe<HandleAccessor | undefined>(runtime.handle),
-      log: () => runtime.log,
+      supervisor: () => handle,
+      log: () => nullLogSink,
       inspector: async () => {
         inspectorCalls += 1;
       },
@@ -563,10 +576,10 @@ it("the command prints today's listing outside tui mode and touches nothing", as
     const text = stub.notices[0]?.message ?? "";
     assert.ok(EffectString.includes(text, "scout"), text);
     assert.ok(EffectString.includes(text, "run:seed"), text);
-    assert.ok(EffectString.includes(text, "coding: running"), text);
-    assert.ok(EffectString.includes(text, "gate deploy pending for run:seed"), text);
+    // The lane comes from the same plane rows; gates and requests wait for later slices.
+    assert.ok(EffectString.includes(text, "coding: running 1, queued 0, answered 0"), text);
   } finally {
-    await runtime.close();
+    await handle.close();
   }
 });
 

@@ -2,27 +2,21 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 /* oxlint-disable-next-line effecttsgo/node-builtin-import -- a slash-command viewer runs outside the Effect runtime */
 import { join } from "node:path";
 import type { AgentDefinition } from "../domain/definitions.ts";
-import { viewSession, type RunView, type SessionView } from "../domain/view.ts";
-import {
-  answerRequest,
-  declineRequest,
-  pendingRequests,
-  requestState,
-  type RequestRecord,
-} from "../domain/orchestration/requests.ts";
+import { sessionViewOf, type RunView, type SessionView } from "../domain/view.ts";
+import { requestState, type RequestRecord } from "../domain/orchestration/requests.ts";
 import { detachedPart, laneLine, runStatusLine } from "../presentation/wording.ts";
 import { errorFields, fileLogSink, type LogSink } from "../runtime/log.ts";
-import type { HandleAccessor } from "../runtime/handle.ts";
-import type { SessionRuntime } from "../runtime/session.ts";
-import { CommitService } from "../runtime/commit.ts";
-import { DurableHarness } from "../runtime/harness.ts";
-import { Array as EffectArray, DateTime, Effect, Ref, String as EffectString } from "effect";
+import type { SupervisorHandle } from "../runtime/supervisor.ts";
+import { RunRouter } from "../runtime/router.ts";
+import { ControlPlane } from "../control/plane.ts";
+import { SkillsCatalogue } from "../domain/skills.ts";
+import { Array as EffectArray, DateTime, Effect, Result, String as EffectString } from "effect";
 import { noticeFor, type RefusedVerdict } from "./revocation.ts";
 
 export interface CommandDeps {
   readonly definitions: readonly AgentDefinition[];
-  /** The current handle; absent before a session opens or after it closes. */
-  readonly session?: Ref.Ref<HandleAccessor | undefined>;
+  /** The current supervisor; absent before a session opens or after it closes. */
+  readonly supervisor?: () => SupervisorHandle | undefined;
   readonly log: () => LogSink;
   /** The TUI toggle; every other mode prints the listing below. */
   readonly inspector?: (ctx: ExtensionContext) => Promise<void>;
@@ -46,103 +40,40 @@ export const parseAnswerArgs = (
   return { run, request, answer: EffectArray.join(rest, " ") };
 };
 
-const TYPE_SOMETHING = "Type something.";
-
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
-/** The answer a chosen request takes: a label, free text, or `undefined` for a cancelled dialog. */
-const pickAnswer = async (
-  ctx: ExtensionContext,
-  record: RequestRecord,
-): Promise<string | undefined> => {
-  if (record.options.length === 0) {
-    return ctx.ui.input(`Answer request ${record.requestId}`, "Type the answer");
-  }
-  const labels = EffectArray.map(record.options, (option) => option.label);
-  const chosen = await ctx.ui.select(`Answer request ${record.requestId}`, [
-    ...labels,
-    ...(record.allowOther ? [TYPE_SOMETHING] : []),
-  ]);
-  if (chosen === undefined) return undefined;
-  if (chosen !== TYPE_SOMETHING) return chosen;
-  return ctx.ui.input(`Answer request ${record.requestId}`, "Type the answer");
-};
-
-/** One crossing for the command surface: read through the harness service. */
-const readThrough = <A>(
-  runtime: SessionRuntime,
-  effect: Effect.Effect<A, never, DurableHarness>,
-): Promise<A> =>
-  Effect.runPromise(
-    effect.pipe(
-      Effect.provideService(DurableHarness, DurableHarness.make(runtime.harness, runtime.bridge)),
-    ),
-  );
-
-/** One crossing for the command surface's writes: the harness and the commit service both. */
-const writeThrough = <A, E>(
-  runtime: SessionRuntime,
-  effect: Effect.Effect<A, E, DurableHarness | CommitService>,
-): Promise<A> =>
-  Effect.runPromise(
-    effect.pipe(
-      Effect.provideService(DurableHarness, DurableHarness.make(runtime.harness, runtime.bridge)),
-      Effect.provideService(CommitService, CommitService.make(runtime.bridge)),
-    ),
-  );
-
-/** Both paths call the same write: an answer, or a decline when the dialog is cancelled. */
+/** The answer verb: one outbox row for the run, never a store write. */
 const answerFromCommand = async (
   ctx: ExtensionContext,
   deps: CommandDeps,
   text: string,
 ): Promise<void> => {
-  const runtime = deps.session === undefined ? undefined : Ref.getUnsafe(deps.session)?.runtime;
-  if (runtime === undefined) {
+  const handle = deps.supervisor?.();
+  if (handle === undefined) {
     ctx.ui.notify("The delegation runtime is not ready.", "error");
     return;
   }
-  const sessionId = runtime.sessionId;
   const parsed = parseAnswerArgs(text);
-  if (parsed !== undefined) {
-    try {
-      await writeThrough(runtime, answerRequest({ ...parsed, sessionId }, runtime));
-      ctx.ui.notify(`answer ${parsed.run}: answered`, "info");
-    } catch (error) {
-      deps.log().write("warn", "command.answer_failed", errorFields(error));
-      ctx.ui.notify(messageOf(error), "error");
-    }
+  if (parsed === undefined) {
+    // The plane carries no request rows until the request feed lands, so no picker can open.
+    ctx.ui.notify("No delegation request is waiting.", "info");
     return;
   }
   try {
-    const pending = await readThrough(runtime, pendingRequests(runtime.now()));
-    if (pending.length === 0) {
-      ctx.ui.notify("No delegation request is waiting.", "info");
-      return;
-    }
-    const labels = EffectArray.map(
-      pending,
-      (record) => `${record.runId} · ${record.requestId} · ${record.prompt}`,
+    const acted = await Effect.runPromise(
+      handle.run(
+        Effect.flatMap(RunRouter, (router) =>
+          router.act(parsed.run, {
+            kind: "answer",
+            askId: parsed.request,
+            answer: parsed.answer,
+          }),
+        ),
+      ),
     );
-    const chosen = await ctx.ui.select("Answer which delegation request?", labels);
-    if (chosen === undefined) return;
-    const record = pending[labels.indexOf(chosen)];
-    if (record === undefined) return;
-    const answer = await pickAnswer(ctx, record);
-    if (answer === undefined) {
-      await writeThrough(
-        runtime,
-        declineRequest({ run: record.runId, request: record.requestId, sessionId }, runtime),
-      );
-      ctx.ui.notify(`decline ${record.runId}: cancelled`, "info");
-      return;
-    }
-    await writeThrough(
-      runtime,
-      answerRequest({ run: record.runId, request: record.requestId, answer, sessionId }, runtime),
-    );
-    ctx.ui.notify(`answer ${record.runId}: answered`, "info");
+    if (Result.isFailure(acted)) throw new Error(acted.failure.detail);
+    ctx.ui.notify(`answer ${parsed.run}: answered`, "info");
   } catch (error) {
     deps.log().write("warn", "command.answer_failed", errorFields(error));
     ctx.ui.notify(messageOf(error), "error");
@@ -217,17 +148,19 @@ export const printDelegatesListing = async (
         ) || "none"
       }`,
   );
-  const runtime = deps.session === undefined ? undefined : Ref.getUnsafe(deps.session)?.runtime;
-  if (runtime !== undefined) {
+  const handle = deps.supervisor?.();
+  if (handle !== undefined) {
     try {
-      const session = await readThrough(runtime, viewSession(runtime));
+      const rows = await Effect.runPromise(
+        handle.run(Effect.flatMap(ControlPlane, (plane) => plane.allRuns())),
+      );
+      const session = sessionViewOf(rows);
       if (session.runs.length > 0) lines.push("", ...runLines(session.runs));
       for (const lane of session.lanes) lines.push(laneLine(lane));
-      for (const gate of session.gates) {
-        lines.push(`gate ${gate.gate} pending for ${gate.runId}`);
-      }
-      lines.push(...requestLines(session.requests, runtime.now()));
-      for (const diagnostic of Effect.runSync(runtime.skills.diagnostics)) {
+      const diagnostics = await Effect.runPromise(
+        handle.run(Effect.flatMap(SkillsCatalogue, (skills) => skills.diagnostics)),
+      );
+      for (const diagnostic of diagnostics) {
         lines.push(`${diagnostic.code}: ${diagnostic.detail}`);
       }
     } catch (error) {

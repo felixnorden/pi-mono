@@ -35,7 +35,8 @@ export const DEFAULTS: Omit<DelegatesConfig, "diagnostics"> = {
   maxTurnsCeiling: 400,
   launchWaitMs: 600_000,
   process: {
-    spawnTimeoutMs: 2_000,
+    // The child builds its own graph before its first state; the handshake bound is the same.
+    spawnTimeoutMs: 5_000,
     handshakeTimeoutMs: 5_000,
     feedDepth: 512,
     controlAckTimeoutMs: 10_000,

@@ -278,6 +278,11 @@ export class RunRouter extends Context.Service<
       }),
     );
   }
+
+  /** A router double for a surface test: the claim, read and action answers are the subject. */
+  static layerTest(handler: RunRouter["Service"]): Layer.Layer<RunRouter> {
+    return Layer.succeed(RunRouter, handler);
+  }
 }
 
 const failureMessage = (failure: { readonly message?: string; readonly _tag?: string }): string =>

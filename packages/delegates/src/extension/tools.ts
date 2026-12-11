@@ -1,11 +1,11 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { MODEL_THINKING_LEVELS } from "@earendil-works/pi-ai/providers/model-schema";
 import { arr, lit, num, obj, oneOf, opt, str, union, type Static } from "@earendil-works/pi-schema";
-import { Array as EffectArray, Effect, Option, Predicate, Ref, Result, Schema } from "effect";
-import type { SessionRuntime } from "../runtime/session.ts";
-import { DurableHarness } from "../runtime/harness.ts";
-import { CommitService } from "../runtime/commit.ts";
-import type { HandleAccessor } from "../runtime/handle.ts";
+import { Array as EffectArray, Effect, Option, Predicate, Result, Schema } from "effect";
+import type { SupervisorHandle } from "../runtime/supervisor.ts";
+import { RunRouter, type ControlVerb } from "../runtime/router.ts";
+import { ControlPlane } from "../control/plane.ts";
+import { waitForPlane } from "../runtime/plane-wait.ts";
 import {
   detachedPart,
   failurePart,
@@ -21,30 +21,24 @@ import {
   type InlineDefinition,
 } from "../domain/definitions.ts";
 import {
-  launch,
+  textFor,
   LaunchRequestSchema,
   type HostDefaults,
   type LaunchResult,
   type SingleRequest,
 } from "../domain/orchestration/launch.ts";
 import {
-  gateNamesFor,
   LaneView,
+  sessionViewOf,
   RunView,
-  viewRun,
-  viewSession,
   type RunStatus,
   type SessionView,
 } from "../domain/view.ts";
-import { resolverFor, RunDoc } from "../domain/run-records.ts";
-import { gateRecords } from "../domain/orchestration/gates.ts";
-import { requestRecords } from "../domain/orchestration/requests.ts";
-import { ReviewDoc } from "../domain/orchestration/review.ts";
-import { control, decodeControl, type ControlResult } from "../domain/orchestration/control.ts";
+import { decodeControl, type ControlRequest } from "../domain/orchestration/control.ts";
 
 export interface ToolDeps {
-  /** The current handle: one read per call, so a reload's fresh runtime replaces the previous one. */
-  readonly session: Ref.Ref<HandleAccessor | undefined>;
+  /** The current supervisor: one read per call, so a reload's fresh graph replaces it. */
+  readonly supervisor: () => SupervisorHandle | undefined;
   readonly catalogue: DefinitionCatalogue;
   readonly host: HostDefaults;
   readonly launchWaitMs: () => number;
@@ -363,47 +357,77 @@ export const hostFrom = (ctx: ExtensionContext, fallback: HostDefaults): HostDef
   };
 };
 
+/** The surface's action as the router's one verb union; an unsupported verb is a value. */
+const verbFor = (params: ControlRequest): Result.Result<ControlVerb, string> => {
+  switch (params.action) {
+    case "steer":
+      return Result.succeed({ kind: "steer", message: params.message });
+    case "stop":
+      return Result.succeed({ kind: "stop" });
+    case "approve":
+    case "deny":
+      return Result.succeed({ kind: "gate", gate: params.gate, decision: params.action });
+    case "answer":
+      return Result.succeed({ kind: "answer", askId: params.request, answer: params.answer });
+    case "decline":
+    case "resume":
+      return Result.fail(
+        `Run ${params.run}: the "${params.action}" action needs the control bus that lands in a later slice.`,
+      );
+  }
+};
+
 /** One read per call; the same failure the tools always returned when no session exists. */
-const currentRuntime = (deps: ToolDeps): SessionRuntime => {
-  const handle = Ref.getUnsafe(deps.session);
+const currentSupervisor = (deps: ToolDeps): SupervisorHandle => {
+  const handle = deps.supervisor();
   if (handle === undefined) {
     throw new Error("The delegation runtime is not ready; start a session first.");
   }
-  return handle.runtime;
+  return handle;
 };
 
-/** The status tool's one crossing: read through the harness service, not the promise accessor. */
-const readThrough = <A>(
-  runtime: SessionRuntime,
-  effect: Effect.Effect<A, never, DurableHarness>,
-): Promise<A> =>
-  Effect.runPromise(
-    effect.pipe(
-      Effect.provideService(DurableHarness, DurableHarness.make(runtime.harness, runtime.bridge)),
-    ),
-  );
+/** The caller's abort, as an effect that resolves once and detaches its listener. */
+const whenAborted = (signal: AbortSignal | undefined): Effect.Effect<void> =>
+  Effect.callback<void>((resume) => {
+    if (signal === undefined) return;
+    if (signal.aborted) {
+      resume(Effect.void);
+      return;
+    }
+    const listener = (): void => resume(Effect.void);
+    signal.addEventListener("abort", listener, { once: true });
+    return Effect.sync(() => signal.removeEventListener("abort", listener));
+  });
 
-/** The launch tool's one crossing: a launch commits, so it needs both graph services. */
-const launchThrough = (
-  runtime: SessionRuntime,
-  effect: Effect.Effect<LaunchResult, never, DurableHarness | CommitService>,
+/** The one launch crossing: claim in the plane, wait on its row, never touch a store. */
+const launchThroughRouter = (
+  handle: SupervisorHandle,
+  request: SingleRequest,
+  options: {
+    readonly host: HostDefaults;
+    readonly waitMs: number;
+    readonly signal?: AbortSignal;
+  },
 ): Promise<LaunchResult> =>
   Effect.runPromise(
-    effect.pipe(
-      Effect.provideService(DurableHarness, DurableHarness.make(runtime.harness, runtime.bridge)),
-      Effect.provideService(CommitService, CommitService.make(runtime.bridge)),
-    ),
-  );
-
-/** The control tool's one crossing: every control verb reads and commits through both tags. */
-const controlThrough = (
-  runtime: SessionRuntime,
-  effect: Effect.Effect<ControlResult, never, DurableHarness | CommitService>,
-): Promise<ControlResult> =>
-  Effect.runPromise(
-    effect.pipe(
-      Effect.provideService(DurableHarness, DurableHarness.make(runtime.harness, runtime.bridge)),
-      Effect.provideService(CommitService, CommitService.make(runtime.bridge)),
+    handle.run(
+      Effect.gen(function* () {
+        const router = yield* RunRouter;
+        const claimed = yield* router.claim(request, options.host);
+        if (Result.isFailure(claimed)) {
+          throw new Error(claimed.failure.detail);
+        }
+        const runId = claimed.success.runId;
+        const aborted = yield* Effect.raceFirst(
+          waitForPlane({ runId, waitMs: options.waitMs }).pipe(Effect.as(false)),
+          whenAborted(options.signal).pipe(Effect.as(true)),
+        );
+        // An abort cancels the wait; the run stops through the one control path.
+        if (aborted) yield* router.act(runId, { kind: "stop" });
+        const row = yield* router.read(runId);
+        if (Option.isNone(row)) throw new Error(`Run ${runId} is not in the plane.`);
+        return { view: row.value, text: textFor(row.value) };
+      }),
     ),
   );
 
@@ -437,17 +461,18 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
           assertInlineDefinition(rawRequest.definition);
         }
         const { request } = Result.getOrThrow(Schema.decodeUnknownResult(LaunchParams)(rawParams));
-        const runtime = currentRuntime(deps);
-        const result = await launchThrough(
-          runtime,
-          launch(request, {
-            runtime,
-            catalogue: deps.catalogue,
-            host: hostFrom(ctx, deps.host),
-            waitMs: deps.launchWaitMs(),
-            ...(signal === undefined ? {} : { signal }),
-          }),
-        );
+        if (request.kind !== "single") {
+          throw new Error(
+            request.kind === "fanout"
+              ? "a group needs the coordinator"
+              : `A "${request.kind}" launch is not available through this router yet.`,
+          );
+        }
+        const result = await launchThroughRouter(currentSupervisor(deps), request, {
+          host: hostFrom(ctx, deps.host),
+          waitMs: deps.launchWaitMs(),
+          ...(signal === undefined ? {} : { signal }),
+        });
         if (deps.onRunCreated !== undefined) {
           try {
             await deps.onRunCreated(ctx);
@@ -486,38 +511,36 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
       "on the same child conversation. A run that fails `turn_limit` keeps its child " +
       "conversation: resume it with a larger `maxTurns` instead of relaunching.",
     parameters: controlParameters,
-    async execute(_toolCallId, rawParams, signal, _onUpdate, _ctx) {
+    async execute(_toolCallId, rawParams, _signal, _onUpdate, _ctx) {
       let action = "unknown";
       try {
         const params = decodeControl(rawParams);
         action = params.action;
-        const runtime = currentRuntime(deps);
-        const result = await controlThrough(
-          runtime,
-          control(params, {
-            runtime,
-            wait: { policy: "settle", waitMs: deps.launchWaitMs() },
-            ...(signal === undefined ? {} : { signal }),
-          }),
+        const handle = currentSupervisor(deps);
+        const viewed = await Effect.runPromise(
+          handle.run(
+            Effect.gen(function* () {
+              const router = yield* RunRouter;
+              const verb = verbFor(params);
+              if (Result.isFailure(verb)) throw new Error(verb.failure);
+              const acted = yield* router.act(params.run, verb.success);
+              if (Result.isFailure(acted)) throw new Error(acted.failure.detail);
+              return yield* router.read(params.run);
+            }),
+          ),
         );
-        if (result.view === undefined && params.action !== "decline") {
-          throw new Error("the settle policy returned no view");
-        }
+        const view = Option.getOrUndefined(viewed);
         return {
           content: [
             {
               type: "text",
               text:
-                result.text ??
-                (result.view === undefined
+                view === undefined
                   ? `${params.action} ${params.run}: done`
-                  : `${params.action} ${params.run}: ${result.view.status}`),
+                  : `${params.action} ${params.run}: ${view.status}`,
             },
           ],
-          details: {
-            ...(result.view === undefined ? {} : { run: result.view }),
-            ...(result.gate === undefined ? {} : { gate: result.gate }),
-          },
+          details: view === undefined ? {} : { run: view },
         };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -552,44 +575,43 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
       try {
         const params = Result.getOrThrow(Schema.decodeUnknownResult(StatusParams)(rawParams));
         if (params.run !== undefined) {
-          const runtime = currentRuntime(deps);
-          const doc = await runtime.snapshot(RunDoc, params.run);
-          if (doc === undefined) {
+          const handle = currentSupervisor(deps);
+          const found = await Effect.runPromise(
+            handle.run(
+              Effect.gen(function* () {
+                const router = yield* RunRouter;
+                return yield* router.read(params.run as string);
+              }),
+            ),
+          );
+          if (Option.isNone(found)) {
             return {
               content: [{ type: "text", text: `Run ${params.run} not found.` }],
               details: { runs: [], lanes: [], gates: [], reviews: [] },
             };
           }
-          const gateRunId = doc.gateRunId === "" ? params.run : doc.gateRunId;
-          const gateList = await readThrough(runtime, gateRecords(gateRunId));
-          const run = await readThrough(
-            runtime,
-            viewRun(params.run, runtime, {
-              gateNamesByRun: gateNamesFor(
-                EffectArray.filter(gateList, (gate) => gate.status === "pending"),
-              ),
-              resolver: resolverFor({
-                registry: runtime.registry.snapshot(),
-                skills: runtime.skills,
-                presence: runtime.mcpPresence,
-              }),
-            }),
-          );
-          const review = await runtime.snapshot(ReviewDoc, params.run);
           const view: SessionView = {
-            runs: [run],
+            runs: [found.value],
             lanes: [],
-            gates: gateList,
-            requests: await readThrough(runtime, requestRecords(gateRunId)),
-            reviews: review === undefined ? [] : [review],
+            gates: [],
+            requests: [],
+            reviews: [],
           };
           return {
             content: [{ type: "text", text: renderStatusText(view) }],
             details: view,
           };
         }
-        const current = currentRuntime(deps);
-        const session = await readThrough(current, viewSession(current));
+        const handle = currentSupervisor(deps);
+        const session = await Effect.runPromise(
+          handle.run(
+            Effect.gen(function* () {
+              const plane = yield* ControlPlane;
+              const rows = yield* plane.allRuns();
+              return sessionViewOf(rows);
+            }),
+          ),
+        );
         const runs =
           params.lane === undefined
             ? session.runs

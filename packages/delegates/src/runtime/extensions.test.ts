@@ -67,12 +67,11 @@ it("code mode is installed before the run tools that script it", () => {
   assert.ok(installed.indexOf(CODEMODE_EXTENSION) < installed.indexOf(RUNS_EXTENSION));
 });
 
-it("the registry registers the run and fanout tasks themselves", () => {
+it("the registry registers the run task itself", () => {
   const { registry, tasks } = install();
   const registered = registry.snapshot().tasks();
 
   assert.ok(registered.includes(tasks.run));
-  assert.ok(registered.includes(tasks.fanout));
 });
 
 it("the registry carries the skills and workflow sections", () => {

@@ -12,7 +12,6 @@ import {
   type RunInput,
   type RunMetadata,
 } from "../run-records.ts";
-import { FanoutInputSchema, type FanoutInput } from "./fanout.ts";
 import { isTerminalStatus, statusOf, viewRun, declaredSkills, type RunView } from "../view.ts";
 import { resolverFor } from "../run-records.ts";
 import { resolveStoredToolkit } from "../toolkit.ts";
@@ -502,13 +501,6 @@ export const control = Effect.fn("control")(function* (
       });
     }
     const requested = request.maxTurns;
-    // A group records a resolved budget per child; one request-level number cannot say which
-    // child it applies to. The refusal precedes every write.
-    if (requested !== undefined && previousTask.kind === "delegates.fanout") {
-      throw RunNotResumable.make({
-        message: `Run ${request.run} is a group; resume with a larger maxTurns is not supported yet.`,
-      });
-    }
     const previousTaskId = previousTask.id;
     const seed = { definition: doc.definition, lane: doc.lane };
     /** One commit creates the resumed task, points the run document at it, and — only when a
@@ -579,34 +571,7 @@ export const control = Effect.fn("control")(function* (
       return resolved;
     };
     let resumedTaskId: number;
-
-    if (previousTask.kind === "delegates.fanout") {
-      const previous = decodeStoredInput(FanoutInputSchema, previousTask.input, request.run);
-      const answeredChildren: { child: number; taskId: number }[] = [];
-      for (const [child, childRunId] of doc.childRunIds.entries()) {
-        const childDoc = yield* Effect.orDie(harness.snapshot(RunDoc, childRunId));
-        const childTaskNumber = childDoc?.taskId;
-        if (childTaskNumber === null || childTaskNumber === undefined) continue;
-        const childTask = yield* Effect.orDie(harness.getTask(taskId(childTaskNumber)));
-        if (statusOf(childTask) === "answered") {
-          answeredChildren.push({ child, taskId: childTaskNumber });
-        }
-      }
-      const resumed: FanoutInput = {
-        ...previous,
-        submissionKeyPrefix: `${request.run}:resume:${previousTaskId}`,
-        ...(answeredChildren.length === 0 ? {} : { answeredChildren }),
-      };
-      resumedTaskId = yield* commitResumed(
-        (tx) =>
-          tx.createTask(runtime.tasks.fanout, resumed, {
-            ownership: { kind: "conversation" },
-            conversationId: runtime.root.id,
-          }),
-        // The guard chain never reaches this branch with a budget, so no child is touched.
-        undefined,
-      );
-    } else {
+    {
       const previous = decodeStoredInput(RunInputSchema, previousTask.input, request.run);
       const resolved = resolvedFor(previous);
       const resumed: RunInput = {

@@ -3,7 +3,7 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { assert, it } from "@effect/vitest";
-import { jsonText, PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
+import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import {
   Array as EffectArray,
   DateTime,
@@ -74,31 +74,8 @@ const identityFor = async (): Promise<SessionIdentity> => {
   return { sessionId: "s-1", sessionDir, cwd: sessionDir, agentDir: sessionDir };
 };
 
-const deferred = (): { readonly promise: Promise<void>; readonly release: () => void } => {
-  let release: () => void = () => {};
-  const promise = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return { promise, release };
-};
-
 /** The wall clock in epoch millis: these waits need a real deadline. */
 const nowMillis = (): number => DateTime.toEpochMillis(DateTime.nowUnsafe());
-
-const waitForGateTasks = async (
-  runtime: Awaited<ReturnType<typeof openTestSession>>,
-  key: string,
-  count: number,
-): Promise<GateRecord> => {
-  const started = nowMillis();
-  while (nowMillis() - started < 10_000) {
-    const record = await runtime.snapshot(GateDoc, key);
-    if (record !== undefined && record.taskIds.length >= count) return record;
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  const record = await runtime.snapshot(GateDoc, key);
-  throw new Error(`gate ${key} did not park ${count} tasks: ${jsonText(record)}`);
-};
 
 const openRuntime = async (
   toolCall: boolean,
@@ -310,71 +287,6 @@ it("a denial ends the call blocked and does not run the tool", async () => {
     await runtime.close();
   }
 });
-
-it("a partial wake reports the ended task and wakes the rest", async () => {
-  const runtime = await openTestSession({
-    identity: await identityFor(),
-    models: new HostModelAdapter(
-      stubHostSource({
-        text: "deployed",
-        toolCallAt: [1, 2],
-        toolCall: { name: "bash", arguments: { command: "echo deploy" } },
-      }),
-    ),
-  });
-  try {
-    const result = await runIn(
-      runtime,
-      launch(
-        {
-          kind: "fanout",
-          lane: "deploy",
-          agents: [
-            { agent: "deployer", task: "first deploy" },
-            { agent: "deployer", task: "second deploy" },
-          ],
-        },
-        { runtime, catalogue, host, waitMs: 10_000 },
-      ),
-    );
-    const key = gateKey(result.view.runId, "deploy");
-    const pending = await waitForGateTasks(runtime, key, 2);
-
-    const stoppedRunId = result.view.children[0]?.runId;
-    assert.ok(stoppedRunId !== undefined);
-    await runIn(
-      runtime,
-      control(
-        { action: "stop", run: stoppedRunId },
-        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
-      ),
-    );
-
-    const approved = await runIn(
-      runtime,
-      control(
-        { action: "approve", run: result.view.runId, gate: "deploy" },
-        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
-      ),
-    );
-    assert.strictEqual(approved.gate?.gate, "deploy");
-    assert.strictEqual(approved.gate?.decision, "approve");
-    assert.strictEqual(approved.gate?.endedTaskIds.length, 1);
-    assert.strictEqual(approved.gate?.deliveredTaskIds.length, 1);
-    assert.deepStrictEqual(
-      [...approved.gate!.deliveredTaskIds, ...approved.gate!.endedTaskIds].sort(
-        (left, right) => left - right,
-      ),
-      [...pending.taskIds].sort((left, right) => left - right),
-    );
-
-    const record = await runtime.snapshot(GateDoc, key);
-    assert.strictEqual(record?.status, "approved");
-  } finally {
-    await runtime.close();
-  }
-}, 20_000);
-
 it("the rule only matches its own commands", () => {
   const rules = deployer.approval.gates;
   assert.ok(matchRule(rules, "bash", { command: "echo deploy" }) !== undefined);
@@ -548,110 +460,6 @@ it("pending gates are visible from the view", async () => {
     await runtime.close();
   }
 });
-
-it("only the child at a gate is reported waiting", async () => {
-  const hold = deferred();
-  const runtime = await openTestSession({
-    identity: await identityFor(),
-    models: new HostModelAdapter(
-      stubHostSource({
-        text: "deployed",
-        toolCallAt: [1],
-        toolCall: { name: "bash", arguments: { command: "echo deploy" } },
-        hold: () => hold.promise,
-        holdAt: [2],
-      }),
-    ),
-  });
-  try {
-    const result = await runIn(
-      runtime,
-      launch(
-        {
-          kind: "fanout",
-          lane: "deploy",
-          agents: [
-            { agent: "deployer", task: "deploy it" },
-            { agent: "scout", task: "look around" },
-          ],
-        },
-        { runtime, catalogue, host, waitMs: 10_000 },
-      ),
-    );
-    const pending = await waitForGateTasks(runtime, gateKey(result.view.runId, "deploy"), 1);
-    assert.deepStrictEqual(pending.childRunIds, [`${result.view.runId}:child:0`]);
-
-    const viewed = await runIn(runtime, viewRun(result.view.runId, runtime));
-    assert.deepStrictEqual(
-      EffectArray.map(viewed.children, (child) => child.status),
-      ["waiting", "running"],
-    );
-
-    hold.release();
-    const approved = await runIn(
-      runtime,
-      control(
-        { action: "approve", run: result.view.runId, gate: "deploy" },
-        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
-      ),
-    );
-    assert.strictEqual(approved.view!.status, "answered");
-  } finally {
-    hold.release();
-    await runtime.close();
-  }
-}, 20_000);
-
-it("every task parked on one gate is signaled", async () => {
-  const runtime = await openTestSession({
-    identity: await identityFor(),
-    models: new HostModelAdapter(
-      stubHostSource({
-        text: "deployed",
-        toolCallAt: [1, 2],
-        toolCall: { name: "bash", arguments: { command: "echo deploy" } },
-      }),
-    ),
-  });
-  try {
-    const result = await runIn(
-      runtime,
-      launch(
-        {
-          kind: "fanout",
-          lane: "deploy",
-          agents: [
-            { agent: "deployer", task: "first deploy" },
-            { agent: "deployer", task: "second deploy" },
-          ],
-        },
-        { runtime, catalogue, host, waitMs: 10_000 },
-      ),
-    );
-    const pending = await waitForGateTasks(runtime, gateKey(result.view.runId, "deploy"), 2);
-    assert.strictEqual(pending.taskIds.length, 2);
-    assert.deepStrictEqual(pending.childRunIds, [
-      `${result.view.runId}:child:0`,
-      `${result.view.runId}:child:1`,
-    ]);
-
-    const approved = await runIn(
-      runtime,
-      control(
-        { action: "approve", run: result.view.runId, gate: "deploy" },
-        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
-      ),
-    );
-    assert.strictEqual(approved.view!.status, "answered");
-    assert.deepStrictEqual(
-      EffectArray.map(approved.view!.children, (child) => child.status),
-      ["answered", "answered"],
-    );
-  } finally {
-    await runtime.close();
-  }
-}, 20_000);
-
 it("the gate deadline reads the injected clock", async () => {
   const start = nowMillis() + 60 * 60 * 1000;
   let clock = start;
@@ -708,118 +516,6 @@ it("a decision after the gate deadline is refused", async () => {
     await runtime.close();
   }
 });
-
-it("a fanout child's gate belongs to the parent run and can be approved", async () => {
-  const runtime = await openRuntime(true);
-  try {
-    const result = await runIn(
-      runtime,
-      launch(
-        { kind: "fanout", lane: "deploy", agents: [{ agent: "deployer", task: "deploy it" }] },
-        { runtime, catalogue, host, waitMs: 10_000 },
-      ),
-    );
-    assert.strictEqual(result.view.status, "waiting");
-    assert.deepStrictEqual(result.view.gates, ["deploy"]);
-    assert.strictEqual(result.view.children[0]?.status, "waiting");
-
-    const key = gateKey(result.view.runId, "deploy");
-    const record = await runtime.snapshot(GateDoc, key);
-    assert.strictEqual(record?.runId, result.view.runId);
-
-    const approved = await runIn(
-      runtime,
-      control(
-        { action: "approve", run: result.view.runId, gate: "deploy" },
-        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
-      ),
-    );
-    assert.strictEqual(approved.view!.status, "answered");
-    assert.strictEqual(approved.view!.children[0]?.answer, "deployed");
-    // The approve result carried the group and the child, so neither settlement needs a notice.
-    const group = await runtime.snapshot(RunDoc, result.view.runId);
-    assert.strictEqual(group?.settledTaskId, group?.taskId);
-    const child = await runtime.snapshot(RunDoc, result.view.children[0]?.runId ?? "");
-    assert.strictEqual(child?.settledTaskId, child?.taskId);
-  } finally {
-    await runtime.close();
-  }
-});
-
-it("each fanout child settles on its own gate", async () => {
-  const hold = deferred();
-  const runtime = await openTestSession({
-    identity: await identityFor(),
-    models: new HostModelAdapter(
-      stubHostSource({
-        text: "deployed",
-        toolCall: { name: "bash", arguments: { command: "echo deploy" } },
-        toolCallAt: [1, 2],
-        failAt: [3, 4],
-        hold: () => hold.promise,
-        holdAt: [2],
-      }),
-    ),
-  });
-  try {
-    const result = await runIn(
-      runtime,
-      launch(
-        {
-          kind: "fanout",
-          lane: "deploy",
-          agents: [
-            { agent: "deployer", task: "deploy it" },
-            { agent: "releaser", task: "release it" },
-          ],
-        },
-        { runtime, catalogue, host, waitMs: 10_000 },
-      ),
-    );
-    const parent = result.view.runId;
-    const deployGate = gateKey(parent, "deploy");
-    const releaseGate = gateKey(parent, "release");
-
-    let earlier: string | undefined;
-    for (let i = 0; i < 500 && earlier === undefined; i += 1) {
-      if ((await runtime.snapshot(GateDoc, deployGate)) !== undefined) earlier = deployGate;
-      else if ((await runtime.snapshot(GateDoc, releaseGate)) !== undefined) {
-        earlier = releaseGate;
-      } else await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-    assert.ok(earlier !== undefined, "no gate parked");
-    hold.release();
-    const later = earlier === deployGate ? releaseGate : deployGate;
-    await waitForGateTasks(runtime, later, 1);
-
-    const laterName = later === deployGate ? "deploy" : "release";
-    const earlierName = earlier === deployGate ? "deploy" : "release";
-    await runIn(
-      runtime,
-      control(
-        { action: "deny", run: parent, gate: laterName },
-        { runtime, wait: { policy: "settle", waitMs: 100 } },
-      ),
-    );
-    const approved = await runIn(
-      runtime,
-      control(
-        { action: "approve", run: parent, gate: earlierName },
-        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
-      ),
-    );
-
-    const earlierChild = earlierName === "deploy" ? 0 : 1;
-    const laterChild = laterName === "deploy" ? 0 : 1;
-    const statuses = EffectArray.map(approved.view!.children, (child) => child.status);
-    assert.strictEqual(statuses[earlierChild], "failed", jsonText(statuses));
-    assert.strictEqual(statuses[laterChild], "denied", jsonText(statuses));
-  } finally {
-    hold.release();
-    await runtime.close();
-  }
-}, 20_000);
-
 it("a denial without an answer ends the run denied", async () => {
   const runtime = await openTestSession({
     identity: await identityFor(),

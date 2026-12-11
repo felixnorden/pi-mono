@@ -27,7 +27,6 @@ import {
   RunNotResumable,
   RunNotRunning,
 } from "./control.ts";
-import { FanoutInputSchema } from "./fanout.ts";
 import {
   answerRequest,
   InvalidRequestAnswer,
@@ -40,12 +39,9 @@ import {
   type RequestRecord,
 } from "./requests.ts";
 import { RunDoc, RunInputSchema } from "../run-records.ts";
-import { ReviewDoc } from "./review.ts";
 import { laneViews, viewRun, type RunStatus } from "../view.ts";
 import { renderStatusText } from "../../extension/tools.ts";
 import type { LogFields, LogLevel, LogSink } from "../../runtime/log.ts";
-import { countingRuntime } from "../../../test-support/counting-runtime.ts";
-import { DurableHarness } from "../../runtime/harness.ts";
 import { HostModelAdapter } from "../../runtime/models.ts";
 import { type SessionIdentity, type SessionRuntime } from "../../runtime/session.ts";
 import { openTestSession, runIn, type TestSession } from "../../../test-support/seams.ts";
@@ -255,170 +251,6 @@ it("a stopped run is not restarted by reopen", async () => {
     await second.close();
   }
 });
-
-it("resume restarts a stopped fanout and signals every child", async () => {
-  const hold = deferred();
-  const runtime = await openTestSession({
-    identity: await identityFor("s-1"),
-    models: new HostModelAdapter(stubHostSource({ hold: () => hold.promise })),
-  });
-  try {
-    const result = await runIn(
-      runtime,
-      launch(
-        {
-          kind: "fanout",
-          lane: "review",
-          agents: [
-            { agent: "scout", task: "first" },
-            { agent: "scout", task: "second" },
-          ],
-        },
-        { ...deps(runtime), waitMs: 50 },
-      ),
-    );
-    assert.strictEqual(result.view.children.length, 2);
-    await runIn(
-      runtime,
-      control(
-        { action: "stop", run: result.view.runId },
-        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
-      ),
-    );
-    hold.release();
-
-    const resumed = await runIn(
-      runtime,
-      control(
-        { action: "resume", run: result.view.runId },
-        { runtime, wait: { policy: "settle", waitMs: 20_000 } },
-      ),
-    );
-    assert.strictEqual(resumed.view!.status, "answered");
-    assert.strictEqual(resumed.view!.children.length, 2);
-    assert.deepStrictEqual(
-      EffectArray.map(resumed.view!.children, (child) => child.status),
-      ["answered", "answered"],
-    );
-  } finally {
-    await runtime.close();
-  }
-}, 30_000);
-
-it("resume keeps answered fanout children and restarts the rest", async () => {
-  const hold = deferred();
-  const source = stubHostSource({
-    texts: ["one", "two", "three", "again"],
-    hold: () => hold.promise,
-    holdAt: [3],
-  });
-  const runtime = await openTestSession({
-    identity: await identityFor("s-1"),
-    models: new HostModelAdapter(source),
-  });
-  try {
-    const result = await runIn(
-      runtime,
-      launch(
-        {
-          kind: "fanout",
-          lane: "review",
-          agents: [
-            { agent: "scout", task: "first" },
-            { agent: "scout", task: "second" },
-            { agent: "scout", task: "third" },
-          ],
-        },
-        { ...deps(runtime), waitMs: 100 },
-      ),
-    );
-    for (let i = 0; i < 400; i += 1) {
-      const view = await runIn(runtime, viewRun(result.view.runId, runtime));
-      if (EffectArray.filter(view.children, (child) => child.status === "answered").length >= 2)
-        break;
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-    await runIn(
-      runtime,
-      control(
-        { action: "stop", run: result.view.runId },
-        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
-      ),
-    );
-    hold.release();
-
-    const callsBefore = source.calls.length;
-    const resumed = await runIn(
-      runtime,
-      control(
-        { action: "resume", run: result.view.runId },
-        { runtime, wait: { policy: "settle", waitMs: 20_000 } },
-      ),
-    );
-    assert.strictEqual(source.calls.length, callsBefore + 1);
-    assert.deepStrictEqual(
-      EffectArray.map(resumed.view!.children, (child) => child.status),
-      ["answered", "answered", "answered"],
-    );
-    assert.deepStrictEqual(
-      EffectArray.map(resumed.view!.children, (child) => child.answer),
-      ["one", "two", "again"],
-    );
-  } finally {
-    hold.release();
-    await runtime.close();
-  }
-}, 30_000);
-
-it("resume restarts a stopped review and rebuilds its dispositions", async () => {
-  const hold = deferred();
-  const runtime = await openTestSession({
-    identity: await identityFor("s-1"),
-    models: new HostModelAdapter(
-      stubHostSource({ text: '{"disposition":"accepted"}', hold: () => hold.promise }),
-    ),
-  });
-  try {
-    const result = await runIn(
-      runtime,
-      launch(
-        {
-          kind: "review",
-          reviewers: [{ agent: "reviewer" }, { agent: "reviewer" }],
-          task: "review the diff",
-        },
-        { ...deps(runtime), waitMs: 50 },
-      ),
-    );
-    await runIn(
-      runtime,
-      control(
-        { action: "stop", run: result.view.runId },
-        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
-      ),
-    );
-    hold.release();
-
-    const resumed = await runIn(
-      runtime,
-      control(
-        { action: "resume", run: result.view.runId },
-        { runtime, wait: { policy: "settle", waitMs: 20_000 } },
-      ),
-    );
-    assert.strictEqual(resumed.view!.status, "answered");
-    assert.strictEqual(resumed.view!.answer, "accepted");
-    const record = await runtime.snapshot(ReviewDoc, result.view.runId);
-    assert.deepStrictEqual(
-      // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
-      record?.reviewers.map((reviewer) => reviewer.disposition),
-      ["accepted", "accepted"],
-    );
-  } finally {
-    await runtime.close();
-  }
-}, 30_000);
-
 it("a stored resume input that no longer matches its shape is refused", () => {
   const bad: unknown[] = [
     undefined,
@@ -430,7 +262,6 @@ it("a stored resume input that no longer matches its shape is refused", () => {
   for (const input of bad) {
     const refused = (error: unknown): boolean => Schema.is(RunNotResumable)(error);
     throws(() => decodeStoredInput(RunInputSchema, input, "r"), refused);
-    throws(() => decodeStoredInput(FanoutInputSchema, input, "r"), refused);
   }
 });
 
@@ -573,71 +404,6 @@ it("resume refuses a finished run naming its status", async () => {
     await runtime.close();
   }
 });
-
-it("steering one fanout child uses its child run id", async () => {
-  const hold = deferred();
-  const runtime = await openTestSession({
-    identity: await identityFor("s-1"),
-    models: new HostModelAdapter(stubHostSource({ hold: () => hold.promise })),
-  });
-  try {
-    const result = await runIn(
-      runtime,
-      launch(
-        {
-          kind: "fanout",
-          lane: "review",
-          agents: [
-            { agent: "scout", task: "first" },
-            { agent: "scout", task: "second" },
-          ],
-        },
-        { ...deps(runtime), waitMs: 50 },
-      ),
-    );
-    const childRunId = result.view.children[0]?.runId;
-    assert.ok(childRunId !== undefined);
-    assert.notStrictEqual(childRunId, result.view.runId);
-
-    await runIn(
-      runtime,
-      control(
-        { action: "steer", run: childRunId, message: "use pnpm" },
-        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
-      ),
-    );
-    hold.release();
-    await waitForStatus(runtime, result.view.runId, "answered");
-
-    const childDoc = await runtime.snapshot(RunDoc, childRunId);
-    const conversation = await runtime.harness.conversation(
-      childDoc!.childConversationId as never,
-      BACKGROUND_CONTEXT,
-    );
-    const context = await conversation!.context(BACKGROUND_CONTEXT);
-    assert.ok(
-      EffectArray.some(
-        context.messages,
-        (message) =>
-          message.role === "user" &&
-          EffectString.includes(
-            typeof message.content === "string"
-              ? message.content
-              : EffectArray.join(
-                  EffectArray.map(message.content, (part) =>
-                    part.type === "text" ? part.text : "",
-                  ),
-                  "",
-                ),
-            "use pnpm",
-          ),
-      ),
-    );
-  } finally {
-    await runtime.close();
-  }
-}, 20_000);
-
 it("steering a run with a missing toolkit name names the alternatives", async () => {
   const runtime = await openTestSession({
     identity: await identityFor("s-1"),
@@ -734,81 +500,6 @@ it("a refused resume records the names that no longer resolve", async () => {
     await runtime.close();
   }
 });
-
-it("control missing check reads no child runs", async () => {
-  const hold = deferred();
-  const runtime = await openTestSession({
-    identity: await identityFor("s-1"),
-    models: new HostModelAdapter(stubHostSource({ hold: () => hold.promise })),
-  });
-  try {
-    const result = await runIn(
-      runtime,
-      launch(
-        {
-          kind: "fanout",
-          lane: "review",
-          agents: [
-            { agent: "scout", task: "first" },
-            { agent: "scout", task: "second" },
-          ],
-        },
-        { ...deps(runtime), waitMs: 50 },
-      ),
-    );
-    const first = result.view.children[0]?.runId;
-    const second = result.view.children[1]?.runId;
-    assert.ok(first !== undefined && second !== undefined);
-
-    const counted = countingRuntime(runtime);
-    // The recording sits on the harness value this crossing builds its service from, so the
-    // read count is the action's own.
-    await runIn(
-      runtime,
-      control(
-        { action: "steer", run: first, message: "focus" },
-        { runtime: counted.runtime, wait: { policy: "settle", waitMs: 10_000 } },
-      ).pipe(
-        Effect.provideService(
-          DurableHarness,
-          DurableHarness.make(counted.runtime.harness, counted.runtime.bridge),
-        ),
-      ),
-    );
-    assert.strictEqual(counted.count("delegates.run", second), 0);
-
-    hold.release();
-    await waitForStatus(runtime, first, "answered");
-    const doc = await runtime.snapshot(RunDoc, first);
-    const conversation = await runtime.harness.conversation(
-      doc!.childConversationId as never,
-      BACKGROUND_CONTEXT,
-    );
-    const context = await conversation!.context(BACKGROUND_CONTEXT);
-    assert.ok(
-      EffectArray.some(
-        context.messages,
-        (message) =>
-          message.role === "user" &&
-          EffectString.includes(
-            typeof message.content === "string"
-              ? message.content
-              : EffectArray.join(
-                  EffectArray.map(message.content, (part) =>
-                    part.type === "text" ? part.text : "",
-                  ),
-                  "",
-                ),
-            "focus",
-          ),
-      ),
-    );
-  } finally {
-    hold.release();
-    await runtime.close();
-  }
-}, 20_000);
-
 it("a control wait timeout is logged and a settled wait is not", async () => {
   const hold = deferred();
   const entries: { code: string; fields: LogFields }[] = [];
@@ -1075,39 +766,6 @@ it("the answer returns the child's next request", async () => {
     await runtime.close();
   }
 }, 30_000);
-
-it("the answer addressed by a child run id returns at its next request", async () => {
-  const runtime = await openAsker(askTwice);
-  try {
-    const launched = await runIn(
-      runtime,
-      launch(
-        { kind: "fanout", lane: "default", agents: [{ agent: "asker", task: "deploy it" }] },
-        { runtime, catalogue: askCatalogue, host, waitMs: 5_000 },
-      ),
-    );
-    const childRunId = launched.view.children[0]?.runId;
-    const first = launched.view.requests[0];
-    assert.ok(childRunId !== undefined, jsonText(launched.view));
-    assert.ok(first !== undefined, jsonText(launched.view));
-
-    const result = await runIn(
-      runtime,
-      control(
-        { action: "answer", run: childRunId, request: first, answer: "staging" },
-        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
-      ),
-    );
-
-    const next = result.view?.requests[0];
-    assert.ok(next !== undefined, jsonText(result.view));
-    assert.notStrictEqual(next, first);
-    assert.strictEqual(result.text, `answer ${childRunId}: waits for request ${next}`);
-  } finally {
-    await runtime.close();
-  }
-}, 30_000);
-
 it("the answer text names the next request or falls back to the status", () => {
   assert.strictEqual(answerText("run:1", "answered", []), "answer run:1: answered");
   assert.strictEqual(
@@ -1619,62 +1277,6 @@ it("resume refuses a budget that does not raise the recorded budget", async () =
     await runtime.close();
   }
 }, 20_000);
-
-it("resume refuses a group that carries a budget", async () => {
-  const hold = deferred();
-  const runtime = await openTestSession({
-    identity: await identityFor("s-budget-group"),
-    models: new HostModelAdapter(stubHostSource({ hold: () => hold.promise })),
-  });
-  try {
-    const result = await runIn(
-      runtime,
-      launch(
-        {
-          kind: "fanout",
-          lane: "review",
-          agents: [
-            { agent: "scout", task: "first" },
-            { agent: "scout", task: "second" },
-          ],
-        },
-        { ...deps(runtime), waitMs: 50 },
-      ),
-    );
-    await runIn(
-      runtime,
-      control(
-        { action: "stop", run: result.view.runId },
-        { runtime, wait: { policy: "settle", waitMs: 10_000 } },
-      ),
-    );
-    hold.release();
-    const before = await runtime.snapshot(RunDoc, result.view.runId);
-
-    await rejects(
-      runIn(
-        runtime,
-        control(
-          { action: "resume", run: result.view.runId, maxTurns: 5 },
-          { runtime, wait: { policy: "settle", waitMs: 10_000 } },
-        ),
-      ),
-      (error: unknown) =>
-        Schema.is(RunNotResumable)(error) &&
-        error.message ===
-          `Run ${result.view.runId} is a group; resume with a larger maxTurns is not supported yet.`,
-    );
-
-    const after = await runtime.snapshot(RunDoc, result.view.runId);
-    assert.strictEqual(after?.taskId, before?.taskId);
-    assert.strictEqual(
-      (await runIn(runtime, viewRun(result.view.runId, runtime))).status,
-      "stopped",
-    );
-  } finally {
-    await runtime.close();
-  }
-}, 30_000);
 
 it("a resume that cannot add rounds is refused naming the ceiling", async () => {
   const hold = deferred();

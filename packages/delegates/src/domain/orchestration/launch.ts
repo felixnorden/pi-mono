@@ -30,8 +30,6 @@ import {
 import { bindToolkit } from "../toolkit.ts";
 import { resolveMaxTurns } from "../turn-budget.ts";
 import { Execution } from "../failure.ts";
-import { FanoutRequest, type FanoutChild, type FanoutInput, type FanoutPolicy } from "./fanout.ts";
-import { REVIEW_INSTRUCTION } from "./review.ts";
 import { CODING_EXTENSION } from "../names.ts";
 import { waitForRun } from "./run-wait.ts";
 import { isTerminalStatus, viewRun, type RunView } from "../view.ts";
@@ -49,6 +47,25 @@ export const SingleRequest = Schema.Struct({
   execution: Schema.optional(Execution),
 });
 export type SingleRequest = typeof SingleRequest.Type;
+
+/** A group request. The coordinator owns its execution from Slice 5; the wire shape is fixed. */
+export const FanoutRequest = Schema.Struct({
+  kind: Schema.Literal("fanout"),
+  lane: Schema.String,
+  agents: Schema.Array(
+    Schema.Struct({
+      agent: Schema.String,
+      task: Schema.String,
+      maxTurns: Schema.optional(Schema.Finite),
+    }),
+  ),
+  maxTurns: Schema.optional(Schema.Finite),
+  /** Absent: `allSettled`. */
+  policy: Schema.optional(Schema.Literals(["failFast", "allSettled"])),
+  /** Absent: `wait`. */
+  execution: Schema.optional(Execution),
+});
+export type FanoutRequest = typeof FanoutRequest.Type;
 
 /** The one normalization: `wait` and absent hash identically, so they are one run. */
 export const requestForIdentity = <T extends { readonly execution?: Execution | undefined }>(
@@ -334,68 +351,21 @@ const finish = (
   });
 
 /** One child's budget: child level, request level, definition, then the config default. */
-const budgetOf = (input: {
-  readonly child?: number | undefined;
-  readonly request?: number | undefined;
-  readonly definition: AgentDefinition;
-  readonly deps: LaunchDeps;
-}): number =>
-  resolveMaxTurns({
-    ...(input.child === undefined ? {} : { child: input.child }),
-    ...(input.request === undefined ? {} : { request: input.request }),
-    ...(input.definition.maxTurns === undefined ? {} : { definition: input.definition.maxTurns }),
-    configDefault: input.deps.runtime.config.maxTurns,
-    ceiling: input.deps.runtime.config.maxTurnsCeiling,
-  });
-
-/** A detached group returns once its children exist; admission is short, never the run. */
-export const DETACHED_ADMIT_MS = 5_000;
-
-/** Waits, bounded, until the run's children are claimed: a detached group's whole wait. */
-export const awaitChildren = (
-  runtime: SessionRuntime,
-  runId: string,
-  count: number,
-  boundMs: number = DETACHED_ADMIT_MS,
-): Effect.Effect<void, never, DurableHarness> =>
-  Effect.gen(function* () {
-    const harness = yield* DurableHarness;
-    const deadline = runtime.now() + boundMs;
-    while (runtime.now() < deadline) {
-      const doc = yield* harness.snapshot(RunDoc, runId).pipe(Effect.orDie);
-      if ((doc?.childRunIds.length ?? 0) >= count) return;
-      // The wait arms the injected timer, so the loop sees the same clock the
-      // rest of the domain does; interrupting the fiber clears it.
-      yield* Effect.callback<void>((resume) => {
-        const handle = runtime.timers.setTimeout(() => resume(Effect.void), 10);
-        return Effect.sync(() => runtime.timers.clearTimeout(handle));
-      });
-    }
-  });
-
-/**
- * Wait enters the frozen wait unchanged; detached returns the opening view at
- * claim, or once a group's children exist so the view names one row per child.
- */
+/** Wait enters the frozen wait unchanged; detached returns the opening view at claim. */
 const afterClaim = (
   execution: Execution | undefined,
   runId: string,
   deps: LaunchDeps,
-  children: number = 0,
 ): Effect.Effect<LaunchResult, never, DurableHarness | CommitService> =>
   Effect.gen(function* () {
     if (execution !== "detached") return yield* finish(runId, deps);
-    if (children > 0) {
-      yield* awaitChildren(
-        deps.runtime,
-        runId,
-        children,
-        Math.min(deps.waitMs > 0 ? deps.waitMs : DETACHED_ADMIT_MS, DETACHED_ADMIT_MS),
-      );
-    }
     const view = yield* viewRun(runId, deps.runtime);
     return { view, text: textFor(view) };
   });
+
+/** A group is never a task in one store; the Slice 5 coordinator owns it. */
+const groupRefused = (): Effect.Effect<LaunchResult> =>
+  Effect.die(new Error("a group needs the coordinator"));
 
 /** A codemode definition accepts workflow launches only. */
 const assertWorkflowOnly = (agent: string, definition: AgentDefinition): void => {
@@ -434,8 +404,8 @@ export const launch = Effect.fn("launch")(function* (
   return yield* Match.value(request).pipe(
     Match.discriminators("kind")({
       single: (r) => launchSingle(r, deps, { lane: "default", mode: "single" }),
-      fanout: (r) => launchFanout(r, deps),
-      review: (r) => launchReview(r, deps),
+      fanout: () => groupRefused(),
+      review: () => groupRefused(),
       workflow: (r) =>
         launchSingle({ kind: "single", agent: r.agent, task: r.script }, deps, {
           lane: r.lane ?? "workflow",
@@ -606,155 +576,4 @@ const launchSingle = (
     );
 
     return yield* afterClaim(request.execution, claim.runId, deps);
-  });
-
-const startGroup = (
-  request: LaunchRequest,
-  deps: LaunchDeps,
-  group: {
-    readonly lane: string;
-    readonly definition: string;
-    readonly mode: RunMode;
-    readonly children: readonly FanoutChild[];
-    readonly policy: FanoutPolicy;
-    readonly review: boolean;
-    readonly label: string;
-  },
-): Effect.Effect<LaunchResult, never, DurableHarness | CommitService> =>
-  Effect.gen(function* () {
-    const commit = yield* CommitService;
-    const identity = requestId(
-      deps.runtime.sessionId,
-      requestForIdentity(request as LaunchRequest & { readonly execution?: Execution }),
-    );
-    const execution = "execution" in request ? request.execution : undefined;
-    const seed = {
-      definition: group.definition,
-      lane: group.lane,
-      mode: group.mode,
-      ...(execution === undefined ? {} : { execution }),
-    };
-    // The claim carries the caller's abort signal, so it is cancelled with the effect that asked.
-    const claim = yield* Effect.gen(function* () {
-      const signal = yield* Effect.abortSignal;
-      const context = operationContext(signal);
-      return yield* commit.commit(
-        // A delegating closure, never the borrowed member: `Harness.commit` reads `this`.
-        (change, commitContext, commitOptions) =>
-          deps.runtime.harness.commit(change, deps.context ?? commitContext, commitOptions),
-        context,
-        Effect.fnUntraced(function* (tx) {
-          const claimed = yield* claimLaunch(tx, {
-            requestId: identity,
-            definition: group.definition,
-            lane: group.lane,
-            seed,
-          });
-          if (claimed.reuseTaskId !== undefined) return claimed;
-
-          const input: FanoutInput = {
-            runId: claimed.runId,
-            lane: group.lane,
-            children: group.children,
-            host: deps.host,
-            maxTurns: deps.runtime.config.maxTurns,
-            ...(execution === undefined ? {} : { execution }),
-            policy: group.policy,
-            review: group.review,
-          };
-          const taskId = yield* tx.createTask(deps.runtime.tasks.fanout, input, {
-            ownership: { kind: "conversation" },
-            conversationId: deps.runtime.root.id,
-          });
-          const doc = yield* tx.doc(RunDoc, claimed.runId, seed);
-          doc.execution = execution ?? "wait";
-          doc.requestedAgent = group.lane;
-          doc.task = `${group.label}: ${group.children.length} children`;
-          doc.requestId = identity;
-          doc.attempt = claimed.attempt;
-          doc.taskId = taskId;
-          doc.gateRunId = claimed.runId;
-          const index = yield* tx.doc(RunIndexDoc);
-          if (!index.runIds.includes(claimed.runId)) index.runIds.push(claimed.runId);
-          return claimed;
-        }),
-      );
-    }).pipe(Effect.scoped, Effect.orDie);
-
-    return yield* afterClaim(execution, claim.runId, deps, group.children.length);
-  });
-
-const launchFanout = (
-  request: FanoutRequest,
-  deps: LaunchDeps,
-): Effect.Effect<LaunchResult, never, DurableHarness | CommitService> =>
-  Effect.gen(function* () {
-    const children: FanoutChild[] = [];
-    for (const entry of request.agents) {
-      const plan = yield* planFor({ kind: "single", agent: entry.agent, task: entry.task }, deps);
-      assertWorkflowOnly(entry.agent, plan.definition);
-      yield* validateToolkit(plan.definition, deps);
-      children.push({
-        agent: entry.agent,
-        task: entry.task,
-        definition: plan.definition,
-        maxTurns: budgetOf({
-          child: entry.maxTurns,
-          request: request.maxTurns,
-          definition: plan.definition,
-          deps,
-        }),
-      });
-    }
-    return yield* startGroup(request, deps, {
-      lane: request.lane,
-      definition: "fanout",
-      mode: "fanout",
-      children,
-      policy: request.policy ?? "allSettled",
-      review: false,
-      label: "fanout",
-    });
-  });
-
-const launchReview = (
-  request: ReviewRequest,
-  deps: LaunchDeps,
-): Effect.Effect<LaunchResult, never, DurableHarness | CommitService> =>
-  Effect.gen(function* () {
-    const children: FanoutChild[] = [];
-    for (const reviewer of request.reviewers) {
-      const plan = yield* planFor(
-        { kind: "single", agent: reviewer.agent, task: request.task },
-        deps,
-      );
-      assertWorkflowOnly(reviewer.agent, plan.definition);
-      yield* validateToolkit(plan.definition, deps);
-      children.push({
-        agent: reviewer.agent,
-        task: request.task,
-        definition: {
-          ...plan.definition,
-          prompt: {
-            ...plan.definition.prompt,
-            role: `${plan.definition.prompt.role}\n\n${REVIEW_INSTRUCTION}`,
-          },
-        },
-        maxTurns: budgetOf({
-          child: reviewer.maxTurns,
-          request: request.maxTurns,
-          definition: plan.definition,
-          deps,
-        }),
-      });
-    }
-    return yield* startGroup(request, deps, {
-      lane: request.lane ?? "review",
-      definition: "review",
-      mode: "review",
-      children,
-      policy: "allSettled",
-      review: true,
-      label: "review",
-    });
   });

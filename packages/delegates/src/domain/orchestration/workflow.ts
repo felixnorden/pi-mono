@@ -29,29 +29,14 @@ import { CommitService } from "../../runtime/commit.ts";
 import { type HarnessClosed, type HarnessFailure, requestId } from "../../runtime/bridge.ts";
 import { DefinitionNotFound, type AgentDefinition } from "../definitions.ts";
 import { RUN_TOOL_NAMES, RUNS_EXTENSION } from "../names.ts";
-import {
-  claimLaunch,
-  resolverFor,
-  RunDoc,
-  RunIndexDoc,
-  type LaunchClaim,
-  type RunMetadata,
-} from "../run-records.ts";
+import { resolverFor, RunDoc, RunIndexDoc, type RunMetadata } from "../run-records.ts";
 import { bindToolkit, ToolkitDoc } from "../toolkit.ts";
 import { statusOf, viewRun, viewSession, LaneView, RunStatus } from "../view.ts";
 import { taskId as toTaskId } from "../ids.ts";
 import { declared, decode, type DeclaredSchema } from "../tool-schema.ts";
 import { control, RunNotFound, RunNotResumable, RunNotRunning } from "./control.ts";
-import type { FanoutInput } from "./fanout.ts";
 import { DAY_MS, decisionOf, GateDecision, GateDoc, gateKey, requestGate } from "./gates.ts";
-import {
-  awaitChildren,
-  HostModelMissing,
-  claimSingle,
-  planLaunch,
-  WorkflowOnly,
-  type RunPlan,
-} from "./launch.ts";
+import { HostModelMissing, claimSingle, planLaunch, WorkflowOnly, type RunPlan } from "./launch.ts";
 import { resolveMaxTurns } from "../turn-budget.ts";
 import { Execution } from "../failure.ts";
 import { workflowSection } from "./workflow-section.ts";
@@ -412,133 +397,6 @@ const launchChild = Effect.fnUntraced(function* (
   return yield* childOutcome(runtime, claimed.runId);
 });
 
-type ClaimedChild = LaunchClaim & { readonly createdTaskId?: number };
-
-const launchGroup = Effect.fnUntraced(function* (
-  runtime: SessionRuntime,
-  args: typeof ManyArgs.Type,
-  api: ToolExecutionApi,
-  context: Context,
-): Effect.fn.Return<
-  { readonly childRunIds: readonly string[] },
-  WorkflowError,
-  DurableHarness | CommitService
-> {
-  const toolkit = yield* toolkitOf(api, context);
-  const parent = yield* workflowDocOf(toolkit.runId);
-  const lane = args.lane ?? parent.lane;
-  const owner = yield* ownerConversation(api, toolkit.runTaskId, context);
-  const commit = yield* CommitService;
-  const children: {
-    agent: string;
-    task: string;
-    definition: AgentDefinition;
-    maxTurns: number;
-  }[] = [];
-  for (const child of args.children) {
-    const plan = yield* planChild(runtime, api, child.agent, child.task);
-    children.push({
-      agent: child.agent,
-      task: child.task,
-      definition: plan.definition,
-      maxTurns: budgetFor(runtime, {
-        ...(child.maxTurns === undefined ? {} : { child: child.maxTurns }),
-        request: args.maxTurns,
-        definition: plan.definition,
-      }),
-    });
-  }
-  const identity = requestId(runtime.sessionId, {
-    kind: "fanout",
-    workflow: toolkit.runId,
-    call: api.callId,
-    agents: args.children,
-    ...(args.execution === "detached" ? { execution: "detached" as const } : {}),
-  });
-
-  const claimed: ClaimedChild = yield* Effect.orDie(
-    commit.commit(
-      // A delegating closure, never the borrowed member: `ToolExecutionApi.commit` is released.
-      (change, commitContext, commitOptions) => api.commit(change, commitContext, commitOptions),
-      context,
-      Effect.fnUntraced(function* (tx) {
-        const seed = {
-          definition: "fanout",
-          lane,
-          mode: "fanout" as const,
-          ...(args.execution === undefined ? {} : { execution: args.execution }),
-          parentRunId: toolkit.runId,
-        };
-        const claim = yield* claimLaunch(tx, {
-          requestId: identity,
-          definition: "fanout",
-          lane,
-          seed,
-        });
-        if (claim.reuseTaskId !== undefined) return claim;
-
-        const input: FanoutInput = {
-          runId: claim.runId,
-          lane,
-          children,
-          host: runtime.host(),
-          maxTurns: runtime.config.maxTurns,
-          ...(args.execution === undefined ? {} : { execution: args.execution }),
-          policy: "allSettled",
-          review: false,
-          parentRunId: toolkit.runId,
-          parentDefinition: parent.definition,
-        };
-        const taskId = yield* tx.createTask(runtime.tasks.fanout, input, {
-          ownership: { kind: "task", taskId: toTaskId(toolkit.runTaskId) },
-          conversationId: owner,
-        });
-        const doc = yield* tx.doc(RunDoc, claim.runId, seed);
-        doc.requestedAgent = "fanout";
-        doc.task = `fanout: ${children.length} children`;
-        doc.requestId = identity;
-        doc.attempt = claim.attempt;
-        doc.taskId = taskId;
-        doc.gateRunId = toolkit.runId;
-        doc.parentRunId = toolkit.runId;
-        const index = yield* tx.doc(RunIndexDoc);
-        if (!index.runIds.includes(claim.runId)) index.runIds.push(claim.runId);
-        return { ...claim, createdTaskId: taskId };
-      }),
-    ),
-  );
-
-  const taskId = claimed.reuseTaskId ?? claimed.createdTaskId;
-  if (taskId === undefined) throw new Error("The workflow group task was not created.");
-  // A detached group answers its children's run ids: the notice reports their ends.
-  if (args.execution === "detached") {
-    yield* awaitChildren(runtime, claimed.runId, children.length);
-  } else {
-    yield* step(() => api.waitForTask(toTaskId(taskId), context));
-  }
-  const group = yield* workflowDocOf(claimed.runId);
-  const childRunIds = [...group.childRunIds];
-  // The workflow nests the group's children: one list the stop path and the view read.
-  yield* Effect.orDie(
-    commit.commit(
-      // A delegating closure, never the borrowed member: `ToolExecutionApi.commit` is released.
-      (change, commitContext, commitOptions) => api.commit(change, commitContext, commitOptions),
-      context,
-      Effect.fnUntraced(function* (tx) {
-        const doc = yield* tx.doc(RunDoc, toolkit.runId, {
-          definition: parent.definition,
-          lane: parent.lane,
-          mode: parent.mode,
-        });
-        for (const runId of childRunIds) {
-          if (!doc.childRunIds.includes(runId)) doc.childRunIds.push(runId);
-        }
-      }),
-    ),
-  );
-  return { childRunIds };
-});
-
 const laneView = Effect.fnUntraced(function* (
   runtime: SessionRuntime,
   name: string,
@@ -649,26 +507,13 @@ const gateOfWorkflow = Effect.fnUntraced(function* (
 });
 
 const launchManyOf = Effect.fnUntraced(function* (
-  runtime: SessionRuntime,
-  args: typeof ManyArgs.Type,
-  api: ToolExecutionApi,
-  context: Context,
-): Effect.fn.Return<typeof ChildOutcomes.Type, WorkflowError, DurableHarness | CommitService> {
-  const started = yield* launchGroup(runtime, args, api, context);
-  // A detached group answers one opening entry per child without reading a task.
-  if (args.execution === "detached") {
-    return {
-      runs: EffectArray.map(started.childRunIds, (runId) => ({
-        run: runId,
-        answer: "",
-        status: "queued" as const,
-      })),
-    };
-  }
-  const runs = yield* Effect.forEach(started.childRunIds, (runId) => childOutcome(runtime, runId), {
-    concurrency: "unbounded",
-  });
-  return { runs };
+  _runtime: SessionRuntime,
+  _args: typeof ManyArgs.Type,
+  _api: ToolExecutionApi,
+  _context: Context,
+) {
+  // A group is never a task in one store; the Slice 5 coordinator owns it.
+  return yield* Effect.die(new Error("a group needs the coordinator"));
 });
 
 /** Steer one child of the run; a refused control action stays a value the script can read. */

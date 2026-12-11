@@ -6,7 +6,7 @@ import {
   InlineDefinition,
 } from "./definitions.ts";
 import { ControlRequest } from "./orchestration/control.ts";
-import { FanoutRequest } from "./orchestration/fanout.ts";
+import { FanoutRequest } from "./orchestration/launch.ts";
 import { ReviewRequest, SingleRequest } from "./orchestration/launch.ts";
 import { ChildView, LaneView, RunView, SessionView } from "./view.ts";
 

@@ -7,12 +7,11 @@ import type { CallToolResult, Tool } from "@earendil-works/pi-mcp";
 import { MCP_OUTPUT_MAX_BYTES } from "@earendil-works/pi-mcp";
 import { Array as EffectArray, Effect, Schema, String as EffectString, Option } from "effect";
 import { assert, it } from "@effect/vitest";
-import { jsonText, jsonValue } from "@ftrdotdev/pi-test-kit";
+import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { rejects } from "../../test-support/assertions.ts";
 import type { SkillsCatalogue } from "../domain/skills.ts";
 import { join, makeDir, makeTempDir, readText, writeText } from "../../test-support/platform.ts";
 import { waitFor } from "../../test-support/wait.ts";
-import { makeStubPi } from "../../test-support/stub-pi.ts";
 import { stubHostSource } from "../../test-support/stub-model-source.ts";
 import { createCatalogue, type AgentDefinition } from "../domain/definitions.ts";
 import type { HostDefaults } from "../domain/orchestration/launch.ts";
@@ -21,7 +20,6 @@ import { refusingSandbox } from "../domain/orchestration/workflow.ts";
 import { resolverFor, RunIndexDoc } from "../domain/run-records.ts";
 import { bindToolkit, ToolkitUnresolved, type ToolkitResolver } from "../domain/toolkit.ts";
 import { viewRun, viewSession } from "../domain/view.ts";
-import { createDelegatesExtension } from "../extension/entry.ts";
 import { createDelegatesRegistry } from "./extensions.ts";
 import type { LogFields, LogLevel, LogSink } from "./log.ts";
 import { nullLogSink } from "./log.ts";
@@ -943,48 +941,6 @@ it("the runtime reports unconnected servers", async () => {
     assert.deepStrictEqual(runtime.mcpPresence.unconnected, ["other", "third"]);
   } finally {
     await runtime.close();
-  }
-});
-
-it("session start shows one aggregated notice", async () => {
-  const sessionDir = await makeTempDir("delegates-mcp-entry-");
-  const agentDir = await makeTempDir("delegates-mcp-agent-");
-  await writeMcpJson(agentDir, {
-    demo: { command: "/nonexistent/delegates-mcp-demo" },
-    other: { command: "/nonexistent/delegates-mcp-other" },
-    off: { command: "node", enabled: false },
-    unused: { command: "node" },
-  });
-  const stub = makeStubPi({
-    sessionId: "s-1",
-    sessionDir,
-    cwd: sessionDir,
-    modelRegistry: models(),
-  });
-  createDelegatesExtension({
-    agentDir,
-    definitions: [definitionOf("echoer", ["read", "mcp__demo__*", "mcp__other__*", "mcp__off__*"])],
-  })(stub.api);
-  try {
-    await stub.fire("session_start", { type: "session_start", reason: "startup" });
-    assert.strictEqual(stub.notices.length, 1);
-    const notice = stub.notices[0]!;
-    assert.strictEqual(notice.severity, "warning");
-    assert.ok(EffectString.includes(notice.message, "demo"), notice.message);
-    assert.ok(EffectString.includes(notice.message, "other"), notice.message);
-    assert.ok(!EffectString.includes(notice.message, "off"), notice.message);
-    assert.ok(!EffectString.includes(notice.message, "unused"), notice.message);
-    const lines = EffectArray.map(
-      EffectString.split(
-        EffectString.trim(await readText(join(sessionDir, "delegates.log"))),
-        "\n",
-      ),
-      (line) => jsonValue(line) as { code: string; detail?: string },
-    );
-    const failures = EffectArray.filter(lines, (line) => line.code === "mcp.connect_failed");
-    assert.strictEqual(failures.length, 2);
-  } finally {
-    await stub.fire("session_shutdown", { type: "session_shutdown" });
   }
 });
 

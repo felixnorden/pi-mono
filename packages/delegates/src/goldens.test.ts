@@ -12,6 +12,7 @@ import {
   Fiber,
   Layer,
   PlatformError,
+  Result,
   Schema,
   Scope,
   Stream,
@@ -22,19 +23,20 @@ import { fakeObservations } from "../test-support/fake-observations.ts";
 import { inspectorClock } from "../test-support/inspector-clock.ts";
 import { stubHostSource } from "../test-support/stub-model-source.ts";
 import { makeStubPi } from "../test-support/stub-pi.ts";
+import { supervisorHandleFor } from "../test-support/supervisor-handle.ts";
 import { createCatalogue, defineAgent } from "./domain/definitions.ts";
 import { CODING_EXTENSION } from "./domain/names.ts";
 import type { HostDefaults } from "./domain/orchestration/launch.ts";
 import type { RunView } from "./domain/view.ts";
+import { ControlPlane } from "./control/plane.ts";
+import type { RunRow } from "./control/schema.ts";
 import { registerDelegateTools } from "./extension/tools.ts";
 import { Inspector, liveAddress, type InspectorReadFailed } from "./presentation/inspector.ts";
 import { nullLogSink } from "./runtime/log.ts";
 import { HostModelAdapter } from "./runtime/models.ts";
+import { RunRouter } from "./runtime/router.ts";
 import { type SessionRuntime } from "./runtime/session.ts";
 import { openTestSession, type TestSession } from "../test-support/seams.ts";
-import type { HandleAccessor } from "./runtime/handle.ts";
-import { handleFor } from "../test-support/session-handle.ts";
-import { Ref } from "effect";
 
 /**
  * Four behaviour goldens, recorded once from the tree before the composition
@@ -106,7 +108,71 @@ interface Opened {
   readonly runtime: TestSession;
   readonly tool: (name: string) => RegisteredTool;
   readonly context: unknown;
+  readonly handle: ReturnType<typeof supervisorHandleFor>;
 }
+
+/** The recorded run: a gated single run the launch and control goldens both read. */
+const goldenRunId = "run:s-1:16b2c0e2ac88263b#1";
+
+const goldenView: RunView = {
+  runId: goldenRunId,
+  definition: "deployer",
+  mode: "single",
+  lane: "default",
+  conversationId: 11,
+  taskId: 8,
+  status: "waiting",
+  answer: null,
+  durationMs: null,
+  children: [
+    {
+      child: 0,
+      runId: goldenRunId,
+      conversationId: 11,
+      taskId: 8,
+      agent: "deployer",
+      status: "waiting",
+      answer: null,
+      durationMs: null,
+      maxTurns: 120,
+      failure: null,
+    },
+  ],
+  missing: [],
+  gates: ["deploy"],
+  requests: [],
+  diagnostic: null,
+  execution: "wait",
+  maxTurns: 120,
+  failure: null,
+};
+
+const goldenRow: RunRow = {
+  runId: goldenRunId,
+  lane: "default",
+  definition: "deployer",
+  mode: "single",
+  execution: "wait",
+  status: "parked",
+  feedCursor: 0,
+  appliedControl: 0,
+  createdAt: 0,
+  updatedAt: 0,
+};
+
+const goldenRouter: RunRouter["Service"] = {
+  claim: () =>
+    Effect.succeed(
+      Result.succeed({
+        runId: goldenRunId,
+        storePath: "/tmp/golden.sqlite",
+        lockPath: "/tmp/golden.sqlite.lock",
+        generation: "golden",
+      }),
+    ),
+  read: () => Effect.succeedSome(goldenView),
+  act: (_runId, verb) => Effect.succeed(Result.succeed({ controlId: 1, kind: verb.kind })),
+};
 
 /** One opened session with the launch and control tools registered against it. */
 const withSession = <A, E, R>(
@@ -136,11 +202,15 @@ const withSession = <A, E, R>(
         }),
       );
       const stub = makeStubPi({ settings: { packages: [] } });
+      const handle = supervisorHandleFor({ router: goldenRouter });
+      yield* handle
+        .run(Effect.flatMap(ControlPlane, (plane) => plane.upsertRun(goldenRow)))
+        .pipe(Effect.orDie);
       registerDelegateTools(stub.api, {
-        session: Ref.makeUnsafe<HandleAccessor | undefined>(handleFor(runtime)),
+        supervisor: () => handle,
         catalogue: catalogue(),
         host,
-        launchWaitMs: () => 10_000,
+        launchWaitMs: () => 25,
         log: () => nullLogSink,
       });
       const definitions = stub.registrations.toolDefinitions;
@@ -148,10 +218,15 @@ const withSession = <A, E, R>(
         runtime,
         context: stub.context,
         tool: (name: string) => definitions.get(name) as unknown as RegisteredTool,
+        handle,
       };
     }),
     use,
-    (opened) => Effect.promise(() => opened.runtime.close()),
+    (opened) =>
+      Effect.promise(async () => {
+        await opened.runtime.close();
+        await opened.handle.close();
+      }),
   );
 
 /** One parked single run, so every later payload carries no terminal duration. */
