@@ -375,7 +375,11 @@ it.skipIf(skipped)(
         Effect.gen(function* () {
           const plane = yield* ControlPlane;
           const row = yield* plane.run(claimed.runId).pipe(Effect.orDie);
-          if (Option.isNone(row) || row.value.feedCursor < 1) return yield* Effect.fail("waiting");
+          if (Option.isNone(row) || row.value.feedCursor < 1) {
+            return yield* Effect.fail(
+              `waiting sibling: ${Option.isNone(row) ? "absent" : `${row.value.status} cursor=${row.value.feedCursor}`} log=${codes.join(",")}`,
+            );
+          }
           return row.value;
         }),
       );
@@ -485,13 +489,28 @@ it.skipIf(skipped)(
         Effect.gen(function* () {
           const plane = yield* ControlPlane;
           const row = yield* plane.run(sibling).pipe(Effect.orDie);
-          if (Option.isNone(row)) return yield* Effect.fail("waiting");
+          // The child this claim spawned folds its own running state first; wait for
+          // that cursor, then reap it, so this test owns every record after it.
+          if (Option.isNone(row) || row.value.feedCursor < 1) {
+            return yield* Effect.fail(
+              `waiting sibling: ${Option.isNone(row) ? "absent" : `${row.value.status} cursor=${row.value.feedCursor}`} log=${codes.join(",")}`,
+            );
+          }
           return row.value;
         }),
         60,
       );
       assert.strictEqual(siblingRow.parentRunId, workflow.runId);
       assert.strictEqual(siblingRow.mode, "single");
+      // Reap the child before publishing: it would otherwise race the record below
+      // and, once killed, could leave the run with no terminal record at all.
+      await runOf(
+        second,
+        Effect.gen(function* () {
+          const children = yield* Children;
+          yield* children.reap(sibling, "stop");
+        }),
+      );
       const siblingToken = await runOf(
         second,
         Effect.gen(function* () {
@@ -499,15 +518,6 @@ it.skipIf(skipped)(
           const store = yield* plane.store(sibling).pipe(Effect.orDie);
           if (Option.isNone(store)) throw new Error("the sibling has no store row");
           return store.value.generation;
-        }),
-      );
-      // The claim spawned a child for this run; reap it so the only publisher of the
-      // terminal record below is this test, not a child racing it for the same cursor.
-      await runOf(
-        second,
-        Effect.gen(function* () {
-          const children = yield* Children;
-          yield* children.reap(sibling, "stop");
         }),
       );
 
@@ -607,6 +617,33 @@ it.skipIf(skipped)(
       assert.strictEqual(pruned.pruned, true, "the closed run was not pruned");
       assert.strictEqual(pruned.planGone, true, "the plan row survived the prune");
       assert.strictEqual(pruned.answer, "the answer", "the rollup went with the store");
+
+      // 7b. The sibling is the run this scenario really spawned, settled and then had
+      //     reaped: its store prunes once the window closes, which the lock would have
+      //     blocked while its child still lived.
+      const siblingPrune = await runOf(
+        second,
+        Effect.gen(function* () {
+          const plane = yield* ControlPlane;
+          const retention = yield* Retention;
+          yield* Effect.sleep(Duration.millis(1_200));
+          const report = yield* retention.prune;
+          const store = yield* plane.store(sibling).pipe(Effect.orDie);
+          const kept = report.kept.find((entry) => entry.runId === sibling);
+          return {
+            pruned: report.pruned.includes(sibling),
+            storeGone: Option.isNone(store),
+            // Either this pass pruned it or the debounced watch already had; both
+            // mean the store row is gone, which is the fact the fix guarantees.
+            kept: kept === undefined ? "pruned" : kept.reason,
+          };
+        }),
+      );
+      assert.strictEqual(
+        siblingPrune.storeGone,
+        true,
+        `the settled sibling's store row survived (${siblingPrune.kept}, pruned=${siblingPrune.pruned})`,
+      );
 
       // 8. A further open spawns no child and names the legacy store once more.
       const beforeThird = countOf("store.legacy");
