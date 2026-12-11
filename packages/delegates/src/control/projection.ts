@@ -105,27 +105,27 @@ const encodeSettleOutcome = (record: StateRecord): Effect.Effect<string> =>
   );
 
 /**
- * One settle row per run this one launched. The row is written by the same
- * transaction as the terminal state, so a recipient exists if and only if the
- * finished run's row does.
+ * One settle row for the run that launched this one: a workflow's scripted wait
+ * is parked on its sibling's settle, so the recipient is the parent, never a
+ * child. The row is written by the same transaction as the terminal state, so a
+ * recipient exists if and only if the finished run's row does.
  */
 const writeSettles = (
   tx: PlaneTransaction,
   record: StateRecord,
 ): Effect.Effect<void, ControlPlaneFailed> =>
   Effect.gen(function* () {
-    const recipients = yield* tx.readChildRuns(record.runId);
-    if (recipients.length === 0) return;
+    const row = yield* tx.readRun(record.runId);
+    const recipient = Option.getOrUndefined(row)?.parentRunId;
+    if (recipient === undefined || recipient.length === 0) return;
     const outcome = yield* encodeSettleOutcome(record);
-    for (const recipient of recipients) {
-      yield* tx.upsertSettle({
-        settledRunId: record.runId,
-        finishedSequence: record.sequence,
-        recipientRunId: recipient.runId,
-        outcome,
-        announcedAt: record.at,
-      });
-    }
+    yield* tx.upsertSettle({
+      settledRunId: record.runId,
+      finishedSequence: record.sequence,
+      recipientRunId: recipient,
+      outcome,
+      announcedAt: record.at,
+    });
   });
 
 const fold = (

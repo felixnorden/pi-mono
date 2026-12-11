@@ -385,10 +385,21 @@ perTest("park facts", (it) => {
 });
 
 perTest("settles", (it) => {
-  it.effect("a terminal state record writes one settle row per recipient run", () =>
+  it.effect("a terminal state record writes one settle row for the run that launched it", () =>
     Effect.gen(function* () {
       const plane = yield* ControlPlane;
       const projection = yield* Projection;
+      // run-1 launched run-2, so run-1 is the recipient: a workflow's scripted wait
+      // is parked on its sibling's settle, never on a child's.
+      yield* plane.upsertRun({
+        runId: "run-2",
+        status: "running",
+        feedCursor: 0,
+        appliedControl: 0,
+        createdAt: 0,
+        updatedAt: 0,
+        parentRunId: "run-1",
+      });
       yield* plane.upsertRun({
         runId: "run-1",
         status: "running",
@@ -396,7 +407,6 @@ perTest("settles", (it) => {
         appliedControl: 0,
         createdAt: 0,
         updatedAt: 0,
-        parentRunId: "run-2",
       });
 
       assert.strictEqual(yield* projection.apply(state(1, "run-2")), "applied");

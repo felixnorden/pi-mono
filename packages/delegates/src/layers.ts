@@ -768,7 +768,11 @@ export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLa
     Effect.gen(function* () {
       const skills = yield* SkillsCatalogue;
       const mcp = yield* McpHostService;
-      const installed = createDelegatesRegistry({ skills, mcp, log });
+      // The run tools are registered here so a workflow definition's toolkit binds:
+      // the supervisor only records the names in a plan and never calls one, and the
+      // empty session holder is what says so. No run task is installed either way.
+      const session = yield* Ref.make<HandleAccessor | undefined>(undefined);
+      const installed = createDelegatesRegistry({ skills, mcp, log, session });
       return RunRouter.layer({
         identity: config.identity,
         host:

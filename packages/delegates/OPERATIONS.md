@@ -221,6 +221,12 @@ Every file above can be opened **read-only at the storage level** by
 nothing and starts no child. That is how a refused session's `/delegates` reads
 the runs, and how a resume reads a run's own store before it acts.
 
+A settle row names the run that **launched** the settled run: a workflow's scripted
+wait parks on its sibling's settle, so the parent is the recipient and a run with
+no parent writes none. The row is written in the same transaction as the terminal
+state, and the delivery pass enqueues one `settle` control message per owed
+recipient or closes the row itself when the recipient is gone.
+
 ### The control plane
 
 The supervisor owns it and the projection is its only writer. It holds the run
