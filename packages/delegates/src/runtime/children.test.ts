@@ -1,7 +1,17 @@
 /* oxlint-disable effecttsgo/global-json, effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-string, effecttsgo/yield-in-call-argument -- a fixture plants a lock file as the child writes it and inspects plain values; the Effect-native forms add no coverage */
 import { assert, it } from "@effect/vitest";
 import { ChildProcessSpawner } from "effect/process";
-import { Deferred, Effect, Layer, Option, Record as EffectRecord } from "effect";
+import { TestClock } from "effect/testing";
+import {
+  Deferred,
+  Duration,
+  Effect,
+  Fiber,
+  Layer,
+  Option,
+  Record as EffectRecord,
+  Result,
+} from "effect";
 import type { SpawnIdentity } from "../transport/contract.ts";
 import { platformLayer } from "../../test-support/layer-kit.ts";
 import { existsPath, join, makeTempDir, writeText } from "../../test-support/platform.ts";
@@ -107,12 +117,39 @@ const cappedBuilt = Layer.unwrap(
   ),
 ).pipe(Layer.provideMerge(Layer.mergeAll(base, platformLayer)));
 
+/** A third table whose spawn budget is a few milliseconds, so the bound is observable. */
+const timedBuilt = Layer.unwrap(
+  Effect.map(
+    Effect.promise(() => makeTempDir("delegates-children-timed-")),
+    (dir) => {
+      runStoreDir = dir;
+      return Children.layer({
+        entry: "/tmp/launcher.mjs",
+        socketPath: "/tmp/sessions/pi-delegates-s-1-7.sock",
+        agentDir: "/tmp/agent",
+        sessionId: "s-1",
+        cwd: "/tmp/project",
+        runStoreDir: dir,
+        handshakeTimeoutMs: DEFAULTS.process.handshakeTimeoutMs,
+        spawnTimeoutMs: 5,
+        heartbeatMs: DEFAULTS.process.heartbeatMs,
+        idleMs: DEFAULTS.process.idleMs,
+        processes,
+        log,
+      });
+    },
+  ),
+).pipe(Layer.provideMerge(Layer.mergeAll(base, platformLayer)));
+
 const perTest = it.layer(built, { buildPerTest: true });
 const cappedPerTest = it.layer(cappedBuilt, { buildPerTest: true });
+const timedPerTest = it.layer(timedBuilt, { buildPerTest: true });
 
 const reset = () => {
   registry.invocations.length = 0;
   registry.handles.clear();
+  registry.started = undefined;
+  registry.gate = undefined;
   log.lines.length = 0;
   signals.length = 0;
   live.clear();
@@ -228,6 +265,54 @@ perTest("the spawn table", (it) => {
     }),
   );
 
+  it.effect("two callers that ask at once share one spawn", () =>
+    Effect.gen(function* () {
+      reset();
+      const children = yield* Children;
+      const started = yield* Deferred.make<void>();
+      const gate = yield* Deferred.make<void>();
+      registry.started = started;
+      registry.gate = gate;
+
+      const first = yield* children.ensure(identity("run-1")).pipe(Effect.forkChild);
+      yield* Deferred.await(started);
+      registry.started = undefined;
+      const second = yield* children.ensure(identity("run-1")).pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      yield* Deferred.succeed(gate, undefined);
+
+      const [a, b] = yield* Effect.all([Fiber.join(first), Fiber.join(second)], {
+        concurrency: 2,
+      });
+      assert.strictEqual(registry.invocations.length, 1);
+      assert.strictEqual(a.pid, b.pid);
+    }),
+  );
+
+  it.effect("an interrupted ensure frees the run for the next caller", () =>
+    Effect.gen(function* () {
+      reset();
+      const children = yield* Children;
+      const started = yield* Deferred.make<void>();
+      const gate = yield* Deferred.make<void>();
+      registry.started = started;
+      registry.gate = gate;
+
+      const first = yield* children.ensure(identity("run-1")).pipe(Effect.forkChild);
+      yield* Deferred.await(started);
+      yield* Fiber.interrupt(first);
+
+      // A slot the interrupt left behind would make this wait forever.
+      registry.started = undefined;
+      registry.gate = undefined;
+      const child = yield* children
+        .ensure(identity("run-1"))
+        .pipe(Effect.timeoutOption(Duration.millis(1_000)));
+      assert.ok(Option.isSome(child), "the interrupted spawn wedged the run");
+      assert.strictEqual(registry.invocations.length, 1);
+    }),
+  );
+
   it.effect("a child leaves the table when its handle reports exit", () =>
     Effect.gen(function* () {
       reset();
@@ -256,6 +341,32 @@ perTest("the spawn table", (it) => {
       const reaped = log.lines.find((line) => line.code === "child.reaped");
       assert.ok(reaped !== undefined);
       assert.deepStrictEqual(reaped.fields, { runId: "run-1", reason: "park" });
+    }),
+  );
+});
+
+timedPerTest("the spawn bound", (it) => {
+  it.effect("a spawn that outlives its budget fails and kills the writer it started", () =>
+    Effect.gen(function* () {
+      reset();
+      const children = yield* Children;
+      const started = yield* Deferred.make<void>();
+      const gate = yield* Deferred.make<void>();
+      registry.started = started;
+      registry.gate = gate;
+      // The child the cut-off call started wrote its lock; nothing holds a handle.
+      live.add(7_777);
+      yield* Effect.promise(() => plantLock("run-1", 7_777));
+
+      // The harness's clock is the TestClock, so the budget is spent by advancing it.
+      const fiber = yield* children.ensure(identity("run-1")).pipe(Effect.result, Effect.forkChild);
+      yield* Deferred.await(started);
+      yield* TestClock.adjust(Duration.millis(50));
+      const outcome = yield* Fiber.join(fiber);
+
+      assert.ok(Result.isFailure(outcome));
+      assert.strictEqual(outcome.failure._tag, "ChildSpawnFailed");
+      assert.deepStrictEqual(signals, [{ pid: 7_777, signal: "SIGTERM" }]);
     }),
   );
 });

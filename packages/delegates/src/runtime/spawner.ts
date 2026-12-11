@@ -140,6 +140,10 @@ export class Spawner extends Context.Service<
       Spawner,
       Spawner.of({
         spawn: Effect.fn("Spawner.spawnTest")(function* (invocation: SpawnInvocation) {
+          // A test may hold the spawn open or observe that it started, so a table
+          // whose subject is concurrency does not have to sleep to find the moment.
+          if (registry.started !== undefined) yield* Deferred.succeed(registry.started, undefined);
+          if (registry.gate !== undefined) yield* Deferred.await(registry.gate);
           if (registry.handles.has(invocation.runId)) {
             return yield* SpawnFailed.make({
               runId: invocation.runId,
@@ -176,6 +180,10 @@ export class Spawner extends Context.Service<
 export interface FakeSpawnRegistry {
   readonly invocations: SpawnInvocation[];
   readonly handles: Map<string, SpawnedChild>;
+  /** Completes when a spawn begins, so a test interrupts or joins it at that point. */
+  started?: Deferred.Deferred<void> | undefined;
+  /** A spawn waits on this while a test holds it open; absent means it never blocks. */
+  gate?: Deferred.Deferred<void> | undefined;
 }
 
 export const fakeSpawnRegistry = (): FakeSpawnRegistry => ({

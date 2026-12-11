@@ -377,7 +377,7 @@ it.skipIf(skipped)(
           const row = yield* plane.run(claimed.runId).pipe(Effect.orDie);
           if (Option.isNone(row) || row.value.feedCursor < 1) {
             return yield* Effect.fail(
-              `waiting sibling: ${Option.isNone(row) ? "absent" : `${row.value.status} cursor=${row.value.feedCursor}`} log=${codes.join(",")}`,
+              `waiting for the claim's first fold: ${Option.isNone(row) ? "absent" : `${row.value.status} cursor=${row.value.feedCursor}`} log=${codes.join(",")}`,
             );
           }
           return row.value;

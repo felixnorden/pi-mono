@@ -26,7 +26,7 @@ import {
   Scope,
 } from "effect";
 import { RpcSerialization, RpcServer } from "effect/rpc";
-import { existsSync, mkdirSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodePath from "@effect/platform-node/NodePath";
@@ -878,6 +878,13 @@ export const openSupervisorRuntime = async (
   // Owner-only: a run store holds the prompt, the answer and the tool output, and
   // the session directory is not this package's to narrow.
   mkdirSync(runStoreDir, { recursive: true, mode: 0o700 });
+  // `mode` applies to a directory this call creates; an older build's directory is
+  // already there, so narrow it explicitly. Best effort: a failure leaves it as is.
+  try {
+    chmodSync(runStoreDir, 0o700);
+  } catch {
+    // A directory this process cannot narrow still holds files only it can read.
+  }
 
   const sweeper = ManagedRuntime.make(
     Layer.mergeAll(NodeFileSystem.layer, NodePath.layer, LogSinkService.layer(log)),

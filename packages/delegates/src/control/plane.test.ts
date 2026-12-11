@@ -429,7 +429,7 @@ perTest("purge", (it) => {
         requestedAt: 10,
         deadline: 20,
       });
-      // One settle the run settled, one it is owed: both name it.
+      // One delivered settle the run settled, one it is still owed.
       yield* plane.upsertSettle({
         settledRunId: "run-1",
         finishedSequence: 1,
@@ -437,6 +437,7 @@ perTest("purge", (it) => {
         outcome: `{"status":"answered","answer":"hello"}`,
         announcedAt: 10,
       });
+      yield* plane.markSettleDelivered("run-1", 1, "run-2", "applied", 15);
       yield* plane.upsertSettle({
         settledRunId: "run-2",
         finishedSequence: 1,
@@ -455,7 +456,11 @@ perTest("purge", (it) => {
 
       assert.deepStrictEqual(yield* plane.allGates(), []);
       assert.deepStrictEqual(yield* plane.allRequests(), []);
-      assert.deepStrictEqual(yield* plane.allSettles(), []);
+      // The owed settle stays for the delivery pass to close; the delivered one goes.
+      assert.deepStrictEqual(
+        (yield* plane.allSettles()).map((row) => [row.settledRunId, row.recipientRunId]),
+        [["run-2", "run-1"]],
+      );
       assert.deepStrictEqual(yield* plane.allStores(), []);
       assert.ok(Option.isSome(yield* plane.run("run-1")), "the rollup row stays");
     }),

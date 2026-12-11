@@ -256,6 +256,13 @@ export class Children extends Context.Service<
               Effect.timeoutOption(Duration.millis(options.spawnTimeoutMs)),
             );
           if (Option.isNone(spawned)) {
+            // The clock cut the call, not the process: a child that did start wrote its
+            // lock, and nothing else holds a handle to it. Kill it before forgetting it.
+            const text = yield* lockText(identity.lockPath);
+            const record = text === undefined ? undefined : lockRecordOf(text);
+            if (record !== undefined && processes.alive(record.pid)) {
+              yield* terminate(record.pid);
+            }
             return yield* ChildSpawnFailed.make({
               runId: identity.runId,
               cause: new Error(`the spawn did not return within ${options.spawnTimeoutMs} ms`),
@@ -315,18 +322,23 @@ export class Children extends Context.Service<
               if (waiting === undefined) continue;
               return yield* Deferred.await(waiting);
             }
-            const outcome = yield* spawnOnce(identity).pipe(Effect.result);
-            yield* Ref.update(inflight, (rows) => {
-              const next = new Map(rows);
-              next.delete(identity.runId);
-              return next;
-            });
-            if (Result.isFailure(outcome)) {
-              yield* Deferred.fail(mine, outcome.failure).pipe(Effect.ignore);
-              return yield* outcome.failure;
-            }
-            yield* Deferred.succeed(mine, outcome.success).pipe(Effect.ignore);
-            return outcome.success;
+            // The slot is freed and the waiters answered on every exit, interruption
+            // included: an interrupted spawn that left the entry behind would hang
+            // every later ensure for this run for the supervisor's lifetime.
+            return yield* spawnOnce(identity).pipe(
+              Effect.onExit((exit) =>
+                Deferred.done(mine, exit).pipe(
+                  Effect.ignore,
+                  Effect.andThen(
+                    Ref.update(inflight, (rows) => {
+                      const next = new Map(rows);
+                      next.delete(identity.runId);
+                      return next;
+                    }),
+                  ),
+                ),
+              ),
+            );
           }
         });
 
