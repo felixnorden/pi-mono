@@ -26,7 +26,7 @@ import {
   Scope,
 } from "effect";
 import { RpcSerialization, RpcServer } from "effect/rpc";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodePath from "@effect/platform-node/NodePath";
@@ -857,6 +857,16 @@ export const openSupervisorRuntime = async (
     log.write("warn", diagnostic.code, { detail: diagnostic.detail });
   }
   const runStoreDir = supervisorRunStoreDir(config);
+  // The path the layout before the process boundary wrote: the session graph's own
+  // store. Nothing reads it, nothing is migrated and nothing is deleted; one line
+  // names it, and the fresh control plane below starts in its place.
+  const legacyStorePath = storePathFor(config.identity);
+  if (existsSync(legacyStorePath)) {
+    log.write("info", "store.legacy", {
+      path: legacyStorePath,
+      layout: `${supervisorControlPlanePath(config)} + ${join(runStoreDir, "<runId>.sqlite")}`,
+    });
+  }
   mkdirSync(runStoreDir, { recursive: true });
 
   const sweeper = ManagedRuntime.make(

@@ -9,6 +9,9 @@ const ALNUM = EffectString.split("abcdefghijklmnopqrstuvwxyz0123456789-_", "");
 /** A session id: enough shape to prove session scoping, never a path. */
 export const sessionIdArbitrary = textFrom(ALNUM, { minLength: 1, maxLength: 24 });
 
+/** A generation token: the spawn identity's own marker, never a credential. */
+export const generationTokenArbitrary = textFrom(ALNUM, { minLength: 1, maxLength: 16 });
+
 const agentSchema = Schema.String.check(Schema.isMaxLength(12));
 const taskSchema = Schema.String.check(Schema.isMaxLength(40));
 
