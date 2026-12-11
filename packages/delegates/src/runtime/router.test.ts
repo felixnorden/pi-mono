@@ -286,3 +286,154 @@ perTest("act", (it) => {
       }),
   );
 });
+
+perTest("act decisions", (it) => {
+  const parkedRun = Effect.fnUntraced(function* (runId: string) {
+    const plane = yield* ControlPlane;
+    yield* plane.upsertRun({
+      runId,
+      sessionId: identity.sessionId,
+      lane: "default",
+      definition: "scout",
+      mode: "single",
+      execution: "wait",
+      status: "parked",
+      feedCursor: 3,
+      appliedControl: 0,
+      createdAt: 0,
+      updatedAt: 1,
+      generation: "gen-1",
+    });
+    yield* plane.upsertStore({
+      runId,
+      storePath: `/sessions/s/runs/${runId}.sqlite`,
+      lockPath: `/sessions/s/runs/${runId}.lock`,
+      generation: "gen-1",
+    });
+  });
+
+  it.effect("a gate that is already decided is refused and writes no control row", () =>
+    Effect.gen(function* () {
+      reset();
+      const service = yield* RunRouter;
+      const plane = yield* ControlPlane;
+      yield* parkedRun("run-gate");
+      yield* plane.upsertGate({
+        runId: "run-gate",
+        gate: "vault-access",
+        status: "approved",
+        requestedAt: 0,
+        deadline: 5_000,
+        decidedAt: 900,
+      });
+
+      const outcome = yield* service.act("run-gate", {
+        kind: "gate",
+        gate: "vault-access",
+        decision: "approve",
+      });
+
+      assert.ok(Result.isFailure(outcome));
+      assert.strictEqual(outcome.failure.code, "decided");
+      assert.strictEqual(outbox.drafts.length, 0);
+      assert.deepStrictEqual(children.ensured, []);
+    }),
+  );
+
+  it.effect("a gate past its deadline is refused as expired and the plane marks it", () =>
+    Effect.gen(function* () {
+      reset();
+      const service = yield* RunRouter;
+      const plane = yield* ControlPlane;
+      yield* parkedRun("run-gate");
+      yield* plane.upsertGate({
+        runId: "run-gate",
+        gate: "vault-access",
+        status: "pending",
+        requestedAt: 0,
+        deadline: 999,
+      });
+
+      const outcome = yield* service.act("run-gate", {
+        kind: "gate",
+        gate: "vault-access",
+        decision: "approve",
+      });
+
+      assert.ok(Result.isFailure(outcome));
+      assert.strictEqual(outcome.failure.code, "expired");
+      const row = yield* plane.gateOf("run-gate", "vault-access");
+      assert.ok(Option.isSome(row));
+      assert.strictEqual(row.value.status, "expired");
+      assert.strictEqual(row.value.expiredAt, 1_000);
+      assert.strictEqual(outbox.drafts.length, 0);
+      assert.deepStrictEqual(children.ensured, []);
+    }),
+  );
+
+  it.effect("a request that is already answered is refused", () =>
+    Effect.gen(function* () {
+      reset();
+      const service = yield* RunRouter;
+      const plane = yield* ControlPlane;
+      yield* parkedRun("run-ask");
+      yield* plane.upsertRequest({
+        runId: "run-ask",
+        requestId: "req-1",
+        status: "answered",
+        questions: "{}",
+        requestedAt: 0,
+        deadline: 5_000,
+        decidedAt: 900,
+        answer: "staging",
+      });
+
+      const outcome = yield* service.act("run-ask", {
+        kind: "answer",
+        askId: "req-1",
+        answer: "production",
+      });
+
+      assert.ok(Result.isFailure(outcome));
+      assert.strictEqual(outcome.failure.code, "decided");
+      assert.strictEqual(outbox.drafts.length, 0);
+    }),
+  );
+
+  it.effect("an accepted decision spawns the child and the row records it", () =>
+    Effect.gen(function* () {
+      reset();
+      const service = yield* RunRouter;
+      const plane = yield* ControlPlane;
+      yield* parkedRun("run-gate");
+      yield* plane.upsertGate({
+        runId: "run-gate",
+        gate: "vault-access",
+        status: "pending",
+        requestedAt: 0,
+        deadline: 5_000,
+      });
+
+      const first = yield* service.act("run-gate", {
+        kind: "gate",
+        gate: "vault-access",
+        decision: "approve",
+      });
+      const second = yield* service.act("run-gate", {
+        kind: "gate",
+        gate: "vault-access",
+        decision: "approve",
+      });
+
+      assert.ok(Result.isSuccess(first));
+      assert.ok(Result.isFailure(second));
+      assert.strictEqual(second.failure.code, "decided");
+      assert.deepStrictEqual(children.ensured, ["run-gate"]);
+      assert.strictEqual(outbox.drafts.length, 1);
+      const row = yield* plane.gateOf("run-gate", "vault-access");
+      assert.ok(Option.isSome(row));
+      assert.strictEqual(row.value.status, "approved");
+      assert.strictEqual(row.value.decidedAt, 1_000);
+    }),
+  );
+});

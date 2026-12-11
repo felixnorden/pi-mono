@@ -242,6 +242,8 @@ export class RunRouter extends Context.Service<
             return Result.fail(refusal("no_store", `Run ${runId} has no recorded store.`));
           }
           const at = now();
+          const verdict = yield* verdictOf(plane, runId, verb, at);
+          if (Option.isSome(verdict)) return Result.fail(verdict.value);
           const requestId = `${runId}:${verb.kind}:${at}`;
           if (!isTerminalLifecycle(row.value.status)) {
             const live = yield* children.live(runId);
@@ -270,6 +272,7 @@ export class RunRouter extends Context.Service<
           if (Result.isFailure(queued)) {
             return Result.fail(refusal(queued.failure.code, queued.failure.detail));
           }
+          yield* recordDecision(plane, runId, verb, at);
           log.write("info", "control.enqueued", { runId, kind: verb.kind });
           return Result.succeed({ controlId: queued.success, kind: verb.kind });
         });
@@ -284,6 +287,84 @@ export class RunRouter extends Context.Service<
     return Layer.succeed(RunRouter, handler);
   }
 }
+
+/**
+ * The plane's own verdict on a decision: a decided or expired gate or request
+ * refuses as a value before anything is spawned or queued. A row that has not
+ * folded yet leaves the decision to the child, which owns the document.
+ */
+const verdictOf = (
+  plane: ControlPlane["Service"],
+  runId: string,
+  verb: ControlVerb,
+  at: number,
+): Effect.Effect<Option.Option<LaunchRefusal>> =>
+  Effect.gen(function* () {
+    if (verb.kind === "gate") {
+      const row = yield* plane.gateOf(runId, verb.gate);
+      if (Option.isNone(row)) return Option.none();
+      const gate = row.value;
+      if (gate.status !== "pending") {
+        return Option.some(
+          refusal("decided", `Gate ${verb.gate} of run ${runId} is already ${gate.status}.`),
+        );
+      }
+      if (gate.deadline > 0 && at >= gate.deadline) {
+        yield* plane.upsertGate({ ...gate, status: "expired", expiredAt: at }).pipe(Effect.orDie);
+        return Option.some(
+          refusal("expired", `Gate ${verb.gate} of run ${runId} expired before a decision.`),
+        );
+      }
+      return Option.none();
+    }
+    if (verb.kind === "answer") {
+      const row = yield* plane.requestOf(runId, verb.askId);
+      if (Option.isNone(row)) return Option.none();
+      const request = row.value;
+      if (request.status !== "pending") {
+        return Option.some(
+          refusal("decided", `Request ${verb.askId} of run ${runId} is already ${request.status}.`),
+        );
+      }
+      if (request.deadline > 0 && at >= request.deadline) {
+        yield* plane.upsertRequest({ ...request, status: "expired", expiredAt: at });
+        return Option.some(
+          refusal("expired", `Request ${verb.askId} of run ${runId} expired before an answer.`),
+        );
+      }
+      return Option.none();
+    }
+    return Option.none();
+  }).pipe(Effect.orDie);
+
+/** The decision the supervisor queued is the row's state until the child reports its own. */
+const recordDecision = (
+  plane: ControlPlane["Service"],
+  runId: string,
+  verb: ControlVerb,
+  at: number,
+): Effect.Effect<void> =>
+  Effect.gen(function* () {
+    if (verb.kind === "gate") {
+      const row = yield* plane.gateOf(runId, verb.gate);
+      if (Option.isNone(row)) return;
+      yield* plane.upsertGate({
+        ...row.value,
+        status: verb.decision === "approve" ? "approved" : "denied",
+        decidedAt: at,
+      });
+    }
+    if (verb.kind === "answer") {
+      const row = yield* plane.requestOf(runId, verb.askId);
+      if (Option.isNone(row)) return;
+      yield* plane.upsertRequest({
+        ...row.value,
+        status: "answered",
+        answer: verb.answer,
+        decidedAt: at,
+      });
+    }
+  }).pipe(Effect.orDie);
 
 const failureMessage = (failure: { readonly message?: string; readonly _tag?: string }): string =>
   failure.message ?? failure._tag ?? "The launch was refused.";
