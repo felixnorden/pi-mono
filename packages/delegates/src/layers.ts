@@ -32,6 +32,7 @@ import { Children } from "./runtime/children.ts";
 import { AdmissionService } from "./runtime/admission-service.ts";
 import { RunRouter } from "./runtime/router.ts";
 import { Broker } from "./runtime/broker.ts";
+import { SettleBus } from "./runtime/settle-bus.ts";
 import { providerFor, providerUnavailable, unavailableModels } from "./runtime/provider.ts";
 import { StoreLock } from "./child/lock.ts";
 import { makeFeed } from "./child/feed.ts";
@@ -768,15 +769,14 @@ export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLa
   const broker = Broker.layer(config.notify === undefined ? {} : { notify: config.notify }).pipe(
     Layer.provideMerge(base),
   );
-  const sessionServer = SessionServer.layer.pipe(
-    Layer.provideMerge(Layer.mergeAll(projection, outbox, children, broker, base)),
-  );
-  const core = Layer.mergeAll(sessionServer, projection, outbox, spawner, children, broker);
+  // The two tables the handlers read; the session server is built last, because it
+  // requires the router and the settle bus rather than owning them.
+  const tables = Layer.mergeAll(projection, outbox, spawner, children, broker, base);
   const admission = AdmissionService.layer({
     laneCap: delegates.laneCap,
     sessionCeiling: delegates.sessionCeiling,
     pollMs: 1_000,
-  }).pipe(Layer.provideMerge(core));
+  }).pipe(Layer.provideMerge(tables));
   const router = Layer.unwrap(
     Effect.gen(function* () {
       const skills = yield* SkillsCatalogue;
@@ -796,8 +796,22 @@ export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLa
         providerFor: config.models === undefined ? providerUnavailable : providerFor(config.models),
       });
     }),
-  ).pipe(Layer.provideMerge(Layer.mergeAll(core, children, admission)));
-  const seams = Layer.mergeAll(core, children, admission, broker, router);
+  ).pipe(Layer.provideMerge(Layer.mergeAll(tables, children, admission)));
+  const settleBus = SettleBus.layer.pipe(
+    Layer.provideMerge(Layer.mergeAll(tables, router, children)),
+  );
+  const sessionServer = SessionServer.layer.pipe(
+    Layer.provideMerge(Layer.mergeAll(tables, router, settleBus)),
+  );
+  const seams = Layer.mergeAll(
+    tables,
+    children,
+    admission,
+    broker,
+    router,
+    settleBus,
+    sessionServer,
+  );
 
   const handlers = SessionRpc.toLayer(
     Effect.map(SessionServer, (server) => ({

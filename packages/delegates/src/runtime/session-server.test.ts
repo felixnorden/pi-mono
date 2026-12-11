@@ -10,9 +10,30 @@ import { ControlOutbox } from "./outbox.ts";
 import { LaunchCatalog, SessionServer, type LaunchEntry } from "./session-server.ts";
 import { Children } from "./children.ts";
 import { Broker } from "./broker.ts";
+import { SettleBus } from "./settle-bus.ts";
 import { layerKit } from "../../test-support/layer-kit.ts";
 
 const log: LogSink = { write: () => {} };
+
+/** The settle bus double: it records what the fold announced and how often it passed. */
+const settles: { announcements: { runId: string; sequence: number }[]; passes: number } = {
+  announcements: [],
+  passes: 0,
+};
+
+const settleBus = SettleBus.layerTest({
+  announce: (announcement) =>
+    Effect.sync(() => {
+      settles.announcements.push({ runId: announcement.runId, sequence: announcement.sequence });
+      return true;
+    }),
+  wait: () => Effect.succeed({ status: "timeout" as const }),
+  pass: Effect.sync(() => {
+    settles.passes += 1;
+    return 0;
+  }),
+  pending: Effect.succeed([]),
+});
 
 const base = Layer.mergeAll(
   ControlPlane.layerTest(),
@@ -21,6 +42,7 @@ const base = Layer.mergeAll(
   ClockService.layer(() => 0),
   Children.layerTest(),
   Broker.layerTest(),
+  settleBus,
 );
 const outbox = ControlOutbox.layer({ feedDepth: 8, ackTimeoutMs: 1_000 }).pipe(
   Layer.provideMerge(base),

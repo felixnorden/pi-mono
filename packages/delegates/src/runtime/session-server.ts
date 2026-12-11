@@ -1,10 +1,12 @@
 import { Context, Effect, Layer, Option, Ref, Result, Stream } from "effect";
 import { ControlPlane, type ControlPlaneFailed } from "../control/plane.ts";
 import { Projection } from "../control/projection.ts";
-import type { RunRow } from "../control/schema.ts";
+import { isTerminalLifecycle, type RunRow } from "../control/schema.ts";
+import type { RunResult } from "../domain/run-records.ts";
 import { ControlOutbox } from "./outbox.ts";
 import { Children } from "./children.ts";
 import { Broker } from "./broker.ts";
+import { SettleBus } from "./settle-bus.ts";
 import type {
   BootstrapFrame,
   ControlMessage,
@@ -66,6 +68,21 @@ const refusal = (code: string, detail: string): Refusal => ({ code, detail });
 const resultFailure = <A>(code: string, detail: string): Result.Result<A, Refusal> =>
   Result.fail(refusal(code, detail));
 
+/** The outcome a terminal state record names, for the announcement a waiter wakes on. */
+const outcomeOf = (record: {
+  readonly runId: string;
+  readonly status: RunRow["status"];
+  readonly outcome?: RunResult | undefined;
+  readonly diagnostic?: string | undefined;
+}): RunResult =>
+  record.outcome ??
+  (record.status === "stopped"
+    ? { status: "stopped" }
+    : {
+        status: record.status === "denied" ? "denied" : "failed",
+        diagnostic: record.diagnostic ?? `run ${record.runId} ended ${record.status}`,
+      });
+
 /** The refusal when the run row is absent or its generation is not this child's token. */
 const verify = (
   plane: ControlPlane["Service"],
@@ -87,6 +104,7 @@ const make = (
   outbox: ControlOutbox["Service"],
   children: Children["Service"],
   broker: Broker["Service"],
+  settleBus: SettleBus["Service"],
 ): SessionServer["Service"] => ({
   bootstrap: Effect.fn("SessionServer.bootstrap")(function* (identity: SpawnIdentity) {
     const verified = yield* verify(plane, identity.runId, identity.token).pipe(Effect.orDie);
@@ -139,6 +157,17 @@ const make = (
         });
       }
     }
+    // A terminal state record is a settle fact: announce the new one, then owe its
+    // children their delivery in the same pass.
+    for (const record of batch.records) {
+      if (record.kind !== "state" || !isTerminalLifecycle(record.status)) continue;
+      const fresh = yield* settleBus.announce({
+        runId: record.runId,
+        sequence: record.sequence,
+        outcome: outcomeOf(record),
+      });
+      if (fresh) yield* settleBus.pass;
+    }
     return Result.succeed({ runId: batch.runId, applied });
   }),
 
@@ -177,7 +206,7 @@ export class SessionServer extends Context.Service<
   static readonly layer: Layer.Layer<
     SessionServer,
     never,
-    ControlPlane | Projection | LaunchCatalog | ControlOutbox | Children | Broker
+    ControlPlane | Projection | LaunchCatalog | ControlOutbox | Children | Broker | SettleBus
   > = Layer.effect(
     SessionServer,
     Effect.gen(function* () {
@@ -187,7 +216,10 @@ export class SessionServer extends Context.Service<
       const outbox = yield* ControlOutbox;
       const children = yield* Children;
       const broker = yield* Broker;
-      return SessionServer.of(make(plane, projection, catalog, outbox, children, broker));
+      const settleBus = yield* SettleBus;
+      return SessionServer.of(
+        make(plane, projection, catalog, outbox, children, broker, settleBus),
+      );
     }),
   );
 

@@ -375,6 +375,10 @@ ON CONFLICT(settled_run_id, finished_sequence, recipient_run_id) DO UPDATE SET
   delivered_at = COALESCE(settles.delivered_at, excluded.delivered_at),
   delivery_reason = COALESCE(excluded.delivery_reason, settles.delivery_reason)`;
 
+const allSettlesSql = `SELECT settled_run_id, finished_sequence, recipient_run_id, outcome,
+  announced_at, delivered_at, delivery_reason
+FROM settles ORDER BY announced_at ASC, settled_run_id ASC, finished_sequence ASC, recipient_run_id ASC`;
+
 const undeliveredSettlesSql = `SELECT settled_run_id, finished_sequence, recipient_run_id, outcome,
   announced_at, delivered_at, delivery_reason
 FROM settles WHERE delivered_at IS NULL
@@ -763,6 +767,12 @@ const make = (db: NodeSqliteDatabase) => {
       catch: failed,
     }).pipe(Effect.map((rows) => rows.map(settleOf)));
 
+  const allSettles = (): Effect.Effect<readonly SettleRow[], ControlPlaneFailed> =>
+    Effect.tryPromise({
+      try: () => db.all<SettleRecord>(allSettlesSql),
+      catch: failed,
+    }).pipe(Effect.map((rows) => rows.map(settleOf)));
+
   const markSettleDelivered = (
     settledRunId: string,
     finishedSequence: number,
@@ -859,6 +869,7 @@ const make = (db: NodeSqliteDatabase) => {
     markControlApplied,
     upsertSettle,
     undeliveredSettles,
+    allSettles,
     markSettleDelivered,
     close,
   };
@@ -939,6 +950,8 @@ export class ControlPlane extends Context.Service<
     ) => Effect.Effect<boolean, ControlPlaneFailed>;
     readonly upsertSettle: (row: SettleRow) => Effect.Effect<void, ControlPlaneFailed>;
     readonly undeliveredSettles: () => Effect.Effect<readonly SettleRow[], ControlPlaneFailed>;
+    /** Every settle row, delivered or not: one row per finished run and recipient. */
+    readonly allSettles: () => Effect.Effect<readonly SettleRow[], ControlPlaneFailed>;
     readonly markSettleDelivered: (
       settledRunId: string,
       finishedSequence: number,

@@ -36,6 +36,7 @@ Each entry has `ts`, `level`, `code` and primitive fields. `level` is `debug`,
 - `run.retry`, `run.failed` and `run.settled` for a run's lifecycle.
 - `settle.notify_failed`, `retry.observer_failed` and `settle.scan_truncated`
   for the observers' own narrow failures.
+- `settle.skipped` for a settle delivery the plane itself closed.
 - `usage.report_failed` for a child-usage report that failed.
 
 ### Run lifecycle codes
@@ -49,6 +50,10 @@ Each entry has `ts`, `level`, `code` and primitive fields. `level` is `debug`,
   fanout or review group writes no second line: the failed child writes its own.
 - `run.settled` — `info`: the headless settle notice, one line per coalesced
   batch. Fields: `runs`, `detail`.
+- `settle.skipped` — `info`: exactly one line per settle row the delivery pass
+  closed instead of delivering, because the recipient run was already terminal.
+  Fields: `settledRunId`, `sequence`, `recipientRunId`, `reason`. The plane is the
+  backstop, so the row is marked delivered and the pass never repeats it.
 - `settle.notify_failed` — `warn`: the host refused a settle message
   synchronously, so its rows stay pending for the next window, or the announced
   marker did not commit. The settle watcher retries a failed marker for at most
