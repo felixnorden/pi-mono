@@ -302,17 +302,12 @@ perTest("the spawn table", (it) => {
       yield* Deferred.await(started);
       yield* Fiber.interrupt(first);
 
-      // A slot the interrupt left behind would make the next caller wait forever;
-      // the harness clock is the TestClock, so spending the guard's budget turns
-      // that hang into an assertion.
+      // A slot the interrupt left behind would make this wait forever. No clock guard
+      // here: a budget spends before the spawn's file reads finish, so it fails a
+      // healthy run. This test's own timeout names the hang instead.
       registry.started = undefined;
       registry.gate = undefined;
-      const waiting = yield* children
-        .ensure(identity("run-1"))
-        .pipe(Effect.timeoutOption(Duration.millis(1_000)), Effect.forkChild);
-      yield* TestClock.adjust(Duration.millis(1_000));
-      const child = yield* Fiber.join(waiting);
-      assert.ok(Option.isSome(child), "the interrupted spawn wedged the run");
+      yield* children.ensure(identity("run-1"));
       assert.strictEqual(registry.invocations.length, 1);
     }),
   );

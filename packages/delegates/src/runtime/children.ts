@@ -272,39 +272,34 @@ export class Children extends Context.Service<
             });
           }
           const handle = spawned.value;
-          // The row and the watcher that removes it are one step: an interrupt between
-          // them would leave a row nothing ever clears, and every later ensure would
-          // answer with a handle whose process is gone.
-          yield* Effect.uninterruptible(
-            Effect.gen(function* () {
-              yield* Ref.update(table, (rows) =>
-                new Map(rows).set(identity.runId, { identity, handle }),
-              );
-              // The row leaves with the process: a later ensure starts the run's next child.
-              yield* Deferred.await(handle.exited).pipe(
-                Effect.flatMap((code) =>
-                  Ref.modify(table, (rows) => {
-                    const current = rows.get(identity.runId);
-                    if (current?.handle !== handle) return [undefined, rows];
-                    const next = new Map(rows);
-                    next.delete(identity.runId);
-                    return [code, next];
+          yield* Ref.update(table, (rows) =>
+            new Map(rows).set(identity.runId, { identity, handle }),
+          );
+          // The row leaves with the process, so the common case costs no check. A
+          // watcher an interrupt never started costs one stale row, which the liveness
+          // check in `ensure` replaces and `live` never trusts.
+          yield* Deferred.await(handle.exited).pipe(
+            Effect.flatMap((code) =>
+              Ref.modify(table, (rows) => {
+                const current = rows.get(identity.runId);
+                if (current?.handle !== handle) return [undefined, rows];
+                const next = new Map(rows);
+                next.delete(identity.runId);
+                return [code, next];
+              }),
+            ),
+            Effect.flatMap((code) =>
+              code === undefined
+                ? Effect.void
+                : Effect.sync(() => {
+                    log.write("info", "child.exited", {
+                      runId: identity.runId,
+                      code: Number(code),
+                    });
                   }),
-                ),
-                Effect.flatMap((code) =>
-                  code === undefined
-                    ? Effect.void
-                    : Effect.sync(() => {
-                        log.write("info", "child.exited", {
-                          runId: identity.runId,
-                          code: Number(code),
-                        });
-                      }),
-                ),
-                Effect.ignore,
-                Effect.forkIn(scope),
-              );
-            }),
+            ),
+            Effect.ignore,
+            Effect.forkIn(scope),
           );
           log.write("info", "child.spawned", { runId: identity.runId, pid: handle.pid });
           return handle;
@@ -317,19 +312,12 @@ export class Children extends Context.Service<
          */
         const ensure = Effect.fn("Children.ensure")(function* (identity: SpawnIdentity) {
           while (true) {
-            const current = yield* Ref.get(table);
-            const existing = current.get(identity.runId);
-            if (existing !== undefined) {
-              if (yield* existing.handle.isRunning) return existing.handle;
-              // A row whose process has ended is evidence of nothing: drop it, then
-              // start the run's next child rather than answer with a dead handle.
-              yield* Ref.update(table, (rows) => {
-                const held = rows.get(identity.runId);
-                if (held?.handle !== existing.handle) return rows;
-                const next = new Map(rows);
-                next.delete(identity.runId);
-                return next;
-              });
+            // A row is a child only while its process runs. A row whose process ended
+            // — its watcher was missed, or the handle was killed — is not a child, so
+            // the spawn below replaces it rather than answering with a dead handle.
+            const existing = (yield* Ref.get(table)).get(identity.runId);
+            if (existing !== undefined && (yield* existing.handle.isRunning)) {
+              return existing.handle;
             }
             const mine = yield* Deferred.make<SpawnedChild, ChildSpawnFailed>();
             const claimed = yield* Ref.modify(inflight, (rows) =>
