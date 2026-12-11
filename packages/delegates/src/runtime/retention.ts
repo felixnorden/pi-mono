@@ -1,4 +1,4 @@
-import { Array as EffectArray, Context, Effect, Layer, Result } from "effect";
+import { Array as EffectArray, Context, Duration, Effect, Layer, Queue, Result } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { LOCK_SUFFIX, lockWriterOf } from "../child/lock.ts";
@@ -99,6 +99,9 @@ export const eligibilityOf = (
   });
 };
 
+/** The debounce a burst of terminal facts shares: one pass, not one per run. */
+export const RETENTION_DEBOUNCE_MS = 1_000;
+
 /** Where the pass reads and writes, and how long a store stays. */
 export interface RetentionOptions {
   /** The directory every per-run store and its lock file live in. */
@@ -106,6 +109,43 @@ export interface RetentionOptions {
   /** How long a closed run's store stays after its terminal fact. */
   readonly windowMs: number;
   readonly log?: LogSink;
+}
+
+/** One terminal fact the supervisor folded: it schedules the next pass, never runs one. */
+export class RetentionSignal extends Context.Service<
+  RetentionSignal,
+  {
+    /** One closed run: it joins this window's burst. */
+    readonly note: Effect.Effect<void>;
+    /**
+     * The next burst: the first fact of it, then the quiet window of
+     * `debounceMs` on the Clock, so the facts that arrived inside the window
+     * are this pass's rather than the next one's.
+     */
+    readonly burst: (debounceMs: number) => Effect.Effect<void>;
+  }
+>()("@ftrdotdev/pi-delegates/runtime/retention/RetentionSignal") {
+  static readonly layer: Layer.Layer<RetentionSignal> = Layer.effect(
+    RetentionSignal,
+    Effect.gen(function* () {
+      // One token per burst is enough: a fact that arrives while a pass is
+      // pending only has to keep it pending.
+      const facts = yield* Queue.sliding<void>(1);
+      return RetentionSignal.of({
+        note: Queue.offer(facts, undefined).pipe(Effect.asVoid),
+        burst: Effect.fnUntraced(function* (debounceMs: number) {
+          yield* Queue.take(facts);
+          yield* Effect.sleep(Duration.millis(debounceMs));
+          yield* Queue.clear(facts);
+        }),
+      });
+    }),
+  );
+
+  /** A signal a test records rather than waits on: the reaction is the subject. */
+  static layerTest(handler: RetentionSignal["Service"]): Layer.Layer<RetentionSignal> {
+    return Layer.succeed(RetentionSignal, handler);
+  }
 }
 
 export class Retention extends Context.Service<

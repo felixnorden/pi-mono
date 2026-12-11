@@ -11,6 +11,7 @@ import { LaunchCatalog, SessionServer, type LaunchEntry } from "./session-server
 import { Children } from "./children.ts";
 import { Broker } from "./broker.ts";
 import { SettleBus } from "./settle-bus.ts";
+import { RetentionSignal } from "./retention.ts";
 import { RunRouter, type ClaimOptions } from "./router.ts";
 import { GroupCoordinator } from "../domain/orchestration/group.ts";
 import { layerKit } from "../../test-support/layer-kit.ts";
@@ -35,6 +36,17 @@ const settleBus = SettleBus.layerTest({
     return 0;
   }),
   pending: Effect.succeed([]),
+});
+
+/** The terminal facts the server noted for the retention pass. */
+const terminals: string[] = [];
+
+/** The terminal reaction's signal: it records the note and never waits. */
+const retentionSignal = RetentionSignal.layerTest({
+  note: Effect.sync(() => {
+    terminals.push("noted");
+  }),
+  burst: () => Effect.void,
 });
 
 /** The router double: it records each claim and answers one claimed run. */
@@ -76,6 +88,7 @@ const base = Layer.mergeAll(
   Children.layerTest(),
   Broker.layerTest(),
   settleBus,
+  retentionSignal,
   router,
   groupCoordinator,
 );
@@ -196,6 +209,32 @@ perTest("publish", (it) => {
       assert.ok(Result.isSuccess(outcome), String(outcome));
       assert.deepStrictEqual(reactions, [{ runId: "run-1" }]);
     }),
+  );
+
+  it.effect(
+    "every terminal state record notes the retention pass, and the debounce is the watcher's",
+    () =>
+      Effect.gen(function* () {
+        terminals.length = 0;
+        const plane = yield* ControlPlane;
+        const server = yield* SessionServer;
+        yield* claim(plane);
+        const terminal = {
+          kind: "state" as const,
+          runId: "run-1",
+          sequence: 1,
+          at: 10,
+          status: "answered" as const,
+          outcome: { status: "answered" as const, answer: "alpha" },
+        };
+
+        yield* server.publish({ runId: "run-1", token: "token-1", records: [terminal] });
+        yield* server.publish({ runId: "run-1", token: "token-1", records: [terminal] });
+
+        // A note per terminal fact, so a burst is many notes and still one pass:
+        // `makeRetentionWatch` coalesces them, and `retention.test.ts` proves it.
+        assert.strictEqual(terminals.length, 2);
+      }),
   );
 
   it.effect("a run outside a group publishes without a reaction", () =>

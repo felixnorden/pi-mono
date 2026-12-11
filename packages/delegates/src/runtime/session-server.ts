@@ -7,6 +7,7 @@ import { ControlOutbox } from "./outbox.ts";
 import { Children } from "./children.ts";
 import { Broker } from "./broker.ts";
 import { SettleBus } from "./settle-bus.ts";
+import { RetentionSignal } from "./retention.ts";
 import { RunRouter } from "./router.ts";
 import { GroupCoordinator } from "../domain/orchestration/group.ts";
 import type {
@@ -107,6 +108,7 @@ const make = (
   children: Children["Service"],
   broker: Broker["Service"],
   settleBus: SettleBus["Service"],
+  signal: RetentionSignal["Service"],
   router: RunRouter["Service"],
   groups: GroupCoordinator["Service"],
 ): SessionServer["Service"] => ({
@@ -180,7 +182,11 @@ const make = (
         sequence: record.sequence,
         outcome: outcomeOf(record),
       });
-      if (fresh) yield* settleBus.pass;
+      if (fresh) {
+        // The closed run schedules the retention pass; the burst is one pass.
+        yield* signal.note;
+        yield* settleBus.pass;
+      }
     }
     return Result.succeed({ runId: batch.runId, applied });
   }),
@@ -237,6 +243,7 @@ export class SessionServer extends Context.Service<
     | Children
     | Broker
     | SettleBus
+    | RetentionSignal
     | RunRouter
     | GroupCoordinator
   > = Layer.effect(
@@ -249,10 +256,22 @@ export class SessionServer extends Context.Service<
       const children = yield* Children;
       const broker = yield* Broker;
       const settleBus = yield* SettleBus;
+      const signal = yield* RetentionSignal;
       const router = yield* RunRouter;
       const groups = yield* GroupCoordinator;
       return SessionServer.of(
-        make(plane, projection, catalog, outbox, children, broker, settleBus, router, groups),
+        make(
+          plane,
+          projection,
+          catalog,
+          outbox,
+          children,
+          broker,
+          settleBus,
+          signal,
+          router,
+          groups,
+        ),
       );
     }),
   );

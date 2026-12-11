@@ -46,6 +46,7 @@ import { RunRouter } from "./runtime/router.ts";
 import { bindReadOnlyReader, ReadOnlyReader, type ReadOnlyReaderHandle } from "./runtime/reader.ts";
 import { Broker } from "./runtime/broker.ts";
 import { SettleBus } from "./runtime/settle-bus.ts";
+import { RETENTION_DEBOUNCE_MS, Retention, RetentionSignal } from "./runtime/retention.ts";
 import { GroupCoordinator } from "./domain/orchestration/group.ts";
 import { providerFor, providerUnavailable, unavailableModels } from "./runtime/provider.ts";
 import { StoreLock } from "./child/lock.ts";
@@ -659,10 +660,23 @@ export const childLive = (
 };
 
 /**
- * The supervisor's graph: the control plane, the projection, the four handlers
- * served over the one session socket, the spawner and the seams. The child
- * graph is a sibling builder in this same file, never a second root.
+ * The retention watch: the pass a closed run deserves, debounced on the Clock so
+ * a burst of terminals inside one window is one pass. The first pass runs at
+ * supervisor open; this one runs after the terminal reaction's quiet window.
  */
+export const makeRetentionWatch = (
+  debounceMs: number,
+): Layer.Layer<never, never, Retention | RetentionSignal> =>
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const retention = yield* Retention;
+      const signal = yield* RetentionSignal;
+      yield* Effect.forever(signal.burst(debounceMs).pipe(Effect.andThen(retention.prune))).pipe(
+        Effect.forkScoped,
+      );
+    }),
+  );
+
 /**
  * The idle watch: once per beat interval, ask the reap guard about every running
  * row. A child this supervisor holds and that stopped beating is reaped for
@@ -688,6 +702,11 @@ export const makeIdleWatch = (
     }),
   );
 
+/**
+ * The supervisor's graph: the control plane, the projection, the four handlers
+ * served over the one session socket, the spawner and the seams. The child
+ * graph is a sibling builder in this same file, never a second root.
+ */
 export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLayer => {
   const log = config.log ?? nullLogSink;
   const socketPath = supervisorSocketPath(config);
@@ -770,11 +789,23 @@ export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLa
   const groupCoordinator = GroupCoordinator.layer({
     host: config.host ?? (() => ({ model: { provider: "", modelId: "" }, thinkingLevel: "low" })),
   }).pipe(Layer.provideMerge(Layer.mergeAll(tables, router, admission)));
+  // The terminal reaction: a closed run notes the fact, and the debounced pass follows.
+  const retentionSignal = RetentionSignal.layer;
   const sessionServer = SessionServer.layer.pipe(
-    Layer.provideMerge(Layer.mergeAll(tables, router, settleBus, groupCoordinator)),
+    Layer.provideMerge(
+      Layer.mergeAll(tables, router, settleBus, groupCoordinator, retentionSignal),
+    ),
   );
   const idleWatch = makeIdleWatch(delegates.process.heartbeatMs).pipe(
     Layer.provideMerge(Layer.mergeAll(children, base)),
+  );
+  const retention = Retention.layer({
+    runStoreDir: supervisorRunStoreDir(config),
+    windowMs: delegates.retention.windowMs,
+    log,
+  }).pipe(Layer.provideMerge(tables));
+  const retentionWatch = makeRetentionWatch(RETENTION_DEBOUNCE_MS).pipe(
+    Layer.provideMerge(Layer.mergeAll(retention, retentionSignal)),
   );
   const seams = Layer.mergeAll(
     tables,
@@ -786,6 +817,9 @@ export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLa
     groupCoordinator,
     sessionServer,
     idleWatch,
+    retention,
+    retentionSignal,
+    retentionWatch,
   );
 
   const handlers = SessionRpc.toLayer(
@@ -840,6 +874,9 @@ export const openSupervisorRuntime = async (
       yield* ControlPlane;
       yield* Effect.flatMap(Children, (children) => children.sweepOrphans);
       yield* Effect.flatMap(SettleBus, (bus) => bus.pass);
+      // After the sweep and before the handle: a closed run whose window has
+      // closed loses its store, its trace rows, its run-to-store row and its lock.
+      yield* Effect.flatMap(Retention, (retention) => retention.prune);
     }),
   );
 

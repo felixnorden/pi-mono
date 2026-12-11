@@ -1,17 +1,39 @@
 /* oxlint-disable effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-string, effecttsgo/yield-in-call-argument -- a fixture plants rows and files and asserts over plain values */
+/* oxlint-disable effecttsgo/async-function -- the tree scan walks a directory with the platform helpers' Promise shape, as every other scanner test does */
 /* oxlint-disable effecttsgo/global-json-in-effect -- the fixture writes the lock record a child writes, which is JSON text by definition */
+/* oxlint-disable effecttsgo/strict-effect-provide -- the debounce case builds the watch and its two doubles in the test's own scope, because the fork it starts is the subject */
 import { assert, it } from "@effect/vitest";
 import { Effect, Layer, Option, Result, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import { ControlPlane, type ControlPlaneFailed } from "../control/plane.ts";
 import type { ControlRow, RunLifecycle } from "../control/schema.ts";
-import { existsPath, join, makeTempDir, writeText } from "../../test-support/platform.ts";
-import { layerKit } from "../../test-support/layer-kit.ts";
+import {
+  dirEntries,
+  existsPath,
+  join,
+  makeTempDir,
+  readText,
+  writeText,
+} from "../../test-support/platform.ts";
+import { platformLayer } from "../../test-support/layer-kit.ts";
+import {
+  describeViolations,
+  scanHygiene,
+  type HygieneViolation,
+} from "../../test-support/hygiene.ts";
 import { LOCK_SUFFIX } from "../child/lock.ts";
 import { Children } from "./children.ts";
 import { ClockService } from "./clock.ts";
 import { LogSinkService, type LogSink } from "./log.ts";
 import { ControlOutbox } from "./outbox.ts";
-import { Retention, eligibilityOf, type RetentionCandidate } from "./retention.ts";
+import {
+  RETENTION_DEBOUNCE_MS,
+  Retention,
+  RetentionSignal,
+  eligibilityOf,
+  type RetentionCandidate,
+} from "./retention.ts";
+import { makeRetentionWatch } from "../layers.ts";
 
 /** One day, so a window and an age read as days. */
 const DAY = 24 * 60 * 60 * 1_000;
@@ -143,7 +165,7 @@ const built = Layer.unwrap(
     (dir) => {
       runStoreDir = dir;
       return Retention.layer({ runStoreDir: dir, windowMs: WINDOW_MS, log }).pipe(
-        Layer.provideMerge(Layer.mergeAll(base, layerKit(Layer.empty))),
+        Layer.provideMerge(Layer.mergeAll(base, platformLayer)),
       );
     },
   ),
@@ -355,4 +377,62 @@ it("the eligibility function keeps a run for the first guard that holds", () => 
   assert.strictEqual(reasonOf({ recordedStorePath: "/runs/run-2.sqlite" }), "path_mismatch");
   // The first guard that holds names the reason, so the report stays one word.
   assert.strictEqual(reasonOf({ status: "parked", inSpawnTable: true }), "not_terminal");
+});
+
+it.effect("the pass runs again after a run reaches terminal when the debounce elapses", () => {
+  let passes = 0;
+  const counted = Retention.layerTest({
+    prune: Effect.sync(() => {
+      passes += 1;
+      return { pruned: [], kept: [] };
+    }),
+  });
+  const watch = makeRetentionWatch(RETENTION_DEBOUNCE_MS).pipe(
+    Layer.provideMerge(Layer.mergeAll(counted, RetentionSignal.layer)),
+  );
+  return Effect.gen(function* () {
+    yield* Layer.build(watch);
+    const signal = yield* RetentionSignal;
+
+    // A burst of terminals inside one window is one pass, not one pass per terminal.
+    yield* signal.note;
+    yield* signal.note;
+    yield* signal.note;
+    yield* Effect.yieldNow;
+    yield* TestClock.adjust(RETENTION_DEBOUNCE_MS);
+    yield* Effect.yieldNow;
+    assert.strictEqual(passes, 1);
+
+    // The next terminal schedules the next pass.
+    yield* signal.note;
+    yield* Effect.yieldNow;
+    yield* TestClock.adjust(RETENTION_DEBOUNCE_MS);
+    yield* Effect.yieldNow;
+    assert.strictEqual(passes, 2);
+  }).pipe(Effect.provide([counted, RetentionSignal.layer]), Effect.scoped);
+});
+
+it("nothing is deleted by a child when a run goes terminal", async () => {
+  const packageRoot = join(import.meta.dirname, "..", "..");
+  const found: { path: string; source: string }[] = [];
+  const collect = async (dir: string): Promise<void> => {
+    for (const entry of await dirEntries(join(packageRoot, dir))) {
+      const path = join(dir, entry.name);
+      if (entry.directory) await collect(path);
+      else found.push({ path, source: await readText(join(packageRoot, path)) });
+    }
+  };
+  await collect("src/child");
+
+  const violations: readonly HygieneViolation[] = scanHygiene(found);
+
+  assert.deepStrictEqual(violations, [], describeViolations(violations));
+  // The rule is live: a child that removes a file breaks it, and the lock file's own release is the exception.
+  assert.deepStrictEqual(
+    scanHygiene([
+      { path: "src/child/elsewhere.ts", source: "fs.remove(storePath);\n" },
+      { path: "src/child/lock.ts", source: "unlinkSync(lockPath);\n" },
+    ]).map((violation) => violation.kind),
+    ["child-delete"],
+  );
 });

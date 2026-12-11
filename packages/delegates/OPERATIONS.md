@@ -71,6 +71,23 @@ Each entry has `ts`, `level`, `code` and primitive fields. `level` is `debug`,
   read or commit leaves the run for the next start; a refused record is logged
   once and skipped. Fields: `runId` when a run is known, plus `error` and
   `detail`.
+- `retention.pruned` — `info`: exactly one line per prune pass that removed a
+  closed run's store file, its trace rows, its run-to-store row and its lock
+  file, so a pass over many runs is still one line. The pass runs when the
+  supervisor opens and again after a run reaches terminal, debounced on the
+  Effect Clock so a burst of terminals is one pass. `retention.windowMs` in
+  `delegates.json` (`2592000000`, thirty days) is how long a closed run's store
+  stays after its terminal fact, and the run's row keeps its rollup. Fields:
+  `count`, `runIds` (comma-joined).
+- `retention.path_mismatch` — `warn`: exactly one line per pass that kept a row
+  whose recorded store path differs from the path its run identity derives. A
+  damaged record cannot delete another run's store, so the row is kept with its
+  files. Fields: `count`, `runIds` (comma-joined).
+- `retention.kept` — `info`: one line per kept reason per pass, never one per
+  row. `reason` names the guard that held: `not_terminal`, `no_store`,
+  `window_open`, `in_spawn_table`, `settle_undelivered`, `control_undelivered`,
+  `lock_held` or `lock_unreadable`. Fields: `reason`, `count`, `runIds`
+  (comma-joined).
 
 `detail` holds the error message, at most 200 characters. It is for a person to
 read. No code path parses it or classifies state from it. A failure detail keeps

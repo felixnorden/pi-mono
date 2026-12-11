@@ -8,7 +8,8 @@ export interface HygieneViolation {
     | "hand-built-provider"
     | "store-open"
     | "run-task-install"
-    | "host-session-graph";
+    | "host-session-graph"
+    | "child-delete";
   readonly path: string;
   readonly detail: string;
 }
@@ -48,9 +49,18 @@ const installsRunTasks = (path: string): boolean =>
 const opensTheSessionGraph = (path: string): boolean =>
   path === "src/layers.ts" || path.startsWith("src/child/");
 
+/** Every way this tree removes a file: the platform helper, node's two, and the FileSystem service. */
+const removesAFile = /\bremovePath\b|\bunlink\w*\b|\brm\(|\.remove\(/;
+
+/**
+ * The one child module that may unlink: the lock file it took, whose release
+ * removes nothing else. The retention pass is the only other owner of a delete.
+ */
+const releasesItsOwnLock = (path: string): boolean => path === "src/child/lock.ts";
+
 /**
  * Pure: sources in, violations out. No file system, no globs, no allow-list
- * knowledge. Four patterns and the two path rules that scope them.
+ * knowledge. Five patterns and the three path rules that scope them.
  */
 export const scanHygiene = (
   sources: readonly { readonly path: string; readonly source: string }[],
@@ -84,6 +94,12 @@ export const scanHygiene = (
       report("run-task-install", path, "only the child's builder installs a run task");
     if (/\bopenSessionRuntime\b/.test(code) && !opensTheSessionGraph(path))
       report("host-session-graph", path, "the host opens the supervisor graph, never a session");
+    if (removesAFile.test(code) && path.startsWith("src/child/") && !releasesItsOwnLock(path))
+      report(
+        "child-delete",
+        path,
+        "a child removes nothing; the lock file's own release is the one exception",
+      );
   }
   return violations;
 };
