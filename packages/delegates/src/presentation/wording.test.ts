@@ -1,5 +1,14 @@
 import { assert, it } from "@effect/vitest";
-import { Array as EffectArray, DateTime, Option, String as EffectString } from "effect";
+import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit/vitest";
+import { textFrom } from "@ftrdotdev/pi-test-kit";
+import {
+  Arbitrary,
+  Array as EffectArray,
+  DateTime,
+  Option,
+  Schema,
+  String as EffectString,
+} from "effect";
 import type { LaneView, RunView } from "../domain/view.ts";
 import { renderStatusText } from "../extension/tools.ts";
 import { textFor } from "../domain/orchestration/launch.ts";
@@ -354,6 +363,12 @@ it("the agent message keeps the prompt out of its prose", () => {
   assert.ok(EffectString.includes(message, '"action":"decline"'), message);
 });
 
+/** One word for the wrap property: short enough to fit, sometimes longer than the box. */
+const wordArbitrary = textFrom(EffectString.split("abcdefgh01234567", ""), {
+  minLength: 1,
+  maxLength: 48,
+});
+
 const requestRow = (prompt = "Which environment?"): RequestRow => ({
   id: "request:run:1:12:c1",
   runId: "run:1",
@@ -377,6 +392,34 @@ it("requestDetailLines wraps the prompt, labels and deadline to the box", () => 
   );
   assert.ok(lines.length > 2, EffectArray.join(lines, "\n"));
 });
+
+it.prop(
+  "over every prompt and deadline, no line exceeds the box and no word is lost",
+  {
+    words: Arbitrary.array(wordArbitrary, { minLength: 1, maxLength: 8 }),
+    options: Arbitrary.array(wordArbitrary, { minLength: 1, maxLength: 3 }),
+    deadline: Arbitrary.schema(Schema.Finite),
+  },
+  ({ words, options, deadline }) => {
+    const prompt = EffectArray.join(words, " ");
+    const lines = requestDetailLines({ ...requestRow(), prompt, options, deadline });
+
+    // A line may only exceed the box when a single word is itself longer than it.
+    for (const line of lines) {
+      if (line.length <= REQUEST_DETAIL_WIDTH) continue;
+      assert.ok(!EffectString.includes(line, " "), `${line.length}: ${line}`);
+    }
+
+    // Wrapping moves spaces, never words: the same text, rejoined, is the block.
+    const instant = DateTime.make(deadline);
+    const stamp = Option.isSome(instant) ? DateTime.formatIso(instant.value) : String(deadline);
+    assert.strictEqual(
+      EffectArray.join(lines, " "),
+      `prompt ${prompt} options ${EffectArray.join(options, ", ")} deadline ${stamp}`,
+    );
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);
 
 it("the notice names each run and states the one next step", () => {
   const message = settleAgentMessage({

@@ -235,11 +235,18 @@ const wrapWords = (text: string, width: number): string[] => {
   return lines;
 };
 
+/** A deadline as the box prints it: ISO when the number is a real instant, the raw
+ * number when a damaged row holds one that `Date` cannot format. */
+const deadlineText = (deadline: number): string => {
+  const date = new Date(deadline);
+  return Number.isNaN(date.getTime()) ? String(deadline) : date.toISOString();
+};
+
 /** The expansion block: prompt, labels and deadline, wrapped for the box. */
 export const requestDetailLines = (row: RequestRow): string[] => [
   ...wrapWords(`prompt ${row.prompt}`, REQUEST_DETAIL_WIDTH),
   ...wrapWords(`options ${row.options.join(", ") || "none"}`, REQUEST_DETAIL_WIDTH),
-  ...wrapWords(`deadline ${new Date(row.deadline).toISOString()}`, REQUEST_DETAIL_WIDTH),
+  ...wrapWords(`deadline ${deadlineText(row.deadline)}`, REQUEST_DETAIL_WIDTH),
 ];
 
 export interface GateNotice {

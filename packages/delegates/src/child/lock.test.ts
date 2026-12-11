@@ -1,10 +1,12 @@
 /* oxlint-disable effecttsgo/global-json-in-effect, effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-string, effecttsgo/yield-in-call-argument -- a fixture asserts over plain values; the Effect-native forms add no coverage */
 import { assert, it } from "@effect/vitest";
-import { Effect, Layer } from "effect";
+import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit/vitest";
+import { jsonText } from "@ftrdotdev/pi-test-kit";
+import { Arbitrary, Effect, Layer, Schema } from "effect";
 import { LogSinkService, type LogSink } from "../runtime/log.ts";
 import { countingStorage } from "../../test-support/counting-storage.ts";
 import { existsPath, join, makeTempDir, readText, writeText } from "../../test-support/platform.ts";
-import { StoreLock, type LockRecord } from "./lock.ts";
+import { StoreLock, lockRecordOf, type LockRecord } from "./lock.ts";
 
 const log: LogSink & { readonly lines: { code: string; fields?: unknown }[] } = {
   lines: [],
@@ -18,6 +20,36 @@ const perTest = it.layer(StoreLock.layer.pipe(Layer.provideMerge(LogSinkService.
 });
 
 const record = (pid: number): LockRecord => ({ pid, generation: "gen-1", runId: "run-1" });
+
+it.prop(
+  "any lock text names a well-formed record or nothing, never a throw",
+  { text: Arbitrary.schema(Schema.String) },
+  ({ text }) => {
+    const parsed = lockRecordOf(text);
+    if (parsed === undefined) return;
+    assert.ok(Number.isSafeInteger(parsed.pid), String(parsed.pid));
+    assert.strictEqual(typeof parsed.generation, "string");
+    assert.strictEqual(typeof parsed.runId, "string");
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);
+
+it.prop(
+  "a written record reads back as itself",
+  {
+    pid: Arbitrary.schema(Schema.Finite.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1))),
+    generation: Arbitrary.schema(Schema.String),
+    runId: Arbitrary.schema(Schema.String),
+  },
+  ({ pid, generation, runId }) => {
+    assert.deepStrictEqual(lockRecordOf(jsonText({ pid, generation, runId })), {
+      pid,
+      generation,
+      runId,
+    });
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);
 
 perTest("acquire", (it) => {
   it.effect("a second create is refused and no store is opened", () =>

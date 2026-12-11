@@ -3,11 +3,12 @@
 /* oxlint-disable effecttsgo/global-json-in-effect -- the fixture writes the lock record a child writes, which is JSON text by definition */
 /* oxlint-disable effecttsgo/strict-effect-provide -- the debounce case builds the watch and its two doubles in the test's own scope, because the fork it starts is the subject */
 import { assert, it } from "@effect/vitest";
-import { Effect, Layer, Option, Result, Stream } from "effect";
+import { Arbitrary, Effect, Layer, Option, Result, Schema, Stream } from "effect";
+import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit/vitest";
 import * as FileSystem from "effect/FileSystem";
 import { TestClock } from "effect/testing";
 import { ControlPlane, type ControlPlaneFailed } from "../control/plane.ts";
-import type { ControlRow, RunLifecycle } from "../control/schema.ts";
+import { isTerminalLifecycle, RunLifecycle, type ControlRow } from "../control/schema.ts";
 import {
   dirEntries,
   existsPath,
@@ -33,6 +34,7 @@ import {
   RetentionSignal,
   eligibilityOf,
   type RetentionCandidate,
+  type RetentionKeep,
 } from "./retention.ts";
 import { makeRetentionWatch } from "../layers.ts";
 
@@ -411,6 +413,71 @@ it("the eligibility function keeps a run for the first guard that holds", () => 
   // The first guard that holds names the reason, so the report stays one word.
   assert.strictEqual(reasonOf({ status: "parked", inSpawnTable: true }), "not_terminal");
 });
+
+it.prop(
+  "over every candidate, the decision names the first guard that holds",
+  {
+    status: Arbitrary.schema(RunLifecycle),
+    terminalAt: Arbitrary.schema(Schema.Finite.pipe(Schema.UndefinedOr)),
+    now: Arbitrary.schema(Schema.Finite.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(0)))),
+    windowMs: Arbitrary.schema(Schema.Finite.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(0)))),
+    recordedStorePath: Arbitrary.schema(Schema.String.pipe(Schema.UndefinedOr)),
+    samePath: Arbitrary.schema(Schema.Boolean),
+    inSpawnTable: Arbitrary.schema(Schema.Boolean),
+    settleUndelivered: Arbitrary.schema(Schema.Boolean),
+    controlUndelivered: Arbitrary.schema(Schema.Boolean),
+  },
+  (generated) => {
+    const derived = "/runs/run-1.sqlite";
+    const candidate: RetentionCandidate = {
+      runId: "run-1",
+      status: generated.status,
+      terminalAt: generated.terminalAt,
+      now: generated.now,
+      windowMs: generated.windowMs,
+      recordedStorePath:
+        generated.recordedStorePath === undefined || generated.samePath
+          ? generated.recordedStorePath
+          : "/runs/another.sqlite",
+      derivedStorePath: derived,
+      inSpawnTable: generated.inSpawnTable,
+      settleUndelivered: generated.settleUndelivered,
+      controlUndelivered: generated.controlUndelivered,
+    };
+
+    // The oracle restates the documented order, so a reordered or skipped guard fails
+    // and the report still says one word per run.
+    const gates: RetentionKeep[] = [];
+    if (!isTerminalLifecycle(candidate.status)) gates.push("not_terminal");
+    if (candidate.recordedStorePath === undefined) gates.push("no_store");
+    if (candidate.terminalAt === undefined) gates.push("window_open");
+    else if (candidate.now - candidate.terminalAt < candidate.windowMs) gates.push("window_open");
+    if (candidate.inSpawnTable) gates.push("in_spawn_table");
+    if (candidate.settleUndelivered) gates.push("settle_undelivered");
+    if (candidate.controlUndelivered) gates.push("control_undelivered");
+    if (
+      candidate.recordedStorePath !== undefined &&
+      candidate.recordedStorePath !== candidate.derivedStorePath
+    ) {
+      gates.push("path_mismatch");
+    }
+
+    const decision = eligibilityOf(candidate);
+    const expected = gates[0];
+    if (expected === undefined) {
+      assert.ok(Result.isSuccess(decision), String(decision));
+      assert.deepStrictEqual(decision.success, {
+        runId: "run-1",
+        storePath: derived,
+        lockPath: `${derived}${LOCK_SUFFIX}`,
+      });
+      return;
+    }
+    assert.ok(Result.isFailure(decision), String(decision));
+    assert.strictEqual(decision.failure, expected);
+  },
+  { arbitrary: { runs: PROPERTY_RUNS } },
+);
 
 it.effect("the pass runs again after a run reaches terminal when the debounce elapses", () => {
   let passes = 0;

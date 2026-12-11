@@ -228,6 +228,9 @@ export interface SettleRef {
 export const settleRequestId = (settledRunId: string, finishedSequence: number): string =>
   `settle:${settledRunId}:${finishedSequence}`;
 
+/** A settle's tail: the sequence as the writer writes it, and nothing else. */
+const DIGITS = /^\d+$/;
+
 export const settleRefOf = (requestId: string): SettleRef | undefined => {
   const prefix = "settle:";
   if (!EffectString.startsWith(requestId, prefix)) return undefined;
@@ -236,8 +239,12 @@ export const settleRefOf = (requestId: string): SettleRef | undefined => {
   const colon = Option.getOrUndefined(EffectString.lastIndexOf(rest, ":"));
   if (colon === undefined) return undefined;
   const settledRunId = EffectString.slice(rest, 0, colon);
-  const finishedSequence = Number(EffectString.slice(rest, colon + 1));
-  if (settledRunId.length === 0 || !Number.isFinite(finishedSequence)) return undefined;
+  // The writer only ever writes a plain non-negative integer, so a tail that is not
+  // digits names no settle rather than a sequence no row could match.
+  const tail = EffectString.slice(rest, colon + 1);
+  if (settledRunId.length === 0 || !DIGITS.test(tail)) return undefined;
+  const finishedSequence = Number(tail);
+  if (!Number.isSafeInteger(finishedSequence)) return undefined;
   return { settledRunId, finishedSequence };
 };
 
