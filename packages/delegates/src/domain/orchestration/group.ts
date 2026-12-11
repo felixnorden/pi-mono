@@ -75,13 +75,14 @@ export class GroupCoordinator extends Context.Service<
         const now = yield* ClockService;
 
         /** The group and run row a group writes, together: one status, read by two tables. */
-        const persist = Effect.fnUntraced(function* (group: GroupRow) {
+        const persist = Effect.fnUntraced(function* (group: GroupRow, execution?: Execution) {
           yield* plane.upsertGroup(group);
           yield* plane.upsertRun({
             runId: group.runId,
             lane: group.lane,
             definition: group.mode,
             mode: group.mode,
+            ...(execution === undefined ? {} : { execution }),
             status: group.status === "open" ? "running" : group.status,
             feedCursor: 0,
             appliedControl: 0,
@@ -265,7 +266,7 @@ export class GroupCoordinator extends Context.Service<
             status: "open",
             openedAt: now(),
           };
-          yield* persist(group);
+          yield* persist(group, input.execution);
           for (const [index, member] of input.members.entries()) {
             yield* plane
               .upsertGroupMember({
