@@ -448,13 +448,33 @@ diagnostic.
 ```json
 {
   "caps": { "laneCap": 4, "sessionCeiling": 8, "maxTurns": 400 },
-  "defaults": { "maxTurns": 120, "launchWaitMs": 600000 }
+  "defaults": { "maxTurns": 120, "launchWaitMs": 600000 },
+  "process": {
+    "spawnTimeoutMs": 5000,
+    "handshakeTimeoutMs": 5000,
+    "feedDepth": 512,
+    "controlAckTimeoutMs": 10000,
+    "heartbeatMs": 5000,
+    "idleMs": 600000
+  },
+  "retention": { "windowMs": 2592000000 }
 }
 ```
 
 `defaults.maxTurns` is the budget a child gets when no request or definition
 names one. `caps.maxTurns` is the ceiling every resolved budget is clamped to,
 and no budget goes below one round.
+
+`process` and `retention` are the supervisor's groups: the two process-boundary
+tables that decide when a child is started, reaped, pruned or refused. Only the
+supervisor spawns, reaps, prunes and enforces the ack deadline, and only it reads
+these keys to decide.
+`process.heartbeatMs` is how often a child publishes a heartbeat,
+`process.idleMs` is how long a run may go without one before the idle guard
+reaps its child, `process.controlAckTimeoutMs` is how long a control may go
+unapplied, and `retention.windowMs` (thirty days) is how long a closed run's
+store outlives its terminal fact. A child process reads this file for its launch
+defaults, and takes no part in any of those decisions.
 
 ## Failure log
 
@@ -467,9 +487,11 @@ See [OPERATIONS.md](./OPERATIONS.md) for the fields and stable codes.
 
 ## Session store
 
-The Pi process that owns a session is its only writer. Do not open its SQLite
-store yourself. See [OPERATIONS.md](./OPERATIONS.md) for the path and read-only
-rules.
+A session keeps one control plane, written by the Pi process that owns the
+session, and one store per run, written by that run's own child process. Do not
+open either SQLite file yourself: a reader opens it read-only at the storage
+level, and no reader writes. See [OPERATIONS.md](./OPERATIONS.md) for the paths,
+the lock files and the read-only rules.
 
 A terminal run reports its child conversation's model usage to Pi's session
 totals, so the footer and `/session` include subagent cost. The report uses

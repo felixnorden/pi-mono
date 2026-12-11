@@ -3,16 +3,30 @@
 This page holds runtime details for operators. For install, configuration and
 agent definitions, see [README.md](./README.md).
 
+A session is now two kinds of process. A **supervisor** owns the session's
+control plane, the one socket and every decision; **one child process per run**
+owns that run's own store, its repository, its MCP connections and its
+execution. Nothing in this page needs a running child to read a run: the answer
+is in the control plane.
+
 ## Failure log
 
 The package writes `<sessionDir>/delegates.log`, one JSON object per line. It
 records harness reports, config diagnostics, unverified version notes, swallowed
 tool and command errors, a launch with no host model, a control refusal for a
 stale toolkit name, every wait outcome other than `settled`, every scheduled
-durable retry, every failed run and every settle notice.
+durable retry, every failed run, every settle notice, and the process boundary's
+own facts: a child the supervisor started, reaped or failed to hand over, a lock
+it reclaimed, an orphan it killed, a fold that could not reach its predecessor, a
+control the child never acknowledged, a host callback that threw, and a store
+written before this change.
 
 Nothing rotates the file. A session writes short lines, so it stays small. A log
 that reaches 5 MB is a roadmap item, not a current behaviour.
+
+A child process writes no line to this file: the supervisor's process is its
+only writer. A child's own record travels as a `log` record over the one socket
+and is folded into the run's trace rows in the control plane.
 
 ### Fields
 
@@ -34,6 +48,15 @@ Each entry has `ts`, `level`, `code` and primitive fields. `level` is `debug`,
 - `launch.host_model_missing`
 - `control.missing_names`
 - `run.retry`, `run.failed` and `run.settled` for a run's lifecycle.
+- `child.<event>` for the spawn table: `child.spawned`, `child.exited`,
+  `child.reaped`, `child.respawned` and `child.handshake_timeout`.
+- `lock.reclaimed`, `socket.stale` and `orphan.reaped` for the start sweep.
+- `projection.gap` for a record whose fold could not reach its predecessor.
+- `control.unacked` for a control the child did not acknowledge in time.
+- `host.call_failed` for a host callback that threw.
+- `retention.pruned`, `retention.path_mismatch` and `retention.kept` for the
+  retention pass.
+- `store.legacy` for a store written before this change.
 - `settle.notify_failed`, `retry.observer_failed` and `settle.scan_truncated`
   for the observers' own narrow failures.
 - `settle.skipped` for a settle delivery the plane itself closed.
@@ -97,56 +120,195 @@ provider error leads with the status that matters.
 An entry never holds the request, the task text, an answer, a prompt or a
 command.
 
+### Process boundary codes
+
+Every one of these is written by the supervisor's process. The child writes none
+of them.
+
+- `child.spawned` — `info`: exactly one line per process this supervisor starts,
+  a first spawn and a re-spawn alike. Fields: `runId`, `pid`.
+- `child.exited` — `info`: one line per process whose exit this supervisor
+  observed while that run was still in the spawn table. A reap removes the row
+  first, so a process this supervisor killed writes `child.reaped` and no
+  `child.exited`. Fields: `runId`, `code` (the exit code, `-1` when the signal
+  left none).
+- `child.reaped` — `info`: exactly one line per reap, and a reap is one kill of
+  one process this supervisor holds. Fields: `runId`, `reason` (`park`, `stop`,
+  `close` or `idle`). A reap of a run the table does not hold writes nothing, so
+  a second stop of the same run adds no line.
+- `child.respawned` — `warn`: exactly one line per claim this supervisor
+  re-spawned because the run folded no state past `process.handshakeTimeoutMs`
+  and the plane still showed it as claimed. Fields: `runId`.
+- `child.handshake_timeout` — `error`: exactly one line per claim that failed the
+  second look, because the re-spawned child never reported either. The run is
+  failed with `handshake_timeout` in the same pass. Fields: `runId`, `detail`
+  (always the text `handshake_timeout`).
+- `lock.reclaimed` — `warn`: one line per lock file removed because the pid it
+  names was dead: at the start sweep, before a spawn a stale lock would refuse,
+  and at the reclaim a spawn attempt performs. Fields: `path`, `pid`.
+- `socket.stale` — `warn`: one line per socket file removed at supervisor open
+  because the pid in its name was dead. Fields: `path`, `pid`.
+- `orphan.reaped` — `warn`: one line per live pid the spawn table did not hold,
+  after the sweep killed it. A pid naming this process or `init` is skipped with
+  no line. Fields: `path`, `runId`, `pid`.
+- `projection.gap` — `warn`: one line per record whose fold still saw a missing
+  predecessor after three attempts, so a batch of many records can write one line
+  each. Fields: `runId`, `sequence`, `cursor`, `attempts` (always `3`). The gap
+  is never skipped: one reconciliation read follows, the record stays unfolded,
+  and the child's next publish carries it again.
+- `control.unacked` — `warn`: exactly one line per control the supervisor queued
+  and the child did not apply inside `process.controlAckTimeoutMs` (10000 ms).
+  Fields: `controlId`. The outbox row stays pending, so the child's next
+  connection replays it after its applied cursor; the caller sees a refusal, not
+  a lost message.
+- `host.call_failed` — `warn`: one line per host callback that threw
+  synchronously, so a broken notice sink cannot fail a run. Fields: `code` (which
+  callback) and `detail` (the thrown text).
+- `store.legacy` — `info`: exactly one line per supervisor open that found a
+  store written before this change, at `<sessionDir>/delegates-<sessionId>.sqlite`.
+  Fields: `path` (the old file) and `layout` (the control plane plus the per-run
+  stores this version writes). Nothing reads the old file, nothing is migrated
+  and nothing is deleted: a fresh control plane starts in its place.
+
 ### Guarantees
 
 - A broken log path never fails a call. The write is dropped.
 - A logger never throws.
 - `detail` is display text, not machine-readable state.
 
-## Session store
+## Store
 
-The session store is at `<sessionDir>/delegates-<sessionId>.sqlite`. The Pi
-process that owns the session is the only writer. No shipped command opens the
-store. [`openReadOnlyRuntime`](./src/runtime/session.ts) opens a store read-only
-and runs no task.
+A session keeps two kinds of store, and each file has exactly one writer:
 
-There is no cross-process locking and no store takeover. The roadmap covers a
-second writer, retention and migration between package versions.
+- the **control plane**, `<sessionDir>/delegates-control.sqlite`, written by the
+  supervisor alone;
+- **one store per run**, `<sessionDir>/runs/<runId>.sqlite`, written by that
+  run's own child process;
+- **one lock file per run store**, `<sessionDir>/runs/<runId>.sqlite.lock`,
+  written by the child before it opens the store.
+
+Every file above can be opened **read-only at the storage level** by
+[`openReadOnlyReader`](./src/runtime/session.ts), which runs no task, writes
+nothing and starts no child. That is how a refused session's `/delegates` reads
+the runs, and how a resume reads a run's own store before it acts.
+
+### The control plane
+
+The supervisor owns it and the projection is its only writer. It holds the run
+rows (status, lane, parent, generation token, both cursors, the rollup), the
+trace rows, the gate and request rows, the control outbox with its applied
+record, the settle rows and the run-to-store rows that name each run's file and
+lock. A run's row is what every read surface serves, so `/delegates:list`,
+`delegate_status` and the inspector answer with no child alive. A row may lag a
+run's own store by one feed record: a record the child committed but has not
+published yet is visible in its store and not yet in the plane, and both are
+consistent with themselves.
+
+The plane is created fresh on first open. There is no store the supervisor takes
+over, no lease over it and no second writer: the supervisor's process is the only
+party that opens it for writing.
+
+### A run's store
+
+One child process per run opens it, after it takes the run's lock, and it is the
+same durable store a run has always committed into: the conversation, the
+checkpoints, the documents and the usage ledger. This is what a resume re-reads,
+and it is why a child that dies loses nothing it committed. The store is never
+opened by the supervisor, and a child never opens another run's store.
+
+### Lock files
+
+The lock file is the single writer's gate and the orphan registry. A child
+writes `{ pid, generation, runId }` into `<store>.lock` before it opens the
+store; an exclusive create is what makes one process the writer. The file is the
+only artifact that names a process, so it is what the start sweep reads:
+
+- a lock whose pid is dead is removed with one `lock.reclaimed` line;
+- a live pid the supervisor's spawn table does not hold is killed with one
+  `orphan.reaped` line, because a restart started no child and adopts nothing.
+
+A reap kills the process, awaits its exit and then forgets the row; a killed
+child's lock is removed by the sweep or by the reclaim before the next spawn.
+
+### A store written before this change
+
+The version before the process boundary wrote one store per session,
+`<sessionDir>/delegates-<sessionId>.sqlite`, and served every read from it. This
+version does not read that file. When a supervisor opens a session directory that
+still holds one, it writes exactly one `store.legacy` line naming the old file and
+the layout it writes instead, starts a fresh control plane, and resumes nothing.
+The old file is left byte-for-byte where it is: read, never migrated, never
+deleted. A person who wants its runs back runs the older package once.
+
+### Retention
+
+A closed run's store, its trace rows, its run-to-store row and its lock file are
+removed once `retention.windowMs` has passed since its terminal fact, by the pass
+that runs at supervisor open and after a terminal (debounced). Five guards keep a
+store something still needs: a row that is not terminal, a row with no store, a
+window still open, a run in the spawn table, an undelivered settle or control
+row, and a lock a live process holds. Every kept case writes one
+`retention.kept` line with its reason. The run's row keeps its rollup, so a
+pruned run still appears in `/delegates:list` with its answer and its lane count.
+
+### Cold start
+
+The **cold-start median** is 819 ms (ten boots, samples spanning 815–822 ms). It
+is the time from `Spawner.spawn` to the first state record folded into the
+control plane — the same clock `src/child/integration.test.ts` takes and asserts
+against `process.spawnTimeoutMs` — measured here on Node v26.14.0 on macOS arm64,
+with the loader's disk cache warm as `src/child/launcher.mjs` leaves it after one
+run. `process.spawnTimeoutMs` is 5000 ms, so the budget holds about six times the
+median and a cold start is not what a slow launch measures.
 
 ## Composition
 
-One session is one Effect layer graph, built in one scope by
-[`src/layers.ts`](./src/layers.ts). The order is seams, then harness, then
-bridge, then the harness and commit services, then runtime. `makeSessionSeams` provides the seven environment-specific
-services that `SessionSeams` ([`src/runtime/handle.ts`](./src/runtime/handle.ts))
-lists: `StorageService`, `ClockService`, `TimersService`, `LogSinkService`,
-`ModelSourceService`, `SkillsCatalogue` and `McpHostService`. A seam is a tag
-whose binding is environment-specific.
-[`docs/effect-conventions.md`](../../docs/effect-conventions.md) holds the layer
-and naming rules. A doubled seam
-(`SeamDoubles` in [`src/layers.ts`](./src/layers.ts)) replaces the production
-default in place, so a test builds the same graph the entry does and every other
-seam stays production. The harness opens the store and runs the tasks. The bridge
-is the one path every harness call takes. The runtime is the session's public
-value: the store, the harness, the bridge and the effects a call site reads.
+### The supervisor's seams
 
-The supervisor's open runs in one order, and
-[`openSupervisorRuntime`](./src/layers.ts) is the only caller.
-A supervisor that closed left its children gone, so the next one sweeps the
-session directory's stale sockets, opens the control plane, runs
-`Children.sweepOrphans`, and then one `SettleBus.pass`. The sweep reads the
-`<store>.lock` files the children wrote, not the run rows: it reclaims a lock
-whose pid is dead with one `lock.reclaimed` line, and it kills every live pid
-its spawn table does not hold with one `orphan.reaped` line. It adopts nothing,
-so a live pid a restart did not start is a process holding a store lock and
-goes. The settle pass then enqueues whatever an applied-control cursor never
-reached. Neither pass spawns a child: a run is answered from the plane at open,
-and its child comes back on the first read or action that needs one.
-`openSessionRuntime` owns the session graph. It returns a `SessionHandle`
-([`src/runtime/handle.ts`](./src/runtime/handle.ts)), which holds `runtime`,
-`run` (one effect inside the graph's context) and `close`. The extension entry
-keeps the current handle in a `Ref` and never holds the `ManagedRuntime`. `close`
-is that runtime's `dispose`. `closeWithin`
+[`makeSupervisorGraph`](./src/layers.ts) builds the supervisor graph, and it is
+one of the two graphs in this package. Its own services are the seams a test may
+double: `ControlPlane`, `Projection`, `LaunchCatalog`, `ControlOutbox`,
+`Spawner`, `Children`, `RunRouter`, `SettleBus`, `Retention`, `RetentionSignal`,
+`GroupCoordinator`, `Broker` and `SessionServer`. Beside them it takes the six
+domain seams (`ClockService`, `TimersService`, `LogSinkService`,
+`ModelSourceService`, `SkillsCatalogue`, `McpHostService`) and the platform's
+`FileSystem` and `Path`. No storage seam exists here, so no run store can open in
+the supervisor's process.
+
+The session socket is not a tag. [`transport/endpoint.ts`](./src/transport/endpoint.ts)
+derives its one path from the session id and the supervisor's generation, and
+[`transport/socket.ts`](./src/transport/socket.ts) binds it; the supervisor is
+the socket's only server and serves three calls up and one control stream down.
+A test that needs a child's side of that socket uses `fakeSessionEndpoint`
+(`test-support/fake-session-endpoint.ts`), which implements `ChildLink` over a
+value.
+
+### The child's seams
+
+One child process per run builds its own session graph in `childGraphBuilder`
+([`src/layers.ts`](./src/layers.ts)): the same graph a host session builds, with
+that run's store, its registry, its MCP connections, its execution environment
+and its scheduler. Its environment-specific seams are the seven
+`SessionSeams` ([`src/runtime/handle.ts`](./src/runtime/handle.ts)) lists —
+`StorageService`, `ClockService`, `TimersService`, `LogSinkService`,
+`ModelSourceService`, `SkillsCatalogue` and `McpHostService` — and three
+graph tags it alone provides: `ChildLink` (the one socket),
+`StoreLock` (the run store's lock) and `ChildGraphBuilder` (the store open and
+the graph build). A seam is a tag whose binding is environment-specific.
+[`docs/effect-conventions.md`](../../docs/effect-conventions.md) holds the layer
+and naming rules. A doubled seam (`SeamDoubles` in [`src/layers.ts`](./src/layers.ts))
+replaces the production default in place, so a test builds the same graph the
+entry does and every other seam stays production.
+
+The session graph's own order is seams, then harness, then bridge, then the
+harness and commit services, then runtime. The harness opens the store and runs
+the tasks. The bridge is the one path every harness call takes. The runtime is
+the session's public value: the store, the harness, the bridge and the effects a
+call site reads. `openSessionRuntime` owns that graph. It returns a
+`SessionHandle` ([`src/runtime/handle.ts`](./src/runtime/handle.ts)), which holds
+`runtime`, `run` (one effect inside the graph's context) and `close`. The
+extension entry keeps the current handle in a `Ref` and never holds the
+`ManagedRuntime`. `close` is that runtime's `dispose`. `closeWithin`
 ([`src/extension/revocation.ts`](./src/extension/revocation.ts)) bounds the wait,
 and `close` can be awaited twice.
 
@@ -161,6 +323,29 @@ harness and the bridge are not environment-specific bindings, and a test that
 instruments the harness replaces its graph binding through the graph overlay, not
 through a seam field.
 
+### The order of an open
+
+The supervisor's open runs in one order, and
+[`openSupervisorRuntime`](./src/layers.ts) is the only caller. It reads the
+config, names a store written before this change once, sweeps the session
+directory's stale sockets, then builds the graph and opens the plane. Four start
+passes follow over that plane: `Children.sweepOrphans`, one `SettleBus.pass`,
+the retention pass, and the idle watch's first beat.
+
+The sweep reads the `<store>.lock` files the children wrote, not the run rows: it
+reclaims a lock whose pid is dead with one `lock.reclaimed` line, and it kills
+every live pid its spawn table does not hold with one `orphan.reaped` line. It
+adopts nothing, so a live pid a restart did not start is a process holding a
+store lock and goes. The settle pass then enqueues whatever an applied-control
+cursor never reached. Neither pass spawns a child: a run is answered from the
+plane at open, and its child comes back on the first read or action that needs
+one.
+
+The child's boot is one order too. It dials the one socket, receives the frame,
+takes its lock, opens its store, builds its graph, publishes its first state —
+that fold is readiness — and then replays the supervisor's tail. Its heartbeat
+starts after readiness and stops at the terminal state.
+
 The inspector does not join the graph. `openInspectorActivation`
 ([`src/layers.ts`](./src/layers.ts)) builds `Inspector.layer` fresh in its own
 `Scope` through `handle.run`, so a keypress after a teardown gets a new instance
@@ -169,18 +354,20 @@ whose `finish` has not run. `teardownActivation`
 closes the overlay, unmounts the strip, runs the remaining sinks, interrupts the
 subscription, then closes the activation's scope.
 
-`src/layers.ts` is the only file that builds the session graph. It defines no
-service construction of its own: each service defines its own layer as a static
-member (`ClockService.layer(now)`, `McpHostService.layer(options)`,
+### A new seam
+
+`src/layers.ts` is the only file that builds a graph. It defines no service
+construction of its own: each service defines its own layer as a static member
+(`ClockService.layer(now)`, `McpHostService.layer(options)`,
 `McpHostService.adopt(host)`). The file merges those layers with the
 graph-internal `SessionCore`, the bridge, the harness service, the commit service
 and the runtime layer, and it is the only production file that holds a
 `ManagedRuntime`. `test-support/platform.ts` holds its own for the platform
 helpers.
 
-A new seam costs seven edits under `src`, plus one in the test fixture. Add a
-member to `SessionSeams` ([`src/runtime/handle.ts`](./src/runtime/handle.ts)), a
-field to `SessionConfig` and one to `SeamDoubles`, a line to `makeSessionSeams`
+A new session seam costs seven edits under `src`, plus one in the test fixture.
+Add a member to `SessionSeams` ([`src/runtime/handle.ts`](./src/runtime/handle.ts)),
+a field to `SessionConfig` and one to `SeamDoubles`, a line to `makeSessionSeams`
 (all three in [`src/layers.ts`](./src/layers.ts)), a field to `HarnessParts` and
 one to `SessionRuntime`, and a line to `buildSessionRuntime` (all three in
 [`src/runtime/session.ts`](./src/runtime/session.ts)). The fixture helper

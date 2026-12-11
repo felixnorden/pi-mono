@@ -8,6 +8,21 @@ that work is not deferred.
 
 ## Shipped
 
+- **The process boundary.** A session runs as a supervisor plus one child
+  process per run. The supervisor owns the control plane
+  (`delegates-control.sqlite`), the one session socket and every decision:
+  expiry, retention, admission, gates, requests and the settle bus. A child owns
+  that run's own store, its lock file, its MCP connections, its execution
+  environment and its scheduler. Control is durable through an outbox row, an
+  applied record and an ack deadline, and a resume replays by cursor in both
+  directions; a loss is a redelivery, never a lost message. A lock file makes the
+  single writer visible, so a dead writer's lock is reclaimed and a live pid the
+  spawn table does not hold is killed as an orphan. A closed run's store is
+  pruned once its window closes. The store a session wrote before this change is
+  named in one `store.legacy` line and left alone: this version does not migrate
+  it and does not read it. Remaining gaps: a second _supervisor_ over one control
+  plane would need a lease, and the Windows endpoint stays unproven by the suite
+  (see [TESTING.md](./TESTING.md)).
 - **Asynchronous launches.** A request accepts `execution: "detached"` and a
   launch returns the run id at claim, so a turn starts work and keeps going.
   Every run the caller still holds carries `noticePending` in its document; a
@@ -56,14 +71,16 @@ that work is not deferred.
 
 ## Durability and hosts
 
-- **Store retention and cleanup.** Stores live beside the session file and are
-  never pruned. A later changeset adds a retention command.
 - **Store migration between package versions.** Durable task and document
   migrations are supported today. A store migration between
-  `@ftrdotdev/pi-delegates` versions is not.
-- **A second writer.** One Pi process owns a store. Read-only open is
-  supported. Multi-process writing, leases and store takeover wait for a
-  durable coordination primitive.
+  `@ftrdotdev/pi-delegates` versions is not, and the move to a control plane plus
+  one store per run is a deliberate hard cutover: a session's earlier store is
+  named once and left byte-for-byte where it is.
+- **A second writer.** The single-writer question is closed from the outside: the
+  supervisor is the control plane's only writer, each child is its own store's
+  only writer, and a lock file carries that fact across a restart. What remains
+  is two supervisors over one session, which needs a lease over the control plane
+  and a decision about which process owns the socket; nothing needs it yet.
 - **Progress without an open Pi process.** Closing Pi pauses delegated work.
   A daemon needs the cooperation of the session file, which Pi owns.
 - **Scheduled launches (cron and one-shot).** Nothing starts a run without a

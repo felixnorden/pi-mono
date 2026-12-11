@@ -143,6 +143,52 @@ it("OPERATIONS lists the codes, their cardinality and three narrow warnings", as
   }
 });
 
+it("the operations guide names the two graphs, the control plane and the per-run store", async () => {
+  const operations = await read("OPERATIONS.md");
+  for (const sentence of [
+    "delegates-control.sqlite",
+    "one child process per run",
+    "read-only at the storage level",
+    "cold-start median",
+  ]) {
+    assert.ok(EffectString.includes(operations, sentence), `OPERATIONS states ${sentence}`);
+  }
+  // The codes the process boundary writes: each is absent from the guide today.
+  for (const code of [
+    "child.reaped",
+    "orphan.reaped",
+    "projection.gap",
+    "retention.pruned",
+    "host.call_failed",
+    "store.legacy",
+    "lock.reclaimed",
+    "socket.stale",
+    "control.unacked",
+  ]) {
+    assert.ok(EffectString.includes(operations, code), `OPERATIONS lists ${code}`);
+  }
+});
+
+it("the README sample names every config key the reader accepts", async () => {
+  const readme = await read("README.md");
+  for (const key of [
+    `"heartbeatMs": ${DEFAULTS.process.heartbeatMs}`,
+    `"controlAckTimeoutMs": ${DEFAULTS.process.controlAckTimeoutMs}`,
+    `"idleMs": ${DEFAULTS.process.idleMs}`,
+    `"windowMs": ${DEFAULTS.retention.windowMs}`,
+  ]) {
+    assert.ok(EffectString.includes(readme, key), `the sample shows ${key}`);
+  }
+  assert.ok(
+    EffectString.includes(readme, "are the supervisor's groups"),
+    "the README states which groups belong to the supervisor",
+  );
+  assert.ok(
+    EffectString.includes(readme, "spawns, reaps, prunes and enforces the ack deadline"),
+    "the README states that a child takes no part in the process boundary",
+  );
+});
+
 it("the README sample matches the defaults", async () => {
   const readme = await read("README.md");
   assert.ok(
