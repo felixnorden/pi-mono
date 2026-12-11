@@ -97,12 +97,21 @@ export class ProviderUnavailable extends Schema.TaggedError<
   { readonly message: string }
 >()("ProviderUnavailable", { message: Schema.String }) {}
 
+/** How a claim differs from the plain one: who asked for the run, and in which lane. */
+export interface ClaimOptions {
+  /** The run that asked for this one: a workflow's sibling names its caller. */
+  readonly parentRunId?: string;
+  /** The caller's lane; absent means `default`. */
+  readonly lane?: string;
+}
+
 export class RunRouter extends Context.Service<
   RunRouter,
   {
     readonly claim: (
       request: LaunchRequest,
       host: HostDefaults,
+      options?: ClaimOptions,
     ) => Effect.Effect<Result.Result<ClaimedRun, LaunchRefusal>>;
     readonly read: (runId: string) => Effect.Effect<Option.Option<RunView>>;
     readonly act: (
@@ -138,7 +147,8 @@ export class RunRouter extends Context.Service<
         const claim = Effect.fn("RunRouter.claim")(function* (
           request: LaunchRequest,
           host: HostDefaults,
-        ) {
+          claimOptions: ClaimOptions = {},
+        ): Effect.fn.Return<Result.Result<ClaimedRun, LaunchRefusal>> {
           if (request.kind !== "single") {
             return Result.fail(
               refusal(
@@ -165,7 +175,7 @@ export class RunRouter extends Context.Service<
           if (Result.isFailure(bound)) {
             return Result.fail(refusal("toolkit", bound.failure.message));
           }
-          const lane = "default";
+          const lane = claimOptions.lane ?? "default";
           const room = yield* admission.check(lane);
           if (Result.isFailure(room)) {
             return Result.fail(refusal("admission", room.failure.message, room.failure.retryAt));
@@ -198,6 +208,9 @@ export class RunRouter extends Context.Service<
             appliedControl: 0,
             createdAt: at,
             updatedAt: at,
+            ...(claimOptions.parentRunId === undefined
+              ? {}
+              : { parentRunId: claimOptions.parentRunId }),
           };
 
           yield* plane

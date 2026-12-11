@@ -7,6 +7,7 @@ import { ControlOutbox } from "./outbox.ts";
 import { Children } from "./children.ts";
 import { Broker } from "./broker.ts";
 import { SettleBus } from "./settle-bus.ts";
+import { RunRouter } from "./router.ts";
 import type {
   BootstrapFrame,
   ControlMessage,
@@ -105,6 +106,7 @@ const make = (
   children: Children["Service"],
   broker: Broker["Service"],
   settleBus: SettleBus["Service"],
+  router: RunRouter["Service"],
 ): SessionServer["Service"] => ({
   bootstrap: Effect.fn("SessionServer.bootstrap")(function* (identity: SpawnIdentity) {
     const verified = yield* verify(plane, identity.runId, identity.token).pipe(Effect.orDie);
@@ -176,8 +178,18 @@ const make = (
     if (Option.isNone(verified)) {
       return resultFailure<string>("unauthorized", `run ${sibling.runId} does not own this token`);
     }
-    // A sibling launch is minted by the workflow router, which lands with Slice 2.
-    return resultFailure<string>("not_workflow", "only a workflow run may launch a sibling");
+    const caller = verified.value;
+    if (caller.mode !== "workflow") {
+      return resultFailure<string>("not_workflow", "only a workflow run may launch a sibling");
+    }
+    // The sibling is minted here, in the caller's lane and under the caller's run:
+    // no nested process, and the claim starts the child exactly as a launch does.
+    const claimed = yield* router.claim(sibling.request, sibling.host, {
+      parentRunId: caller.runId,
+      ...(caller.lane === undefined ? {} : { lane: caller.lane }),
+    });
+    if (Result.isFailure(claimed)) return Result.fail(claimed.failure);
+    return Result.succeed(claimed.success.runId);
   }),
 
   // The control outbox's durable stream: rows from the child's applied cursor, then live ones.
@@ -206,7 +218,14 @@ export class SessionServer extends Context.Service<
   static readonly layer: Layer.Layer<
     SessionServer,
     never,
-    ControlPlane | Projection | LaunchCatalog | ControlOutbox | Children | Broker | SettleBus
+    | ControlPlane
+    | Projection
+    | LaunchCatalog
+    | ControlOutbox
+    | Children
+    | Broker
+    | SettleBus
+    | RunRouter
   > = Layer.effect(
     SessionServer,
     Effect.gen(function* () {
@@ -217,8 +236,9 @@ export class SessionServer extends Context.Service<
       const children = yield* Children;
       const broker = yield* Broker;
       const settleBus = yield* SettleBus;
+      const router = yield* RunRouter;
       return SessionServer.of(
-        make(plane, projection, catalog, outbox, children, broker, settleBus),
+        make(plane, projection, catalog, outbox, children, broker, settleBus, router),
       );
     }),
   );

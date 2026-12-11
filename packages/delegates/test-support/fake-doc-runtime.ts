@@ -1,10 +1,19 @@
 /* oxlint-disable effecttsgo/async-function, effecttsgo/new-promise, effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-record -- a document double standing in for the Promise-shaped host API */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { JsonObject, Observer, WatchCall } from "@earendil-works/pi-durable";
+import type {
+  Harness,
+  JsonObject,
+  Observer,
+  SignalResult,
+  WatchCall,
+} from "@earendil-works/pi-durable";
 import type { Message } from "@earendil-works/pi-ai";
 import type { SessionRuntime } from "../src/runtime/session.ts";
 import type { RetryPolicy } from "../src/runtime/retry.ts";
 import { nullLogSink, type LogSink } from "../src/runtime/log.ts";
+import { DurableHarness } from "../src/runtime/harness.ts";
+import { CommitService } from "../src/runtime/commit.ts";
+import { Layer } from "effect";
 import type { Timers } from "../src/runtime/clock.ts";
 import { Effect } from "effect";
 import { makeSettleSignal } from "../src/domain/settlement.ts";
@@ -43,6 +52,10 @@ export interface FakeDocRuntime {
   readonly advances: () => number;
   /** Every retry policy the double was given, in call order. */
   readonly retries: () => readonly RetryPolicy[];
+  /** Every durable signal the double was handed, in call order. */
+  readonly signals: () => readonly { readonly taskId: number; readonly key: string }[];
+  /** The two graph services over this double: a wait and a delivery run against it. */
+  readonly services: Layer.Layer<DurableHarness | CommitService>;
 }
 
 /** A family key or a conversation id is part of an address; a session document has no key. */
@@ -67,8 +80,11 @@ export const fakeDocRuntime = (
     readonly docs?: Readonly<Record<string, Record<string, unknown>>>;
     readonly conversations?: Readonly<Record<number, { readonly messages: readonly Message[] }>>;
     readonly log?: LogSink;
+    /** What `harness.signal` answers; `delivered` unless a test proves a repeat. */
+    readonly signalResult?: SignalResult;
   } = {},
 ): FakeDocRuntime => {
+  const signalCalls: { taskId: number; key: string }[] = [];
   const store = new Map<string, Record<string, unknown>>(Object.entries(options.docs ?? {}));
   const observers = new Map<string, Observer<Readonly<JsonObject>>>();
   const observes = new Map<string, DocToken>();
@@ -148,6 +164,10 @@ export const fakeDocRuntime = (
         : observe(token, undefined, keyOrObserver as Observer<Readonly<JsonObject>>);
     },
     waitForTask: () => new Promise<never>(() => {}),
+    signal: async (taskId: number, _token: unknown, key: string) => {
+      signalCalls.push({ taskId: Number(taskId), key });
+      return options.signalResult ?? "delivered";
+    },
     commit: async (
       change: (tx: {
         doc: (
@@ -282,5 +302,14 @@ export const fakeDocRuntime = (
     attached: () => [...observers.keys()],
     advances: () => advances,
     retries: () => [...retries],
+    signals: () => [...signalCalls],
+    services: Layer.merge(
+      Layer.succeed(
+        DurableHarness,
+        // The double's own harness object: the members `DurableHarness` reads are the ones here.
+        DurableHarness.make(harness as unknown as Harness, runtime.bridge),
+      ),
+      Layer.succeed(CommitService, CommitService.make(runtime.bridge)),
+    ),
   };
 };

@@ -1,7 +1,11 @@
 /* oxlint-disable effecttsgo/global-json, effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-string, effecttsgo/prefer-effect-record -- assertions over plain fixtures; the Effect-native forms add no coverage */
+/* oxlint-disable effecttsgo/strict-effect-provide -- the settle delivery case provides the harness and commit doubles this one test needs, and builds no entry point */
 import { assert, describe, it } from "@effect/vitest";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
-import { Arbitrary, Match, Redacted, Result, Schema } from "effect";
+import { Arbitrary, Effect, Match, Option, Redacted, Result, Schema } from "effect";
+import { fakeDocRuntime } from "../../test-support/fake-doc-runtime.ts";
+import { applyControl } from "../child/control.ts";
+import { waitForSettle } from "../child/settle.ts";
 import {
   BootstrapFrame,
   CONTRACT_VERSION,
@@ -271,3 +275,32 @@ describe("every call payload carries the run id and the generation token", () =>
     }
   });
 });
+
+it.effect(
+  "a repeated settle delivery answers duplicate when the same run and sequence arrive twice",
+  () => {
+    const fake = fakeDocRuntime({ signalResult: "duplicate" });
+    const message: ControlMessage = {
+      kind: "settle",
+      id: 6,
+      runId: "run-1",
+      requestId: "settle:run-2:9",
+      settledRunId: "run-2",
+      sequence: 9,
+      outcome: { status: "answered", answer: "hello" },
+    };
+    return Effect.gen(function* () {
+      // The waiting task parks on the sibling's run id before the delivery arrives.
+      const parked = yield* waitForSettle(fake.runtime, { siblingRunId: "run-2", taskId: 7 });
+      assert.ok(Option.isNone(parked));
+
+      const first = yield* applyControl(message, fake.runtime);
+      const second = yield* applyControl(message, fake.runtime);
+      assert.strictEqual(first, "duplicate");
+      assert.strictEqual(second, "duplicate");
+
+      // One signal: the second delivery finds the committed outcome and re-commits nothing.
+      assert.deepStrictEqual(fake.signals(), [{ taskId: 7, key: "run-2" }]);
+    }).pipe(Effect.provide(fake.services));
+  },
+);

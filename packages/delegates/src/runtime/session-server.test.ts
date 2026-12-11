@@ -11,6 +11,7 @@ import { LaunchCatalog, SessionServer, type LaunchEntry } from "./session-server
 import { Children } from "./children.ts";
 import { Broker } from "./broker.ts";
 import { SettleBus } from "./settle-bus.ts";
+import { RunRouter, type ClaimOptions } from "./router.ts";
 import { layerKit } from "../../test-support/layer-kit.ts";
 
 const log: LogSink = { write: () => {} };
@@ -35,6 +36,24 @@ const settleBus = SettleBus.layerTest({
   pending: Effect.succeed([]),
 });
 
+/** The router double: it records each claim and answers one claimed run. */
+const claims: { request: unknown; options: ClaimOptions | undefined }[] = [];
+
+const router = RunRouter.layerTest({
+  claim: (request, _host, options) =>
+    Effect.sync(() => {
+      claims.push({ request, options });
+      return Result.succeed({
+        runId: "run-9",
+        storePath: "/tmp/runs/run-9.sqlite",
+        lockPath: "/tmp/runs/run-9.sqlite.lock",
+        generation: "generation-9",
+      });
+    }),
+  read: () => Effect.succeedNone,
+  act: () => Effect.die("the server never acts"),
+});
+
 const base = Layer.mergeAll(
   ControlPlane.layerTest(),
   LaunchCatalog.layer,
@@ -43,6 +62,7 @@ const base = Layer.mergeAll(
   Children.layerTest(),
   Broker.layerTest(),
   settleBus,
+  router,
 );
 const outbox = ControlOutbox.layer({ feedDepth: 8, ackTimeoutMs: 1_000 }).pipe(
   Layer.provideMerge(base),
@@ -202,6 +222,40 @@ perTest("control", (it) => {
 });
 
 perTest("launchRun", (it) => {
+  it.effect("a workflow caller mints one sibling in its own lane and under its own run", () =>
+    Effect.gen(function* () {
+      const plane = yield* ControlPlane;
+      const server = yield* SessionServer;
+      claims.length = 0;
+      yield* plane.upsertRun({
+        runId: "run-1",
+        status: "running",
+        mode: "workflow",
+        lane: "workflow",
+        generation: "token-1",
+        feedCursor: 0,
+        appliedControl: 0,
+        createdAt: 0,
+        updatedAt: 0,
+      });
+      const request = { kind: "single" as const, agent: "scout", task: "inspect" };
+      const host = { model: { provider: "demo", modelId: "m" }, thinkingLevel: "low" as const };
+
+      const outcome = yield* server.launchRun({
+        runId: "run-1",
+        token: "token-1",
+        request,
+        host,
+      });
+
+      assert.ok(Result.isSuccess(outcome), String(outcome));
+      assert.strictEqual(outcome.success, "run-9");
+      assert.deepStrictEqual(claims, [
+        { request, options: { parentRunId: "run-1", lane: "workflow" } },
+      ]);
+    }),
+  );
+
   it.effect("a launch is refused for a caller that is not a workflow run", () =>
     Effect.gen(function* () {
       const plane = yield* ControlPlane;
