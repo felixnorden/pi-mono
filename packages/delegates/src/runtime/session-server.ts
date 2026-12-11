@@ -130,13 +130,15 @@ const make = (
     const catalogued = yield* catalog.get(identity.runId);
     const entry = Option.isSome(catalogued)
       ? catalogued
-      : yield* router.rehydrate(identity.runId).pipe(
-          Effect.tap((rehydrated) =>
-            Option.isSome(rehydrated)
-              ? Effect.sync(() => log.write("info", "run.rehydrated", { runId: identity.runId }))
-              : Effect.void,
-          ),
-        );
+      : yield* router
+          .rehydrate(identity.runId)
+          .pipe(
+            Effect.tap((rehydrated) =>
+              Option.isSome(rehydrated)
+                ? Effect.sync(() => log.write("info", "run.rehydrated", { runId: identity.runId }))
+                : Effect.void,
+            ),
+          );
     if (Option.isNone(entry)) {
       return resultFailure<BootstrapFrame>("no_plan", `run ${identity.runId} has no launch plan`);
     }

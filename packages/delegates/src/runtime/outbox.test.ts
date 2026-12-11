@@ -1,4 +1,5 @@
 /* oxlint-disable effecttsgo/yield-in-call-argument, effecttsgo/prefer-effect-array -- a fixture asserts yielded values inline and collects plain ids */
+/* oxlint-disable effecttsgo/strict-effect-provide -- a recording double is provided at the test's own entry point */
 import { assert, it } from "@effect/vitest";
 import { Context, Effect, Fiber, Layer, Result, Stream } from "effect";
 import { TestClock } from "effect/testing";
@@ -73,6 +74,49 @@ perTest("enqueue", (it) => {
         );
       }),
   );
+
+  it.effect("a message enqueued between the read and the subscription is still served", () => {
+    // A recording plane: it takes the replay snapshot, then publishes the next row
+    // before answering, which is the gap the old subscribe-after-read left open.
+    let publish: (() => Effect.Effect<void>) | undefined;
+    const innerPlane = ControlPlane.layerTest();
+    const recordingPlane = Layer.effect(
+      ControlPlane,
+      Effect.gen(function* () {
+        const real = yield* ControlPlane;
+        return ControlPlane.of({
+          ...real,
+          pendingControls: Effect.fnUntraced(function* (runId: string, from: number) {
+            const rows = yield* real.pendingControls(runId, from);
+            const fire = publish;
+            publish = undefined;
+            if (fire !== undefined) yield* fire();
+            return rows;
+          }),
+        });
+      }),
+    ).pipe(Layer.provide(innerPlane));
+    const outboxLayer = ControlOutbox.layer({ feedDepth: 8, ackTimeoutMs: 1_000 }).pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          recordingPlane,
+          LogSinkService.layer(log),
+          ClockService.layer(() => now),
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      const box = yield* ControlOutbox;
+      publish = () => box.enqueue(steer("c-live")).pipe(Effect.asVoid);
+
+      const served = yield* box.stream("run-1", 0).pipe(Stream.take(1), Stream.runCollect);
+
+      assert.deepStrictEqual(
+        served.map((message) => message.requestId),
+        ["c-live"],
+      );
+    }).pipe(Effect.provide(outboxLayer), Effect.scoped);
+  });
 
   it.effect("the stream replays pending rows and then the live ones, once each", () =>
     Effect.gen(function* () {

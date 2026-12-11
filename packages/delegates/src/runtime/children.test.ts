@@ -74,6 +74,30 @@ const built = Layer.unwrap(
         runStoreDir: dir,
         handshakeTimeoutMs: DEFAULTS.process.handshakeTimeoutMs,
         heartbeatMs: DEFAULTS.process.heartbeatMs,
+        idleMs: DEFAULTS.process.idleMs,
+        processes,
+        log,
+      });
+    },
+  ),
+).pipe(Layer.provideMerge(Layer.mergeAll(base, platformLayer)));
+
+/** A second table whose idle window is shorter than three beats, so the cap is the bound. */
+const cappedBuilt = Layer.unwrap(
+  Effect.map(
+    Effect.promise(() => makeTempDir("delegates-children-capped-")),
+    (dir) => {
+      runStoreDir = dir;
+      return Children.layer({
+        entry: "/tmp/launcher.mjs",
+        socketPath: "/tmp/sessions/pi-delegates-s-1-7.sock",
+        agentDir: "/tmp/agent",
+        sessionId: "s-1",
+        cwd: "/tmp/project",
+        runStoreDir: dir,
+        handshakeTimeoutMs: DEFAULTS.process.handshakeTimeoutMs,
+        heartbeatMs: DEFAULTS.process.heartbeatMs,
+        idleMs: 6_000,
         processes,
         log,
       });
@@ -82,6 +106,7 @@ const built = Layer.unwrap(
 ).pipe(Layer.provideMerge(Layer.mergeAll(base, platformLayer)));
 
 const perTest = it.layer(built, { buildPerTest: true });
+const cappedPerTest = it.layer(cappedBuilt, { buildPerTest: true });
 
 const reset = () => {
   registry.invocations.length = 0;
@@ -381,6 +406,38 @@ perTest("the orphan sweep", (it) => {
           ["child.spawned", "child.respawned", "child.reaped", "child.handshake_timeout"],
         );
       }),
+  );
+});
+
+cappedPerTest("the idle cap", (it) => {
+  it.effect("a configured idle window shorter than three beats reaps the child", () =>
+    Effect.gen(function* () {
+      reset();
+      const children = yield* Children;
+      yield* seedRow("run-1", 0);
+      yield* children.ensure(identity("run-1"));
+      now = 6_001;
+
+      const verdict = yield* children.evaluateIdle("run-1");
+
+      assert.strictEqual(verdict, "reaped");
+      assert.strictEqual(yield* children.live("run-1"), false);
+    }),
+  );
+
+  it.effect("the child is kept at exactly the idle cap", () =>
+    Effect.gen(function* () {
+      reset();
+      const children = yield* Children;
+      yield* seedRow("run-1", 0);
+      yield* children.ensure(identity("run-1"));
+      now = 6_000;
+
+      const verdict = yield* children.evaluateIdle("run-1");
+
+      assert.strictEqual(verdict, "kept");
+      assert.strictEqual(yield* children.live("run-1"), true);
+    }),
   );
 });
 

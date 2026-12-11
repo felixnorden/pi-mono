@@ -52,7 +52,12 @@ const baseRow = (
     appliedControl: previous?.appliedControl ?? 0,
     createdAt: previous?.createdAt ?? at,
     updatedAt: at,
-    lastSeenAt: at,
+    // Only a liveness record moves last-seen; a log or usage row never does.
+    ...(record.kind === "heartbeat" || record.kind === "state"
+      ? { lastSeenAt: at }
+      : previous?.lastSeenAt === undefined
+        ? {}
+        : { lastSeenAt: previous.lastSeenAt }),
     ...(previous?.sessionId === undefined ? {} : { sessionId: previous.sessionId }),
     ...(previous?.lane === undefined ? {} : { lane: previous.lane }),
     ...(previous?.definition === undefined ? {} : { definition: previous.definition }),

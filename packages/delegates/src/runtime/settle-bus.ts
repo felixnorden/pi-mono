@@ -12,7 +12,7 @@ import {
 import { ControlPlane } from "../control/plane.ts";
 import { isTerminalLifecycle, settleRequestId, type SettleRow } from "../control/schema.ts";
 import { runResultOf, type RunResult } from "../domain/run-records.ts";
-import type { RunView } from "../domain/view.ts";
+import { isTerminalStatus, type RunView } from "../domain/view.ts";
 import { Children } from "./children.ts";
 import { ClockService } from "./clock.ts";
 import { LogSinkService } from "./log.ts";
@@ -110,9 +110,14 @@ export class SettleBus extends Context.Service<
           const notice = (yield* Ref.get(announced)).get(runId);
           if (notice !== undefined) return Option.some(notice.outcome);
           const view = yield* router.read(runId);
+          // A live row is not a settle fact: the wait must keep polling instead of
+          // answering the `failed` outcome `outcomeOfView` names for a running run.
           return Option.match(view, {
             onNone: () => Option.none<RunResult>(),
-            onSome: (value) => Option.some(outcomeOfView(value)),
+            onSome: (value) =>
+              isTerminalStatus(value.status)
+                ? Option.some(outcomeOfView(value))
+                : Option.none<RunResult>(),
           });
         });
 

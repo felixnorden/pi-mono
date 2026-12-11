@@ -1,7 +1,9 @@
 import { NodeSocket, NodeSocketServer } from "@effect/platform-node";
-import { Layer } from "effect";
+import { Effect, Layer } from "effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Socket from "effect/socket/Socket";
 import * as SocketServer from "effect/socket/SocketServer";
+import { restrictSocket } from "./endpoint.ts";
 
 /**
  * The platform bindings for the one session socket: a unix domain socket path
@@ -11,11 +13,21 @@ import * as SocketServer from "effect/socket/SocketServer";
  * layer.
  */
 
-/** The supervisor's server binding for one derived session path. */
+/**
+ * The supervisor's server binding for one derived session path. A unix socket is
+ * narrowed to its owner after the bind; the Windows named pipe has no mode.
+ */
 export const socketServerLayer = (
   path: string,
-): Layer.Layer<SocketServer.SocketServer, SocketServer.SocketServerError> =>
-  Layer.effect(SocketServer.SocketServer, NodeSocketServer.make({ path }));
+): Layer.Layer<SocketServer.SocketServer, SocketServer.SocketServerError, FileSystem.FileSystem> =>
+  Layer.effect(
+    SocketServer.SocketServer,
+    Effect.gen(function* () {
+      const server = yield* NodeSocketServer.make({ path });
+      yield* restrictSocket(path);
+      return server;
+    }),
+  );
 
 /** The child's client binding; it reconnects by default, which is how control resumes. */
 export const socketLayer = (

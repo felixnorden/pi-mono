@@ -123,6 +123,8 @@ export interface ChildrenOptions {
   readonly handshakeTimeoutMs: number;
   /** How often a live child publishes a heartbeat, and three missed beats mark it unresponsive. */
   readonly heartbeatMs: number;
+  /** The idle cap on the missed-beat window; shorter than three beats is the real bound. */
+  readonly idleMs: number;
   /** The host's process table, replaced so a sweep test signals no real process. */
   readonly processes?: ChildProcesses;
   readonly log?: LogSink;
@@ -394,7 +396,7 @@ export class Children extends Context.Service<
           if (row.value.status !== "running") return "kept" as const;
           const current = yield* Ref.get(table);
           if (!current.has(runId)) return "kept" as const;
-          if (!isUnresponsive(row.value.lastSeenAt, now(), options.heartbeatMs)) {
+          if (!isUnresponsive(row.value.lastSeenAt, now(), options.heartbeatMs, options.idleMs)) {
             return "kept" as const;
           }
           yield* reap(runId, "idle");

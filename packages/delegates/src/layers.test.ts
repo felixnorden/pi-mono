@@ -444,7 +444,10 @@ it.effect("an open group claims what its rows owe when the supervisor opens", ()
       assert.strictEqual(members.length, 1);
       assert.strictEqual(members[0]?.status, "failed");
       assert.match(members[0]?.diagnostic ?? "", /absent-agent/);
-      assert.strictEqual(EffectArray.filter(lines, (line) => line.code === "group.resumed").length, 1);
+      assert.strictEqual(
+        EffectArray.filter(lines, (line) => line.code === "group.resumed").length,
+        1,
+      );
     } finally {
       yield* Effect.promise(() => supervisor.close());
     }

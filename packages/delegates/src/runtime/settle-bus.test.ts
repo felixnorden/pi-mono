@@ -6,6 +6,7 @@ import { ControlPlane } from "../control/plane.ts";
 import { Projection } from "../control/projection.ts";
 import type { RunRow } from "../control/schema.ts";
 import { settleRequestId } from "../control/schema.ts";
+import { viewOfRow } from "../domain/view.ts";
 import type { SpawnIdentity } from "../transport/contract.ts";
 import { Children } from "./children.ts";
 import { ClockService } from "./clock.ts";
@@ -57,8 +58,10 @@ const outboxRecorder = (drafts: ControlDraft[]) =>
     pending: Effect.succeed([]),
   });
 
-const busOver = (outbox: Layer.Layer<ControlOutbox>) =>
-  SettleBus.layer.pipe(Layer.provideMerge(Layer.mergeAll(services, outbox, routerLayer)));
+const busOverWith = (router: Layer.Layer<RunRouter>, outbox: Layer.Layer<ControlOutbox>) =>
+  SettleBus.layer.pipe(Layer.provideMerge(Layer.mergeAll(services, outbox, router)));
+
+const busOver = (outbox: Layer.Layer<ControlOutbox>) => busOverWith(routerLayer, outbox);
 
 const runOf = (runId: string, status: RunRow["status"], parentRunId?: string): RunRow => ({
   runId,
@@ -106,6 +109,28 @@ it.effect("a parked host waiter is woken when its run settles", () => {
       status: "settled",
       outcome: { status: "answered", answer: "hello" },
     });
+  }).pipe(Effect.provide(app), Effect.scoped);
+});
+
+it.effect("a wait on a running run polls instead of resolving failed", () => {
+  const runningRouter = RunRouter.layerTest({
+    claim: () => Effect.die("the bus never claims"),
+    read: () => Effect.succeedSome(viewOfRow(runOf("run-1", "running"), [])),
+    rehydrate: () => Effect.die("the bus never rehydrates"),
+    act: () => Effect.die("the bus never acts"),
+  });
+  const app = busOverWith(runningRouter, outboxRecorder([]));
+  return Effect.gen(function* () {
+    reset();
+    const bus = yield* SettleBus;
+    const waiter = yield* Effect.forkChild(
+      bus.wait({ runId: "run-1", waitMs: SETTLE_POLL_MS * 2 }),
+    );
+
+    yield* TestClock.adjust(SETTLE_POLL_MS * 4);
+
+    // A running row is not settled: the wait reaches its deadline, never `failed`.
+    assert.deepStrictEqual(yield* Fiber.join(waiter), { status: "timeout" });
   }).pipe(Effect.provide(app), Effect.scoped);
 });
 

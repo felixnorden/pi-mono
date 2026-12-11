@@ -76,9 +76,7 @@ const router = Layer.unwrap(
       read: () => Effect.succeedNone,
       // The real router reads the claim's persisted plan; this double mirrors that one read.
       rehydrate: (runId) =>
-        plane
-          .readPlan(runId)
-          .pipe(Effect.orDie, Effect.map(Option.map(() => entry))),
+        plane.readPlan(runId).pipe(Effect.orDie, Effect.map(Option.map(() => entry))),
       act: () => Effect.die("the server never acts"),
     }),
   ),

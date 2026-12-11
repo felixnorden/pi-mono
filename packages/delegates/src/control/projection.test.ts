@@ -176,6 +176,42 @@ perTest("apply", (it) => {
     }),
   );
 
+  it.effect("a log record folds without moving last_seen_at, and a state does", () =>
+    Effect.gen(function* () {
+      const plane = yield* ControlPlane;
+      const projection = yield* Projection;
+      yield* plane.upsertRun({
+        runId: "run-1",
+        status: "running",
+        feedCursor: 4,
+        appliedControl: 0,
+        createdAt: 0,
+        updatedAt: 4,
+        lastSeenAt: 4,
+      });
+
+      const outcome = yield* projection.apply({
+        kind: "log",
+        runId: "run-1",
+        sequence: 5,
+        at: 55,
+        level: "info",
+        code: "work",
+      });
+
+      assert.strictEqual(outcome, "applied");
+      const afterLog = yield* plane.run("run-1");
+      assert.ok(Option.isSome(afterLog));
+      assert.strictEqual(afterLog.value.feedCursor, 5);
+      assert.strictEqual(afterLog.value.lastSeenAt, 4);
+
+      yield* projection.apply(state(6));
+      const afterState = yield* plane.run("run-1");
+      assert.ok(Option.isSome(afterState));
+      assert.strictEqual(afterState.value.lastSeenAt, 60);
+    }),
+  );
+
   it.effect("a replay at or below the cursor writes nothing", () =>
     Effect.gen(function* () {
       const plane = yield* ControlPlane;

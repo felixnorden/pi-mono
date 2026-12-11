@@ -128,6 +128,11 @@ export class ControlOutbox extends Context.Service<
         ): Stream.Stream<ControlMessage, OutboxClosed> =>
           Stream.unwrap(
             Effect.gen(function* () {
+              // Subscribe before the replay read: a message enqueued between the
+              // read and a later subscription would otherwise fall into the gap.
+              // `Stream.unwrap` provides the stream's scope, so the subscription
+              // is released when the stream ends.
+              const subscription = yield* PubSub.subscribe(live);
               const rows = yield* plane.pendingControls(runId, from).pipe(Effect.orDie);
               const replayed = EffectArray.flatMap(rows, (row) =>
                 Option.match(messageOf(row), {
@@ -136,7 +141,7 @@ export class ControlOutbox extends Context.Service<
                 }),
               );
               const last = rows.at(-1)?.id ?? from;
-              const liveAfter = Stream.fromPubSub(live).pipe(
+              const liveAfter = Stream.fromSubscription(subscription).pipe(
                 Stream.filter(
                   (message) => message.runId === runId && message.id > Math.max(from, last),
                 ),

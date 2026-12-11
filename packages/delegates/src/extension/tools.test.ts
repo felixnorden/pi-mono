@@ -1460,7 +1460,9 @@ it("status prints the detail after the reason on the run and child lines", async
 it("a workflow request claims one single run in the workflow mode and lane", async () => {
   const seen: {
     request: LaunchRequest;
-    options: { readonly mode?: string; readonly execution?: string; readonly lane?: string } | undefined;
+    options:
+      | { readonly mode?: string; readonly execution?: string; readonly lane?: string }
+      | undefined;
   }[] = [];
   const router = recordingRouter({
     claim: (request, _host, options) => {

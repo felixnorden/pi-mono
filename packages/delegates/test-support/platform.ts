@@ -69,6 +69,14 @@ export const existsPath = (path: string): Promise<boolean> =>
 export const join = (...parts: readonly string[]): string =>
   throughPath((path) => path.join(...parts));
 
+/** Sets one path's permission bits. */
+export const chmodPath = (path: string, mode: number): Promise<void> =>
+  throughFileSystem((fs) => fs.chmod(path, mode));
+
+/** The permission bits a path carries, without the file-type bits. */
+export const modeOf = (path: string): Promise<number> =>
+  throughFileSystem((fs) => Effect.map(fs.stat(path), (info) => info.mode & 0o777));
+
 /** The path of `to` seen from `from`. */
 export const relativePath = (from: string, to: string): string =>
   throughPath((path) => path.relative(from, to));
