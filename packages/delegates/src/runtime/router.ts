@@ -14,7 +14,7 @@ import type { DefinitionCatalogue } from "../domain/definitions.ts";
 import type { SessionIdentity } from "./session.ts";
 import type { SkillsCatalogue } from "../domain/skills.ts";
 import type { McpPresence } from "./mcp.ts";
-import { isTerminalLifecycle, type RunLifecycle, type RunRow } from "../control/schema.ts";
+import { isTerminalLifecycle, type RunRow } from "../control/schema.ts";
 import { ControlPlane } from "../control/plane.ts";
 import { ControlOutbox, type ControlDraft, type ControlId } from "./outbox.ts";
 import { AdmissionService } from "./admission-service.ts";
@@ -28,9 +28,7 @@ import type {
   Refusal,
   SpawnIdentity,
 } from "../transport/contract.ts";
-import type { RunMode } from "../domain/run-records.ts";
-import type { Execution } from "../domain/failure.ts";
-import type { RunStatus, RunView } from "../domain/view.ts";
+import { viewOfRow, type RunView } from "../domain/view.ts";
 
 /**
  * The supervisor's one decision point: which child owns a run, what a claim
@@ -70,49 +68,6 @@ const refusal = (code: string, detail: string, retryAt?: number): LaunchRefusal 
   code,
   detail,
   ...(retryAt === undefined ? {} : { retryAt }),
-});
-
-const statusOf = (status: RunLifecycle): RunStatus => {
-  switch (status) {
-    case "claimed":
-      return "queued";
-    case "running":
-      return "running";
-    case "parked":
-      return "waiting";
-    case "answered":
-    case "failed":
-    case "stopped":
-    case "denied":
-      return status;
-  }
-};
-
-const modeOf = (mode: string | undefined): RunMode =>
-  mode === "fanout" || mode === "review" || mode === "workflow" ? mode : "single";
-
-const executionOf = (execution: string | undefined): Execution =>
-  execution === "detached" ? "detached" : "wait";
-
-/** A projected run row as the view the surface returns; no store is opened. */
-export const viewOfRun = (row: RunRow): RunView => ({
-  runId: row.runId,
-  definition: row.definition ?? "",
-  mode: modeOf(row.mode),
-  lane: row.lane ?? "default",
-  conversationId: null,
-  taskId: null,
-  status: statusOf(row.status),
-  answer: row.answer ?? null,
-  durationMs: row.terminalAt === undefined ? null : Math.max(0, row.terminalAt - row.createdAt),
-  children: [],
-  missing: [],
-  gates: [],
-  requests: [],
-  diagnostic: row.diagnostic ?? null,
-  execution: executionOf(row.execution),
-  maxTurns: null,
-  failure: null,
 });
 
 export interface RouterOptions {
@@ -274,7 +229,7 @@ export class RunRouter extends Context.Service<
 
         const read = Effect.fn("RunRouter.read")(function* (runId: string) {
           const row = yield* plane.run(runId).pipe(Effect.orDie);
-          return Option.map(row, viewOfRun);
+          return Option.map(row, viewOfRow);
         });
 
         const act = Effect.fn("RunRouter.act")(function* (runId: string, verb: ControlVerb) {

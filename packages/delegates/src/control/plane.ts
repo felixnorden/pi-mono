@@ -563,4 +563,28 @@ export class ControlPlane extends Context.Service<
   static layerTest(path = ":memory:"): Layer.Layer<ControlPlane, ControlPlaneOpenFailed> {
     return layerFor(path);
   }
+
+  /**
+   * The refused session's reader: an existing file opened for reads only. It
+   * runs no DDL and writes no schema row, so it cannot create a plane and a
+   * write fails at SQLite's own gate.
+   */
+  static layerReadOnly(path: string): Layer.Layer<ControlPlane, ControlPlaneOpenFailed> {
+    return Layer.effect(
+      ControlPlane,
+      Effect.acquireRelease(
+        Effect.tryPromise({
+          try: async () => {
+            const db = await openNodeSqliteDatabase(path, {
+              mode: "read-only",
+              busyTimeoutMs: 5_000,
+            });
+            return ControlPlane.of(make(db));
+          },
+          catch: (cause) => ControlPlaneOpenFailed.make({ cause }),
+        }),
+        (plane) => plane.close().pipe(Effect.orDie),
+      ),
+    );
+  }
 }

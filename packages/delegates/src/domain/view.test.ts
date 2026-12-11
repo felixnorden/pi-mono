@@ -20,14 +20,17 @@ import { Array as EffectArray, Ref, String as EffectString, Option } from "effec
 
 import {
   laneViews,
+  sessionViewOf,
   statusOf,
   viewOf,
+  viewOfRow,
   viewRun,
   viewSession,
   type RunStatus,
   type RunView,
   type SessionView,
 } from "./view.ts";
+import type { RunRow } from "../control/schema.ts";
 import { RunDoc, RunIndexDoc } from "./run-records.ts";
 import {
   RequestDecided,
@@ -885,6 +888,58 @@ it("the view lists a run's pending requests", async () => {
   } finally {
     await runtime.close();
   }
+});
+
+it("a plane row becomes the unchanged run view without opening a store", () => {
+  const row: RunRow = {
+    runId: "run-1",
+    lane: "default",
+    definition: "scout",
+    mode: "single",
+    execution: "wait",
+    status: "answered",
+    feedCursor: 4,
+    appliedControl: 1,
+    createdAt: 100,
+    updatedAt: 300,
+    terminalAt: 300,
+    answer: "hello",
+  };
+
+  const view = viewOfRow(row);
+
+  assert.strictEqual(view.runId, "run-1");
+  assert.strictEqual(view.status, "answered");
+  assert.strictEqual(view.answer, "hello");
+  assert.strictEqual(view.durationMs, 200);
+  assert.deepStrictEqual(view.children, []);
+  assert.deepStrictEqual(view.gates, []);
+});
+
+it("a session view from plane rows keeps the lane summary and the omitted count", () => {
+  const row = (runId: string, status: RunRow["status"], lane: string): RunRow => ({
+    runId,
+    lane,
+    status,
+    feedCursor: 1,
+    appliedControl: 0,
+    createdAt: 0,
+    updatedAt: 1,
+  });
+
+  const session = sessionViewOf([row("a", "parked", "audit"), row("b", "answered", "audit")]);
+
+  assert.deepStrictEqual(
+    EffectArray.map(session.runs, (run) => run.status),
+    ["waiting", "answered"],
+  );
+  assert.deepStrictEqual(session.lanes, [{ name: "audit", running: 1, queued: 0, answered: 1 }]);
+  assert.deepStrictEqual(session.gates, []);
+  assert.strictEqual(session.omitted, undefined);
+
+  const bounded = sessionViewOf([row("a", "running", "x"), row("b", "running", "x")], 1);
+  assert.strictEqual(bounded.runs.length, 1);
+  assert.strictEqual(bounded.omitted, 1);
 });
 
 it("statusOf reports failed when a terminal outcome is orphaned", () => {

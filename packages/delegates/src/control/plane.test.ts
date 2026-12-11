@@ -1,9 +1,10 @@
 /* oxlint-disable effecttsgo/prefer-effect-array -- a fixture keeps plain arrays; the Effect-native form adds no coverage */
 /* oxlint-disable effecttsgo/yield-in-call-argument -- a fixture asserts the yielded value in the same line it reads */
 import { assert, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Context, Effect, Layer, Option, Result } from "effect";
 import type { RunLifecycle, RunRow } from "./schema.ts";
 import { ControlPlane } from "./plane.ts";
+import { join, makeTempDir } from "../../test-support/platform.ts";
 import { layerKit } from "../../test-support/layer-kit.ts";
 
 const perTest = it.layer(layerKit(ControlPlane.layerTest()), { buildPerTest: true });
@@ -27,6 +28,33 @@ const usagePayload = (runId: string) =>
 
 const failurePayload = (runId: string) =>
   `{"kind":"log","runId":"${runId}","sequence":2,"at":20,"level":"error","code":"boom"}`;
+
+it.effect("a read-only plane answers its rows and refuses a write", () =>
+  Effect.gen(function* () {
+    const path = join(
+      yield* Effect.promise(() => makeTempDir("delegates-plane-")),
+      "control.sqlite",
+    );
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const context = yield* Layer.build(ControlPlane.layerTest(path));
+        yield* Context.get(context, ControlPlane).upsertRun(runOf("run-1", "claimed"));
+      }),
+    );
+
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const context = yield* Layer.build(ControlPlane.layerReadOnly(path));
+        const plane = Context.get(context, ControlPlane);
+        const row = yield* plane.run("run-1");
+        assert.ok(Option.isSome(row));
+        assert.strictEqual(row.value.status, "claimed");
+        const written = yield* plane.upsertRun(runOf("run-2", "claimed")).pipe(Effect.result);
+        assert.ok(Result.isFailure(written));
+      }),
+    );
+  }),
+);
 
 perTest("runs", (it) => {
   it.effect("the stored run row is returned when the same run is recorded twice", () =>

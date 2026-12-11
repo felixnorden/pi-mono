@@ -11,6 +11,7 @@ import {
   type RunResult,
 } from "./run-records.ts";
 import type { SkillsCatalogue } from "./skills.ts";
+import type { RunLifecycle, RunRow } from "../control/schema.ts";
 import { resolveStoredToolkit, ToolkitDoc, type ToolkitResolver } from "./toolkit.ts";
 import { GateDecision, GateRecord, pendingGates } from "./orchestration/gates.ts";
 import {
@@ -169,6 +170,71 @@ export const statusOf = (task: TaskRecord<unknown, unknown, unknown> | undefined
     }),
     Match.exhaustive,
   );
+};
+
+/** The plane's lifecycle as the status a person reads. */
+export const statusOfRow = (status: RunLifecycle): RunStatus => {
+  switch (status) {
+    case "claimed":
+      return "queued";
+    case "running":
+      return "running";
+    case "parked":
+      return "waiting";
+    case "answered":
+    case "failed":
+    case "stopped":
+    case "denied":
+      return status;
+  }
+};
+
+export const modeOfRow = (mode: string | undefined): RunMode =>
+  mode === "fanout" || mode === "review" || mode === "workflow" ? mode : "single";
+
+export const executionOfRow = (execution: string | undefined): Execution =>
+  execution === "detached" ? "detached" : "wait";
+
+/**
+ * A projected run row as the unchanged `RunView`; no store is opened. The
+ * fields the store view reads from documents stay empty until the feed carries
+ * the records that fill them.
+ */
+export const viewOfRow = (row: RunRow): RunView => ({
+  runId: row.runId,
+  definition: row.definition ?? "",
+  mode: modeOfRow(row.mode),
+  lane: row.lane ?? "default",
+  conversationId: null,
+  taskId: null,
+  status: statusOfRow(row.status),
+  answer: row.answer ?? null,
+  durationMs: row.terminalAt === undefined ? null : Math.max(0, row.terminalAt - row.createdAt),
+  children: [],
+  missing: [],
+  gates: [],
+  requests: [],
+  diagnostic: row.diagnostic ?? null,
+  execution: executionOfRow(row.execution),
+  maxTurns: null,
+  failure: null,
+});
+
+/** A session listing from the plane's rows, newest last as the store view ordered them. */
+export const sessionViewOf = (
+  rows: readonly RunRow[],
+  limit: number = STATUS_RUN_LIMIT,
+): SessionView => {
+  const selected = rows.slice(-limit);
+  const runs = EffectArray.map(selected, viewOfRow);
+  return {
+    runs,
+    lanes: laneViews(runs),
+    gates: [],
+    requests: [],
+    reviews: [],
+    ...(rows.length > selected.length ? { omitted: rows.length - selected.length } : {}),
+  };
 };
 
 export const isTerminalStatus = (status: RunStatus): boolean =>
