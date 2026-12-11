@@ -12,10 +12,10 @@ import type {
 } from "@earendil-works/pi-durable";
 import { Harness, SessionFailed } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { Context, Effect, Exit, Fiber, Layer, ManagedRuntime, Ref, Scope } from "effect";
+import { Context, Effect, Exit, Fiber, Layer, ManagedRuntime, Ref, Result, Scope } from "effect";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodePath from "@effect/platform-node/NodePath";
 import { ControlPlane } from "./control/plane.ts";
@@ -30,6 +30,7 @@ import { Spawner, type SpawnInvocation } from "./runtime/spawner.ts";
 import { StoreLock } from "./child/lock.ts";
 import { makeFeed } from "./child/feed.ts";
 import { BootFailed, ChildGraphBuilder } from "./child/main.ts";
+import { childModels } from "./child/models.ts";
 import type {
   SupervisorConfig,
   SupervisorGraphLayer,
@@ -577,12 +578,49 @@ const childGraphBuilder = (
       });
       return ChildGraphBuilder.of({
         // The store opens here, after the lock: the exclusive create is the writer's gate.
-        build: Effect.fn("ChildGraphBuilder.build")(() =>
-          Effect.tryPromise({
+        build: Effect.fn("ChildGraphBuilder.build")(function* (frame) {
+          const resolved = childModels(frame.provider);
+          if (Result.isFailure(resolved)) {
+            return yield* BootFailed.make({
+              detail: resolved.failure.message,
+              exitCode: 1,
+            });
+          }
+          const config: SessionConfig = {
+            identity: {
+              sessionId: invocation.sessionId,
+              sessionDir: dirname(invocation.storePath),
+              cwd: invocation.cwd,
+              agentDir: invocation.agentDir,
+            },
+            models: resolved.success,
+            config: readDelegatesConfig(invocation.agentDir),
+            catalogue: createCatalogue([frame.plan.definition]),
+            host: () => ({
+              model: {
+                provider: frame.provider.provider,
+                modelId: frame.provider.model,
+              },
+              thinkingLevel: frame.plan.definition.thinkingLevel ?? "off",
+            }),
+          };
+          const storage = yield* Effect.tryPromise({
             try: () => openNodeSqliteStorage(invocation.storePath),
             catch: () => BootFailed.make({ detail: "store open failed", exitCode: 1 }),
-          }).pipe(Effect.as({ feed })),
-        ),
+          });
+          const current = Ref.makeUnsafe<HandleAccessor | undefined>(undefined);
+          const context = yield* Layer.build(
+            makeSessionGraph(config, current, makeSessionSeams(config, { storage })),
+          ).pipe(
+            Effect.mapError(() => BootFailed.make({ detail: "graph open failed", exitCode: 1 })),
+          );
+          return {
+            feed,
+            frame,
+            context,
+            runtime: Context.get(context, SessionRuntimeTag),
+          };
+        }),
       });
     }),
   );

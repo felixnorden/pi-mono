@@ -1,6 +1,6 @@
-/* oxlint-disable effecttsgo/async-function, effecttsgo/effect-fn-opportunity, effecttsgo/global-json, effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-string, effecttsgo/strict-effect-provide, effecttsgo/unnecessary-effect-gen -- these are test doubles and fixtures; the Effect-native forms add no coverage */
+/* oxlint-disable effecttsgo/async-function, effecttsgo/missed-pipeable-opportunity, effecttsgo/effect-fn-opportunity, effecttsgo/global-json, effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-string, effecttsgo/strict-effect-provide, effecttsgo/unnecessary-effect-gen -- these are test doubles and fixtures; the Effect-native forms add no coverage */
 import { assert, it } from "@effect/vitest";
-import { Effect, Layer, Redacted, Stream } from "effect";
+import { Context, Effect, Layer, Redacted, Stream } from "effect";
 import { countingStorage } from "../../test-support/counting-storage.ts";
 import { fakeSessionEndpoint } from "../../test-support/fake-session-endpoint.ts";
 import type { BootstrapFrame } from "../transport/contract.ts";
@@ -24,6 +24,7 @@ const invocation: SpawnInvocation = {
   runId: "run-1",
   sessionId: "s-1",
   cwd: "/tmp/project",
+  agentDir: "/tmp/agent",
   storePath: "/tmp/runs/run-1.sqlite",
   lockPath: "/tmp/runs/run-1.sqlite.lock",
 };
@@ -59,7 +60,10 @@ const frame = (runId = "run-1"): BootstrapFrame => ({
   lastAppliedControl: 3,
 });
 
-const graph = (onState: () => void): ChildGraph => ({
+const graph = (frame: BootstrapFrame, onState: () => void): ChildGraph => ({
+  frame,
+  runtime: {} as ChildGraph["runtime"],
+  context: Context.empty() as ChildGraph["context"],
   feed: {
     publishState: () => Effect.sync(onState),
     publishControlApplied: () => Effect.void,
@@ -83,11 +87,11 @@ const recordingLock = (order: string[]) =>
 const recordingBuilder = (order: string[], storage = countingStorage()) =>
   ChildGraphBuilder.layerTest(
     ChildGraphBuilder.of({
-      build: () =>
+      build: (frame) =>
         Effect.sync(() => {
           order.push("open");
           void storage.open().catch(() => undefined);
-          return graph(() => order.push("state"));
+          return graph(frame, () => order.push("state"));
         }),
     }),
   );
@@ -103,9 +107,11 @@ it("the frame is returned, the store opens once, and the lock is taken first", a
   const order: string[] = [];
   const storage = countingStorage();
   const exit = await Effect.runPromiseExit(
-    Effect.gen(function* () {
-      return yield* bootstrap(invocation);
-    }).pipe(
+    Effect.scoped(
+      Effect.gen(function* () {
+        return yield* bootstrap(invocation);
+      }),
+    ).pipe(
       Effect.provide(
         provide(
           fakeSessionEndpoint({ frame: frame() }),
@@ -128,9 +134,11 @@ it("a frame for another run is refused before any open", async () => {
   const order: string[] = [];
   const storage = countingStorage();
   const failure = await Effect.runPromise(
-    Effect.gen(function* () {
-      return yield* bootstrap(invocation);
-    }).pipe(
+    Effect.scoped(
+      Effect.gen(function* () {
+        return yield* bootstrap(invocation);
+      }),
+    ).pipe(
       Effect.provide(
         provide(
           fakeSessionEndpoint({ frame: frame("run-2") }),
@@ -151,9 +159,11 @@ it("a refused identity never opens a store", async () => {
   const order: string[] = [];
   const storage = countingStorage();
   const failure = await Effect.runPromise(
-    Effect.gen(function* () {
-      return yield* bootstrap(invocation);
-    }).pipe(
+    Effect.scoped(
+      Effect.gen(function* () {
+        return yield* bootstrap(invocation);
+      }),
+    ).pipe(
       Effect.provide(
         provide(
           fakeSessionEndpoint({ frame: frame(), refuse: true }),
@@ -181,9 +191,11 @@ it("a held lock refuses the boot with one redacted line and exit code 1", async 
     }),
   );
   const failure = await Effect.runPromise(
-    Effect.gen(function* () {
-      return yield* bootstrap(invocation);
-    }).pipe(
+    Effect.scoped(
+      Effect.gen(function* () {
+        return yield* bootstrap(invocation);
+      }),
+    ).pipe(
       Effect.provide(
         provide(fakeSessionEndpoint({ frame: frame() }), held, recordingBuilder(order, storage)),
       ),
@@ -209,9 +221,11 @@ it("a graph that cannot build is logged without echoing the provider configurati
     }),
   );
   const exit = await Effect.runPromiseExit(
-    Effect.gen(function* () {
-      return yield* bootstrap(invocation);
-    }).pipe(
+    Effect.scoped(
+      Effect.gen(function* () {
+        return yield* bootstrap(invocation);
+      }),
+    ).pipe(
       Effect.provide(
         provide(fakeSessionEndpoint({ frame: frame() }), recordingLock(order), failing),
       ),

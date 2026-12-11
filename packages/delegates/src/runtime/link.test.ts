@@ -45,6 +45,7 @@ const invocation: SpawnInvocation = {
   runId: "run-1",
   sessionId: "s-1",
   cwd: "/tmp/project",
+  agentDir: "/tmp/agent",
   storePath: "/tmp/runs/run-1.sqlite",
   lockPath: "/tmp/runs/run-1.sqlite.lock",
 };

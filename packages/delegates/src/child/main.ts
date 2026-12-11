@@ -1,8 +1,12 @@
 /* oxlint-disable effecttsgo/async-function -- the child entry owns the one dynamic module load; the promise stops here */
 import { Context, Effect, Layer, Schema } from "effect";
+import type { Scope } from "effect";
 import { StoreLock, type LockHandle } from "./lock.ts";
+import { runChild } from "./run.ts";
 import { guard } from "./guardian.ts";
 import { type ChildFeed } from "./feed.ts";
+import type { SessionRuntime } from "../runtime/session.ts";
+import type { SessionGraph } from "../runtime/handle.ts";
 import type { BootstrapFrame } from "../transport/contract.ts";
 import { ChildLink } from "../runtime/link.ts";
 import { LogSinkService } from "../runtime/log.ts";
@@ -16,9 +20,12 @@ import { SPAWN_ENV, type SpawnInvocation } from "../runtime/spawner.ts";
  * line and carries no field that could echo it.
  */
 
-/** The child's opened graph: the feed is what the supervisor observes. */
+/** The child's opened graph: the feed is what the supervisor observes, and the runtime is what runs the task. */
 export interface ChildGraph {
   readonly feed: ChildFeed;
+  readonly frame: BootstrapFrame;
+  readonly runtime: SessionRuntime;
+  readonly context: Context.Context<SessionGraph>;
 }
 
 /** The seam that opens the run store and builds the child graph. */
@@ -28,7 +35,7 @@ export class ChildGraphBuilder extends Context.Service<
     readonly build: (
       frame: BootstrapFrame,
       invocation: SpawnInvocation,
-    ) => Effect.Effect<ChildGraph, BootFailed>;
+    ) => Effect.Effect<ChildGraph, BootFailed, Scope.Scope>;
   }
 >()("@ftrdotdev/pi-delegates/child/main/ChildGraphBuilder") {
   static layerTest(handler: ChildGraphBuilder["Service"]): Layer.Layer<ChildGraphBuilder> {
@@ -61,7 +68,7 @@ export const bootstrap = (
 ): Effect.Effect<
   BootedChild,
   BootFailed,
-  ChildLink | StoreLock | ChildGraphBuilder | LogSinkService
+  ChildLink | StoreLock | ChildGraphBuilder | LogSinkService | Scope.Scope
 > =>
   Effect.gen(function* () {
     const link = yield* ChildLink;
@@ -116,6 +123,7 @@ export const invocationFromEnv = (env: NodeJS.ProcessEnv): SpawnInvocation | und
   const runId = read(SPAWN_ENV.runId);
   const sessionId = read(SPAWN_ENV.sessionId);
   const cwd = read(SPAWN_ENV.cwd);
+  const agentDir = read(SPAWN_ENV.agentDir);
   const storePath = read(SPAWN_ENV.storePath);
   const lockPath = read(SPAWN_ENV.lockPath);
   if (
@@ -125,12 +133,13 @@ export const invocationFromEnv = (env: NodeJS.ProcessEnv): SpawnInvocation | und
     runId === undefined ||
     sessionId === undefined ||
     cwd === undefined ||
+    agentDir === undefined ||
     storePath === undefined ||
     lockPath === undefined
   ) {
     return undefined;
   }
-  return { entry, socketPath, token, runId, sessionId, cwd, storePath, lockPath };
+  return { entry, socketPath, token, runId, sessionId, cwd, agentDir, storePath, lockPath };
 };
 
 /**
@@ -145,16 +154,22 @@ export const main = async (): Promise<void> => {
     return;
   }
   const { childLive } = await import("../layers.ts");
-  const program = Effect.gen(function* () {
-    const booted = yield* bootstrap(invocation);
-    const link = yield* ChildLink;
-    // The guardian consumes control and keeps the process alive while the link is open.
-    return yield* guard(link, booted.frame.lastAppliedControl, (message) =>
-      booted.graph.feed
-        .publishControlApplied(message.id, message.requestId)
-        .pipe(Effect.catchTag("FeedFull", (error) => Effect.die(error))),
-    );
-  });
+  const program = Effect.scoped(
+    Effect.gen(function* () {
+      const booted = yield* bootstrap(invocation);
+      // The run settles or parks and the feed has published every state; the
+      // process then stays for control until the supervisor reaps it.
+      yield* runChild(booted.frame, booted.graph.runtime, booted.graph.feed).pipe(
+        Effect.provide(booted.graph.context),
+      );
+      const link = yield* ChildLink;
+      return yield* guard(link, booted.frame.lastAppliedControl, (message) =>
+        booted.graph.feed
+          .publishControlApplied(message.id, message.requestId)
+          .pipe(Effect.catchTag("FeedFull", (error) => Effect.die(error))),
+      );
+    }),
+  );
   await Effect.runPromise(program.pipe(Effect.provide(childLive(invocation)))).catch(() => {
     process.exitCode = 1;
   });

@@ -21,6 +21,8 @@ export interface SpawnInvocation {
   readonly runId: string;
   readonly sessionId: string;
   readonly cwd: string;
+  /** Where the child scans skills and mcp.json; the supervisor's agent dir. */
+  readonly agentDir: string;
   readonly storePath: string;
   readonly lockPath: string;
 }
@@ -46,6 +48,7 @@ export const SPAWN_ENV = {
   runId: "PI_DELEGATES_RUN_ID",
   sessionId: "PI_DELEGATES_SESSION_ID",
   cwd: "PI_DELEGATES_CWD",
+  agentDir: "PI_DELEGATES_AGENT_DIR",
   storePath: "PI_DELEGATES_STORE",
   lockPath: "PI_DELEGATES_LOCK",
   entry: "PI_DELEGATES_ENTRY",
@@ -58,6 +61,7 @@ export const spawnEnv = (invocation: SpawnInvocation): Record<string, string> =>
   [SPAWN_ENV.runId]: invocation.runId,
   [SPAWN_ENV.sessionId]: invocation.sessionId,
   [SPAWN_ENV.cwd]: invocation.cwd,
+  [SPAWN_ENV.agentDir]: invocation.agentDir,
   [SPAWN_ENV.storePath]: invocation.storePath,
   [SPAWN_ENV.lockPath]: invocation.lockPath,
   [SPAWN_ENV.entry]: invocation.entry,

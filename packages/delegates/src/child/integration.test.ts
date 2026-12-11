@@ -11,8 +11,13 @@ import { sweep } from "../../src/transport/endpoint.ts";
 import { openSupervisorRuntime } from "../../src/layers.ts";
 import { DEFAULTS } from "../../src/runtime/config.ts";
 import type { LaunchPlan } from "../../src/transport/contract.ts";
+import { getBuiltinModels, getBuiltinProviders } from "@earendil-works/pi-ai/providers/all";
 
 const skipped = process.versions.bun !== undefined || process.platform === "win32";
+const builtinProvider = getBuiltinProviders()[0] ?? "anthropic";
+const builtinModel = String(
+  getBuiltinModels(builtinProvider as "anthropic")[0]?.id ?? "claude-sonnet-4-5",
+);
 
 const plan = (runId: string): LaunchPlan => ({
   request: { kind: "single", agent: "scout", task: "inspect" },
@@ -73,9 +78,9 @@ const bootAndReap = async (sessionId: string): Promise<Probe> => {
           yield* catalog.put(runId, {
             plan: plan(runId),
             provider: {
-              provider: "demo",
-              model: "demo-model",
-              apiKey: Redacted.make("sk-live-SECRET"),
+              provider: builtinProvider,
+              model: builtinModel,
+              apiKey: Redacted.make("sk-invalid"),
             },
           });
         }),
@@ -89,6 +94,7 @@ const bootAndReap = async (sessionId: string): Promise<Probe> => {
       runId,
       sessionId,
       cwd: process.cwd(),
+      agentDir: join(process.cwd(), ".pi"),
       storePath,
       lockPath,
     };

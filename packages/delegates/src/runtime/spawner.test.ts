@@ -16,6 +16,7 @@ const invocation = (runId = "run-1"): SpawnInvocation => ({
   runId,
   sessionId: "s-1",
   cwd: "/tmp/project",
+  agentDir: "/tmp/agent",
   storePath: "/tmp/sessions/runs/run-1.sqlite",
   lockPath: "/tmp/sessions/runs/run-1.sqlite.lock",
 });
@@ -32,6 +33,7 @@ perTest("spawn", (it) => {
         yield* spawner.spawn(invocation());
 
         assert.deepStrictEqual(Object.keys(registry.invocations[0] ?? {}).sort(), [
+          "agentDir",
           "cwd",
           "entry",
           "lockPath",

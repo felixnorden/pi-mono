@@ -44,6 +44,7 @@ export const childrenRecorder = (): ChildrenRecorder => ({ ensured: [], reaped: 
 export interface ChildrenOptions {
   readonly entry: string;
   readonly socketPath: string;
+  readonly agentDir: string;
   readonly log?: LogSink;
 }
 
@@ -81,6 +82,7 @@ export class Children extends Context.Service<
               runId: identity.runId,
               sessionId: identity.sessionId,
               cwd: identity.cwd,
+              agentDir: options.agentDir,
               storePath: identity.storePath,
               lockPath: identity.lockPath,
             })

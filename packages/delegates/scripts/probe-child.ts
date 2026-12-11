@@ -10,6 +10,7 @@ import { Spawner, type SpawnInvocation } from "../src/runtime/spawner.ts";
 import { retryEffect } from "../src/runtime/retry.ts";
 import { sweep } from "../src/transport/endpoint.ts";
 import { openSupervisorRuntime } from "../src/layers.ts";
+import { getBuiltinModels, getBuiltinProviders } from "@earendil-works/pi-ai/providers/all";
 import type { LaunchPlan } from "../src/transport/contract.ts";
 
 const plan = (runId: string): LaunchPlan => ({
@@ -61,7 +62,14 @@ try {
         });
         yield* catalog.put(runId, {
           plan: plan(runId),
-          provider: { provider: "demo", model: "demo-model", apiKey: Redacted.make("probe-key") },
+          provider: {
+            provider: getBuiltinProviders()[0] ?? "anthropic",
+            model: String(
+              getBuiltinModels((getBuiltinProviders()[0] ?? "anthropic") as "anthropic")[0]?.id ??
+                "claude-sonnet-4-5",
+            ),
+            apiKey: Redacted.make("probe-key"),
+          },
         });
       }),
     ),
@@ -74,6 +82,7 @@ try {
     runId,
     sessionId: "probe",
     cwd: process.cwd(),
+    agentDir: join(process.cwd(), ".pi"),
     storePath,
     lockPath,
   };
