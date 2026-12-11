@@ -20,6 +20,7 @@ import { HostModelAdapter } from "../runtime/models.ts";
 import { storePathFor, type SessionIdentity, type SessionRuntime } from "../runtime/session.ts";
 import { openTestSession, runIn, type TestSession } from "../../test-support/seams.ts";
 import { RunRouter, type ClaimedRun, type ControlVerb } from "../runtime/router.ts";
+import { GroupCoordinator, type GroupOpenInput } from "../domain/orchestration/group.ts";
 import { ControlPlane } from "../control/plane.ts";
 import type { RunRow } from "../control/schema.ts";
 import {
@@ -166,10 +167,14 @@ const registerWithRouter = (
     readonly onRunCreated?: Parameters<typeof registerDelegateTools>[1]["onRunCreated"];
     readonly log?: () => LogSink;
     readonly launchWaitMs?: () => number;
+    readonly groups?: GroupCoordinator["Service"];
   } = {},
 ) => {
   const stub = makeStubPi({ settings: { packages: [] } });
-  const handle = supervisorHandleFor({ router });
+  const handle = supervisorHandleFor({
+    router,
+    ...(options.groups === undefined ? {} : { groups: options.groups }),
+  });
   registerDelegateTools(stub.api, {
     supervisor: () => handle,
     catalogue: options.catalogue ?? createCatalogue(),
@@ -1486,5 +1491,86 @@ it("the group wire schemas accept execution and a per-child budget", async () =>
     );
   } finally {
     await runtime.close();
+  }
+});
+
+it("a fanout opens a group through the coordinator and reads the group's row", async () => {
+  const opened: GroupOpenInput[] = [];
+  const runId = "run:group";
+  const router = recordingRouter({
+    read: () =>
+      Effect.succeedSome(
+        viewOfRow({
+          runId,
+          lane: "audit",
+          definition: "fanout",
+          mode: "fanout",
+          status: "answered",
+          answer: "2 children answered",
+          feedCursor: 1,
+          appliedControl: 0,
+          createdAt: 1,
+          updatedAt: 2,
+          terminalAt: 2,
+        }),
+      ),
+  });
+  const groups: GroupCoordinator["Service"] = {
+    open: (input) =>
+      Effect.sync(() => {
+        opened.push(input);
+        return {
+          groupId: "group-1",
+          runId,
+          mode: input.mode,
+          lane: input.lane,
+          policy: input.policy,
+          status: "open" as const,
+          openedAt: 1,
+        };
+      }),
+  };
+  const { stub, handle } = registerWithRouter(router.service, { groups });
+  try {
+    const launchTool = stub.registrations.toolDefinitions.get("delegate_launch") as {
+      execute: (
+        id: string,
+        params: unknown,
+        signal: undefined,
+        onUpdate: undefined,
+        ctx: unknown,
+      ) => Promise<{ content: readonly { readonly text: string }[] }>;
+    };
+    const result = await launchTool.execute(
+      "",
+      {
+        request: {
+          kind: "fanout",
+          lane: "audit",
+          agents: [
+            { agent: "scout", task: "read alpha.txt", maxTurns: 40 },
+            { agent: "scout", task: "read beta.txt" },
+          ],
+        },
+      },
+      undefined,
+      undefined,
+      stub.context,
+    );
+
+    assert.strictEqual(result.content[0]?.text, `Run ${runId}: 2 children answered`);
+    assert.deepStrictEqual(opened, [
+      {
+        mode: "fanout",
+        lane: "audit",
+        policy: "allSettled",
+        members: [
+          { agent: "scout", task: "read alpha.txt", maxTurns: 40 },
+          { agent: "scout", task: "read beta.txt" },
+        ],
+      },
+    ]);
+  } finally {
+    await handle.close();
   }
 });

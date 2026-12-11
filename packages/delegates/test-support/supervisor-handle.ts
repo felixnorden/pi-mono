@@ -4,6 +4,7 @@ import { Broker } from "../src/runtime/broker.ts";
 import { ClockService } from "../src/runtime/clock.ts";
 import { LogSinkService, nullLogSink } from "../src/runtime/log.ts";
 import { RunRouter } from "../src/runtime/router.ts";
+import { GroupCoordinator } from "../src/domain/orchestration/group.ts";
 import type { SupervisorGraph, SupervisorHandle } from "../src/runtime/supervisor.ts";
 import { DEFAULTS } from "../src/runtime/config.ts";
 
@@ -15,12 +16,17 @@ import { DEFAULTS } from "../src/runtime/config.ts";
  */
 export const supervisorHandleFor = (options: {
   readonly router: RunRouter["Service"];
+  /** The coordinator a group launch reads; a caller that launches no group leaves it out. */
+  readonly groups?: GroupCoordinator["Service"];
   readonly now?: () => number;
 }): SupervisorHandle => {
   const sinks = LogSinkService.layer(nullLogSink);
   const managed = ManagedRuntime.make(
     Layer.mergeAll(
       RunRouter.layerTest(options.router),
+      GroupCoordinator.layerTest(
+        options.groups ?? { open: () => Effect.die("this handle opens no group") },
+      ),
       ControlPlane.layerTest(),
       Broker.layer().pipe(Layer.provideMerge(sinks)),
       ClockService.layer(options.now ?? Date.now),

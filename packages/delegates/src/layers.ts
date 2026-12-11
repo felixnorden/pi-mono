@@ -33,6 +33,7 @@ import { AdmissionService } from "./runtime/admission-service.ts";
 import { RunRouter } from "./runtime/router.ts";
 import { Broker } from "./runtime/broker.ts";
 import { SettleBus } from "./runtime/settle-bus.ts";
+import { GroupCoordinator } from "./domain/orchestration/group.ts";
 import { providerFor, providerUnavailable, unavailableModels } from "./runtime/provider.ts";
 import { StoreLock } from "./child/lock.ts";
 import { makeFeed } from "./child/feed.ts";
@@ -788,8 +789,11 @@ export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLa
   const settleBus = SettleBus.layer.pipe(
     Layer.provideMerge(Layer.mergeAll(tables, router, children)),
   );
+  const groupCoordinator = GroupCoordinator.layer({
+    host: config.host ?? (() => ({ model: { provider: "", modelId: "" }, thinkingLevel: "low" })),
+  }).pipe(Layer.provideMerge(Layer.mergeAll(tables, router, admission)));
   const sessionServer = SessionServer.layer.pipe(
-    Layer.provideMerge(Layer.mergeAll(tables, router, settleBus)),
+    Layer.provideMerge(Layer.mergeAll(tables, router, settleBus, groupCoordinator)),
   );
   const seams = Layer.mergeAll(
     tables,
@@ -798,6 +802,7 @@ export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLa
     broker,
     router,
     settleBus,
+    groupCoordinator,
     sessionServer,
   );
 

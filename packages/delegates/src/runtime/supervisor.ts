@@ -11,6 +11,7 @@ import type { Spawner } from "./spawner.ts";
 import type { RunRouter } from "./router.ts";
 import type { Children } from "./children.ts";
 import type { AdmissionService } from "./admission-service.ts";
+import type { GroupCoordinator } from "../domain/orchestration/group.ts";
 import type { Broker } from "./broker.ts";
 import type { ModelSourceService } from "../domain/model-source.ts";
 import type { SkillsCatalogue } from "../domain/skills.ts";
@@ -37,6 +38,7 @@ export type SupervisorSeams =
   | Children
   | AdmissionService
   | RunRouter
+  | GroupCoordinator
   | Broker
   | ModelSourceService
   | SkillsCatalogue

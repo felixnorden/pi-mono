@@ -23,10 +23,14 @@ import {
 import {
   textFor,
   LaunchRequestSchema,
+  type FanoutRequest,
   type HostDefaults,
   type LaunchResult,
+  type ReviewRequest,
   type SingleRequest,
 } from "../domain/orchestration/launch.ts";
+import { GroupCoordinator, type GroupOpenInput } from "../domain/orchestration/group.ts";
+import { REVIEW_INSTRUCTION } from "../domain/orchestration/review.ts";
 import {
   LaneView,
   sessionViewOf,
@@ -432,6 +436,70 @@ const launchThroughRouter = (
     ),
   );
 
+/** One member's budget: its own value, else the request's; absent leaves the definition's. */
+const memberBudget = (child: number | undefined, request: number | undefined): number | undefined =>
+  child ?? request;
+
+const budgetPart = (maxTurns: number | undefined): { readonly maxTurns?: number } =>
+  maxTurns === undefined ? {} : { maxTurns };
+
+/** The group the request asks for: one member per agent, in the order it names them. */
+export const groupInputFor = (request: FanoutRequest | ReviewRequest): GroupOpenInput =>
+  request.kind === "fanout"
+    ? {
+        mode: "fanout",
+        lane: request.lane,
+        policy: request.policy ?? "allSettled",
+        ...(request.execution === undefined ? {} : { execution: request.execution }),
+        members: EffectArray.map(request.agents, (entry) => ({
+          agent: entry.agent,
+          task: entry.task,
+          ...budgetPart(memberBudget(entry.maxTurns, request.maxTurns)),
+        })),
+      }
+    : {
+        mode: "review",
+        lane: request.lane ?? "review",
+        policy: "allSettled",
+        ...(request.execution === undefined ? {} : { execution: request.execution }),
+        members: EffectArray.map(request.reviewers, (entry) => ({
+          agent: entry.agent,
+          // The reviewer parses its answer, so the instruction travels with the task.
+          task: `${request.task}\n\n${REVIEW_INSTRUCTION}`,
+          ...budgetPart(memberBudget(entry.maxTurns, request.maxTurns)),
+        })),
+      };
+
+/** The group crossing: the coordinator opens it, the plane's row is the wait. */
+const launchGroupThroughCoordinator = (
+  handle: SupervisorHandle,
+  request: FanoutRequest | ReviewRequest,
+  options: {
+    readonly waitMs: number;
+    readonly signal?: AbortSignal;
+  },
+): Promise<LaunchResult> =>
+  Effect.runPromise(
+    handle.run(
+      Effect.gen(function* () {
+        const router = yield* RunRouter;
+        const coordinator = yield* GroupCoordinator;
+        const group = yield* coordinator.open(groupInputFor(request));
+        const runId = group.runId;
+        // A group holds no process, so an abort ends the wait and never a child.
+        if (request.execution !== "detached") {
+          yield* Effect.raceFirst(
+            waitForPlane({ runId, waitMs: options.waitMs }).pipe(Effect.as(false)),
+            whenAborted(options.signal).pipe(Effect.as(true)),
+          );
+        }
+        const row = yield* router.read(runId);
+        if (Option.isNone(row)) throw new Error(`Run ${runId} is not in the plane.`);
+        return { view: row.value, text: textFor(row.value) };
+      }),
+    ),
+  );
+
 export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void => {
   pi.registerTool({
     name: "delegate_launch",
@@ -462,18 +530,20 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
           assertInlineDefinition(rawRequest.definition);
         }
         const { request } = Result.getOrThrow(Schema.decodeUnknownResult(LaunchParams)(rawParams));
-        if (request.kind !== "single") {
-          throw new Error(
-            request.kind === "fanout"
-              ? "a group needs the coordinator"
-              : `A "${request.kind}" launch is not available through this router yet.`,
-          );
+        if (request.kind === "workflow") {
+          throw new Error(`A "${request.kind}" launch is not available through this router yet.`);
         }
-        const result = await launchThroughRouter(currentSupervisor(deps), request, {
-          host: hostFrom(ctx, deps.host),
-          waitMs: deps.launchWaitMs(),
-          ...(signal === undefined ? {} : { signal }),
-        });
+        const result =
+          request.kind === "single"
+            ? await launchThroughRouter(currentSupervisor(deps), request, {
+                host: hostFrom(ctx, deps.host),
+                waitMs: deps.launchWaitMs(),
+                ...(signal === undefined ? {} : { signal }),
+              })
+            : await launchGroupThroughCoordinator(currentSupervisor(deps), request, {
+                waitMs: deps.launchWaitMs(),
+                ...(signal === undefined ? {} : { signal }),
+              });
         if (deps.onRunCreated !== undefined) {
           try {
             await deps.onRunCreated(ctx);
