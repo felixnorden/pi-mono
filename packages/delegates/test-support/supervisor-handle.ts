@@ -22,7 +22,7 @@ export const supervisorHandleFor = (options: {
     Layer.mergeAll(
       RunRouter.layerTest(options.router),
       ControlPlane.layerTest(),
-      Broker.layer.pipe(Layer.provideMerge(sinks)),
+      Broker.layer().pipe(Layer.provideMerge(sinks)),
       ClockService.layer(options.now ?? Date.now),
       sinks,
     ),

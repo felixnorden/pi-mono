@@ -13,7 +13,7 @@ const now = 1_000;
 const sinks = LogSinkService.layer(nullLogSink);
 const deps = Layer.mergeAll(
   ControlPlane.layerTest(),
-  Broker.layer.pipe(Layer.provideMerge(sinks)),
+  Broker.layer().pipe(Layer.provideMerge(sinks)),
   ClockService.layer(() => now),
   sinks,
 );

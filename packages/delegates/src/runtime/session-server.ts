@@ -4,6 +4,7 @@ import { Projection } from "../control/projection.ts";
 import type { RunRow } from "../control/schema.ts";
 import { ControlOutbox } from "./outbox.ts";
 import { Children } from "./children.ts";
+import { Broker } from "./broker.ts";
 import type {
   BootstrapFrame,
   ControlMessage,
@@ -85,6 +86,7 @@ const make = (
   catalog: LaunchCatalog["Service"],
   outbox: ControlOutbox["Service"],
   children: Children["Service"],
+  broker: Broker["Service"],
 ): SessionServer["Service"] => ({
   bootstrap: Effect.fn("SessionServer.bootstrap")(function* (identity: SpawnIdentity) {
     const verified = yield* verify(plane, identity.runId, identity.token).pipe(Effect.orDie);
@@ -124,6 +126,19 @@ const make = (
     if (Option.isSome(after) && after.value.status === "parked") {
       yield* children.reap(batch.runId, "park");
     }
+    // One host notice per parked gate or request; the broker dedupes by row key.
+    for (const record of batch.records) {
+      if (record.kind === "gate") {
+        yield* broker.announcePark({ kind: "gate", runId: record.runId, gate: record.gate });
+      }
+      if (record.kind === "request") {
+        yield* broker.announcePark({
+          kind: "request",
+          runId: record.runId,
+          requestId: record.requestId,
+        });
+      }
+    }
     return Result.succeed({ runId: batch.runId, applied });
   }),
 
@@ -162,7 +177,7 @@ export class SessionServer extends Context.Service<
   static readonly layer: Layer.Layer<
     SessionServer,
     never,
-    ControlPlane | Projection | LaunchCatalog | ControlOutbox | Children
+    ControlPlane | Projection | LaunchCatalog | ControlOutbox | Children | Broker
   > = Layer.effect(
     SessionServer,
     Effect.gen(function* () {
@@ -171,7 +186,8 @@ export class SessionServer extends Context.Service<
       const catalog = yield* LaunchCatalog;
       const outbox = yield* ControlOutbox;
       const children = yield* Children;
-      return SessionServer.of(make(plane, projection, catalog, outbox, children));
+      const broker = yield* Broker;
+      return SessionServer.of(make(plane, projection, catalog, outbox, children, broker));
     }),
   );
 

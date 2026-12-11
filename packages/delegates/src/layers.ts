@@ -736,16 +736,18 @@ export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLa
     agentDir: config.identity.agentDir,
     log,
   }).pipe(Layer.provideMerge(Layer.mergeAll(spawner, base)));
-  const sessionServer = SessionServer.layer.pipe(
-    Layer.provideMerge(Layer.mergeAll(projection, outbox, children, base)),
+  const broker = Broker.layer(config.notify === undefined ? {} : { notify: config.notify }).pipe(
+    Layer.provideMerge(base),
   );
-  const core = Layer.mergeAll(sessionServer, projection, outbox, spawner, children);
+  const sessionServer = SessionServer.layer.pipe(
+    Layer.provideMerge(Layer.mergeAll(projection, outbox, children, broker, base)),
+  );
+  const core = Layer.mergeAll(sessionServer, projection, outbox, spawner, children, broker);
   const admission = AdmissionService.layer({
     laneCap: delegates.laneCap,
     sessionCeiling: delegates.sessionCeiling,
     pollMs: 1_000,
   }).pipe(Layer.provideMerge(core));
-  const broker = Broker.layer.pipe(Layer.provideMerge(core));
   const router = Layer.unwrap(
     Effect.gen(function* () {
       const skills = yield* SkillsCatalogue;
