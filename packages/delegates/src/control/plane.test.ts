@@ -272,3 +272,50 @@ perTest("gates and requests", (it) => {
     }),
   );
 });
+
+perTest("settles", (it) => {
+  it.effect("an undelivered settle row is listed until it is marked delivered", () =>
+    Effect.gen(function* () {
+      const plane = yield* ControlPlane;
+      yield* plane.upsertRun({ ...runOf("run-1", "answered"), parentRunId: "run-2" });
+      yield* plane.upsertRun(runOf("run-2", "running"));
+
+      yield* plane.upsertSettle({
+        settledRunId: "run-2",
+        finishedSequence: 4,
+        recipientRunId: "run-1",
+        outcome: `{"status":"answered","answer":"hello"}`,
+        announcedAt: 40,
+      });
+
+      const undelivered = yield* plane.undeliveredSettles();
+      assert.deepStrictEqual(
+        undelivered.map((row) => [row.settledRunId, row.finishedSequence, row.recipientRunId]),
+        [["run-2", 4, "run-1"]],
+      );
+      assert.strictEqual(undelivered[0]?.outcome, `{"status":"answered","answer":"hello"}`);
+      assert.strictEqual(undelivered[0]?.announcedAt, 40);
+
+      const marked = yield* plane.markSettleDelivered("run-2", 4, "run-1", "applied", 50);
+      assert.strictEqual(marked, true);
+      assert.deepStrictEqual(yield* plane.undeliveredSettles(), []);
+      // A second mark is not the one that delivered it.
+      assert.strictEqual(
+        yield* plane.markSettleDelivered("run-2", 4, "run-1", "applied", 60),
+        false,
+      );
+      // The same fold twice is the same row, not a second one.
+      yield* plane.upsertSettle({
+        settledRunId: "run-2",
+        finishedSequence: 4,
+        recipientRunId: "run-1",
+        outcome: `{"status":"answered","answer":"hello"}`,
+        announcedAt: 40,
+      });
+      assert.deepStrictEqual(yield* plane.undeliveredSettles(), []);
+      const child = yield* plane.run("run-1");
+      assert.ok(Option.isSome(child));
+      assert.strictEqual(child.value.parentRunId, "run-2");
+    }),
+  );
+});

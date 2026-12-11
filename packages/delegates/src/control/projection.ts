@@ -1,8 +1,14 @@
 import { Context, Duration, Effect, Layer, Option, Schema } from "effect";
 import { LogSinkService } from "../runtime/log.ts";
-import type { PublishedRecord } from "../transport/contract.ts";
+import type { PublishedRecord, StateRecord } from "../transport/contract.ts";
 import { ControlPlane, type ControlPlaneFailed, type PlaneTransaction } from "./plane.ts";
-import { isTerminalLifecycle, type RunLifecycle, type RunRow, type TraceKind } from "./schema.ts";
+import {
+  isTerminalLifecycle,
+  settleRefOf,
+  type RunLifecycle,
+  type RunRow,
+  type TraceKind,
+} from "./schema.ts";
 
 /**
  * Turns a published batch into idempotent plane writes, advancing the cursor in
@@ -51,6 +57,7 @@ const baseRow = (
     ...(previous?.lane === undefined ? {} : { lane: previous.lane }),
     ...(previous?.definition === undefined ? {} : { definition: previous.definition }),
     ...(previous?.mode === undefined ? {} : { mode: previous.mode }),
+    ...(previous?.parentRunId === undefined ? {} : { parentRunId: previous.parentRunId }),
     ...(previous?.execution === undefined ? {} : { execution: previous.execution }),
     ...(previous?.generation === undefined ? {} : { generation: previous.generation }),
     ...(record.kind === "state" && isTerminalLifecycle(record.status)
@@ -75,6 +82,46 @@ const diagnosticOf = (record: PublishedRecord): string | undefined =>
         ? record.outcome.diagnostic
         : undefined))
     : undefined;
+
+/**
+ * The outcome a settle row carries: the record's own result, or the diagnostic
+ * that replaced it. A terminal record with neither still names its status, so the
+ * row is always readable JSON.
+ */
+const settleOutcomeValue = (record: StateRecord): unknown =>
+  record.outcome ?? {
+    status: record.status,
+    ...(record.diagnostic === undefined ? {} : { diagnostic: record.diagnostic }),
+  };
+
+const encodeSettleOutcome = (record: StateRecord): Effect.Effect<string> =>
+  Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(settleOutcomeValue(record)).pipe(
+    Effect.orDie,
+  );
+
+/**
+ * One settle row per run this one launched. The row is written by the same
+ * transaction as the terminal state, so a recipient exists if and only if the
+ * finished run's row does.
+ */
+const writeSettles = (
+  tx: PlaneTransaction,
+  record: StateRecord,
+): Effect.Effect<void, ControlPlaneFailed> =>
+  Effect.gen(function* () {
+    const recipients = yield* tx.readChildRuns(record.runId);
+    if (recipients.length === 0) return;
+    const outcome = yield* encodeSettleOutcome(record);
+    for (const recipient of recipients) {
+      yield* tx.upsertSettle({
+        settledRunId: record.runId,
+        finishedSequence: record.sequence,
+        recipientRunId: recipient.runId,
+        outcome,
+        announcedAt: record.at,
+      });
+    }
+  });
 
 const fold = (
   tx: PlaneTransaction,
@@ -117,6 +164,9 @@ const fold = (
         deadline: record.deadline,
       });
     }
+    if (record.kind === "state" && isTerminalLifecycle(record.status)) {
+      yield* writeSettles(tx, record);
+    }
 
     const status: RunLifecycle =
       record.kind === "state"
@@ -132,6 +182,17 @@ const fold = (
     if (record.kind === "controlApplied") {
       // The outbox row and the run's applied cursor advance in the same transaction.
       yield* tx.markControlApplied(record.controlId, record.at);
+      // A settle delivery closes the settle row it was owed to, in the same transaction.
+      const settled = settleRefOf(record.requestId);
+      if (settled !== undefined) {
+        yield* tx.markSettleDelivered(
+          settled.settledRunId,
+          settled.finishedSequence,
+          record.runId,
+          "applied",
+          record.at,
+        );
+      }
     }
     yield* tx.setCursor(record.runId, record.sequence, record.at);
     return "applied" as const;

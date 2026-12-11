@@ -7,11 +7,13 @@ import {
   SCHEMA_VERSION,
   SCHEMA_VERSION_KEY,
   type ControlRow,
+  type DeliveryReason,
   type GateRow,
   type RequestRow,
   type RunLifecycle,
   type RunRow,
   type RunStoreRow,
+  type SettleRow,
   type TraceKind,
   type TraceRow,
 } from "./schema.ts";
@@ -83,11 +85,27 @@ export interface PlaneTransaction {
     runId: string,
     requestId: string,
   ) => Effect.Effect<Option.Option<RequestRow>, ControlPlaneFailed>;
+  /** One settle row per recipient; a replay of the same fold is the same row. */
+  readonly upsertSettle: (row: SettleRow) => Effect.Effect<void, ControlPlaneFailed>;
+  readonly undeliveredSettles: () => Effect.Effect<readonly SettleRow[], ControlPlaneFailed>;
+  /** `true` when this call is the one that marked the settle delivered. */
+  readonly markSettleDelivered: (
+    settledRunId: string,
+    finishedSequence: number,
+    recipientRunId: string,
+    reason: DeliveryReason,
+    at: number,
+  ) => Effect.Effect<boolean, ControlPlaneFailed>;
+  /** The runs a run launched: a settle row is owed to each of them. */
+  readonly readChildRuns: (
+    parentRunId: string,
+  ) => Effect.Effect<readonly RunRow[], ControlPlaneFailed>;
 }
 
 interface RunRecord {
   readonly run_id: string;
   readonly session_id: string | null;
+  readonly parent_run_id?: string | null;
   readonly lane: string | null;
   readonly definition: string | null;
   readonly mode: string | null;
@@ -213,6 +231,9 @@ const requestRowOf = (row: RequestRecord): RequestRow => ({
 const runOf = (row: RunRecord): RunRow => ({
   runId: row.run_id,
   ...(row.session_id === null ? {} : { sessionId: row.session_id }),
+  ...(row.parent_run_id === undefined || row.parent_run_id === null || row.parent_run_id === ""
+    ? {}
+    : { parentRunId: row.parent_run_id }),
   ...(row.lane === null ? {} : { lane: row.lane }),
   ...(row.definition === null ? {} : { definition: row.definition }),
   ...(row.mode === null ? {} : { mode: row.mode }),
@@ -237,6 +258,26 @@ const storeOf = (row: RunStoreRecord): RunStoreRow => ({
   generation: row.generation,
 });
 
+interface SettleRecord {
+  readonly settled_run_id: string;
+  readonly finished_sequence: number;
+  readonly recipient_run_id: string;
+  readonly outcome: string;
+  readonly announced_at: number;
+  readonly delivered_at: number | null;
+  readonly delivery_reason: DeliveryReason | null;
+}
+
+const settleOf = (row: SettleRecord): SettleRow => ({
+  settledRunId: row.settled_run_id,
+  finishedSequence: row.finished_sequence,
+  recipientRunId: row.recipient_run_id,
+  outcome: row.outcome,
+  announcedAt: row.announced_at,
+  ...(row.delivered_at === null ? {} : { deliveredAt: row.delivered_at }),
+  ...(row.delivery_reason === null ? {} : { deliveryReason: row.delivery_reason }),
+});
+
 const traceOf = (row: TraceRecord): TraceRow => ({
   runId: row.run_id,
   sequence: row.sequence,
@@ -250,10 +291,11 @@ const failed = (cause: unknown): ControlPlaneFailed => ControlPlaneFailed.make({
 const upsertRunSql = `INSERT INTO runs (
   run_id, session_id, lane, definition, mode, execution, status, generation, feed_cursor,
   applied_control, created_at, updated_at, terminal_at, answer, diagnostic, last_seen_at,
-  reap_reason
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  reap_reason, parent_run_id
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(run_id) DO UPDATE SET
   session_id = COALESCE(excluded.session_id, runs.session_id),
+  parent_run_id = COALESCE(NULLIF(excluded.parent_run_id, ''), runs.parent_run_id),
   lane = COALESCE(excluded.lane, runs.lane),
   definition = COALESCE(excluded.definition, runs.definition),
   mode = COALESCE(excluded.mode, runs.mode),
@@ -287,6 +329,7 @@ const runParams = (row: RunRow): readonly (string | number | null)[] => [
   row.diagnostic ?? null,
   row.lastSeenAt ?? null,
   row.reapReason ?? null,
+  row.parentRunId ?? "",
 ];
 
 const upsertStoreSql = `INSERT INTO run_store (run_id, store_path, lock_path, generation)
@@ -321,6 +364,26 @@ ON CONFLICT(run_id, request_id) DO UPDATE SET
   answer = COALESCE(excluded.answer, requests.answer)`;
 
 const allGatesSql = `SELECT * FROM gates ORDER BY requested_at ASC, run_id ASC, gate ASC`;
+
+const upsertSettleSql = `INSERT INTO settles (
+  settled_run_id, finished_sequence, recipient_run_id, outcome, announced_at, delivered_at,
+  delivery_reason
+) VALUES (?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(settled_run_id, finished_sequence, recipient_run_id) DO UPDATE SET
+  outcome = excluded.outcome,
+  announced_at = MIN(settles.announced_at, excluded.announced_at),
+  delivered_at = COALESCE(settles.delivered_at, excluded.delivered_at),
+  delivery_reason = COALESCE(excluded.delivery_reason, settles.delivery_reason)`;
+
+const undeliveredSettlesSql = `SELECT settled_run_id, finished_sequence, recipient_run_id, outcome,
+  announced_at, delivered_at, delivery_reason
+FROM settles WHERE delivered_at IS NULL
+ORDER BY announced_at ASC, settled_run_id ASC, finished_sequence ASC, recipient_run_id ASC`;
+
+const markSettleDeliveredSql = `UPDATE settles SET delivered_at = ?, delivery_reason = ?
+WHERE settled_run_id = ? AND finished_sequence = ? AND recipient_run_id = ? AND delivered_at IS NULL`;
+
+const childRunsSql = `SELECT * FROM runs WHERE parent_run_id = ? ORDER BY created_at ASC, run_id ASC`;
 
 const allRequestsSql = `SELECT * FROM requests ORDER BY requested_at ASC, run_id ASC, request_id ASC`;
 
@@ -449,6 +512,44 @@ const transactionHandle = (raw: SqliteExecutor): PlaneTransaction => ({
     }).pipe(
       Effect.map((row) => (row === undefined ? Option.none() : Option.some(requestRowOf(row)))),
     ),
+  upsertSettle: (row) =>
+    Effect.tryPromise({
+      try: () =>
+        raw.run(
+          upsertSettleSql,
+          row.settledRunId,
+          row.finishedSequence,
+          row.recipientRunId,
+          row.outcome,
+          row.announcedAt,
+          row.deliveredAt ?? null,
+          row.deliveryReason ?? null,
+        ),
+      catch: failed,
+    }),
+  undeliveredSettles: () =>
+    Effect.tryPromise({
+      try: () => raw.all<SettleRecord>(undeliveredSettlesSql),
+      catch: failed,
+    }).pipe(Effect.map((rows) => rows.map(settleOf))),
+  markSettleDelivered: (settledRunId, finishedSequence, recipientRunId, reason, at) =>
+    Effect.tryPromise({
+      try: () =>
+        raw.runCounted(
+          markSettleDeliveredSql,
+          at,
+          reason,
+          settledRunId,
+          finishedSequence,
+          recipientRunId,
+        ),
+      catch: failed,
+    }).pipe(Effect.map((changes) => changes > 0)),
+  readChildRuns: (parentRunId) =>
+    Effect.tryPromise({
+      try: () => raw.all<RunRecord>(childRunsSql, parentRunId),
+      catch: failed,
+    }).pipe(Effect.map((rows) => rows.map(runOf))),
 });
 
 const make = (db: NodeSqliteDatabase) => {
@@ -640,6 +741,48 @@ const make = (db: NodeSqliteDatabase) => {
       catch: failed,
     }).pipe(Effect.map((row) => row?.count ?? 0));
 
+  const upsertSettle = (row: SettleRow): Effect.Effect<void, ControlPlaneFailed> =>
+    Effect.tryPromise({
+      try: () =>
+        db.run(
+          upsertSettleSql,
+          row.settledRunId,
+          row.finishedSequence,
+          row.recipientRunId,
+          row.outcome,
+          row.announcedAt,
+          row.deliveredAt ?? null,
+          row.deliveryReason ?? null,
+        ),
+      catch: failed,
+    });
+
+  const undeliveredSettles = (): Effect.Effect<readonly SettleRow[], ControlPlaneFailed> =>
+    Effect.tryPromise({
+      try: () => db.all<SettleRecord>(undeliveredSettlesSql),
+      catch: failed,
+    }).pipe(Effect.map((rows) => rows.map(settleOf)));
+
+  const markSettleDelivered = (
+    settledRunId: string,
+    finishedSequence: number,
+    recipientRunId: string,
+    reason: DeliveryReason,
+    at: number,
+  ): Effect.Effect<boolean, ControlPlaneFailed> =>
+    Effect.tryPromise({
+      try: () =>
+        db.runCounted(
+          markSettleDeliveredSql,
+          at,
+          reason,
+          settledRunId,
+          finishedSequence,
+          recipientRunId,
+        ),
+      catch: failed,
+    }).pipe(Effect.map((changes) => changes > 0));
+
   const controlRow = (id: number): Effect.Effect<Option.Option<ControlRow>, ControlPlaneFailed> =>
     Effect.tryPromise({
       try: () => db.get<ControlRecord>(`SELECT * FROM control_outbox WHERE id = ?`, id),
@@ -714,6 +857,9 @@ const make = (db: NodeSqliteDatabase) => {
     countPendingControls,
     controlRow,
     markControlApplied,
+    upsertSettle,
+    undeliveredSettles,
+    markSettleDelivered,
     close,
   };
 };
@@ -789,6 +935,15 @@ export class ControlPlane extends Context.Service<
     ) => Effect.Effect<Option.Option<ControlRow>, ControlPlaneFailed>;
     readonly markControlApplied: (
       id: number,
+      at: number,
+    ) => Effect.Effect<boolean, ControlPlaneFailed>;
+    readonly upsertSettle: (row: SettleRow) => Effect.Effect<void, ControlPlaneFailed>;
+    readonly undeliveredSettles: () => Effect.Effect<readonly SettleRow[], ControlPlaneFailed>;
+    readonly markSettleDelivered: (
+      settledRunId: string,
+      finishedSequence: number,
+      recipientRunId: string,
+      reason: DeliveryReason,
       at: number,
     ) => Effect.Effect<boolean, ControlPlaneFailed>;
     readonly close: () => Effect.Effect<void, ControlPlaneFailed>;

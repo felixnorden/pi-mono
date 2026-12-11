@@ -277,3 +277,95 @@ perTest("park facts", (it) => {
     }),
   );
 });
+
+perTest("settles", (it) => {
+  it.effect("a terminal state record writes one settle row per recipient run", () =>
+    Effect.gen(function* () {
+      const plane = yield* ControlPlane;
+      const projection = yield* Projection;
+      yield* plane.upsertRun({
+        runId: "run-1",
+        status: "running",
+        feedCursor: 0,
+        appliedControl: 0,
+        createdAt: 0,
+        updatedAt: 0,
+        parentRunId: "run-2",
+      });
+
+      assert.strictEqual(yield* projection.apply(state(1, "run-2")), "applied");
+      assert.strictEqual(
+        yield* projection.apply({
+          kind: "state",
+          runId: "run-2",
+          sequence: 2,
+          at: 20,
+          status: "answered",
+          outcome: { status: "answered", answer: "hello" },
+        }),
+        "applied",
+      );
+
+      const undelivered = yield* plane.undeliveredSettles();
+      assert.deepStrictEqual(
+        undelivered.map((row) => [
+          row.settledRunId,
+          row.finishedSequence,
+          row.recipientRunId,
+          row.outcome,
+          row.announcedAt,
+        ]),
+        [["run-2", 2, "run-1", `{"status":"answered","answer":"hello"}`, 20]],
+      );
+
+      // The same state record again is a duplicate and adds no row.
+      assert.strictEqual(
+        yield* projection.apply({
+          kind: "state",
+          runId: "run-2",
+          sequence: 2,
+          at: 20,
+          status: "answered",
+          outcome: { status: "answered", answer: "hello" },
+        }),
+        "duplicate",
+      );
+      assert.strictEqual((yield* plane.undeliveredSettles()).length, 1);
+    }),
+  );
+
+  it.effect("a control-applied record for a settle delivery marks the settle row applied", () =>
+    Effect.gen(function* () {
+      const plane = yield* ControlPlane;
+      const projection = yield* Projection;
+      yield* plane.upsertSettle({
+        settledRunId: "run-2",
+        finishedSequence: 2,
+        recipientRunId: "run-1",
+        outcome: `{"status":"answered","answer":"hello"}`,
+        announcedAt: 20,
+      });
+      const id = yield* plane.enqueueControl({
+        runId: "run-1",
+        kind: "settle",
+        payload: JSON.stringify({ kind: "settle", runId: "run-1", requestId: "settle:run-2:2" }),
+        requestId: "settle:run-2:2",
+        createdAt: 30,
+      });
+
+      assert.strictEqual(
+        yield* projection.apply({
+          kind: "controlApplied",
+          runId: "run-1",
+          sequence: 1,
+          at: 40,
+          controlId: id,
+          requestId: "settle:run-2:2",
+        }),
+        "applied",
+      );
+
+      assert.deepStrictEqual(yield* plane.undeliveredSettles(), []);
+    }),
+  );
+});

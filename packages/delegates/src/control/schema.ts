@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Option, Schema, String as EffectString } from "effect";
 
 /**
  * The control plane's relational shape, as plain SQL and the row types the
@@ -57,6 +57,28 @@ export interface RunRow {
   readonly diagnostic?: string | undefined;
   readonly lastSeenAt?: number | undefined;
   readonly reapReason?: string | undefined;
+  /** The run that launched this one; absent on a root run and on a row written before the column.
+   * Stored as the empty string, so the column is never null. */
+  readonly parentRunId?: string | undefined;
+}
+
+/** Why a settle row needed no control message, or how it earned its delivery. */
+export type DeliveryReason = "applied" | "terminal_recipient" | "projection_only";
+
+/**
+ * One settle fact owed to a child of the settled run: the run's terminal outcome,
+ * written by the fold, delivered as a control message, and marked when the
+ * recipient answers or when the plane itself is the backstop.
+ */
+export interface SettleRow {
+  readonly settledRunId: string;
+  readonly finishedSequence: number;
+  readonly recipientRunId: string;
+  /** The settled run's outcome as JSON: a `RunResult`, or the diagnostic that replaced it. */
+  readonly outcome: string;
+  readonly announcedAt: number;
+  readonly deliveredAt?: number | undefined;
+  readonly deliveryReason?: DeliveryReason | undefined;
 }
 
 /** A gate's life at the supervisor: the child's document decides, the plane records. */
@@ -126,6 +148,32 @@ export interface ControlRow {
 export const traceKey = (runId: string, sequence: number, kind: TraceKind): string =>
   `${runId}\u0000${sequence}\u0000${kind}`;
 
+/** The settle a control row names, when its request id names one. */
+export interface SettleRef {
+  readonly settledRunId: string;
+  readonly finishedSequence: number;
+}
+
+/**
+ * The one request id a settle delivery carries: the settled run and its sequence.
+ * A redelivery is therefore the same outbox row, and the child's applied record
+ * names the settle row it closes.
+ */
+export const settleRequestId = (settledRunId: string, finishedSequence: number): string =>
+  `settle:${settledRunId}:${finishedSequence}`;
+
+export const settleRefOf = (requestId: string): SettleRef | undefined => {
+  const prefix = "settle:";
+  if (!EffectString.startsWith(requestId, prefix)) return undefined;
+  const rest = EffectString.slice(requestId, prefix.length);
+  const colon = Option.getOrUndefined(EffectString.indexOf(rest, ":"));
+  if (colon === undefined) return undefined;
+  const settledRunId = EffectString.slice(rest, 0, colon);
+  const finishedSequence = Number(EffectString.slice(rest, colon + 1));
+  if (settledRunId.length === 0 || !Number.isFinite(finishedSequence)) return undefined;
+  return { settledRunId, finishedSequence };
+};
+
 export const DDL: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
@@ -134,6 +182,7 @@ export const DDL: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS runs (
     run_id TEXT PRIMARY KEY,
     session_id TEXT,
+    parent_run_id TEXT NOT NULL DEFAULT '',
     lane TEXT,
     definition TEXT,
     mode TEXT,
@@ -192,6 +241,19 @@ export const DDL: readonly string[] = [
   `CREATE VIEW IF NOT EXISTS pending_request AS
     SELECT run_id, request_id, status, questions, requested_at, deadline
     FROM requests WHERE status = 'pending'`,
+  `CREATE TABLE IF NOT EXISTS settles (
+    settled_run_id TEXT NOT NULL,
+    finished_sequence INTEGER NOT NULL,
+    recipient_run_id TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    announced_at INTEGER NOT NULL,
+    delivered_at INTEGER,
+    delivery_reason TEXT,
+    PRIMARY KEY (settled_run_id, finished_sequence, recipient_run_id)
+  )`,
+  `CREATE VIEW IF NOT EXISTS undelivered_settles AS
+    SELECT settled_run_id, finished_sequence, recipient_run_id, outcome, announced_at
+    FROM settles WHERE delivered_at IS NULL`,
   `CREATE TABLE IF NOT EXISTS control_outbox (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     run_id TEXT NOT NULL,
