@@ -411,7 +411,11 @@ export class Children extends Context.Service<
   }
 
   /** A recording table for a router test; it starts no process. */
-  static layerTest(recorder: ChildrenRecorder = childrenRecorder()): Layer.Layer<Children> {
+  static layerTest(
+    recorder: ChildrenRecorder = childrenRecorder(),
+    /** Overrides the idle guard's answer, so a watcher test can record its calls. */
+    evaluateIdle: (runId: string) => IdleEvaluation = () => "kept",
+  ): Layer.Layer<Children> {
     return Layer.effect(
       Children,
       Effect.gen(function* () {
@@ -457,8 +461,8 @@ export class Children extends Context.Service<
             });
             return "unchanged" as const;
           }),
-          evaluateIdle: Effect.fn("Children.evaluateIdleTest")((_runId: string) =>
-            Effect.succeed("kept" as const),
+          evaluateIdle: Effect.fn("Children.evaluateIdleTest")((runId: string) =>
+            Effect.sync(() => evaluateIdle(runId)),
           ),
         });
       }),

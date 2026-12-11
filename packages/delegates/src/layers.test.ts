@@ -11,7 +11,12 @@ import type { SessionIdentity } from "./runtime/session.ts";
 import { SkillsCatalogue } from "./domain/skills.ts";
 import { ModelSourceService } from "./domain/model-source.ts";
 import { StorageError, StorageService } from "./runtime/storage.ts";
-import { makeSessionSeams, openSessionRuntime, openSupervisorRuntime } from "./layers.ts";
+import {
+  makeIdleWatch,
+  makeSessionSeams,
+  openSessionRuntime,
+  openSupervisorRuntime,
+} from "./layers.ts";
 import type { HandleAccessor, SessionHandle } from "./runtime/handle.ts";
 import { SessionRuntimeTag } from "./runtime/session.ts";
 import { MemoryStorage } from "@earendil-works/pi-durable";
@@ -19,6 +24,7 @@ import { failingStorage } from "../test-support/failing-storage.ts";
 import { storePathFor } from "./runtime/session.ts";
 import { countingLayer } from "../test-support/counting-runtime.ts";
 import { runTools, WorkflowService } from "./domain/orchestration/workflow.ts";
+import { TestClock } from "effect/testing";
 import { ControlPlane } from "./control/plane.ts";
 import { Children } from "./runtime/children.ts";
 import { RunRouter } from "./runtime/router.ts";
@@ -356,6 +362,40 @@ it.effect("one more layer is built when a tool call runs after a session swap", 
     }
   }),
 );
+
+it.effect("the idle watch asks the reap guard about every running row once per beat", () => {
+  const evaluated: string[] = [];
+  const children = Children.layerTest(undefined, (runId) => {
+    evaluated.push(runId);
+    return "kept";
+  });
+  return Effect.gen(function* () {
+    const plane = yield* ControlPlane;
+    for (const runId of ["run-a", "run-b"]) {
+      yield* plane.upsertRun({
+        runId,
+        status: "running",
+        feedCursor: 1,
+        appliedControl: 0,
+        createdAt: 0,
+        updatedAt: 0,
+      });
+    }
+    yield* plane.upsertRun({
+      runId: "run-done",
+      status: "answered",
+      feedCursor: 2,
+      appliedControl: 0,
+      createdAt: 0,
+      updatedAt: 0,
+    });
+    yield* Layer.build(makeIdleWatch(1_000));
+    yield* TestClock.adjust(1_000);
+
+    // One pass over the running rows; the terminal row is never a candidate.
+    assert.deepStrictEqual([...new Set(evaluated)], ["run-a", "run-b"]);
+  }).pipe(Effect.provide([children, ControlPlane.layerTest()]), Effect.scoped);
+});
 
 it.effect(
   "the run is answered from the plane and no child is spawned when a second supervisor opens",

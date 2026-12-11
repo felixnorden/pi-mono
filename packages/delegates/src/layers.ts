@@ -12,7 +12,19 @@ import type {
 } from "@earendil-works/pi-durable";
 import { Harness, SessionFailed } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { Context, Effect, Exit, Fiber, Layer, ManagedRuntime, Ref, Result, Scope } from "effect";
+import {
+  Context,
+  Duration,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  ManagedRuntime,
+  Ref,
+  Result,
+  Schedule,
+  Scope,
+} from "effect";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 import { mkdirSync } from "node:fs";
 import { join, dirname } from "node:path";
@@ -651,6 +663,31 @@ export const childLive = (
  * served over the one session socket, the spawner and the seams. The child
  * graph is a sibling builder in this same file, never a second root.
  */
+/**
+ * The idle watch: once per beat interval, ask the reap guard about every running
+ * row. A child this supervisor holds and that stopped beating is reaped for
+ * idleness; the row stays `running`, so a later action re-derives it.
+ */
+export const makeIdleWatch = (
+  heartbeatMs: number,
+): Layer.Layer<never, never, Children | ControlPlane> =>
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const children = yield* Children;
+      const plane = yield* ControlPlane;
+      yield* Effect.repeat(
+        Effect.gen(function* () {
+          const rows = yield* plane.allRuns().pipe(Effect.orDie);
+          for (const row of rows) {
+            if (row.status !== "running") continue;
+            yield* children.evaluateIdle(row.runId).pipe(Effect.ignore);
+          }
+        }),
+        Schedule.spaced(Duration.millis(heartbeatMs)),
+      ).pipe(Effect.forkScoped);
+    }),
+  );
+
 export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLayer => {
   const log = config.log ?? nullLogSink;
   const socketPath = supervisorSocketPath(config);
@@ -736,6 +773,9 @@ export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLa
   const sessionServer = SessionServer.layer.pipe(
     Layer.provideMerge(Layer.mergeAll(tables, router, settleBus, groupCoordinator)),
   );
+  const idleWatch = makeIdleWatch(delegates.process.heartbeatMs).pipe(
+    Layer.provideMerge(Layer.mergeAll(children, base)),
+  );
   const seams = Layer.mergeAll(
     tables,
     children,
@@ -745,6 +785,7 @@ export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLa
     settleBus,
     groupCoordinator,
     sessionServer,
+    idleWatch,
   );
 
   const handlers = SessionRpc.toLayer(
