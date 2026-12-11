@@ -380,14 +380,14 @@ it.skipIf(skipped)(
         }),
       );
       assert.strictEqual(ready.status, "running");
-      const money = await runOf(
+      const traceKinds = await runOf(
         second,
         Effect.gen(function* () {
           const plane = yield* ControlPlane;
           return (yield* plane.traceRows(claimed.runId)).map((row) => row.kind);
         }),
       );
-      assert.ok(!money.includes("heartbeat" as never), "a heartbeat became a trace row");
+      assert.ok(!traceKinds.includes("heartbeat" as never), "a heartbeat became a trace row");
 
       // 4. A restart's resume rebuilds the frame from the persisted plan row.
       await runOf(
@@ -501,6 +501,15 @@ it.skipIf(skipped)(
           return store.value.generation;
         }),
       );
+      // The claim spawned a child for this run; reap it so the only publisher of the
+      // terminal record below is this test, not a child racing it for the same cursor.
+      await runOf(
+        second,
+        Effect.gen(function* () {
+          const children = yield* Children;
+          yield* children.reap(sibling, "stop");
+        }),
+      );
 
       // 6. The sibling's terminal state settles, and the settle reaches the workflow
       //    child as a control message, which marks the row delivered as applied.
@@ -542,6 +551,11 @@ it.skipIf(skipped)(
         }),
       );
       assert.strictEqual(delivered.deliveryReason, "applied");
+      // The delivered fact carries the sibling's answer, not just any settle.
+      assert.deepStrictEqual(JSON.parse(delivered.outcome), {
+        status: "answered",
+        answer: "42",
+      });
 
       // 7. A closed run's store, plan row and lock go once its window closes, and
       //    the rollup stays readable.
