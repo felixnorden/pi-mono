@@ -749,6 +749,7 @@ export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLa
     cwd: config.identity.cwd,
     runStoreDir: supervisorRunStoreDir(config),
     handshakeTimeoutMs: delegates.process.handshakeTimeoutMs,
+    spawnTimeoutMs: delegates.process.spawnTimeoutMs,
     heartbeatMs: delegates.process.heartbeatMs,
     idleMs: delegates.process.idleMs,
     log,

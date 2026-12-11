@@ -9,7 +9,7 @@ import { ClockService } from "./clock.ts";
 import { LogSinkService, type LogSink } from "./log.ts";
 import { ControlOutbox } from "./outbox.ts";
 import { LaunchCatalog, SessionServer, type LaunchEntry } from "./session-server.ts";
-import { Children } from "./children.ts";
+import { Children, childrenRecorder } from "./children.ts";
 import { Broker } from "./broker.ts";
 import { SettleBus } from "./settle-bus.ts";
 import { RetentionSignal } from "./retention.ts";
@@ -58,6 +58,9 @@ const retentionSignal = RetentionSignal.layerTest({
 /** The router double: it records each claim and answers one claimed run. */
 const claims: { request: unknown; options: ClaimOptions | undefined }[] = [];
 
+/** The reap calls the server made: a terminal fold ends the child that produced it. */
+const childRecords = childrenRecorder();
+
 const planeLayer = ControlPlane.layerTest();
 
 const router = Layer.unwrap(
@@ -103,7 +106,7 @@ const base = Layer.mergeAll(
   LaunchCatalog.layer,
   LogSinkService.layer(log),
   ClockService.layer(() => now),
-  Children.layerTest(),
+  Children.layerTest(childRecords),
   Broker.layerTest(),
   settleBus,
   retentionSignal,
@@ -161,6 +164,38 @@ const claim = (plane: ControlPlane["Service"], token = "token-1") =>
   });
 
 perTest("publish", (it) => {
+  it.effect("a terminal state record reaps the child that produced it", () =>
+    Effect.gen(function* () {
+      const plane = yield* ControlPlane;
+      const server = yield* SessionServer;
+      yield* claim(plane);
+      childRecords.reapReasons.length = 0;
+
+      yield* server.publish({
+        runId: "run-1",
+        token: "token-1",
+        records: [{ kind: "state", runId: "run-1", sequence: 1, at: 10, status: "running" }],
+      });
+      assert.deepStrictEqual(childRecords.reapReasons, [], "a running fold reaps nothing");
+
+      yield* server.publish({
+        runId: "run-1",
+        token: "token-1",
+        records: [
+          {
+            kind: "state",
+            runId: "run-1",
+            sequence: 2,
+            at: 20,
+            status: "answered",
+            outcome: { status: "answered", answer: "42" },
+          },
+        ],
+      });
+      assert.deepStrictEqual(childRecords.reapReasons, [{ runId: "run-1", reason: "settle" }]);
+    }),
+  );
+
   it.effect("the first state is folded in one transaction, and that fold is readiness", () =>
     Effect.gen(function* () {
       const plane = yield* ControlPlane;

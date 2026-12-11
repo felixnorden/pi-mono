@@ -48,8 +48,8 @@ export interface ChildRecord {
   readonly handle: SpawnedChild;
 }
 
-/** Why a process stopped: the run parked, was stopped, went idle, or the supervisor closed. */
-export type ReapReason = "park" | "stop" | "close" | "idle";
+/** Why a process stopped: the run parked, settled, was stopped, went idle, or the supervisor closed. */
+export type ReapReason = "park" | "stop" | "close" | "idle" | "settle";
 
 /** What one orphan sweep found and did. */
 export interface OrphanSweep {
@@ -96,6 +96,8 @@ export const hostProcesses: ChildProcesses = {
 export interface ChildrenRecorder {
   readonly ensured: string[];
   readonly reaped: string[];
+  /** The same reaps with the reason the caller gave, so a test names which path it took. */
+  readonly reapReasons: { readonly runId: string; readonly reason: ReapReason }[];
   readonly reconciled: string[];
   /** One identity per process actually started, so a resume proves the path it used. */
   readonly spawned: SpawnIdentity[];
@@ -104,6 +106,7 @@ export interface ChildrenRecorder {
 export const childrenRecorder = (): ChildrenRecorder => ({
   ensured: [],
   reaped: [],
+  reapReasons: [],
   reconciled: [],
   spawned: [],
 });
@@ -121,6 +124,8 @@ export interface ChildrenOptions {
   readonly runStoreDir: string;
   /** A claim with no folded state past this age is stale: one re-spawn, then a failure. */
   readonly handshakeTimeoutMs: number;
+  /** How long the spawn call may take before the claim is refused as a spawn failure. */
+  readonly spawnTimeoutMs: number;
   /** How often a live child publishes a heartbeat, and three missed beats mark it unresponsive. */
   readonly heartbeatMs: number;
   /** The idle cap on the missed-beat window; shorter than three beats is the real bound. */
@@ -184,6 +189,10 @@ export class Children extends Context.Service<
         const table = yield* Ref.make(new Map<string, ChildRecord>());
         /** The claims this process already re-spawned: the second look is the failure. */
         const respawned = yield* Ref.make(new Set<string>());
+        /** The spawns in flight, keyed by run: a second caller awaits the first's answer. */
+        const inflight = yield* Ref.make(
+          new Map<string, Deferred.Deferred<SpawnedChild, ChildSpawnFailed>>(),
+        );
 
         /** The text a lock file holds, or nothing when the file is gone. */
         const lockText = (lockPath: string): Effect.Effect<string | undefined> =>
@@ -220,14 +229,14 @@ export class Children extends Context.Service<
             yield* afterMs(timers, ORPHAN_GRACE_MS);
           });
 
-        const ensure = Effect.fn("Children.ensure")(function* (identity: SpawnIdentity) {
-          const current = yield* Ref.get(table);
-          const existing = current.get(identity.runId);
-          if (existing !== undefined) return existing.handle;
+        /** One process for one run, from the spawn call to the row the table holds. */
+        const spawnOnce = Effect.fnUntraced(function* (
+          identity: SpawnIdentity,
+        ): Effect.fn.Return<SpawnedChild, ChildSpawnFailed> {
           // Before every attempt, not only at start: a dead writer's lock would
           // refuse the child's own exclusive create.
           yield* reclaimStaleLock(identity.lockPath);
-          const handle = yield* spawner
+          const spawned = yield* spawner
             .spawn({
               entry: options.entry,
               socketPath: options.socketPath,
@@ -242,7 +251,17 @@ export class Children extends Context.Service<
             .pipe(
               Effect.provideService(Scope.Scope, scope),
               Effect.mapError((cause) => ChildSpawnFailed.make({ runId: identity.runId, cause })),
+              // The spawn call hands back a handle, not a ready child: a host that
+              // cannot start one in the budget fails the claim instead of hanging it.
+              Effect.timeoutOption(Duration.millis(options.spawnTimeoutMs)),
             );
+          if (Option.isNone(spawned)) {
+            return yield* ChildSpawnFailed.make({
+              runId: identity.runId,
+              cause: new Error(`the spawn did not return within ${options.spawnTimeoutMs} ms`),
+            });
+          }
+          const handle = spawned.value;
           yield* Ref.update(table, (rows) =>
             new Map(rows).set(identity.runId, { identity, handle }),
           );
@@ -272,6 +291,43 @@ export class Children extends Context.Service<
           );
           log.write("info", "child.spawned", { runId: identity.runId, pid: handle.pid });
           return handle;
+        });
+
+        /**
+         * One process per run, even when two callers ask at once: the first caller
+         * spawns and the others await its answer. The entry leaves with the answer,
+         * so a later ensure after an exit starts the run's next child.
+         */
+        const ensure = Effect.fn("Children.ensure")(function* (identity: SpawnIdentity) {
+          while (true) {
+            const current = yield* Ref.get(table);
+            const existing = current.get(identity.runId);
+            if (existing !== undefined) return existing.handle;
+            const mine = yield* Deferred.make<SpawnedChild, ChildSpawnFailed>();
+            const claimed = yield* Ref.modify(inflight, (rows) =>
+              rows.has(identity.runId)
+                ? ([false, rows] as const)
+                : ([true, new Map(rows).set(identity.runId, mine)] as const),
+            );
+            if (!claimed) {
+              const waiting = (yield* Ref.get(inflight)).get(identity.runId);
+              // The owner finished and cleared the entry between the two reads: look again.
+              if (waiting === undefined) continue;
+              return yield* Deferred.await(waiting);
+            }
+            const outcome = yield* spawnOnce(identity).pipe(Effect.result);
+            yield* Ref.update(inflight, (rows) => {
+              const next = new Map(rows);
+              next.delete(identity.runId);
+              return next;
+            });
+            if (Result.isFailure(outcome)) {
+              yield* Deferred.fail(mine, outcome.failure).pipe(Effect.ignore);
+              return yield* Effect.fail(outcome.failure);
+            }
+            yield* Deferred.succeed(mine, outcome.success).pipe(Effect.ignore);
+            return outcome.success;
+          }
         });
 
         const live = (runId: string): Effect.Effect<boolean> =>
@@ -465,8 +521,9 @@ export class Children extends Context.Service<
             const rows = yield* Ref.get(table);
             return rows.has(runId);
           }),
-          reap: Effect.fn("Children.reapTest")(function* (runId: string, _reason: ReapReason) {
+          reap: Effect.fn("Children.reapTest")(function* (runId: string, reason: ReapReason) {
             recorder.reaped.push(runId);
+            recorder.reapReasons.push({ runId, reason });
             yield* Ref.update(table, (rows) => {
               const next = new Map(rows);
               next.delete(runId);

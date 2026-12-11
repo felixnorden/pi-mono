@@ -197,8 +197,8 @@ const make = (
         });
       }
     }
-    // A terminal state record is a settle fact: announce the new one, then owe its
-    // children their delivery in the same pass.
+    // A terminal state record is a settle fact: announce the new one, then owe the
+    // run it launched its delivery in the same pass, and let the child exit.
     for (const record of batch.records) {
       if (record.kind !== "state" || !isTerminalLifecycle(record.status)) continue;
       const fresh = yield* settleBus.announce({
@@ -206,6 +206,10 @@ const make = (
         sequence: record.sequence,
         outcome: outcomeOf(record),
       });
+      // A settled child has no live task and no parked call left, so it exits now:
+      // its lock leaves with it, which is what lets the retention pass prune the
+      // store. A parked run never reaches this line, because parking is not terminal.
+      yield* children.reap(record.runId, "settle");
       if (fresh) {
         // The closed run schedules the retention pass; the burst is one pass.
         yield* signal.note;
