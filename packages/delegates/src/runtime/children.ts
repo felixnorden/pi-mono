@@ -310,7 +310,7 @@ export class Children extends Context.Service<
                     if (!forgotten) return;
                     log.write("info", "child.exited", {
                       runId: identity.runId,
-                      code: Number(code),
+                      exitCode: Number(code),
                     });
                   }),
                 ),

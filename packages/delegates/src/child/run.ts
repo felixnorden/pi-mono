@@ -42,20 +42,25 @@ export const terminalPublishOf = (
   | { readonly status: RunLifecycle; readonly outcome?: RunResult; readonly diagnostic?: string }
   | undefined => {
   if (task?.state.status !== "terminal") return undefined;
-  return { status: lifecycleOf(task.state), ...terminalOf(task) };
+  return { status: lifecycleOf(task.state, false), ...terminalOf(task) };
 };
 
 /** A long enough wait that only the run's own settlement ends it. */
 export const CHILD_WAIT_MS = 86_400_000;
 
-const lifecycleOf = (state: TaskState<unknown, RunResult>): RunLifecycle =>
+/**
+ * The lifecycle one task state names. A wait is `parked` only when the same commit
+ * published a gate or a request: the harness also sleeps on the submissions it owns,
+ * and calling that a park tore the child down in the middle of a model turn.
+ */
+export const lifecycleOf = (state: TaskState<unknown, RunResult>, park: boolean): RunLifecycle =>
   Match.value(state).pipe(
     Match.discriminators("status")({
       pending: () => "running",
       running: () => "running",
       completing: () => "running",
-      waiting: () => "parked",
-      sleeping: () => "parked",
+      waiting: () => (park ? "parked" : "running"),
+      sleeping: () => (park ? "parked" : "running"),
       terminal: (terminal) =>
         Match.value(terminal.outcome).pipe(
           Match.discriminators("status")({
@@ -181,12 +186,15 @@ export const runChild = (
         Stream.runForEach((publication) =>
           Effect.gen(function* () {
             const task = taskChangeOf(publication, taskId);
+            const at = runtime.now();
+            // The park facts come first: they are what makes a wait a park.
+            const facts = yield* parkedFacts(publication, runId, at);
+            const parked = facts.length > 0;
             if (task !== undefined) {
-              const lifecycle = lifecycleOf(task.state);
+              const lifecycle = lifecycleOf(task.state, parked);
               yield* Ref.set(status, lifecycle);
               if (isTerminalLifecycle(lifecycle)) yield* Ref.set(published, true);
             }
-            const at = runtime.now();
             const current = yield* Ref.get(status);
             // The child's feed numbers its own stream: a commit's own sequence is the
             // store's, and using it here would interleave two counters and leave the
@@ -196,10 +204,9 @@ export const runChild = (
               .pipe(Effect.catchTag("FeedFull", (error) => Effect.die(error)));
             // The park fact shares the state's sequence: the fold folds it in the same
             // position, so the supervisor can answer for a run whose child has exited.
-            const facts = yield* parkedFacts(publication, runId, at, sequence);
             for (const fact of facts) {
               yield* feed
-                .publish(fact)
+                .publish({ ...fact, sequence })
                 .pipe(Effect.catchTag("FeedFull", (error) => Effect.die(error)));
             }
           }),

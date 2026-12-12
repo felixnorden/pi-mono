@@ -151,8 +151,9 @@ of them.
 - `child.exited` — `info`: one line per process whose exit this supervisor
   observed while that run was still in the spawn table. A reap removes the row
   first, so a process this supervisor killed writes `child.reaped` and no
-  `child.exited`. Fields: `runId`, `code` (the exit code, `-1` when the signal
-  left none).
+  `child.exited`. Fields: `runId`, `exitCode` (the exit code, `-1` when the
+  signal left none). The field is not named `code`: the sink writes the record's
+  own `code` first, and a field of that name would replace the line's name.
 - `child.reaped` — `info`: exactly one line per reap, and a reap is one kill of
   one process this supervisor holds. Fields: `runId`, `reason` (`park`, `settle`,
   `stop`, `close` or `idle`). `settle` is the reap a terminal state record
