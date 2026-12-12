@@ -216,7 +216,7 @@ it.effect(
           makeSessionSeams({ identity: second, models: models() }),
         ),
       );
-      yield* Effect.promise(() => previous.close());
+      yield* Effect.promise(() => previous.close?.() ?? Promise.resolve());
 
       const live = Ref.getUnsafe(current);
       if (live?.run === undefined) throw new Error("the session did not open");

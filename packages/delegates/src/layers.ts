@@ -93,9 +93,11 @@ import {
   type HarnessParts,
   type RuntimeHolder,
   type SessionIdentity,
+  type SessionRuntime,
 } from "./runtime/session.ts";
 import type {
   HandleAccessor,
+  RunnableAccessor,
   SessionGraph,
   SessionGraphLayer,
   SessionHandle,
@@ -494,7 +496,7 @@ export interface InspectorActivation {
 
 /** The activation's operations, all through the session graph and its one scope. */
 const activationOf = (
-  handle: SessionHandle,
+  handle: RunnableAccessor,
   scope: Scope.Closeable,
   service: Inspector["Service"],
 ): InspectorActivation => ({
@@ -510,7 +512,7 @@ const activationOf = (
  * reusing the session's memoised instance, whose `finish` already ran.
  */
 export const openInspectorActivation = (
-  handle: SessionHandle,
+  handle: RunnableAccessor,
   deps: Omit<InspectorDeps, "runtime">,
 ): Effect.Effect<InspectorActivation, InspectorReadFailed> =>
   Effect.gen(function* () {
@@ -574,11 +576,25 @@ export const readPlaneParks = async (path: string): Promise<PlaneParks> =>
     ),
   );
 
+/**
+ * The accessor a built graph hands to everything that reads the session later: the
+ * runtime, and one crossing into the graph's own context. The child fills it too,
+ * because its run task, gates and toolkit resolve the session through it.
+ */
+export const accessorOf = (
+  context: Context.Context<SessionGraph>,
+  runtime: SessionRuntime,
+): HandleAccessor => ({
+  runtime,
+  run: (effect) => Effect.provide(effect, context),
+});
+
 /** The directory the per-run stores live in, and the sweep's lock registry. */
 export const supervisorRunStoreDir = (config: SupervisorConfig): string =>
   join(config.identity.sessionDir, "runs");
 
-const childGraphBuilder = (
+/** The child's graph builder: its store opens here, after the lock. */
+export const childGraphBuilder = (
   invocation: SpawnInvocation,
 ): Layer.Layer<ChildGraphBuilder, never, ChildLink | ClockService | LogSinkService> =>
   Layer.effect(
@@ -634,11 +650,24 @@ const childGraphBuilder = (
           ).pipe(
             Effect.mapError(() => BootFailed.make({ detail: "graph open failed", exitCode: 1 })),
           );
+          const runtime = Context.get(context, SessionRuntimeTag);
+          // The run task, the gates and the toolkit read the session through this ref,
+          // exactly as the host's open fills it. Without it every read dies "not ready",
+          // and the run task faults before it reaches a model.
+          yield* Ref.set(current, accessorOf(context as Context.Context<SessionGraph>, runtime));
+          const session = yield* Ref.get(current);
+          if (session === undefined) {
+            return yield* BootFailed.make({
+              detail: "graph opened without a session accessor",
+              exitCode: 1,
+            });
+          }
           return {
             feed,
             frame,
             context,
-            runtime: Context.get(context, SessionRuntimeTag),
+            runtime,
+            session,
             heartbeatMs: delegates.process.heartbeatMs,
           };
         }),

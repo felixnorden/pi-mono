@@ -63,10 +63,12 @@ const frame = (runId = "run-1"): BootstrapFrame => ({
 const graph = (frame: BootstrapFrame, onState: () => void): ChildGraph => ({
   frame,
   runtime: {} as ChildGraph["runtime"],
+  session: { runtime: {} as ChildGraph["runtime"] },
   context: Context.empty() as ChildGraph["context"],
   heartbeatMs: 5_000,
   feed: {
     publishState: () => Effect.sync(onState),
+    publishTerminal: () => Effect.void,
     publishControlApplied: () => Effect.void,
     publish: () => Effect.void,
     heartbeat: () => Effect.void,

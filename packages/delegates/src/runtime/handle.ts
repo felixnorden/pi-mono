@@ -66,6 +66,18 @@ export interface SessionHandle {
  * real handle) or absent (a fixture that only reads the runtime), so a `run`
  * consumer checks it before calling. A `SessionHandle` is assignable to it.
  */
-export type HandleAccessor = Omit<SessionHandle, "run"> & {
+/**
+ * The session a call site may read: the runtime, and the graph's runner when the
+ * caller opens it. `close` belongs to whoever opened the session, so an accessor
+ * the child builds from a graph it already scoped does not carry one.
+ */
+export type HandleAccessor = {
+  readonly runtime: SessionRuntime;
   readonly run?: SessionHandle["run"];
+  readonly close?: SessionHandle["close"];
+};
+
+/** An accessor whose runner is present: the only shape something may open a scope in. */
+export type RunnableAccessor = HandleAccessor & {
+  readonly run: NonNullable<HandleAccessor["run"]>;
 };

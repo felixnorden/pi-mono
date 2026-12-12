@@ -1,8 +1,11 @@
 import { Effect, Fiber, Match, Queue, Ref, Stream } from "effect";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { CommitPublication, TaskRecord } from "@earendil-works/pi-durable";
 import type { TaskState } from "@earendil-works/pi-durable";
 import { RunDoc, runResultOf, type RunInput, type RunResult } from "../domain/run-records.ts";
 import { waitForRun, type WaitOutcome } from "../domain/orchestration/run-wait.ts";
+import { isTerminalLifecycle } from "../control/schema.ts";
+import { taskId as toTaskId } from "../domain/ids.ts";
 import type { RunLifecycle } from "../control/schema.ts";
 import type { BootstrapFrame } from "../transport/contract.ts";
 import { CommitService } from "../runtime/commit.ts";
@@ -24,6 +27,23 @@ export interface ChildRun {
   readonly taskId: number;
   readonly outcome: WaitOutcome;
 }
+
+/**
+ * The state a run publishes when its task ended without a commit to carry it: a task
+ * that faults at submission writes its record and nothing else, so the row would stay
+ * `running` and the host's wait would never return.
+ */
+/** The task record as this run reads it: the input it committed, the result it holds. */
+type RunTaskRecord = TaskRecord<RunInput, unknown, RunResult>;
+
+export const terminalPublishOf = (
+  task: RunTaskRecord | undefined,
+):
+  | { readonly status: RunLifecycle; readonly outcome?: RunResult; readonly diagnostic?: string }
+  | undefined => {
+  if (task?.state.status !== "terminal") return undefined;
+  return { status: lifecycleOf(task.state), ...terminalOf(task) };
+};
 
 /** A long enough wait that only the run's own settlement ends it. */
 export const CHILD_WAIT_MS = 86_400_000;
@@ -73,7 +93,7 @@ const taskChangeOf = (
   for (const change of publication.changes) {
     if (change.type !== "task") continue;
     if (change.value.id !== taskId) continue;
-    return change.value as unknown as TaskRecord<RunInput, unknown, RunResult>;
+    return change.value as unknown as RunTaskRecord;
   }
   return undefined;
 };
@@ -144,36 +164,39 @@ export const runChild = (
 ): Effect.Effect<ChildRun, never, CommitService> =>
   Effect.gen(function* () {
     const runId = frame.plan.toolkit.runId;
-    const taskId = yield* openRun(frame, runtime);
-    const status = yield* Ref.make<RunLifecycle>("running");
+    // The observation comes first: a task that faults in its first milliseconds
+    // publishes the commit that says so before any subscriber added afterwards sees it.
     const queue = yield* Queue.unbounded<CommitPublication>();
+    const published = yield* Ref.make(false);
     const observation = runtime.harness.observeCommits({
       advance: (publication) => {
         Queue.offerUnsafe(queue, publication);
       },
       end: () => {},
     });
+    const taskId = yield* openRun(frame, runtime);
+    const status = yield* Ref.make<RunLifecycle>("running");
     const consumer = yield* Effect.forkChild(
       Stream.fromQueue(queue).pipe(
         Stream.runForEach((publication) =>
           Effect.gen(function* () {
             const task = taskChangeOf(publication, taskId);
-            if (task !== undefined) yield* Ref.set(status, lifecycleOf(task.state));
+            if (task !== undefined) {
+              const lifecycle = lifecycleOf(task.state);
+              yield* Ref.set(status, lifecycle);
+              if (isTerminalLifecycle(lifecycle)) yield* Ref.set(published, true);
+            }
             const at = runtime.now();
             const current = yield* Ref.get(status);
-            yield* feed
-              .publish({
-                kind: "state",
-                runId,
-                sequence: publication.seq,
-                at,
-                status: current,
-                ...terminalOf(task),
-              })
+            // The child's feed numbers its own stream: a commit's own sequence is the
+            // store's, and using it here would interleave two counters and leave the
+            // supervisor's fold with gaps the moment the run task starts publishing.
+            const sequence = yield* feed
+              .publishTerminal(current, terminalOf(task))
               .pipe(Effect.catchTag("FeedFull", (error) => Effect.die(error)));
             // The park fact shares the state's sequence: the fold folds it in the same
             // position, so the supervisor can answer for a run whose child has exited.
-            const facts = yield* parkedFacts(publication, runId, at);
+            const facts = yield* parkedFacts(publication, runId, at, sequence);
             for (const fact of facts) {
               yield* feed
                 .publish(fact)
@@ -188,5 +211,25 @@ export const runChild = (
     );
     observation.detach();
     yield* Fiber.interrupt(consumer);
+    // A terminal state the consumer never published still needs to reach the plane:
+    // it stops the heartbeat and it is what the host's wait reads.
+    if (!(yield* Ref.get(published))) {
+      const record = yield* Effect.promise(() =>
+        runtime.harness.getTask(toTaskId(taskId), BACKGROUND_CONTEXT),
+      );
+      const final = terminalPublishOf(record as unknown as RunTaskRecord | undefined);
+      if (final !== undefined) {
+        const fact = {
+          ...(final.outcome === undefined ? {} : { outcome: final.outcome }),
+          ...(final.diagnostic === undefined ? {} : { diagnostic: final.diagnostic }),
+        };
+        yield* feed.publishTerminal(final.status, fact).pipe(
+          Effect.catchTags({
+            FeedFull: (error) => Effect.die(error),
+            LinkClosed: (error) => Effect.die(error),
+          }),
+        );
+      }
+    }
     return { runId, taskId, outcome };
   }).pipe(Effect.scoped);

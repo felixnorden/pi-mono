@@ -9,6 +9,7 @@ import { type ChildFeed } from "./feed.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
 import type { SessionGraph } from "../runtime/handle.ts";
 import type { BootstrapFrame } from "../transport/contract.ts";
+import type { HandleAccessor } from "../runtime/handle.ts";
 import { ChildLink } from "../runtime/link.ts";
 import { LogSinkService } from "../runtime/log.ts";
 import { SPAWN_ENV, type SpawnInvocation } from "../runtime/spawner.ts";
@@ -27,6 +28,12 @@ export interface ChildGraph {
   readonly frame: BootstrapFrame;
   readonly runtime: SessionRuntime;
   readonly context: Context.Context<SessionGraph>;
+  /**
+   * The accessor the run task, the gates and the toolkit read the session through.
+   * The graph fills it before the run starts; a child that skipped that step faulted
+   * its run task at submission.
+   */
+  readonly session: HandleAccessor;
   /** How often this child publishes a heartbeat. */
   readonly heartbeatMs: number;
 }

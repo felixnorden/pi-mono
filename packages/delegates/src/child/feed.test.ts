@@ -69,6 +69,24 @@ const feedFor = (feedDepth: number): Effect.Effect<ChildFeed, never, ChildLink> 
   });
 
 perTest("publish", (it) => {
+  it.effect("a terminal state carries the fact it ended on and stops the heartbeat", () =>
+    Effect.gen(function* () {
+      const feed = yield* feedFor(8);
+
+      yield* feed.publishTerminal("failed", { diagnostic: "the delegation runtime is not ready" });
+      yield* TestClock.adjust("1 seconds");
+      const served = yield* feed.stream(0).pipe(Stream.take(1), Stream.runCollect);
+
+      // The row's own text reaches the plane; nothing follows it, because the run is over.
+      assert.strictEqual(served.length, 1);
+      assert.strictEqual(served[0]?.kind, "state");
+      const state = served[0]?.kind === "state" ? served[0] : undefined;
+      assert.strictEqual(state?.status, "failed");
+      assert.strictEqual(state?.diagnostic, "the delegation runtime is not ready");
+      assert.strictEqual(served[0]?.sequence, 1);
+    }),
+  );
+
   it.effect("one ordered record is published when a commit lands", () =>
     Effect.gen(function* () {
       const feed = yield* feedFor(8);

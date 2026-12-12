@@ -555,7 +555,16 @@ it.skipIf(skipped)(
             (row) => row.settledRunId === sibling && row.recipientRunId === workflow.runId,
           );
           if (served === undefined || served.deliveredAt === undefined) {
-            return yield* Effect.fail("waiting for the delivery");
+            const runs = yield* plane.allRuns().pipe(Effect.orDie);
+            const view = runs
+              .map(
+                (run) =>
+                  `${run.runId.slice(0, 8)}:${run.status}:${run.diagnostic ?? "-"}:c${run.feedCursor}`,
+              )
+              .join(" ");
+            return yield* Effect.fail(
+              `waiting for the delivery; settles=${JSON.stringify(rows)} runs=${view} log=${codes.join(",")}`,
+            );
           }
           return served;
         }),

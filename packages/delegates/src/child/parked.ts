@@ -110,12 +110,14 @@ export const parkedFacts = (
   publication: CommitPublication,
   runId: string,
   at: number,
+  /** The wire sequence the state used: a park fact folds in the same position. */
+  sequence: number = publication.seq,
 ): Effect.Effect<readonly ParkedFact[]> =>
   Effect.forEach(
     publication.changes,
     (change) =>
       change.type === "document" && change.kind === "change"
-        ? factOf(change.record.kind, change.value, runId, publication.seq, at)
+        ? factOf(change.record.kind, change.value, runId, sequence, at)
         : Effect.succeedNone,
     { concurrency: 1 },
   ).pipe(Effect.map((facts) => EffectArray.getSomes(facts)));

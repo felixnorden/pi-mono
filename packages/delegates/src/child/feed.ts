@@ -1,5 +1,6 @@
 import { Array as EffectArray, Duration, Effect, PubSub, Ref, Schema, Stream } from "effect";
 import { isTerminalLifecycle, type RunLifecycle } from "../control/schema.ts";
+import type { RunResult } from "../domain/run-records.ts";
 import type { ChildLink, LinkClosed } from "../runtime/link.ts";
 import type { LogSink } from "../runtime/log.ts";
 import type { PublishedRecord } from "../transport/contract.ts";
@@ -12,6 +13,15 @@ import type { PublishedRecord } from "../transport/contract.ts";
 export interface ChildFeed {
   /** Publish the first state: the supervisor's fold of it is readiness. */
   readonly publishState: (status: RunLifecycle) => Effect.Effect<void, LinkClosed | FeedFull>;
+  /**
+   * A terminal state with the fact the run ended on. The task's own record holds the
+   * outcome or fault text, so a run whose task ended without a commit publishes it
+   * here instead of leaving the row `running` for the supervisor's whole lifetime.
+   */
+  readonly publishTerminal: (
+    status: RunLifecycle,
+    fact: { readonly outcome?: RunResult; readonly diagnostic?: string },
+  ) => Effect.Effect<number, LinkClosed | FeedFull>;
   /** Publish that a control message was applied; the row is idempotent by request id. */
   readonly publishControlApplied: (
     controlId: number,
@@ -82,6 +92,22 @@ export const makeFeed = (options: {
       });
     });
 
+    const publishTerminal = Effect.fn("ChildFeed.publishTerminal")(function* (
+      status: RunLifecycle,
+      fact: { readonly outcome?: RunResult; readonly diagnostic?: string },
+    ) {
+      const next = yield* Ref.updateAndGet(sequence, (current) => current + 1);
+      yield* publishRecord({
+        kind: "state",
+        runId: options.runId,
+        sequence: next,
+        at: options.now(),
+        status,
+        ...fact,
+      });
+      return next;
+    });
+
     const publishControlApplied = Effect.fn("ChildFeed.publishControlApplied")(function* (
       controlId: number,
       requestId: string,
@@ -129,5 +155,5 @@ export const makeFeed = (options: {
         }),
       );
 
-    return { publishState, publishControlApplied, publish, heartbeat, stream };
+    return { publishState, publishTerminal, publishControlApplied, publish, heartbeat, stream };
   });
