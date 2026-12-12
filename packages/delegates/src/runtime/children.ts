@@ -385,19 +385,27 @@ export class Children extends Context.Service<
           // The row goes before the kill, so the exit watcher cannot report a death this
           // reap caused: a process the supervisor kills writes `child.reaped` alone.
           yield* Ref.update(table, (rows) => forgetRecord(rows, runId, record.handle));
-          // The handle's own kill waits for the exit, so a stopped or wedged child
-          // would strand it. Bound it, then escalate by pid: one stuck child must
-          // not stall the watch that found it.
-          yield* record.handle.kill.pipe(
-            Effect.timeoutOption(Duration.millis(REAP_EXIT_MS)),
-            Effect.ignore,
+          // Killing the child closes the connection whose handler runs this reap, and
+          // that teardown interrupted the tail: the line never landed and the child
+          // could be signalled twice. The tail is bounded by its own timeouts, so
+          // making it uninterruptible delays a shutdown by at most those two budgets.
+          yield* Effect.uninterruptible(
+            Effect.gen(function* () {
+              // The handle's own kill waits for the exit, so a stopped or wedged child
+              // would strand it. Bound it, then escalate by pid: one stuck child must
+              // not stall the watch that found it.
+              yield* record.handle.kill.pipe(
+                Effect.timeoutOption(Duration.millis(REAP_EXIT_MS)),
+                Effect.ignoreCause,
+              );
+              yield* terminate(record.handle.pid);
+              yield* Deferred.await(record.handle.exited).pipe(
+                Effect.timeoutOption(Duration.millis(REAP_EXIT_MS)),
+                Effect.ignore,
+              );
+              log.write("info", "child.reaped", { runId, reason });
+            }),
           );
-          yield* terminate(record.handle.pid);
-          yield* Deferred.await(record.handle.exited).pipe(
-            Effect.timeoutOption(Duration.millis(REAP_EXIT_MS)),
-            Effect.ignore,
-          );
-          log.write("info", "child.reaped", { runId, reason });
         });
 
         // The same liveness rule `ensure` uses: a row whose process ended is not a
