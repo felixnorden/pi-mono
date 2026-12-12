@@ -230,7 +230,11 @@ export const runChild = (
     const outcome = yield* Effect.promise(() =>
       waitForRun({ runtime, timers: runtime.timers }, { runId, taskId, waitMs: CHILD_WAIT_MS }),
     );
-    observation.detach();
+    // Detaching after the invocation ended throws; the observation is over either way.
+    yield* Effect.try({
+      try: () => observation.detach(),
+      catch: () => TaskReadFailed.make({ detail: "the observation had already ended" }),
+    }).pipe(Effect.orElseSucceed(() => undefined));
     yield* Fiber.interrupt(consumer);
     // A terminal state the consumer never published still needs to reach the plane:
     // it stops the heartbeat and it is what the host's wait reads.
