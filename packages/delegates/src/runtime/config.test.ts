@@ -104,6 +104,33 @@ it("the idle window comes from config when config names a value", () => {
   assert.ok(EffectString.includes(invalid[0]?.detail ?? "", "process.idleMs"));
 });
 
+it("the child runtime names the host's executable unless config says otherwise", () => {
+  const absent = readDelegatesConfig("/agent", () => undefined);
+  assert.strictEqual(absent.process.childRuntime, "inherit");
+  assert.strictEqual(absent.diagnostics.length, 0);
+
+  for (const named of ["inherit", "node", "bun"] as const) {
+    const read = readDelegatesConfig("/agent", () =>
+      jsonText({ process: { childRuntime: named } }),
+    );
+    assert.strictEqual(read.process.childRuntime, named, `${named} is read back`);
+    assert.strictEqual(read.diagnostics.length, 0, `${named} raises no diagnostic`);
+  }
+
+  const malformed = readDelegatesConfig("/agent", () =>
+    jsonText({ process: { childRuntime: "deno" } }),
+  );
+  assert.strictEqual(malformed.process.childRuntime, DEFAULTS.process.childRuntime);
+  const invalid = EffectArray.filter(
+    malformed.diagnostics,
+    (entry) => entry.code === "config.invalid_value",
+  );
+  assert.strictEqual(invalid.length, 1);
+  const detail = invalid[0]?.detail ?? "";
+  assert.ok(EffectString.includes(detail, "process.childRuntime"), "the diagnostic names the knob");
+  assert.ok(EffectString.includes(detail, '"inherit", "node", "bun"'), "it lists every value");
+});
+
 it("the retention window comes from config when config names a value", () => {
   const named = readDelegatesConfig("/agent", () => jsonText({ retention: { windowMs: 60_000 } }));
   assert.strictEqual(named.retention.windowMs, 60_000);

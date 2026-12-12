@@ -903,6 +903,11 @@ no child turn ever reaches a model. This check does, and is the only one that do
    check exists for.
 4. The child's own store, `<sessionDir>/runs/<runId>.sqlite`, holds one task with
    `status: terminal` and an outcome that names the model's answer, not a fault.
+5. Repeat steps 3-4 once with `{"process":{"childRuntime":"bun"}}` in
+   `delegates.json`. While the run is open, `ps -o command= -p <pid>` for the
+   `child.spawned` pid must start with `bun`; a Node host with `inherit` starts
+   with `node`. Same answer, same `answered` status, and no `child.crashed` line
+   in `<sessionDir>/delegates.log`. Remove the setting afterwards.
 
 **`P4` — resume and settle over real processes.** `delegate_control` with
 `action: "resume"` on a stopped run, and a workflow launched with

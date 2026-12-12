@@ -1,4 +1,5 @@
 import { NodeChildProcessSpawner } from "@effect/platform-node";
+import type { ChildRuntime } from "./config.ts";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 type ExitCode = ChildProcessSpawner.ExitCode;
 import { Context, Deferred, Effect, Layer, Schema } from "effect";
@@ -78,16 +79,23 @@ export interface RenderedSpawn {
 export const renderSpawn = (
   invocation: SpawnInvocation,
   execPath: string = process.execPath,
+  runtime: ChildRuntime = "inherit",
 ): RenderedSpawn => ({
-  command: execPath,
+  // `inherit` follows the host: a Bun-hosted pi already gives a Bun child, and nothing
+  // switches on its own. A named runtime comes from PATH, so a wrong name fails the spawn
+  // through the existing path rather than falling back to a second process.
+  command: runtime === "inherit" ? execPath : runtime,
   args: [invocation.entry],
   cwd: invocation.cwd,
   env: spawnEnv(invocation),
 });
 
-const make = (spawner: ChildProcessSpawner.ChildProcessSpawner["Service"]): Spawner["Service"] => ({
+const make = (
+  spawner: ChildProcessSpawner.ChildProcessSpawner["Service"],
+  childRuntime: ChildRuntime,
+): Spawner["Service"] => ({
   spawn: Effect.fn("Spawner.spawn")(function* (invocation: SpawnInvocation) {
-    const rendered = renderSpawn(invocation);
+    const rendered = renderSpawn(invocation, process.execPath, childRuntime);
     const handle = yield* spawner
       .spawn(
         ChildProcess.make(rendered.command, rendered.args, {
@@ -129,11 +137,19 @@ export class Spawner extends Context.Service<
     ) => Effect.Effect<SpawnedChild, SpawnFailed, import("effect/Scope").Scope>;
   }
 >()("@ftrdotdev/pi-delegates/runtime/spawner") {
-  /** The production binding: the Effect-native spawner, provided by the platform package. */
-  static readonly layer: Layer.Layer<Spawner, never, FileSystem.FileSystem | Path.Path> =
+  /**
+   * The production binding: the Effect-native spawner, provided by the platform package.
+   * `childRuntime` picks the executable the child starts under, resolved once here and
+   * never at a call site.
+   */
+  static readonly layer = (
+    childRuntime: ChildRuntime = "inherit",
+  ): Layer.Layer<Spawner, never, FileSystem.FileSystem | Path.Path> =>
     Layer.effect(
       Spawner,
-      Effect.map(ChildProcessSpawner.ChildProcessSpawner, (spawner) => Spawner.of(make(spawner))),
+      Effect.map(ChildProcessSpawner.ChildProcessSpawner, (spawner) =>
+        Spawner.of(make(spawner, childRuntime)),
+      ),
     ).pipe(Layer.provide(NodeChildProcessSpawner.layer));
 
   /** A fake that answers from an in-memory registry, because the table above it is the subject. */

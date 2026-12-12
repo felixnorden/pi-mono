@@ -1,5 +1,6 @@
 /* oxlint-disable effecttsgo/node-builtin-import -- a synchronous helper or host callback, with no Effect runtime to take Path or FileSystem from */
-import { Predicate, Result, Schema } from "effect";
+import { Option, Predicate, Result, Schema } from "effect";
+import * as EffectArray from "effect/Array";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -9,6 +10,11 @@ export interface ConfigDiagnostic {
   /** Display-only text that names the file and the problem. */
   readonly detail: string;
 }
+
+export const CHILD_RUNTIMES = ["inherit", "node", "bun"] as const;
+
+/** The runtime a child process starts under, or `inherit` for the host's own executable. */
+export type ChildRuntime = (typeof CHILD_RUNTIMES)[number];
 
 export interface DelegatesConfig {
   readonly laneCap: number;
@@ -20,6 +26,12 @@ export interface DelegatesConfig {
   readonly launchWaitMs: number;
   /** The process boundary's timings: spawn, handshake, the feed's depth and the heartbeat. */
   readonly process: {
+    /**
+     * Which executable runs a child: the host's own (`inherit`, the default), or a named
+     * runtime from PATH. A Bun host already gives a Bun child; naming `node` there is the
+     * escape hatch, and naming `bun` from a Node host is the faster child.
+     */
+    readonly childRuntime: ChildRuntime;
     /** How long the spawn call may take before the claim is refused as a spawn failure. */
     readonly spawnTimeoutMs: number;
     readonly handshakeTimeoutMs: number;
@@ -48,6 +60,8 @@ export const DEFAULTS: Omit<DelegatesConfig, "diagnostics"> = {
   maxTurnsCeiling: 400,
   launchWaitMs: 600_000,
   process: {
+    // The host's own executable: a Bun host already runs a Bun child, so nothing switches.
+    childRuntime: "inherit",
     // The spawn call returns a handle, not a ready child; the handshake has its own bound.
     spawnTimeoutMs: 5_000,
     handshakeTimeoutMs: 5_000,
@@ -119,6 +133,17 @@ export const readDelegatesConfig = (
     return fallback;
   };
 
+  const pickRuntime = (value: unknown, fallback: ChildRuntime, name: string): ChildRuntime => {
+    if (value === undefined) return fallback;
+    const found = EffectArray.findFirst(CHILD_RUNTIMES, (runtime) => runtime === value);
+    if (Option.isSome(found)) return found.value;
+    diagnostics.push({
+      code: "config.invalid_value",
+      detail: `${path}: ${name} must be "${EffectArray.join(CHILD_RUNTIMES, '", "')}"; using "${fallback}".`,
+    });
+    return fallback;
+  };
+
   return {
     laneCap: pick(caps.laneCap, DEFAULTS.laneCap, "caps.laneCap"),
     sessionCeiling: pick(caps.sessionCeiling, DEFAULTS.sessionCeiling, "caps.sessionCeiling"),
@@ -126,6 +151,11 @@ export const readDelegatesConfig = (
     maxTurnsCeiling: pick(caps.maxTurns, DEFAULTS.maxTurnsCeiling, "caps.maxTurns"),
     launchWaitMs: pick(defaults.launchWaitMs, DEFAULTS.launchWaitMs, "defaults.launchWaitMs"),
     process: {
+      childRuntime: pickRuntime(
+        process.childRuntime,
+        DEFAULTS.process.childRuntime,
+        "process.childRuntime",
+      ),
       spawnTimeoutMs: pick(
         process.spawnTimeoutMs,
         DEFAULTS.process.spawnTimeoutMs,

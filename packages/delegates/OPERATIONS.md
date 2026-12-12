@@ -309,6 +309,32 @@ median sits about six times under the spawn budget, and a loaded full-suite run
 has measured 5.1 s, so a regression is caught without a flaky gate. A cold start
 is not what a slow launch measures.
 
+### The child's runtime
+
+`process.childRuntime` in `delegates.json` names the executable a child starts
+under. Its three values are `inherit` (the default), `node` and `bun`.
+
+- `inherit` runs the child with the host's own executable, `process.execPath`.
+  Nothing is detected and nothing switches: a Pi started with `node` gives a Node
+  child, and a Pi started with `bun` gives a Bun child.
+- `node` and `bun` are names taken from `PATH`, the same way a shell resolves
+  them. A name that is not on `PATH` fails the spawn and the claim is refused
+  with a spawn failure; there is no retry under a second runtime, because a
+  second process would be a second pid for one run.
+
+The setting exists because the two runtimes differ in boot cost, not in what a
+child does. Measured here on Node v26.14.0 and Bun 1.4.2, macOS arm64, taking the
+child's own entry to `main()` with the loader's disk cache warm: Node 420 ms, Bun
+233 ms. With the loader's disk cache removed, Node pays 872 ms once and Bun 245 ms.
+A real Bun-hosted session has answered a delegated turn end to end, including the
+control plane, the socket and the settle reap.
+
+Each run store is opened by one process at a time, so mixing the runtimes never
+shares a database handle: the file is portable SQLite, and the host reads a
+Bun-written store only after the child has gone. Pi's own floor is Node 22.19 and
+it does not support Bun upstream, so `inherit` exists to follow a Bun host rather
+than fight it, and `node` is the escape hatch when a Bun child misbehaves.
+
 ## Composition
 
 ### The supervisor's seams

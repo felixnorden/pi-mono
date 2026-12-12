@@ -53,6 +53,23 @@ perTest("spawn", (it) => {
   );
 });
 
+it("the runtime names the command, and inherit keeps the host's own", () => {
+  const inherited = renderSpawn(invocation(), "/usr/bin/node");
+  assert.strictEqual(inherited.command, "/usr/bin/node", "inherit is the executable it is given");
+
+  const forcedNode = renderSpawn(invocation(), "/usr/bin/node", "node");
+  assert.strictEqual(
+    forcedNode.command,
+    "node",
+    "a named runtime is a PATH name, not a derived path",
+  );
+
+  const forcedBun = renderSpawn(invocation(), "/usr/bin/node", "bun");
+  assert.strictEqual(forcedBun.command, "bun");
+  assert.deepStrictEqual(forcedBun.args, inherited.args, "the entry is the only argument");
+  assert.deepStrictEqual(forcedBun.env, inherited.env, "the runtime never changes the environment");
+});
+
 it("the token rides the environment and never the argv", () => {
   const rendered = renderSpawn(invocation(), "/usr/bin/node");
 

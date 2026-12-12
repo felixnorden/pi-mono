@@ -776,7 +776,7 @@ export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLa
     feedDepth: delegates.process.feedDepth,
     ackTimeoutMs: delegates.process.controlAckTimeoutMs,
   }).pipe(Layer.provideMerge(base));
-  const spawner = Spawner.layer.pipe(Layer.provideMerge(base));
+  const spawner = Spawner.layer(delegates.process.childRuntime).pipe(Layer.provideMerge(base));
   const children = Children.layer({
     entry: join(import.meta.dirname, "child/launcher.mjs"),
     socketPath,
