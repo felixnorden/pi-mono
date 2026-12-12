@@ -231,9 +231,11 @@ export const runChild = (
           ...(final.diagnostic === undefined ? {} : { diagnostic: final.diagnostic }),
         };
         yield* feed.publishTerminal(final.status, fact).pipe(
+          // The supervisor reaps a settled run and drops the link; a terminal state it
+          // already folded is not a crash, so a healthy run does not exit non-zero.
           Effect.catchTags({
             FeedFull: (error) => Effect.die(error),
-            LinkClosed: (error) => Effect.die(error),
+            LinkClosed: () => Effect.void,
           }),
         );
       }
