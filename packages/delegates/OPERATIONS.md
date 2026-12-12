@@ -147,7 +147,9 @@ of them.
   coordinator re-reads the plane and claims only the members its rows still call
   queued, so a restarted supervisor never claims a member twice.
 - `child.spawned` — `info`: exactly one line per process this supervisor starts,
-  a first spawn and a re-spawn alike. Fields: `runId`, `pid`.
+  a first spawn and a re-spawn alike. Fields: `runId`, `pid`, `command` (the
+  executable the child started under: the host's own path under `inherit`, or the
+  name `process.childRuntime` gave, so the log says which runtime ran the child).
 - `child.exited` — `info`: one line per process whose exit this supervisor
   observed while that run was still in the spawn table. A reap removes the row
   first, so a process this supervisor killed writes `child.reaped` and no
@@ -318,7 +320,7 @@ under. Its three values are `inherit` (the default), `node` and `bun`.
   Nothing is detected and nothing switches: a Pi started with `node` gives a Node
   child, and a Pi started with `bun` gives a Bun child.
 - `node` and `bun` are names taken from `PATH`, the same way a shell resolves
-  them. A name that is not on `PATH` fails the spawn and the claim is refused
+  them. `child.spawned`'s `command` field names the one that ran. A name that is not on `PATH` fails the spawn and the claim is refused
   with a spawn failure; there is no retry under a second runtime, because a
   second process would be a second pid for one run.
 

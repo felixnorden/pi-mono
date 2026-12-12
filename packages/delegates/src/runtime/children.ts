@@ -317,7 +317,11 @@ export class Children extends Context.Service<
                 Effect.ignore,
                 Effect.forkIn(scope),
               );
-              log.write("info", "child.spawned", { runId: identity.runId, pid: handle.pid });
+              log.write("info", "child.spawned", {
+                runId: identity.runId,
+                pid: handle.pid,
+                command: handle.command,
+              });
               return handle;
             }),
             () => terminate(handle.pid),
@@ -549,6 +553,7 @@ export class Children extends Context.Service<
             const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
             return {
               pid: 1_000 + rows,
+              command: "node",
               exited,
               kill: Effect.void,
               isRunning: Effect.succeed(true),

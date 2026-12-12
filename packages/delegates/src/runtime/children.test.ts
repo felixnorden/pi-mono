@@ -346,6 +346,22 @@ perTest("the spawn table", (it) => {
     }),
   );
 
+  it.effect("the spawn line names the executable that started the child", () =>
+    Effect.gen(function* () {
+      reset();
+      const children = yield* Children;
+      yield* children.ensure(identity("run-1"));
+
+      const spawned = log.lines.find((line) => line.code === "child.spawned");
+      assert.ok(spawned !== undefined, "the spawn line is written");
+      assert.strictEqual(
+        (spawned.fields as { command?: string } | undefined)?.command,
+        "node",
+        "the log carries the runtime's name",
+      );
+    }),
+  );
+
   it.effect("a reap forgets the row before the kill, so no exit line blames the child", () =>
     Effect.gen(function* () {
       reset();
@@ -433,6 +449,7 @@ perTest("the spawn table", (it) => {
   it("a forgotten row is only the one the caller named", () => {
     const child = (pid: number): SpawnedChild => ({
       pid,
+      command: "node",
       exited: undefined as never,
       kill: Effect.void,
       isRunning: Effect.succeed(true),

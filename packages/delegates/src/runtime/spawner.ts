@@ -30,6 +30,8 @@ export interface SpawnInvocation {
 
 export interface SpawnedChild {
   readonly pid: number;
+  /** The executable the child started under, so the log can say which runtime ran it. */
+  readonly command: string;
   /** Completes once the process exits; a reap awaits it. */
   readonly exited: Deferred.Deferred<ExitCode>;
   readonly kill: Effect.Effect<void>;
@@ -122,6 +124,7 @@ const make = (
 
     return {
       pid: handle.pid as number,
+      command: rendered.command,
       exited,
       kill: handle.kill().pipe(Effect.ignore),
       isRunning: handle.isRunning.pipe(Effect.orElseSucceed(() => false)),
@@ -172,6 +175,7 @@ export class Spawner extends Context.Service<
           const exited = yield* Deferred.make<ExitCode>();
           const handle: SpawnedChild = {
             pid: 1_000 + registry.invocations.length,
+            command: "node",
             exited,
             // A killed process is gone at once, so a test that kills a handle needs no
             // second scheduler turn before the run may spawn again.
