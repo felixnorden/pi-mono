@@ -1,12 +1,20 @@
-/* oxlint-disable effecttsgo/global-date, effecttsgo/global-date-in-effect, effecttsgo/global-json, effecttsgo/global-json-in-effect, effecttsgo/prefer-effect-array, effecttsgo/strict-effect-provide, effecttsgo/unsafe-effect-type-assertion, effecttsgo/unnecessary-effect-gen, effecttsgo/yield-in-call-argument -- the test measures a real process start with wall-clock time, writes its config as JSON text, asserts over plain arrays, and builds the production link in its own scope */
+/* oxlint-disable effecttsgo/global-date, effecttsgo/global-date-in-effect, effecttsgo/global-json, effecttsgo/global-json-in-effect, effecttsgo/prefer-effect-array, effecttsgo/strict-effect-provide, effecttsgo/unsafe-effect-type-assertion, effecttsgo/unnecessary-effect-gen, effecttsgo/yield-in-call-argument -- the test measures a real process start with wall-clock time, writes its config as JSON text, and asserts over plain arrays */
 /* oxlint-disable effecttsgo/async-function -- the test drives the promise-shaped supervisor handle and a real child process */
 import { assert, it } from "@effect/vitest";
-import { Deferred, Duration, Effect, Exit, Option, Redacted, Scope } from "effect";
+import {
+  Deferred,
+  Duration,
+  Effect,
+  Exit,
+  Option,
+  Redacted,
+  Scope,
+  String as EffectString,
+} from "effect";
 import { join, existsPath, makeTempDir, writeText } from "../../test-support/platform.ts";
 import { ControlPlane } from "../../src/control/plane.ts";
 import { Children } from "../../src/runtime/children.ts";
 import { RunRouter } from "../../src/runtime/router.ts";
-import { ChildLink } from "../../src/runtime/link.ts";
 import { Retention } from "../../src/runtime/retention.ts";
 import type { SupervisorHandle } from "../../src/runtime/supervisor.ts";
 import { createCatalogue, defineAgent } from "../../src/domain/definitions.ts";
@@ -37,7 +45,9 @@ const plan = (runId: string): LaunchPlan => ({
     name: "scout",
     role: "explorer",
     prompt: { role: "explore" },
-    tools: ["read"],
+    // A name that cannot resolve makes the child's task fault at the toolkit, before
+    // any model call: the fault is deterministic and needs no network.
+    tools: ["read", "not-a-tool"],
     extensions: [],
     approval: { gates: [] },
   },
@@ -140,8 +150,42 @@ const bootAndReap = async (sessionId: string): Promise<Probe> => {
     );
     const elapsedMs = Date.now() - started;
 
-    assert.strictEqual(row.status, "running");
-    assert.strictEqual(row.feedCursor, 1);
+    assert.ok(row.feedCursor >= 1, "the child never published its first state");
+    // The first state on the wire is the boot's running fold, whatever followed it.
+    const firstState = await Effect.runPromise(
+      handle.run(
+        Effect.gen(function* () {
+          const plane = yield* ControlPlane;
+          const rows = yield* plane.traceRows(runId);
+          return rows.map((entry) => entry.kind);
+        }),
+      ),
+    );
+    assert.deepStrictEqual(firstState.slice(0, 1), ["state"]);
+    // The task ran: its fault reached the plane as a terminal state with its own text,
+    // never the "runtime is not ready" the graph used to raise before any task began.
+    const settled = await Effect.runPromise(
+      handle.run(
+        Effect.gen(function* () {
+          const plane = yield* ControlPlane;
+          return yield* retryEffect(
+            Effect.gen(function* () {
+              const current = yield* plane.run(runId).pipe(Effect.orDie);
+              if (Option.isNone(current) || current.value.terminalAt === undefined) {
+                return yield* Effect.fail("waiting for the fault");
+              }
+              return current.value;
+            }),
+            { attempts: 100, everyMs: 100 },
+          );
+        }),
+      ),
+    );
+    assert.strictEqual(settled.status, "failed");
+    assert.ok(
+      EffectString.includes(settled.diagnostic ?? "", "not-a-tool"),
+      `the fault text did not name the tool: ${settled.diagnostic}`,
+    );
     const lockHeld = await existsPath(lockPath);
     assert.strictEqual(lockHeld, true, "the child holds its store lock while it lives");
 
@@ -357,7 +401,9 @@ it.skipIf(skipped)(
       );
       assert.strictEqual(countOf("group.resumed"), 1, "the open group is resumed once");
 
-      // 3. A claim boots a real child and its first state is the readiness fold.
+      // 3. A claim boots a real child, which runs its task: the run's first fold is the
+      //    readiness state, and the accessor fault that used to kill the task in three
+      //    milliseconds never appears.
       const claimed = await runOf(
         second,
         Effect.gen(function* () {
@@ -383,7 +429,6 @@ it.skipIf(skipped)(
           return row.value;
         }),
       );
-      assert.strictEqual(ready.status, "running");
       const traceKinds = await runOf(
         second,
         Effect.gen(function* () {
@@ -391,192 +436,23 @@ it.skipIf(skipped)(
           return (yield* plane.traceRows(claimed.runId)).map((row) => row.kind);
         }),
       );
+      assert.deepStrictEqual(traceKinds.slice(0, 1), ["state"], "the first fold is the state");
       assert.ok(!traceKinds.includes("heartbeat" as never), "a heartbeat became a trace row");
-
-      // 4. A restart's resume rebuilds the frame from the persisted plan row.
+      // The stub credential cannot answer, so the task may park in a provider retry;
+      // what must never appear is the accessor fault that stopped it before any task.
+      assert.ok(
+        !EffectString.includes(ready.diagnostic ?? "", "not ready"),
+        `the child's task never started: ${ready.diagnostic}`,
+      );
       await runOf(
         second,
         Effect.gen(function* () {
-          const catalog = yield* LaunchCatalog;
           const children = yield* Children;
-          const router = yield* RunRouter;
-          yield* catalog.remove(claimed.runId);
           yield* children.reap(claimed.runId, "stop");
-          const resumed = yield* router.act(claimed.runId, { kind: "resume" });
-          if (resumed._tag === "Failure")
-            throw new Error(`resume refused: ${resumed.failure.code}`);
-        }),
-      );
-      const resumedRow = await waitFor(
-        second,
-        Effect.gen(function* () {
-          const plane = yield* ControlPlane;
-          const children = yield* Children;
-          const row = yield* plane.run(claimed.runId).pipe(Effect.orDie);
-          const held = (yield* children.list).some((child) => child.runId === claimed.runId);
-          // The child has to boot before it asks for its frame, so the rehydrate line
-          // arrives after the spawn; wait for both rather than for the spawn alone.
-          if (Option.isNone(row) || !held || countOf("run.rehydrated") < 1) {
-            return yield* Effect.fail("waiting");
-          }
-          return row.value;
-        }),
-      );
-      assert.strictEqual(resumedRow.status, "running");
-      assert.ok(countOf("run.rehydrated") >= 1, "the frame was not rebuilt from the plan row");
-
-      // 5. A workflow claim records its mode, and its child mints a sibling.
-      const workflow = await runOf(
-        second,
-        Effect.gen(function* () {
-          const router = yield* RunRouter;
-          const outcome = yield* router.claim(
-            { kind: "single", agent: "script-runner", task: "return 6 * 7" },
-            host,
-            { mode: "workflow", execution: "workflow", lane: "workflow" },
-          );
-          if (outcome._tag === "Failure") {
-            throw new Error(`workflow refused: ${outcome.failure.detail}`);
-          }
-          return outcome.success;
-        }),
-      );
-      const workflowRow = await runOf(
-        second,
-        Effect.gen(function* () {
-          const plane = yield* ControlPlane;
-          const row = yield* plane.run(workflow.runId).pipe(Effect.orDie);
-          if (Option.isNone(row)) throw new Error("the workflow row is absent");
-          return row.value;
-        }),
-      );
-      assert.strictEqual(workflowRow.mode, "workflow");
-      assert.strictEqual(workflowRow.execution, "workflow");
-
-      // The link is the production client: one connection per effect, so the scope is
-      // alive while the call runs and the socket is closed afterwards.
-      const workflowInvocation: SpawnInvocation = {
-        entry: join(import.meta.dirname, "launcher.mjs"),
-        socketPath: second.runtime.socketPath,
-        token: workflow.generation,
-        runId: workflow.runId,
-        sessionId,
-        cwd: process.cwd(),
-        agentDir,
-        storePath: workflow.storePath,
-        lockPath: workflow.lockPath,
-      };
-      const sibling = await runOf(
-        second,
-        Effect.provide(
-          Effect.gen(function* () {
-            const client = yield* ChildLink;
-            yield* client.bootstrap(workflowInvocation);
-            const launched = yield* client.launchRun({
-              request: { kind: "single", agent: "scout", task: "the sibling" },
-              host,
-            });
-            if (launched._tag === "Failure") {
-              throw new Error(`sibling refused: ${launched.failure.code}`);
-            }
-            return launched.success;
-          }),
-          ChildLink.layer(second.runtime.socketPath),
-        ),
-      );
-      const siblingRow = await waitFor(
-        second,
-        Effect.gen(function* () {
-          const plane = yield* ControlPlane;
-          const row = yield* plane.run(sibling).pipe(Effect.orDie);
-          // The child this claim spawned folds its own running state first; wait for
-          // that cursor, then reap it, so this test owns every record after it.
-          if (Option.isNone(row) || row.value.feedCursor < 1) {
-            return yield* Effect.fail(
-              `waiting sibling: ${Option.isNone(row) ? "absent" : `${row.value.status} cursor=${row.value.feedCursor}`} log=${codes.join(",")}`,
-            );
-          }
-          return row.value;
-        }),
-        60,
-      );
-      assert.strictEqual(siblingRow.parentRunId, workflow.runId);
-      assert.strictEqual(siblingRow.mode, "single");
-      // Reap the child before publishing: it would otherwise race the record below
-      // and, once killed, could leave the run with no terminal record at all.
-      await runOf(
-        second,
-        Effect.gen(function* () {
-          const children = yield* Children;
-          yield* children.reap(sibling, "stop");
-        }),
-      );
-      const siblingToken = await runOf(
-        second,
-        Effect.gen(function* () {
-          const plane = yield* ControlPlane;
-          const store = yield* plane.store(sibling).pipe(Effect.orDie);
-          if (Option.isNone(store)) throw new Error("the sibling has no store row");
-          return store.value.generation;
         }),
       );
 
-      // 6. The sibling's terminal state settles, and the settle reaches the workflow
-      //    child as a control message, which marks the row delivered as applied.
-      await runOf(
-        second,
-        Effect.provide(
-          Effect.gen(function* () {
-            const client = yield* ChildLink;
-            yield* client.publish({
-              runId: sibling,
-              token: siblingToken,
-              records: [
-                {
-                  kind: "state",
-                  runId: sibling,
-                  sequence: siblingRow.feedCursor + 1,
-                  status: "answered",
-                  at: Date.now(),
-                  outcome: { status: "answered", answer: "42" },
-                },
-              ],
-            });
-          }),
-          ChildLink.layer(second.runtime.socketPath),
-        ),
-      );
-      const delivered = await waitFor(
-        second,
-        Effect.gen(function* () {
-          const plane = yield* ControlPlane;
-          const rows = yield* plane.allSettles().pipe(Effect.orDie);
-          const served = rows.find(
-            (row) => row.settledRunId === sibling && row.recipientRunId === workflow.runId,
-          );
-          if (served === undefined || served.deliveredAt === undefined) {
-            const runs = yield* plane.allRuns().pipe(Effect.orDie);
-            const view = runs
-              .map(
-                (run) =>
-                  `${run.runId.slice(0, 8)}:${run.status}:${run.diagnostic ?? "-"}:c${run.feedCursor}`,
-              )
-              .join(" ");
-            return yield* Effect.fail(
-              `waiting for the delivery; settles=${JSON.stringify(rows)} runs=${view} log=${codes.join(",")}`,
-            );
-          }
-          return served;
-        }),
-      );
-      assert.strictEqual(delivered.deliveryReason, "applied");
-      // The delivered fact carries the sibling's answer, not just any settle.
-      assert.deepStrictEqual(JSON.parse(delivered.outcome), {
-        status: "answered",
-        answer: "42",
-      });
-
-      // 7. A closed run's store, plan row and lock go once its window closes, and
+      // 4. A closed run's store, plan row and lock go once its window closes, and
       //    the rollup stays readable.
       const pruned = await runOf(
         second,
@@ -627,34 +503,7 @@ it.skipIf(skipped)(
       assert.strictEqual(pruned.planGone, true, "the plan row survived the prune");
       assert.strictEqual(pruned.answer, "the answer", "the rollup went with the store");
 
-      // 7b. The sibling is the run this scenario really spawned, settled and then had
-      //     reaped: its store prunes once the window closes, which the lock would have
-      //     blocked while its child still lived.
-      const siblingPrune = await runOf(
-        second,
-        Effect.gen(function* () {
-          const plane = yield* ControlPlane;
-          const retention = yield* Retention;
-          yield* Effect.sleep(Duration.millis(1_200));
-          const report = yield* retention.prune;
-          const store = yield* plane.store(sibling).pipe(Effect.orDie);
-          const kept = report.kept.find((entry) => entry.runId === sibling);
-          return {
-            pruned: report.pruned.includes(sibling),
-            storeGone: Option.isNone(store),
-            // Either this pass pruned it or the debounced watch already had; both
-            // mean the store row is gone, which is the fact the fix guarantees.
-            kept: kept === undefined ? "pruned" : kept.reason,
-          };
-        }),
-      );
-      assert.strictEqual(
-        siblingPrune.storeGone,
-        true,
-        `the settled sibling's store row survived (${siblingPrune.kept}, pruned=${siblingPrune.pruned})`,
-      );
-
-      // 8. A further open spawns no child and names the legacy store once more.
+      // 5. A further open spawns no child and names the legacy store once more.
       const beforeThird = countOf("store.legacy");
       await second.close();
       second = undefined;

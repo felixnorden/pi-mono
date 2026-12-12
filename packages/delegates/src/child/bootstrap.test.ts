@@ -68,7 +68,7 @@ const graph = (frame: BootstrapFrame, onState: () => void): ChildGraph => ({
   heartbeatMs: 5_000,
   feed: {
     publishState: () => Effect.sync(onState),
-    publishTerminal: () => Effect.void,
+    publishTerminal: () => Effect.succeed(0),
     publishControlApplied: () => Effect.void,
     publish: () => Effect.void,
     heartbeat: () => Effect.void,

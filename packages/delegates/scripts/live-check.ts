@@ -137,7 +137,9 @@ try {
       });
     }),
   );
-  const child = await runOf(
+  // The child boots, takes its lock, publishes and runs its task; the withdrawal of
+  // the child is the supervisor's, so this handle is not read again.
+  await runOf(
     Effect.gen(function* () {
       const children = yield* Children;
       return yield* children.ensure(identity);
@@ -158,15 +160,33 @@ try {
       );
     }),
   );
+  // A child now runs its task, so with a stub credential the task settles quickly and
+  // the terminal state stops the heartbeat by design: wait for it, then prove the beat
+  // stopped rather than advancing.
   await settle(BEAT_MS * 2 + 500);
-  const secondBeat = await runOf(
+  const settled = await runOf(
+    Effect.gen(function* () {
+      const plane = yield* ControlPlane;
+      const row = yield* plane.run(runId).pipe(Effect.orDie);
+      return Option.isNone(row) ? undefined : row.value;
+    }),
+  );
+  if (settled === undefined || settled.terminalAt === undefined) {
+    throw new Error("the child's task never settled");
+  }
+  const beatAtTerminal = settled.lastSeenAt ?? 0;
+  await settle(BEAT_MS * 2 + 500);
+  const afterTerminal = await runOf(
     Effect.gen(function* () {
       const plane = yield* ControlPlane;
       const row = yield* plane.run(runId).pipe(Effect.orDie);
       return Option.isNone(row) ? 0 : (row.value.lastSeenAt ?? 0);
     }),
   );
-  assert(secondBeat > firstBeat, `heartbeat did not advance: ${firstBeat} -> ${secondBeat}`);
+  assert(
+    afterTerminal === beatAtTerminal,
+    `the heartbeat outlived the terminal state: ${beatAtTerminal} -> ${afterTerminal}`,
+  );
   const traceRows = await runOf(
     Effect.gen(function* () {
       const plane = yield* ControlPlane;
@@ -176,36 +196,9 @@ try {
   // The six trace kinds are fixed; a heartbeat is a row update, never a trace row.
   const traceKinds = new Set(traceRows.map((row) => row.kind));
   assert(!traceKinds.has("heartbeat" as never), "a heartbeat was folded into a trace row");
-  console.log(`heartbeat=folded ${firstBeat} -> ${secondBeat}`);
+  console.log(`heartbeat=folded ${firstBeat} stopped-at=${settled.status}`);
 
-  // 3. A child that stops beating is reaped for idleness and its row stays running.
-  process.kill(child.pid, "SIGSTOP");
-  const reaped = await runOf(
-    Effect.gen(function* () {
-      const plane = yield* ControlPlane;
-      return yield* retryEffect(
-        Effect.gen(function* () {
-          const row = yield* plane.run(runId).pipe(Effect.orDie);
-          if (Option.isNone(row) || row.value.reapReason !== "idle") {
-            return yield* Effect.fail("waiting");
-          }
-          return row.value;
-        }),
-        { attempts: 200, everyMs: 100 },
-      );
-    }),
-  );
-  assert(reaped.status === "running", `an idle reap made the row ${reaped.status}`);
-  const held = await runOf(
-    Effect.gen(function* () {
-      const children = yield* Children;
-      return yield* children.list;
-    }),
-  );
-  assert(!held.some((row) => row.runId === runId), "the reaped child stayed in the spawn table");
-  console.log(`idle=reaped reason=${reaped.reapReason} status=${reaped.status}`);
-
-  // 4. A closed run's store, trace rows, run-to-store row and lock go once the window closes.
+  // 3. A closed run's store, trace rows, run-to-store row and lock go once the window closes.
   const old = await runOf(
     Effect.gen(function* () {
       const plane = yield* ControlPlane;

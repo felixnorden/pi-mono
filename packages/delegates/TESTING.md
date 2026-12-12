@@ -883,6 +883,34 @@ the reap exits the child and writes `reapReason: idle`, never a terminal state.
 Then `delegate_status` or a `delegate_control resume` starts a new child from the
 run's own store, and the run settles. Restore `delegates.json` afterwards.
 
+**`P3` — a real child runs its task.** The automated suite proves the child boots,
+runs its task and publishes what the task ends on, but its credential is a stub, so
+no child turn ever reaches a model. This check does, and is the only one that does:
+
+1. Open Pi in a scratch directory with the extension alone and no model-side fakes:
+
+   ```bash
+   mkdir -p /tmp/pi-delegates-p3 && cd /tmp/pi-delegates-p3
+   pi -ne -e <checkout>/packages/delegates/index.ts --session-dir /tmp/pi-delegates-p3/sessions
+   ```
+
+2. Ask it to launch a scout on a small read: `delegate_launch` with
+   `agent: "scout"`, `task: "read <a file in this directory> and answer with its first line"`.
+3. Expect the tool to return a run id and an answer, `delegate_status` to show
+   `answered`, and `<sessionDir>/delegates.log` to hold `run.claimed`, `child.spawned`
+   and no `child.boot_failed`. A run that stays `running` with no child, or a
+   diagnostic that reads `The delegation runtime is not ready`, is the defect this
+   check exists for.
+4. The child's own store, `<sessionDir>/runs/<runId>.sqlite`, holds one task with
+   `status: terminal` and an outcome that names the model's answer, not a fault.
+
+**`P4` — resume and settle over real processes.** `delegate_control` with
+`action: "resume"` on a stopped run, and a workflow launched with
+`{ kind: "workflow", script: "..." }` whose script waits for a sibling's settle: both
+need a child that answers a model call, so they are manual. Steps 1-2 of `P3` set the
+session up; expect `run.rehydrated`, one `control.resumed`, and
+`settle.delivered reason=applied`.
+
 **`P2` — the scripted live checks.** The three checks above that need no model,
 in one command:
 
@@ -891,75 +919,78 @@ cd <checkout>/packages/delegates && bun scripts/live-check.ts
 ```
 
 It builds its own temp session and agent dirs, so it never edits your config.
-Expect six lines and exit code 0:
+Expect five lines and exit code 0:
 
 ```text
 legacy=named once runs=0 stores=0
-heartbeat=folded <first> -> <later>
-idle=reaped reason=idle status=running
+heartbeat=folded <first> stopped-at=<status>
 retention=pruned run=live-old answer=kept
-codes=store.legacy,child.spawned,child.exited,child.reaped,retention.pruned,retention.kept
+codes=store.legacy,child.spawned,child.exited,retention.pruned,retention.kept
 live-check=ok
 ```
 
 The first line is a pre-change store named once and resumed from zero times; the
-second is a live child's heartbeat folded and never a trace row; the third is a
-`SIGSTOP`ped child reaped for idleness with its row left `running`; the fourth is
-a closed run's store and lock gone while its answer stays readable.
+second is a live child's heartbeat folded and never a trace row, stopping when its
+task settles (a child now runs its task, and a terminal state ends the signal); the
+third is a closed run's store and lock gone while its answer stays readable.
+
+The idle reap over a real process is not in this script: a child lives only while
+its task runs, so an idle child needs a real model call. `I1` above covers it.
 
 ## Automated-only checks
 
 These cases are proven by the suite, not by hand:
 
-| Case                                                                                                                                                                       | Test                                                                    |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| A storage failure logs `report.storage_failed` once and closes the runtime                                                                                                 | `src/runtime/session.test.ts`                                           |
-| A stored toolkit name that no longer resolves is refused and written to `RunDoc.diagnostics`                                                                               | `src/domain/orchestration/control.test.ts`                              |
-| The session view returns the newest 50 runs and counts the rest                                                                                                            | `src/domain/view.test.ts`                                               |
-| A timeout leaves no armed timer; a gate wakes the wait                                                                                                                     | `src/domain/orchestration/run-wait.test.ts`                             |
-| A request wait resolves on a commit, a spurious advance re-checks, the backstop catches a lost push                                                                        | `src/domain/orchestration/run-wait.test.ts`                             |
-| An answer wakes the child, a second answer and an expired answer are refused, and `stop` cancels                                                                           | `src/domain/orchestration/control.test.ts`                              |
-| `stop` cancels the parked request and writes one `request.cancelled` line                                                                                                  | `src/domain/orchestration/control.test.ts`                              |
-| A declined request settles the run denied, names the request, and leaves the lane answered count                                                                           | `src/domain/orchestration/control.test.ts`                              |
-| A resume raises the reused child's turn limit and keeps the conversation                                                                                                   | `src/extension/tools.test.ts`                                           |
-| A resume at the ceiling is refused naming the ceiling; a resume without a budget writes nothing to the child                                                               | `src/domain/orchestration/control.test.ts`                              |
-| The answer command declines only when the answer dialog is cancelled                                                                                                       | `src/extension/commands.test.ts`                                        |
-| The picker hides free text when the request forbids it, and a failed direct answer logs one line                                                                           | `src/extension/commands.test.ts`                                        |
-| A pending request past its deadline expires; the sweep retires old records, drops stray rows and counts one                                                                | `src/domain/orchestration/requests.test.ts`                             |
-| A request with no options must allow free text, or the tool refuses it                                                                                                     | `src/domain/orchestration/requests.test.ts`                             |
-| An aborted parked call cancels the record once and writes one `request.cancelled` line                                                                                     | `src/domain/orchestration/requests.test.ts`                             |
-| A reload announces nothing twice; the log-only host writes one id-only line                                                                                                | `src/extension/request-alerts.test.ts`                                  |
-| A headless mode writes the id-only line; `tui` and `rpc` use the toast host                                                                                                | `src/extension/request-alerts.test.ts`                                  |
-| A request index commit republishes the snapshot with the pending request                                                                                                   | `src/presentation/inspector.test.ts`                                    |
-| A request committed after the inspector attached reaches it without a restart (missing attachments retry)                                                                  | `src/presentation/inspector.test.ts`                                    |
-| The inspector and the overlay name a pending request, and an expired one leaves them                                                                                       | `src/presentation/snapshot.test.ts`, `src/presentation/overlay.test.ts` |
-| The request expansion wraps the prompt, labels and deadline to the box                                                                                                     | `src/presentation/wording.test.ts`                                      |
-| A decided request leaves the fanout child row                                                                                                                              | `src/presentation/snapshot.test.ts`                                     |
-| The `failFast` policy aborts the other children                                                                                                                            | `src/domain/orchestration/fanout.test.ts`                               |
-| Every inspector string is exact, including the queued count and a gate's child count                                                                                       | `src/presentation/wording.test.ts`                                      |
-| The timer adapter fires at the delay and `clearTimeout` cancels it                                                                                                         | `src/runtime/clock.test.ts`                                             |
-| A registered definition overrides its preset and a new name joins the catalogue                                                                                            | `src/domain/definitions.test.ts`                                        |
-| A version 1 toolkit document opens as version 2 with no skills                                                                                                             | `src/domain/skills.test.ts`                                             |
-| A child's prompt lists only its declared skills, and a dropped skill joins the missing list                                                                                | `src/domain/skills.test.ts`                                             |
-| A script over 64 KiB is refused before a run exists                                                                                                                        | `src/domain/orchestration/workflow.test.ts`                             |
-| A restart mid-script reattaches without duplicating or re-claiming children                                                                                                | `src/domain/orchestration/workflow.test.ts`                             |
-| A script cannot stop or steer its own run                                                                                                                                  | `src/domain/orchestration/workflow.test.ts`                             |
-| A connect timeout, a dropped connection and a bounded result are one line and one file                                                                                     | `src/runtime/mcp.test.ts`                                               |
-| A viewer builds no MCP layer and reports no MCP name missing                                                                                                               | `src/runtime/mcp.test.ts`                                               |
-| A conflict that appears mid-session withdraws the tools and closes the runtime                                                                                             | `src/extension/entry.test.ts`                                           |
-| A conflict that registers after the start is refused before the first turn                                                                                                 | `src/extension/entry.test.ts`                                           |
-| A refused `/delegates` reads the store read-only                                                                                                                           | `src/extension/commands.test.ts`                                        |
-| The child entry loads under the jiti version Pi ships, with no spawn                                                                                                       | `src/child/loader.test.ts`                                              |
-| The plan's delivery path end to end: legacy line, expiry sweep, group resume, boot, restart resume, workflow claim, sibling mint, settle delivery, retention, quiet reopen | `src/child/integration.test.ts`                                         |
-| The supervisor opens no run store and installs no run task                                                                                                                 | `src/cutover.test.ts`                                                   |
-| A pre-change `delegates-<sessionId>.sqlite` is named once, left byte-identical and resumes nothing                                                                         | `src/cutover.test.ts`                                                   |
-| Every payload member refuses a foreign generation token as a value and writes no row                                                                                       | `src/cutover.test.ts`                                                   |
-| The platform package is a runtime dependency, jiti is pinned to the host's version, every declared path exists                                                             | `src/package-manifest.test.ts`                                          |
-| The operations guide names the control plane, the per-run stores, the codes and the cold-start median                                                                      | `src/docs-contract.test.ts`                                             |
-| The idle watch reaps a silent child and leaves its row running                                                                                                             | `src/runtime/children.test.ts`                                          |
-| The start sweep reclaims a dead writer's lock and kills an orphan the table does not hold                                                                                  | `src/runtime/children.test.ts`                                          |
-| A retention pass keeps a store a live lock, an open window or an undelivered row still needs                                                                               | `src/runtime/retention.test.ts`                                         |
-| A real child boots over a real socket inside the cold-start budget                                                                                                         | `src/child/integration.test.ts`                                         |
+| Case                                                                                                                                                     | Test                                                                         |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| A storage failure logs `report.storage_failed` once and closes the runtime                                                                               | `src/runtime/session.test.ts`                                                |
+| A stored toolkit name that no longer resolves is refused and written to `RunDoc.diagnostics`                                                             | `src/domain/orchestration/control.test.ts`                                   |
+| The session view returns the newest 50 runs and counts the rest                                                                                          | `src/domain/view.test.ts`                                                    |
+| A timeout leaves no armed timer; a gate wakes the wait                                                                                                   | `src/domain/orchestration/run-wait.test.ts`                                  |
+| A request wait resolves on a commit, a spurious advance re-checks, the backstop catches a lost push                                                      | `src/domain/orchestration/run-wait.test.ts`                                  |
+| An answer wakes the child, a second answer and an expired answer are refused, and `stop` cancels                                                         | `src/domain/orchestration/control.test.ts`                                   |
+| `stop` cancels the parked request and writes one `request.cancelled` line                                                                                | `src/domain/orchestration/control.test.ts`                                   |
+| A declined request settles the run denied, names the request, and leaves the lane answered count                                                         | `src/domain/orchestration/control.test.ts`                                   |
+| A resume raises the reused child's turn limit and keeps the conversation                                                                                 | `src/extension/tools.test.ts`                                                |
+| A resume at the ceiling is refused naming the ceiling; a resume without a budget writes nothing to the child                                             | `src/domain/orchestration/control.test.ts`                                   |
+| The answer command declines only when the answer dialog is cancelled                                                                                     | `src/extension/commands.test.ts`                                             |
+| The picker hides free text when the request forbids it, and a failed direct answer logs one line                                                         | `src/extension/commands.test.ts`                                             |
+| A pending request past its deadline expires; the sweep retires old records, drops stray rows and counts one                                              | `src/domain/orchestration/requests.test.ts`                                  |
+| A request with no options must allow free text, or the tool refuses it                                                                                   | `src/domain/orchestration/requests.test.ts`                                  |
+| An aborted parked call cancels the record once and writes one `request.cancelled` line                                                                   | `src/domain/orchestration/requests.test.ts`                                  |
+| A reload announces nothing twice; the log-only host writes one id-only line                                                                              | `src/extension/request-alerts.test.ts`                                       |
+| A headless mode writes the id-only line; `tui` and `rpc` use the toast host                                                                              | `src/extension/request-alerts.test.ts`                                       |
+| A request index commit republishes the snapshot with the pending request                                                                                 | `src/presentation/inspector.test.ts`                                         |
+| A request committed after the inspector attached reaches it without a restart (missing attachments retry)                                                | `src/presentation/inspector.test.ts`                                         |
+| The inspector and the overlay name a pending request, and an expired one leaves them                                                                     | `src/presentation/snapshot.test.ts`, `src/presentation/overlay.test.ts`      |
+| The request expansion wraps the prompt, labels and deadline to the box                                                                                   | `src/presentation/wording.test.ts`                                           |
+| A decided request leaves the fanout child row                                                                                                            | `src/presentation/snapshot.test.ts`                                          |
+| The `failFast` policy aborts the other children                                                                                                          | `src/domain/orchestration/fanout.test.ts`                                    |
+| Every inspector string is exact, including the queued count and a gate's child count                                                                     | `src/presentation/wording.test.ts`                                           |
+| The timer adapter fires at the delay and `clearTimeout` cancels it                                                                                       | `src/runtime/clock.test.ts`                                                  |
+| A registered definition overrides its preset and a new name joins the catalogue                                                                          | `src/domain/definitions.test.ts`                                             |
+| A version 1 toolkit document opens as version 2 with no skills                                                                                           | `src/domain/skills.test.ts`                                                  |
+| A child's prompt lists only its declared skills, and a dropped skill joins the missing list                                                              | `src/domain/skills.test.ts`                                                  |
+| A script over 64 KiB is refused before a run exists                                                                                                      | `src/domain/orchestration/workflow.test.ts`                                  |
+| A restart mid-script reattaches without duplicating or re-claiming children                                                                              | `src/domain/orchestration/workflow.test.ts`                                  |
+| A script cannot stop or steer its own run                                                                                                                | `src/domain/orchestration/workflow.test.ts`                                  |
+| A connect timeout, a dropped connection and a bounded result are one line and one file                                                                   | `src/runtime/mcp.test.ts`                                                    |
+| A viewer builds no MCP layer and reports no MCP name missing                                                                                             | `src/runtime/mcp.test.ts`                                                    |
+| A conflict that appears mid-session withdraws the tools and closes the runtime                                                                           | `src/extension/entry.test.ts`                                                |
+| A conflict that registers after the start is refused before the first turn                                                                               | `src/extension/entry.test.ts`                                                |
+| A refused `/delegates` reads the store read-only                                                                                                         | `src/extension/commands.test.ts`                                             |
+| The child entry loads under the jiti version Pi ships, with no spawn                                                                                     | `src/child/loader.test.ts`                                                   |
+| The delivery path over real processes: legacy line, expiry sweep, group resume, a claim that boots a real child whose task runs, retention, quiet reopen | `src/child/integration.test.ts`                                              |
+| A child's task reads the session it was built with, and a fault reaches the plane as a terminal state with its own text                                  | `src/child/run.test.ts`, `src/child/graph.test.ts`, `src/child/feed.test.ts` |
+| The supervisor opens no run store and installs no run task                                                                                               | `src/cutover.test.ts`                                                        |
+| A pre-change `delegates-<sessionId>.sqlite` is named once, left byte-identical and resumes nothing                                                       | `src/cutover.test.ts`                                                        |
+| Every payload member refuses a foreign generation token as a value and writes no row                                                                     | `src/cutover.test.ts`                                                        |
+| The platform package is a runtime dependency, jiti is pinned to the host's version, every declared path exists                                           | `src/package-manifest.test.ts`                                               |
+| The operations guide names the control plane, the per-run stores, the codes and the cold-start median                                                    | `src/docs-contract.test.ts`                                                  |
+| The idle watch reaps a silent child and leaves its row running                                                                                           | `src/runtime/children.test.ts`                                               |
+| The start sweep reclaims a dead writer's lock and kills an orphan the table does not hold                                                                | `src/runtime/children.test.ts`                                               |
+| A retention pass keeps a store a live lock, an open window or an undelivered row still needs                                                             | `src/runtime/retention.test.ts`                                              |
+| A real child boots over a real socket inside the cold-start budget                                                                                       | `src/child/integration.test.ts`                                              |
 
 Three modules have no test file of their own. The tests that pin them:
 
