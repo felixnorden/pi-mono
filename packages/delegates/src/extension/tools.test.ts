@@ -1326,6 +1326,24 @@ it("status for an unknown run returns not found", async () => {
   }
 });
 
+it("status without a run never looks up the id null", async () => {
+  // A live run's model asked for the listing as `{"run": null}` and read back
+  // "Run null not found.", so it trusted the launch result instead of the tool.
+  const router = recordingRouter({ read: () => Effect.succeedNone });
+  const { stub, handle } = registerWithRouter(router.service);
+  try {
+    for (const params of [{}, { run: null }, { run: "" }, { run: null, lane: null }]) {
+      const status = await runStatus(stub, params);
+      const text = status.content[0]?.text ?? "";
+      assert.ok(!EffectString.includes(text, "not found"), `${params.run}: ${text}`);
+    }
+    // No params shape reached the single-run read.
+    assert.deepStrictEqual(router.calls, []);
+  } finally {
+    await handle.close();
+  }
+});
+
 it("the launch card prints the run mode in both forms", async () => {
   const runtime = await open();
   try {

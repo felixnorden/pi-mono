@@ -244,10 +244,17 @@ const lineComponent = (text: string) => ({
 
 /** The model's tool arguments, decoded at the boundary instead of cast. */
 const LaunchParams = Schema.Struct({ request: LaunchRequestSchema });
+// A model that wants the listing may send `run: null` or an empty string instead of
+// omitting the key. Both mean "no run", never the id "null".
+const OptionalName = Schema.String.pipe(Schema.NullOr, Schema.optional);
 const StatusParams = Schema.Struct({
-  run: Schema.optional(Schema.String),
-  lane: Schema.optional(Schema.String),
+  run: OptionalName,
+  lane: OptionalName,
 });
+
+/** The run or lane a status call names: an absent, null or empty value names none. */
+const named = (value: string | null | undefined): string | undefined =>
+  value === null || value === undefined || value === "" ? undefined : value;
 
 /** What a tool records for its renderer; a stored value from another build reads as absent. */
 const LaunchDetails = Schema.Struct({ run: RunView });
@@ -659,7 +666,8 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
     async execute(_toolCallId, rawParams, _signal, _onUpdate, _ctx) {
       try {
         const params = Result.getOrThrow(Schema.decodeUnknownResult(StatusParams)(rawParams));
-        if (params.run !== undefined) {
+        const requested = named(params.run);
+        if (requested !== undefined) {
           const handle = currentSupervisor(deps);
           // One read of the run, plus the review record its member rows hold.
           const found = await Effect.runPromise(
@@ -667,7 +675,7 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
               Effect.gen(function* () {
                 const router = yield* RunRouter;
                 const plane = yield* ControlPlane;
-                const row = yield* router.read(params.run as string);
+                const row = yield* router.read(requested);
                 if (Option.isNone(row))
                   return Option.none<{
                     readonly run: RunView;
@@ -686,7 +694,7 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
           );
           if (Option.isNone(found)) {
             return {
-              content: [{ type: "text", text: `Run ${params.run} not found.` }],
+              content: [{ type: "text", text: `Run ${requested} not found.` }],
               details: { runs: [], lanes: [], gates: [], reviews: [] },
             };
           }
@@ -714,14 +722,15 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
             }),
           ),
         );
+        const lane = named(params.lane);
         const runs =
-          params.lane === undefined
+          lane === undefined
             ? session.runs
-            : EffectArray.filter(session.runs, (run) => run.lane === params.lane);
+            : EffectArray.filter(session.runs, (run) => run.lane === lane);
         const lanes =
-          params.lane === undefined
+          lane === undefined
             ? session.lanes
-            : EffectArray.filter(session.lanes, (entry) => entry.name === params.lane);
+            : EffectArray.filter(session.lanes, (entry) => entry.name === lane);
         const runIds = new Set(EffectArray.map(runs, (run) => run.runId));
         const view: SessionView = {
           runs,
