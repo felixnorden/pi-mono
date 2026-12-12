@@ -1,4 +1,4 @@
-import { Effect, Fiber, Match, Queue, Ref, Stream } from "effect";
+import { Effect, Fiber, Match, Queue, Ref, Schema, Stream } from "effect";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { CommitPublication, TaskRecord } from "@earendil-works/pi-durable";
 import type { TaskState } from "@earendil-works/pi-durable";
@@ -33,6 +33,12 @@ export interface ChildRun {
  * that faults at submission writes its record and nothing else, so the row would stay
  * `running` and the host's wait would never return.
  */
+/** A read of the task record after the run ended: a closed invocation is not a failure. */
+class TaskReadFailed extends Schema.TaggedError<TaskReadFailed, { readonly detail: string }>()(
+  "TaskReadFailed",
+  { detail: Schema.String },
+) {}
+
 /** The task record as this run reads it: the input it committed, the result it holds. */
 type RunTaskRecord = TaskRecord<RunInput, unknown, RunResult>;
 
@@ -229,9 +235,13 @@ export const runChild = (
     // A terminal state the consumer never published still needs to reach the plane:
     // it stops the heartbeat and it is what the host's wait reads.
     if (!(yield* Ref.get(published))) {
-      const record = yield* Effect.promise(() =>
-        runtime.harness.getTask(toTaskId(taskId), BACKGROUND_CONTEXT),
-      );
+      // A settled run's invocation may already have ended, and a read that rejects
+      // then is not a failure: the consumer published the state this fallback covers.
+      const read = Effect.tryPromise({
+        try: () => runtime.harness.getTask(toTaskId(taskId), BACKGROUND_CONTEXT),
+        catch: (cause) => TaskReadFailed.make({ detail: String(cause) }),
+      });
+      const record = yield* read.pipe(Effect.orElseSucceed(() => undefined));
       const final = terminalPublishOf(record as unknown as RunTaskRecord | undefined);
       if (final !== undefined) {
         const fact = {
