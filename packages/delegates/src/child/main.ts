@@ -1,8 +1,11 @@
+/* oxlint-disable effecttsgo/node-builtin-import -- the child's crash log sits beside the session's delegates.log, a synchronous write on the way out */
 /* oxlint-disable effecttsgo/async-function -- the child entry owns the one dynamic module load; the promise stops here */
 import { Context, Effect, Layer, Schema } from "effect";
 import type { Scope } from "effect";
 import { StoreLock, type LockHandle } from "./lock.ts";
 import { runChild } from "./run.ts";
+import { fileLogSink } from "../runtime/log.ts";
+import { dirname, join } from "node:path";
 import { guard } from "./guardian.ts";
 import { applyControl } from "./control.ts";
 import { type ChildFeed } from "./feed.ts";
@@ -188,7 +191,16 @@ export const main = async (): Promise<void> => {
       );
     }),
   );
-  await Effect.runPromise(program.pipe(Effect.provide(childLive(invocation)))).catch(() => {
+  // A child that dies must say why: its stderr is inherited, and the session log keeps
+  // the line after the terminal has scrolled.
+  await Effect.runPromise(program.pipe(Effect.provide(childLive(invocation)))).catch((cause) => {
+    const detail = cause instanceof Error ? `${cause.name}: ${cause.message}` : String(cause);
+    process.stderr.write(`pi-delegates-child failed: ${detail}\n`);
+    fileLogSink(join(dirname(dirname(invocation.storePath)), "delegates.log")).write(
+      "error",
+      "child.crashed",
+      { runId: invocation.runId, detail },
+    );
     process.exitCode = 1;
   });
 };

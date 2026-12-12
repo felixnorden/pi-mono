@@ -382,6 +382,9 @@ export class Children extends Context.Service<
           const current = yield* Ref.get(table);
           const record = current.get(runId);
           if (record === undefined) return;
+          // The row goes before the kill, so the exit watcher cannot report a death this
+          // reap caused: a process the supervisor kills writes `child.reaped` alone.
+          yield* Ref.update(table, (rows) => forgetRecord(rows, runId, record.handle));
           // The handle's own kill waits for the exit, so a stopped or wedged child
           // would strand it. Bound it, then escalate by pid: one stuck child must
           // not stall the watch that found it.
@@ -394,9 +397,6 @@ export class Children extends Context.Service<
             Effect.timeoutOption(Duration.millis(REAP_EXIT_MS)),
             Effect.ignore,
           );
-          // Only the row this reap killed may leave: deleting by run id would erase a
-          // child a resume started during the waits above.
-          yield* Ref.update(table, (rows) => forgetRecord(rows, runId, record.handle));
           log.write("info", "child.reaped", { runId, reason });
         });
 

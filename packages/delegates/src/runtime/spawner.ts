@@ -104,7 +104,9 @@ const make = (spawner: ChildProcessSpawner.ChildProcessSpawner["Service"]): Spaw
     const exited = yield* Deferred.make<ExitCode>();
     yield* Effect.forkScoped(
       handle.exitCode.pipe(
-        Effect.orElseSucceed(() => ChildProcessSpawner.ExitCode(1)),
+        // A signalled process has no exit code: the platform reports a failure, and the
+        // log names it `-1` as the operations guide documents, never a false failure.
+        Effect.orElseSucceed(() => ChildProcessSpawner.ExitCode(-1)),
         Effect.flatMap((code) => Deferred.succeed(exited, code)),
         Effect.ignore,
       ),

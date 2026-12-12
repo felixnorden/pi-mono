@@ -346,6 +346,23 @@ perTest("the spawn table", (it) => {
     }),
   );
 
+  it.effect("a reap forgets the row before the kill, so no exit line blames the child", () =>
+    Effect.gen(function* () {
+      reset();
+      const children = yield* Children;
+      const handle = yield* children.ensure(identity("run-1"));
+
+      yield* children.reap("run-1", "settle");
+      // The fake's own kill resolves the exit; the row was already gone, so the watcher
+      // has nothing to report and a healthy settle is not a crash in the log.
+      yield* Deferred.succeed(handle.exited, ChildProcessSpawner.ExitCode(0)).pipe(Effect.orDie);
+      yield* Effect.yieldNow;
+
+      assert.deepStrictEqual(codes(), ["child.spawned", "child.reaped"]);
+      assert.strictEqual(yield* children.live("run-1"), false);
+    }),
+  );
+
   it.effect("a park reaps the child with its reason and forgets it", () =>
     Effect.gen(function* () {
       reset();
