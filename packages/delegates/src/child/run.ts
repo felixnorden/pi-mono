@@ -199,15 +199,23 @@ export const runChild = (
             // The child's feed numbers its own stream: a commit's own sequence is the
             // store's, and using it here would interleave two counters and leave the
             // supervisor's fold with gaps the moment the run task starts publishing.
-            const sequence = yield* feed
-              .publishTerminal(current, terminalOf(task))
-              .pipe(Effect.catchTag("FeedFull", (error) => Effect.die(error)));
+            // The supervisor folds the terminal state and reaps, closing this link in
+            // the same breath; that end is the run's end, not a failure.
+            const sequence = yield* feed.publishTerminal(current, terminalOf(task)).pipe(
+              Effect.catchTags({
+                FeedFull: (error) => Effect.die(error),
+                LinkClosed: () => Effect.succeed(0),
+              }),
+            );
             // The park fact shares the state's sequence: the fold folds it in the same
             // position, so the supervisor can answer for a run whose child has exited.
             for (const fact of facts) {
-              yield* feed
-                .publish({ ...fact, sequence })
-                .pipe(Effect.catchTag("FeedFull", (error) => Effect.die(error)));
+              yield* feed.publish({ ...fact, sequence }).pipe(
+                Effect.catchTags({
+                  FeedFull: (error) => Effect.die(error),
+                  LinkClosed: () => Effect.void,
+                }),
+              );
             }
           }),
         ),
