@@ -213,11 +213,11 @@ export const main = async (): Promise<void> => {
   // A child that dies must say why: its stderr is inherited, and the session log keeps
   // the line after the terminal has scrolled.
   await Effect.runPromise(program.pipe(Effect.provide(childLive(invocation)))).catch((cause) => {
-    const detail = crashDetailOf(cause);
-    process.stderr.write(`pi-delegates-child failed: ${detail}\n`);
+    // The terminal keeps the whole reason; only the log's display-only `detail` is bounded.
+    process.stderr.write(`pi-delegates-child failed: ${describeFailure(cause)}\n`);
     fileLogSink(sessionLogPath(invocation.storePath)).write("error", "child.crashed", {
       runId: invocation.runId,
-      detail,
+      detail: crashDetailOf(cause),
     });
     process.exitCode = 1;
   });
