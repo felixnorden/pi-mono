@@ -172,7 +172,9 @@ credential.
   whole program after the boot, naming the cause; a boot failure writes this after
   `child.boot_failed`. Fields: `runId`, `detail` (for a tagged error, its own
   `detail` field, because the tag's message is empty). It is the last line a
-  dying child writes, and it also goes to stderr.
+  dying child writes. A line naming the same cause also goes to stderr, unbounded
+  there where this `detail` stops at 200 characters; the log line is written first,
+  so a broken stderr never costs the record.
 - `child.reaped` — `info`: exactly one line per reap, and a reap is one kill of
   one process this supervisor holds. Fields: `runId`, `reason` (`park`, `settle`,
   `stop`, `close` or `idle`). `settle` is the reap a terminal state record
