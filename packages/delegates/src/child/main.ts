@@ -3,7 +3,7 @@ import { Context, Effect, Layer, Schema } from "effect";
 import type { Scope } from "effect";
 import { StoreLock, type LockHandle } from "./lock.ts";
 import { runChild } from "./run.ts";
-import { fileLogSink, sessionLogPath } from "../runtime/log.ts";
+import { failureDetailText, fileLogSink, sessionLogPath } from "../runtime/log.ts";
 import { guard } from "./guardian.ts";
 import { applyControl } from "./control.ts";
 import { type ChildFeed } from "./feed.ts";
@@ -171,6 +171,14 @@ export const describeFailure = (cause: unknown): string => {
 };
 
 /**
+ * The detail a crash line carries: the failure's own reason, bounded the way every
+ * other `detail` field is — 200 characters with the middle elided, so one long cause
+ * cannot widen the log.
+ */
+export const crashDetailOf = (cause: unknown): string =>
+  failureDetailText(describeFailure(cause)) ?? "(no detail)";
+
+/**
  * The child process entry: read the identity, build the child graph, boot, and
  * stay alive until the supervisor reaps the process. The dynamic import is the
  * second promise periphery in the change; it stops here.
@@ -205,7 +213,7 @@ export const main = async (): Promise<void> => {
   // A child that dies must say why: its stderr is inherited, and the session log keeps
   // the line after the terminal has scrolled.
   await Effect.runPromise(program.pipe(Effect.provide(childLive(invocation)))).catch((cause) => {
-    const detail = describeFailure(cause);
+    const detail = crashDetailOf(cause);
     process.stderr.write(`pi-delegates-child failed: ${detail}\n`);
     fileLogSink(sessionLogPath(invocation.storePath)).write("error", "child.crashed", {
       runId: invocation.runId,

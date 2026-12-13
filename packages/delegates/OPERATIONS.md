@@ -135,16 +135,17 @@ read. No code path parses it or classifies state from it. A failure detail keeps
 both ends — 120 characters from the head, then `...`, then the tail — because a
 provider error leads with the status that matters.
 
-An entry never holds the request, the task text, an answer, a prompt or a
-command.
+An entry never holds the request, the task text, an answer, a prompt or a task's
+command line.
 
 ### Process boundary codes
 
-The supervisor writes every code in this section except two: the child appends
-`child.boot_failed` and `child.crashed` to the same file before it exits, so a
-failed boot leaves a line a person can read after the terminal has scrolled. No
-other code here is child-written, and no line carries a plan, a task, an answer
-or a credential.
+The supervisor writes most codes in this section. The child writes four of them to
+the same file: `child.boot_failed` and `child.crashed`, which are its own failing
+boot and death, and `lock.held` and `lock.reclaimed`, which its acquire of the run
+store's lock writes at bootstrap. Those four leave a line a person can read after
+the terminal has scrolled. No line carries a plan, a task, an answer or a
+credential.
 
 - `group.resumed` — `info`: one line per open group the supervisor re-derived at
   open, after the orphan sweep and the settle pass. Fields: `groupId`. The
