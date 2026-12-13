@@ -37,7 +37,8 @@ marked expired at open and after a run reaches terminal.
 Two config groups are new and are the supervisor's: `process` (`heartbeatMs`,
 `controlAckTimeoutMs`, `idleMs` as the cap on the missed-beat window,
 `handshakeTimeoutMs`, `spawnTimeoutMs` as the cold-start gate's budget,
-`feedDepth`) and `retention` (`windowMs`). A child reads the file for its launch
+`feedDepth`, and `childRuntime` — `inherit` for the host's own executable,
+`node` or `bun` for a named runtime from `PATH`) and `retention` (`windowMs`). A child reads the file for its launch
 defaults and takes no part in those decisions.
 
 ### Deployment note

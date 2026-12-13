@@ -48,8 +48,9 @@ Each entry has `ts`, `level`, `code` and primitive fields. `level` is `debug`,
 - `launch.host_model_missing`
 - `control.missing_names`
 - `run.retry`, `run.failed`, `run.settled` and `run.rehydrated` for a run's lifecycle.
-- `child.<event>` for the spawn table: `child.spawned`, `child.exited`,
-  `child.reaped`, `child.respawned` and `child.handshake_timeout`.
+- `child.<event>` for the spawn table and the child's own boot: `child.spawned`,
+  `child.exited`, `child.reaped`, `child.respawned`, `child.handshake_timeout`,
+  `child.boot_failed` and `child.crashed`.
 - `group.resumed` for a group the supervisor re-derived from its rows at open.
 - `expiry.swept` for a pass that marked pending gates and requests expired.
 - `lock.reclaimed`, `lock.held`, `socket.stale` and `orphan.reaped` for the lock
@@ -139,8 +140,11 @@ command.
 
 ### Process boundary codes
 
-Every one of these is written by the supervisor's process. The child writes none
-of them.
+The supervisor writes every code in this section except two: the child appends
+`child.boot_failed` and `child.crashed` to the same file before it exits, so a
+failed boot leaves a line a person can read after the terminal has scrolled. No
+other code here is child-written, and no line carries a plan, a task, an answer
+or a credential.
 
 - `group.resumed` — `info`: one line per open group the supervisor re-derived at
   open, after the orphan sweep and the settle pass. Fields: `groupId`. The
@@ -148,14 +152,26 @@ of them.
   queued, so a restarted supervisor never claims a member twice.
 - `child.spawned` — `info`: exactly one line per process this supervisor starts,
   a first spawn and a re-spawn alike. Fields: `runId`, `pid`, `command` (the
-  executable the child started under: the host's own path under `inherit`, or the
-  name `process.childRuntime` gave, so the log says which runtime ran the child).
+  executable the supervisor asked for: the host's own path under `inherit`, or the
+  name `process.childRuntime` gave. It is the rendered command, not proof of what
+  executed, so a PATH entry that resolves to a wrapper still logs the name asked
+  for).
 - `child.exited` — `info`: one line per process whose exit this supervisor
   observed while that run was still in the spawn table. A reap removes the row
   first, so a process this supervisor killed writes `child.reaped` and no
-  `child.exited`. Fields: `runId`, `exitCode` (the exit code, `-1` when the
-  signal left none). The field is not named `code`: the sink writes the record's
-  own `code` first, and a field of that name would replace the line's name.
+  `child.exited`. Fields: `runId`, `exitCode` (the exit code, and `-1` when the
+  platform could not report one: a signalled process leaves none). The field is
+  not named `code`: the sink writes the record's own `code` first, and a field of
+  that name would replace the line's name.
+- `child.boot_failed` — `error`: written by the child, one line per boot that
+  stopped before a store opened. Fields: `detail`, one of `handshake refused`,
+  `identity mismatch`, `lock held`, `lock failed` or the graph's own reason. The
+  text is fixed, so no frame value or provider key can reach it.
+- `child.crashed` — `error`: written by the child, one line per failure of its
+  whole program after the boot, naming the cause; a boot failure writes this after
+  `child.boot_failed`. Fields: `runId`, `detail` (for a tagged error, its own
+  `detail` field, because the tag's message is empty). It is the last line a
+  dying child writes, and it also goes to stderr.
 - `child.reaped` — `info`: exactly one line per reap, and a reap is one kill of
   one process this supervisor holds. Fields: `runId`, `reason` (`park`, `settle`,
   `stop`, `close` or `idle`). `settle` is the reap a terminal state record
@@ -320,7 +336,8 @@ under. Its three values are `inherit` (the default), `node` and `bun`.
   Nothing is detected and nothing switches: a Pi started with `node` gives a Node
   child, and a Pi started with `bun` gives a Bun child.
 - `node` and `bun` are names taken from `PATH`, the same way a shell resolves
-  them. `child.spawned`'s `command` field names the one that ran. A name that is not on `PATH` fails the spawn and the claim is refused
+  them. `child.spawned`'s `command` field names the executable the supervisor
+  asked for. A name that is not on `PATH` fails the spawn and the claim is refused
   with a spawn failure; there is no retry under a second runtime, because a
   second process would be a second pid for one run.
 

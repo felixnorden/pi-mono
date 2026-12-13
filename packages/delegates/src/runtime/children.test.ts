@@ -150,6 +150,7 @@ const reset = () => {
   registry.handles.clear();
   registry.started = undefined;
   registry.gate = undefined;
+  registry.command = undefined;
   log.lines.length = 0;
   signals.length = 0;
   live.clear();
@@ -349,6 +350,8 @@ perTest("the spawn table", (it) => {
   it.effect("the spawn line names the executable that started the child", () =>
     Effect.gen(function* () {
       reset();
+      // A name the fake does not default to, so a logged constant would fail this.
+      registry.command = "bun";
       const children = yield* Children;
       yield* children.ensure(identity("run-1"));
 
@@ -356,8 +359,8 @@ perTest("the spawn table", (it) => {
       assert.ok(spawned !== undefined, "the spawn line is written");
       assert.strictEqual(
         (spawned.fields as { command?: string } | undefined)?.command,
-        "node",
-        "the log carries the runtime's name",
+        "bun",
+        "the log carries the handle's runtime name, not a constant",
       );
     }),
   );

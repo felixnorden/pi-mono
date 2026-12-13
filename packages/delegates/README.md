@@ -450,6 +450,7 @@ diagnostic.
   "caps": { "laneCap": 4, "sessionCeiling": 8, "maxTurns": 400 },
   "defaults": { "maxTurns": 120, "launchWaitMs": 600000 },
   "process": {
+    "childRuntime": "inherit",
     "spawnTimeoutMs": 5000,
     "handshakeTimeoutMs": 5000,
     "feedDepth": 512,
@@ -469,7 +470,10 @@ and no budget goes below one round.
 tables that decide when a child is started, reaped, pruned or refused. Only the
 supervisor spawns, reaps, prunes and enforces the ack deadline, and only it reads
 these keys to decide.
-`process.heartbeatMs` is how often a child publishes a heartbeat, and three
+`process.childRuntime` names the executable a child starts under: `inherit` (the
+default) is the host's own executable, and `node` or `bun` are names taken from
+`PATH`, so a Bun host needs neither and a Node host can name `bun` for the faster
+child. `process.heartbeatMs` is how often a child publishes a heartbeat, and three
 missed beats mark it unresponsive; `process.idleMs` can only shorten that
 window, never extend it. `process.spawnTimeoutMs` bounds the spawn call itself,
 `process.controlAckTimeoutMs` is how long a control may go unapplied, and

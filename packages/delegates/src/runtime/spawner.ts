@@ -30,7 +30,11 @@ export interface SpawnInvocation {
 
 export interface SpawnedChild {
   readonly pid: number;
-  /** The executable the child started under, so the log can say which runtime ran it. */
+  /**
+   * The executable the supervisor asked for, so the log can name the runtime. It is
+   * the rendered command, not proof of what executed: a PATH name may resolve to a
+   * wrapper that runs something else.
+   */
   readonly command: string;
   /** Completes once the process exits; a reap awaits it. */
   readonly exited: Deferred.Deferred<ExitCode>;
@@ -114,8 +118,9 @@ const make = (
     const exited = yield* Deferred.make<ExitCode>();
     yield* Effect.forkScoped(
       handle.exitCode.pipe(
-        // A signalled process has no exit code: the platform reports a failure, and the
-        // log names it `-1` as the operations guide documents, never a false failure.
+        // A process the platform cannot report an exit code for — a signalled one, or a
+        // watcher that failed — is `-1` as the operations guide documents, never a false
+        // failure of the run.
         Effect.orElseSucceed(() => ChildProcessSpawner.ExitCode(-1)),
         Effect.flatMap((code) => Deferred.succeed(exited, code)),
         Effect.ignore,
@@ -175,7 +180,7 @@ export class Spawner extends Context.Service<
           const exited = yield* Deferred.make<ExitCode>();
           const handle: SpawnedChild = {
             pid: 1_000 + registry.invocations.length,
-            command: "node",
+            command: registry.command ?? "node",
             exited,
             // A killed process is gone at once, so a test that kills a handle needs no
             // second scheduler turn before the run may spawn again.
@@ -211,6 +216,8 @@ export class Spawner extends Context.Service<
 export interface FakeSpawnRegistry {
   readonly invocations: SpawnInvocation[];
   readonly handles: Map<string, SpawnedChild>;
+  /** The runtime name a fake handle reports, so a log assertion can fail for a wrong one. */
+  command?: string | undefined;
   /** Completes when a spawn begins, so a test interrupts or joins it at that point. */
   started?: Deferred.Deferred<void> | undefined;
   /** A spawn waits on this while a test holds it open; absent means it never blocks. */

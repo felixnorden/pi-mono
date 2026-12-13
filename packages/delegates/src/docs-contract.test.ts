@@ -1,6 +1,11 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { assert, it } from "@effect/vitest";
-import { Array as EffectArray, Option, String as EffectString } from "effect";
+import {
+  Array as EffectArray,
+  Option,
+  Record as EffectRecord,
+  String as EffectString,
+} from "effect";
 import { join, readText } from "../test-support/platform.ts";
 import { DEFAULTS } from "./runtime/config.ts";
 
@@ -155,6 +160,8 @@ it("the operations guide names the two graphs, the control plane and the per-run
   }
   // The codes the process boundary writes: each is absent from the guide today.
   for (const code of [
+    "child.boot_failed",
+    "child.crashed",
     "child.reaped",
     "orphan.reaped",
     "projection.gap",
@@ -171,13 +178,17 @@ it("the operations guide names the two graphs, the control plane and the per-run
 
 it("the README sample names every config key the reader accepts", async () => {
   const readme = await read("README.md");
-  for (const key of [
-    `"heartbeatMs": ${DEFAULTS.process.heartbeatMs}`,
-    `"controlAckTimeoutMs": ${DEFAULTS.process.controlAckTimeoutMs}`,
-    `"idleMs": ${DEFAULTS.process.idleMs}`,
-    `"windowMs": ${DEFAULTS.retention.windowMs}`,
-  ]) {
-    assert.ok(EffectString.includes(readme, key), `the sample shows ${key}`);
+  // Every key of both supervisor groups, derived from the defaults rather than listed
+  // here: a key added to the reader fails this until the sample shows it.
+  const sampleOf = (key: string, value: string | number): string =>
+    typeof value === "string" ? `"${key}": "${value}"` : `"${key}": ${value}`;
+  for (const [key, value] of EffectRecord.toEntries(DEFAULTS.process)) {
+    const sample = sampleOf(key, value);
+    assert.ok(EffectString.includes(readme, sample), `the sample shows ${key}`);
+  }
+  for (const [key, value] of EffectRecord.toEntries(DEFAULTS.retention)) {
+    const sample = sampleOf(key, value);
+    assert.ok(EffectString.includes(readme, sample), `the sample shows ${key}`);
   }
   assert.ok(
     EffectString.includes(readme, "are the supervisor's groups"),

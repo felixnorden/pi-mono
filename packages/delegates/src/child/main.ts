@@ -1,11 +1,9 @@
-/* oxlint-disable effecttsgo/node-builtin-import -- the child's crash log sits beside the session's delegates.log, a synchronous write on the way out */
 /* oxlint-disable effecttsgo/async-function -- the child entry owns the one dynamic module load; the promise stops here */
 import { Context, Effect, Layer, Schema } from "effect";
 import type { Scope } from "effect";
 import { StoreLock, type LockHandle } from "./lock.ts";
 import { runChild } from "./run.ts";
-import { fileLogSink } from "../runtime/log.ts";
-import { dirname, join } from "node:path";
+import { fileLogSink, sessionLogPath } from "../runtime/log.ts";
 import { guard } from "./guardian.ts";
 import { applyControl } from "./control.ts";
 import { type ChildFeed } from "./feed.ts";
@@ -160,6 +158,19 @@ export const invocationFromEnv = (env: NodeJS.ProcessEnv): SpawnInvocation | und
 };
 
 /**
+ * The reason a failure names, read from the error's own fields first: a schema
+ * tagged error carries its payload in fields and leaves `message` empty, so the
+ * message alone would print `BootFailed: ` and drop the reason.
+ */
+export const describeFailure = (cause: unknown): string => {
+  if (!(cause instanceof Error)) return String(cause);
+  const field = (cause as Error & { readonly detail?: unknown }).detail;
+  const named = typeof field === "string" && field !== "" ? field : undefined;
+  const message = cause.message === "" ? undefined : cause.message;
+  return `${cause.name}: ${named ?? message ?? "(no detail)"}`;
+};
+
+/**
  * The child process entry: read the identity, build the child graph, boot, and
  * stay alive until the supervisor reaps the process. The dynamic import is the
  * second promise periphery in the change; it stops here.
@@ -194,13 +205,12 @@ export const main = async (): Promise<void> => {
   // A child that dies must say why: its stderr is inherited, and the session log keeps
   // the line after the terminal has scrolled.
   await Effect.runPromise(program.pipe(Effect.provide(childLive(invocation)))).catch((cause) => {
-    const detail = cause instanceof Error ? `${cause.name}: ${cause.message}` : String(cause);
+    const detail = describeFailure(cause);
     process.stderr.write(`pi-delegates-child failed: ${detail}\n`);
-    fileLogSink(join(dirname(dirname(invocation.storePath)), "delegates.log")).write(
-      "error",
-      "child.crashed",
-      { runId: invocation.runId, detail },
-    );
+    fileLogSink(sessionLogPath(invocation.storePath)).write("error", "child.crashed", {
+      runId: invocation.runId,
+      detail,
+    });
     process.exitCode = 1;
   });
 };

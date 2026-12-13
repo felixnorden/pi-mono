@@ -2,6 +2,8 @@ import type { Report } from "@earendil-works/pi-durable";
 import { Context, DateTime, Layer, Result, Schema, String as EffectString } from "effect";
 /* oxlint-disable-next-line effecttsgo/node-builtin-import -- a log sink is synchronous by contract */
 import { appendFileSync } from "node:fs";
+/* oxlint-disable-next-line effecttsgo/node-builtin-import -- the path beside the sink is a pure join */
+import { dirname, join } from "node:path";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
 export type LogFields = Record<string, string | number | boolean | null | undefined>;
@@ -11,6 +13,14 @@ export interface LogSink {
 }
 
 export const nullLogSink: LogSink = { write: () => {} };
+
+/**
+ * The session's own log file, derived from one run's store path
+ * (`<sessionDir>/runs/<runId>.sqlite`). The supervisor and every child append to
+ * it, so the derivation lives in one place.
+ */
+export const sessionLogPath = (storePath: string): string =>
+  join(dirname(dirname(storePath)), "delegates.log");
 
 /** The session's one sink; every surface writes diagnostics through it. */
 export class LogSinkService extends Context.Service<LogSinkService, LogSink>()(

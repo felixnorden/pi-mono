@@ -391,8 +391,9 @@ export class Children extends Context.Service<
           yield* Ref.update(table, (rows) => forgetRecord(rows, runId, record.handle));
           // Killing the child closes the connection whose handler runs this reap, and
           // that teardown interrupted the tail: the line never landed and the child
-          // could be signalled twice. The tail is bounded by its own timeouts, so
-          // making it uninterruptible delays a shutdown by at most those two budgets.
+          // could be signalled twice. Making the tail uninterruptible delays a shutdown
+          // by at most its own bound: two seconds for the handle's kill, two grace
+          // waits of 500 ms in `terminate`, and two seconds for the exit.
           yield* Effect.uninterruptible(
             Effect.gen(function* () {
               // The handle's own kill waits for the exit, so a stopped or wedged child

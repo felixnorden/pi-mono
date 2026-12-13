@@ -66,7 +66,13 @@ import { SkillsCatalogue, type SkillRoots } from "./domain/skills.ts";
 import { sessionViewOf, type SessionView } from "./domain/view.ts";
 import type { DelegatesConfig } from "./runtime/config.ts";
 import { ClockService, systemTimers, TimersService, type Timers } from "./runtime/clock.ts";
-import { LogSinkService, fileLogSink, nullLogSink, type LogSink } from "./runtime/log.ts";
+import {
+  LogSinkService,
+  fileLogSink,
+  nullLogSink,
+  sessionLogPath,
+  type LogSink,
+} from "./runtime/log.ts";
 import { McpHostService, type McpClientFactory, type McpHost } from "./runtime/mcp.ts";
 import { DurableBridge, type HarnessCalls } from "./runtime/bridge.ts";
 import { CommitService } from "./runtime/commit.ts";
@@ -682,9 +688,7 @@ export const childLive = (
   // The child logs to the session's own file, beside the supervisor's lines: a child
   // that fails must say so somewhere a person can read.
   const base = Layer.mergeAll(
-    LogSinkService.layer(
-      fileLogSink(join(dirname(dirname(invocation.storePath)), "delegates.log")),
-    ),
+    LogSinkService.layer(fileLogSink(sessionLogPath(invocation.storePath))),
     ClockService.layer(Date.now),
   );
   const link = ChildLink.layer(invocation.socketPath);
