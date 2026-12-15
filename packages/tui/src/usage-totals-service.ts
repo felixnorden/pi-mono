@@ -36,24 +36,23 @@ export class UsageTotalsService extends Context.Service<
     /** Session boundary (session_start only, D5): drop the cached fold. */
     readonly reset: () => void;
   }
->()("@ftrdotdev/pi-tui/usage-totals-service/UsageTotalsService") {
-  /** Production layer: the generation is the lifecycle counter, resolved as a dependency (D4). */
-  static layer(
-    getEntries: () => readonly SessionEntry[],
-  ): Layer.Layer<UsageTotalsService, never, SessionLifecycleService> {
-    return Layer.effect(
-      UsageTotalsService,
-      Effect.gen(function* () {
-        const lifecycle = yield* SessionLifecycleService;
-        return makeService(getEntries, () => lifecycle.currentGeneration());
-      }),
-    );
-  }
+>()("@ftrdotdev/pi-tui/usage-totals-service/UsageTotalsService") {}
 
-  /** Test layer: both getters injected, no lifecycle requirement. */
-  static readonly layerTest = (
-    getEntries: () => readonly SessionEntry[],
-    getGeneration: () => number,
-  ): Layer.Layer<UsageTotalsService> =>
-    Layer.sync(UsageTotalsService, () => makeService(getEntries, getGeneration));
-}
+/** Production layer: the generation is the lifecycle counter, resolved as a dependency (D4). */
+export const UsageTotalsServiceLayer = (
+  getEntries: () => readonly SessionEntry[],
+): Layer.Layer<UsageTotalsService, never, SessionLifecycleService> =>
+  Layer.effect(
+    UsageTotalsService,
+    Effect.gen(function* () {
+      const lifecycle = yield* SessionLifecycleService;
+      return makeService(getEntries, () => lifecycle.currentGeneration());
+    }),
+  );
+
+/** Test layer: both getters injected, no lifecycle requirement. */
+export const UsageTotalsServiceTestLayer = (
+  getEntries: () => readonly SessionEntry[],
+  getGeneration: () => number,
+): Layer.Layer<UsageTotalsService> =>
+  Layer.sync(UsageTotalsService, () => makeService(getEntries, getGeneration));

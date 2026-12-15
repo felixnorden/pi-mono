@@ -17,10 +17,15 @@ import { SessionLifecycleService } from "./session-lifecycle.ts";
 import { PreviewService, registerPreview } from "./ui/preview.ts";
 import { registerSettingsCommand } from "./ui/settings-command.ts";
 import { composeNotifyLine, TurnTelemetryService } from "./telemetry.ts";
-import { ActivityService, toTrackerEvent, type TrackerEventSource } from "./activity.ts";
+import {
+  ActivityService,
+  TRACKER_EVENT_SOURCE,
+  toTrackerEvent,
+  type TrackerEventSource,
+} from "./activity.ts";
 import { getModelMeta } from "./state.ts";
 import { UsageTotalsService } from "./usage-totals-service.ts";
-import { createTuiSessionHost, makeTuiServices, type TuiSessionHost } from "./layers.ts";
+import { createTuiSessionHost, TuiServicesLayer, type TuiSessionHost } from "./layers.ts";
 
 import { Clock, DateTime, Effect } from "effect";
 
@@ -269,7 +274,7 @@ const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI, host: TuiSession
 
   pi.on("message_start", (event) => {
     telemetry.handle(event);
-    track({ kind: "message_start", role: event.message.role, now: nowMillis() });
+    track(TRACKER_EVENT_SOURCE.messageStart(event.message.role, nowMillis()));
   });
 
   pi.on("message_update", (event) => {
@@ -278,7 +283,7 @@ const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI, host: TuiSession
 
   pi.on("tool_execution_start", (event) => {
     telemetry.handle(event);
-    track({ kind: "tool_execution_start", toolCallId: event.toolCallId, now: nowMillis() });
+    track(TRACKER_EVENT_SOURCE.toolExecutionStart(event.toolCallId, nowMillis()));
   });
 
   pi.on("turn_end", (event) => {
@@ -342,10 +347,7 @@ const main = Effect.fn("tui/main")(function* (pi: ExtensionAPI, host: TuiSession
   // The settings UI injects an always-true gate for its own router instance
   // (per-consumer gate injection): its h/j/k/l stay unconditional with or
   // without the vim toggle. Every other surface gates on the live config.
-  // The layer is synchronous (Layer.succeed), so it yields directly here.
-  const settingsRouter = yield* Effect.service(VimRouter).pipe(
-    Effect.provide(VimRouter.layer(() => true)),
-  );
+  const settingsRouter = VimRouter.make(() => true);
 
   registerSettingsCommand(
     pi,
@@ -382,5 +384,5 @@ export default function (pi: ExtensionAPI) {
   // `getEnv` stays live because `process.env` changes.
   // oxlint-disable-next-line effecttsgo/process-env -- the live-env seam is injected here on purpose; a `Config` snapshot would go stale
   const platform = { homeDir: homedir(), getEnv: (name: string) => process.env[name] };
-  Effect.runSync(main(pi, host).pipe(Effect.provide(makeTuiServices(host, platform))));
+  Effect.runSync(main(pi, host).pipe(Effect.provide(TuiServicesLayer(host, platform))));
 }

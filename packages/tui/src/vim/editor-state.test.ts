@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Array as EffectArray, String as EffectString } from "effect";
+import { Array as Arr, Number as Num, String as Str } from "effect";
 import { VimEditorState } from "./editor-state.ts";
 import { makeRange, type Cursor, type Range, type VimTextModelShape } from "./text-model.ts";
 import { wordBackward, wordEnd, wordForward } from "./word-motion.ts";
@@ -19,7 +19,7 @@ export class FakeVimTextModel implements VimTextModelShape {
   }
 
   getText(): string {
-    return EffectArray.join(this.lines, "\n");
+    return Arr.join(this.lines, "\n");
   }
 
   getCursor(): Cursor {
@@ -27,8 +27,11 @@ export class FakeVimTextModel implements VimTextModelShape {
   }
 
   moveCursorTo(c: Cursor): void {
-    const line = Math.max(0, Math.min(c.line, this.lines.length - 1));
-    this.cursor = { line, col: Math.max(0, Math.min(c.col, this.lineLength(line))) };
+    const line = Num.clamp(c.line, { minimum: 0, maximum: this.lines.length - 1 });
+    this.cursor = {
+      line,
+      col: Num.clamp(c.col, { minimum: 0, maximum: this.lineLength(line) }),
+    };
   }
 
   getLineCount(): number {
@@ -69,40 +72,31 @@ export class FakeVimTextModel implements VimTextModelShape {
     const flat = this.getText();
     const startIdx = this.absoluteIndex(range.start);
     const endIdx = this.absoluteIndex(range.end);
-    this.lines = EffectString.split(
-      EffectString.slice(flat, 0, startIdx) + EffectString.slice(flat, endIdx),
-      "\n",
-    );
+    this.lines = Str.split(Str.slice(flat, 0, startIdx) + Str.slice(flat, endIdx), "\n");
     this.moveCursorTo(range.start);
   }
 
   yankRange(range: Range): string {
     const flat = this.getText();
-    return EffectString.slice(flat, this.absoluteIndex(range.start), this.absoluteIndex(range.end));
+    return Str.slice(flat, this.absoluteIndex(range.start), this.absoluteIndex(range.end));
   }
 
   replaceRange(range: Range, text: string): void {
     const flat = this.getText();
     const startIdx = this.absoluteIndex(range.start);
     const endIdx = this.absoluteIndex(range.end);
-    this.lines = EffectString.split(
-      EffectString.slice(flat, 0, startIdx) + text + EffectString.slice(flat, endIdx),
-      "\n",
-    );
+    this.lines = Str.split(Str.slice(flat, 0, startIdx) + text + Str.slice(flat, endIdx), "\n");
     this.moveCursorTo(range.start);
   }
 
   insertTextAtCursor(text: string): void {
     const flat = this.getText();
     const idx = this.absoluteIndex(this.cursor);
-    this.lines = EffectString.split(
-      EffectString.slice(flat, 0, idx) + text + EffectString.slice(flat, idx),
-      "\n",
-    );
-    if (!EffectString.includes(text, "\n")) {
+    this.lines = Str.split(Str.slice(flat, 0, idx) + text + Str.slice(flat, idx), "\n");
+    if (!Str.includes(text, "\n")) {
       this.cursor = { line: this.cursor.line, col: this.cursor.col + text.length };
     } else {
-      const parts = EffectString.split(text, "\n");
+      const parts = Str.split(text, "\n");
       this.cursor = {
         line: this.cursor.line + parts.length - 1,
         col: parts[parts.length - 1]!.length,

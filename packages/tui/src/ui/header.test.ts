@@ -4,16 +4,16 @@
 import { assert, it, vi } from "@effect/vitest";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import { headerCtxDouble, stubChromePort } from "../../test-support/doubles.ts";
-import {
-  Array as EffectArray,
-  Effect,
-  Record as EffectRecord,
-  String as EffectString,
-} from "effect";
+import { Array as Arr, Effect, Record as Rec, String as Str } from "effect";
 import { VERSION, type Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import type { ChromePort } from "../chrome/port.ts";
-import { HeaderRenderService, installHeader, resetScreenClearMemory } from "./header.ts";
+import {
+  HeaderRenderService,
+  installHeader,
+  resetScreenClearMemory,
+  HeaderRenderServiceLayer,
+} from "./header.ts";
 
 // Pixel parity: the header renders byte-identically through makeBorderedBox.
 // The header is deterministic (no Random draw, no tips panel), so the table
@@ -121,13 +121,13 @@ const EXPECTED: Record<string, string[]> = {
 // dependency bump does not break pixel parity. A version of a different length
 // changes the top-border padding, so restore each boxed row to its frozen width
 // by adding or removing trailing dashes before the closing corner.
-for (const [width, lines] of EffectRecord.toEntries(EXPECTED)) {
-  EXPECTED[width] = EffectArray.map(lines, (line) => {
-    if (!EffectString.includes(line, FROZEN_VERSION)) return line;
-    let next = EffectString.replaceAll(line, FROZEN_VERSION, `v${VERSION}`);
-    if (!EffectString.endsWith(next, "\u256e")) return next;
-    while (next.length < line.length) next = `${EffectString.slice(next, 0, -1)}\u2500\u256e`;
-    while (next.length > line.length) next = `${EffectString.slice(next, 0, -2)}\u256e`;
+for (const [width, lines] of Rec.toEntries(EXPECTED)) {
+  EXPECTED[width] = Arr.map(lines, (line) => {
+    if (!Str.includes(line, FROZEN_VERSION)) return line;
+    let next = Str.replaceAll(line, FROZEN_VERSION, `v${VERSION}`);
+    if (!Str.endsWith(next, "\u256e")) return next;
+    while (next.length < line.length) next = `${Str.slice(next, 0, -1)}\u2500\u256e`;
+    while (next.length > line.length) next = `${Str.slice(next, 0, -2)}\u256e`;
     return next;
   });
 }
@@ -138,7 +138,7 @@ for (const width of WIDTHS) {
       const svc = yield* HeaderRenderService;
       const rendered = yield* svc.render(width);
       assert.deepStrictEqual(rendered, EXPECTED[String(width)]);
-    }).pipe(Effect.provide(HeaderRenderService.layer(headerPort(plainTheme)))),
+    }).pipe(Effect.provide(HeaderRenderServiceLayer(headerPort(plainTheme)))),
   );
 }
 
@@ -149,16 +149,16 @@ it.effect("the header renders no fact other than its version", () =>
 
     // Act: render at 80.
     const lines = yield* svc.render(80);
-    const joined = EffectArray.join(lines, "\n");
+    const joined = Arr.join(lines, "\n");
 
     // Assert: none of the footer's facts appear, and the version does.
-    assert.ok(!EffectString.includes(joined, "anthropic"));
-    assert.ok(!EffectString.includes(joined, "claude-sonnet-4"));
-    assert.ok(!EffectString.includes(joined, "/projects/pi-mono"));
-    assert.ok(!EffectString.includes(joined, "thinking"));
-    assert.ok(!EffectString.includes(joined, "/scoped-models"));
-    assert.ok(EffectString.includes(joined, `Pi v${VERSION}`));
-  }).pipe(Effect.provide(HeaderRenderService.layer(headerPort(plainTheme)))),
+    assert.ok(!Str.includes(joined, "anthropic"));
+    assert.ok(!Str.includes(joined, "claude-sonnet-4"));
+    assert.ok(!Str.includes(joined, "/projects/pi-mono"));
+    assert.ok(!Str.includes(joined, "thinking"));
+    assert.ok(!Str.includes(joined, "/scoped-models"));
+    assert.ok(Str.includes(joined, `Pi v${VERSION}`));
+  }).pipe(Effect.provide(HeaderRenderServiceLayer(headerPort(plainTheme)))),
 );
 
 it.effect("the header renders from the port's theme", () => {
@@ -176,10 +176,10 @@ it.effect("the header renders from the port's theme", () => {
 
     // Assert: the title carries the port theme's bold marker; the footer's
     // model fact stays absent.
-    assert.ok(EffectString.includes(lines[8]!, "*Let's make some Pi(e)*"));
-    assert.ok(EffectString.includes(lines[0]!, "accent:"));
-    assert.ok(!EffectString.includes(EffectArray.join(lines, "\n"), "anthropic"));
-  }).pipe(Effect.provide(HeaderRenderService.layer(headerPort(markerTheme))));
+    assert.ok(Str.includes(lines[8]!, "*Let's make some Pi(e)*"));
+    assert.ok(Str.includes(lines[0]!, "accent:"));
+    assert.ok(!Str.includes(Arr.join(lines, "\n"), "anthropic"));
+  }).pipe(Effect.provide(HeaderRenderServiceLayer(headerPort(markerTheme))));
 });
 
 it.effect("the header box is 10 rows at every width at or above 24", () =>
@@ -190,20 +190,17 @@ it.effect("the header box is 10 rows at every width at or above 24", () =>
       if (width < 24) continue;
       const lines = yield* svc.render(width);
       assert.strictEqual(lines.length, 10, `width ${width}: row count`);
-      assert.ok(EffectString.startsWith(lines[0]!, "╭─"), `width ${width}: top border`);
+      assert.ok(Str.startsWith(lines[0]!, "╭─"), `width ${width}: top border`);
+      assert.ok(Str.includes(lines[0]!, `Pi v${VERSION}`), `width ${width}: version label`);
       assert.ok(
-        EffectString.includes(lines[0]!, `Pi v${VERSION}`),
-        `width ${width}: version label`,
-      );
-      assert.ok(
-        EffectString.startsWith(lines[lines.length - 1]!, "\u2570"),
+        Str.startsWith(lines[lines.length - 1]!, "\u2570"),
         `width ${width}: bottom border`,
       );
       for (const line of lines) {
         assert.strictEqual(visibleWidth(line), width, `width ${width}: line width`);
       }
     }
-  }).pipe(Effect.provide(HeaderRenderService.layer(headerPort(plainTheme)))),
+  }).pipe(Effect.provide(HeaderRenderServiceLayer(headerPort(plainTheme)))),
 );
 
 it.effect("the header is deterministic without a seed", () =>
@@ -212,7 +209,7 @@ it.effect("the header is deterministic without a seed", () =>
     const first = yield* svc.render(80);
     const second = yield* svc.render(80);
     assert.deepStrictEqual(first, second);
-  }).pipe(Effect.provide(HeaderRenderService.layer(headerPort(plainTheme)))),
+  }).pipe(Effect.provide(HeaderRenderServiceLayer(headerPort(plainTheme)))),
 );
 
 it("installHeader registers a closure component at mount and unregisters on cleanup", () => {

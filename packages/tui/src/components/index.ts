@@ -31,7 +31,7 @@ export {
   type BoxBorderLine,
   type BoxTopBorder,
 } from "../frame/box-frame.ts";
-export { VimRouter, type NavigationIntent } from "../vim/vim-router.ts";
+export { VimRouter, VimRouterLayer, type NavigationIntent } from "../vim/vim-router.ts";
 // Derived theme colors: mix concrete token colors when a component needs a
 // shade that is not a theme token.
 export { emphasize, isDark, mixThemeTokens, recede } from "../ui/theme-color.ts";

@@ -4,7 +4,11 @@
 import { assert, it } from "@effect/vitest";
 import { Effect } from "effect";
 import type { ThemeColor } from "@earendil-works/pi-coding-agent";
-import { EditorTintService, upsertBorderTintProvider } from "./editor-tint.ts";
+import {
+  EditorTintService,
+  upsertBorderTintProvider,
+  EditorTintServiceLayer,
+} from "./editor-tint.ts";
 
 // ---------------------------------------------------------------------------
 // EditorTintService (configure / getTint)
@@ -14,7 +18,7 @@ it.effect("returns undefined with no providers registered", () =>
   Effect.gen(function* () {
     const tint = yield* EditorTintService;
     assert.strictEqual(tint.getTint(), undefined);
-  }).pipe(Effect.provide(EditorTintService.layer)),
+  }).pipe(Effect.provide(EditorTintServiceLayer)),
 );
 
 it.effect("returns the registered provider's tint", () =>
@@ -22,7 +26,7 @@ it.effect("returns the registered provider's tint", () =>
     const tint = yield* EditorTintService;
     tint.configure((cur) => upsertBorderTintProvider(cur, { id: "a", getTint: () => "success" }));
     assert.strictEqual(tint.getTint(), "success");
-  }).pipe(Effect.provide(EditorTintService.layer)),
+  }).pipe(Effect.provide(EditorTintServiceLayer)),
 );
 
 it.effect("the last provider with a defined tint wins (later .configure overrides)", () =>
@@ -31,7 +35,7 @@ it.effect("the last provider with a defined tint wins (later .configure override
     tint.configure((cur) => upsertBorderTintProvider(cur, { id: "a", getTint: () => "success" }));
     tint.configure((cur) => upsertBorderTintProvider(cur, { id: "b", getTint: () => "error" }));
     assert.strictEqual(tint.getTint(), "error");
-  }).pipe(Effect.provide(EditorTintService.layer)),
+  }).pipe(Effect.provide(EditorTintServiceLayer)),
 );
 
 it.effect("providers whose tint is undefined fall through to earlier ones", () =>
@@ -45,7 +49,7 @@ it.effect("providers whose tint is undefined fall through to earlier ones", () =
     );
     // "pass" is last but undefined → falls through to "base"
     assert.strictEqual(tint.getTint(), "success");
-  }).pipe(Effect.provide(EditorTintService.layer)),
+  }).pipe(Effect.provide(EditorTintServiceLayer)),
 );
 
 it.effect("upserting the same id replaces it in place", () =>
@@ -54,7 +58,7 @@ it.effect("upserting the same id replaces it in place", () =>
     tint.configure((cur) => upsertBorderTintProvider(cur, { id: "x", getTint: () => "success" }));
     tint.configure((cur) => upsertBorderTintProvider(cur, { id: "x", getTint: () => "error" }));
     assert.strictEqual(tint.getTint(), "error");
-  }).pipe(Effect.provide(EditorTintService.layer)),
+  }).pipe(Effect.provide(EditorTintServiceLayer)),
 );
 
 it.effect("a provider's tint is read live on every getTint (dynamic)", () =>
@@ -67,5 +71,5 @@ it.effect("a provider's tint is read live on every getTint (dynamic)", () =>
     assert.strictEqual(tint.getTint(), "warning");
     current = undefined;
     assert.strictEqual(tint.getTint(), undefined);
-  }).pipe(Effect.provide(EditorTintService.layer)),
+  }).pipe(Effect.provide(EditorTintServiceLayer)),
 );

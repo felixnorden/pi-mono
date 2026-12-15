@@ -5,13 +5,13 @@ import { assert, beforeEach, it, vi } from "@effect/vitest";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
 /* oxlint-disable-next-line effecttsgo/node-builtin-import -- the test reads the tree outside the runtime graph */
 import { readFileSync } from "node:fs";
-import { Effect, Option, String as EffectString } from "effect";
+import { Effect, Option, String as Str } from "effect";
 import { footerCtxDouble, stubChromePort } from "../../test-support/doubles.ts";
 import { ActivityTracker } from "../activity.ts";
 import { GitStatus } from "../commands/git-status.ts";
 import { DEFAULT_CONFIG, type TuiConfig } from "../config.ts";
 import { invalidateUsageCache, type UsageTotals } from "../state.ts";
-import { FooterRenderService } from "../ui/footer.ts";
+import { FooterRenderService, FooterRenderServiceLayer } from "../ui/footer.ts";
 import type { ChromeFacts, ChromePort } from "./port.ts";
 import { makePlainChromeProvider } from "./port.ts";
 
@@ -61,10 +61,10 @@ it.effect("the footer renders from the port, not from module state", () => {
     const lines = yield* svc.render(80);
 
     // Assert: the line came from the port's getters, each read once.
-    assert.ok(EffectString.includes(lines[0]!, "/port/only"));
+    assert.ok(Str.includes(lines[0]!, "/port/only"));
     assert.strictEqual(cwd.mock.calls.length, 1);
     assert.strictEqual(usage.mock.calls.length, 1);
-  }).pipe(Effect.provide(FooterRenderService.layer(port)));
+  }).pipe(Effect.provide(FooterRenderServiceLayer(port)));
 });
 
 it.effect("the port is live: a changed getter changes the next render", () => {
@@ -81,9 +81,9 @@ it.effect("the port is live: a changed getter changes the next render", () => {
     const second = yield* svc.render(80);
 
     // Assert: nothing was captured at build time.
-    assert.ok(EffectString.includes(first[0]!, "/first/cwd"));
-    assert.ok(EffectString.includes(second[0]!, "/second/cwd"));
-  }).pipe(Effect.provide(FooterRenderService.layer(port)));
+    assert.ok(Str.includes(first[0]!, "/first/cwd"));
+    assert.ok(Str.includes(second[0]!, "/second/cwd"));
+  }).pipe(Effect.provide(FooterRenderServiceLayer(port)));
 });
 
 it("the plain provider resolves every fact from the pi context", () => {
@@ -157,27 +157,27 @@ it("the mount builds exactly one provider and hands it everywhere", () => {
 
   // Assert: one builder construction (D3/D11), and the plain selection gone.
   assert.strictEqual(
-    Option.match(EffectString.match(source, /makeChromePortBuilder\(/g), {
+    Option.match(Str.match(source, /makeChromePortBuilder\(/g), {
       onNone: () => 0,
       onSome: (matches) => matches.length,
     }),
     1,
   );
   assert.strictEqual(
-    Option.match(EffectString.match(source, /makePlainChromeProvider\(/g), {
+    Option.match(Str.match(source, /makePlainChromeProvider\(/g), {
       onNone: () => 0,
       onSome: (matches) => matches.length,
     }),
     0,
   );
   assert.strictEqual(
-    Option.match(EffectString.match(source, /buildChromePort\(/g), {
+    Option.match(Str.match(source, /buildChromePort\(/g), {
       onNone: () => 0,
       onSome: (matches) => matches.length,
     }),
     0,
   );
-  assert.ok(EffectString.includes(source, "installHeader(ctx, port)"));
-  assert.ok(EffectString.includes(source, "installFooter(ctx, port,"));
-  assert.ok(EffectString.includes(source, "resolveGlyphs(port.facts.config().icons.mode)"));
+  assert.ok(Str.includes(source, "installHeader(ctx, port)"));
+  assert.ok(Str.includes(source, "installFooter(ctx, port,"));
+  assert.ok(Str.includes(source, "resolveGlyphs(port.facts.config().icons.mode)"));
 });

@@ -5,7 +5,7 @@ import { assert, it } from "@effect/vitest";
 import { Deferred, Duration, Effect, Fiber, Option } from "effect";
 import { createTuiSessionHost } from "./layers.ts";
 import type { RuntimeEnv } from "./runtime.ts";
-import { RuntimeInfoService } from "./runtime-service.ts";
+import { RuntimeInfoService, RuntimeInfoServiceTestLayer } from "./runtime-service.ts";
 import type { FooterState } from "./state.ts";
 
 // ---------------------------------------------------------------------------
@@ -16,7 +16,7 @@ import type { FooterState } from "./state.ts";
 
 const serviceOver = (env: RuntimeEnv, getState: () => FooterState, getGeneration: () => number) =>
   Effect.service(RuntimeInfoService).pipe(
-    Effect.provide(RuntimeInfoService.layerTest(env, getState, getGeneration)),
+    Effect.provide(RuntimeInfoServiceTestLayer(env, getState, getGeneration)),
   );
 
 it.live("current() is empty before the first refresh and never awaits", () =>

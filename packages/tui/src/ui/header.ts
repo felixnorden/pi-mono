@@ -1,5 +1,5 @@
 import { VERSION, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
-import { Array as EffectArray, Context, Effect, Layer } from "effect";
+import { Array as Arr, Context, Effect, Layer } from "effect";
 import { makeBorderedBox } from "../components/bordered-box.ts";
 import { defineComponent, type DisposableComponent } from "../components/define-component.ts";
 import { renderLogo } from "./render-helpers.ts";
@@ -46,62 +46,58 @@ function clearVisibleScreenOnce(): void {
  * thinking level and cwd belong to the footer; the header declares only its
  * version fact, which `buildBoxFrame` omits when it cannot fit.
  *
- * Construction follows the house service pattern (preview.ts): the service
- * builds through a `Layer.effect` factory, its render is a named synchronous
- * total effect, and the closure component handed to pi runs the render effect
- * with `Effect.runSync` per invocation.
+ * Construction follows the house service pattern: `make` builds the service
+ * value for the synchronous mount seam, its layer wraps it for Effect context,
+ * its render is a named synchronous total effect, and the closure component
+ * handed to pi runs the render effect with `Effect.runSync` per invocation.
  */
 export class HeaderRenderService extends Context.Service<
   HeaderRenderService,
   { readonly render: (width: number) => Effect.Effect<readonly string[]> }
 >()("@ftrdotdev/pi-tui/ui/header/HeaderRenderService") {
-  static layer(port: ChromePort): Layer.Layer<HeaderRenderService> {
-    return Layer.effect(
-      HeaderRenderService,
-      Effect.gen(function* () {
-        // Keep the factory generator-shaped; the layer shape is plan 2's seam.
-        yield* Effect.void;
-        // Named synchronous total step: the centered brand body, rendered at
-        // `innerWidth` because the frame owns the two rail columns.
-        const renderBody = (theme: Theme, innerWidth: number) =>
-          Effect.sync(function () {
-            const paint = (s: string) => theme.fg("accent", s);
-            const bold = (s: string) => theme.bold(s);
-            return [
-              ...EffectArray.map(renderLogo(paint), (line) => center(line, innerWidth)),
-              center(bold("Let's make some Pi(e)"), innerWidth),
-            ];
-          });
+  /** The service value over the live chrome port; the layer wraps it for Effect context. */
+  static make(port: ChromePort): HeaderRenderService["Service"] {
+    // Named synchronous total step: the centered brand body, rendered at
+    // `innerWidth` because the frame owns the two rail columns.
+    const renderBody = (theme: Theme, innerWidth: number) =>
+      Effect.sync(function () {
+        const paint = (s: string) => theme.fg("accent", s);
+        const bold = (s: string) => theme.bold(s);
+        return [
+          ...Arr.map(renderLogo(paint), (line) => center(line, innerWidth)),
+          center(bold("Let's make some Pi(e)"), innerWidth),
+        ];
+      });
 
-        const render = Effect.fn("HeaderRenderService.render")(function* (width: number) {
-          const theme = port.facts.theme(); // per-render live read
-          const paint = (s: string) => theme.fg("accent", s);
+    const render = Effect.fn("HeaderRenderService.render")(function* (width: number) {
+      const theme = port.facts.theme(); // per-render live read
+      const paint = (s: string) => theme.fg("accent", s);
 
-          if (width < 24) return [paint(`Pi v${VERSION}`)]; // short-circuit
+      if (width < 24) return [paint(`Pi v${VERSION}`)]; // short-circuit
 
-          const innerWidth = width - 2;
-          const bodyLines = yield* renderBody(theme, innerWidth);
-          // The body component renders the precomputed centered lines;
-          // makeBorderedBox pads them into the frame rails.
-          const body = defineComponent({
-            render: () => bodyLines,
-            invalidate: () => {},
-          });
-          return makeBorderedBox(body, theme, {
-            label: `${paint("Pi")} v${VERSION}`,
-            paddingX: 0,
-          }).render(width);
-        });
+      const innerWidth = width - 2;
+      const bodyLines = yield* renderBody(theme, innerWidth);
+      // The body component renders the precomputed centered lines;
+      // makeBorderedBox pads them into the frame rails.
+      const body = defineComponent({
+        render: () => bodyLines,
+        invalidate: () => {},
+      });
+      return makeBorderedBox(body, theme, {
+        label: `${paint("Pi")} v${VERSION}`,
+        paddingX: 0,
+      }).render(width);
+    });
 
-        return HeaderRenderService.of({ render });
-      }),
-    );
+    return HeaderRenderService.of({ render });
   }
 }
+export const HeaderRenderServiceLayer = (port: ChromePort): Layer.Layer<HeaderRenderService> =>
+  Layer.sync(HeaderRenderService, () => HeaderRenderService.make(port));
 
 /**
  * Register the header widget with `ctx.ui.setHeader` and return a cleanup
- * that unregisters it. The mount factory builds the service layer
+ * that unregisters it. The mount factory builds the service value
  * synchronously at mount, disposes the previous mount on re-mount, and hands
  * pi a closure component whose `render` runs the service's render effect
  * synchronously.
@@ -116,13 +112,8 @@ export function installHeader(ctx: ExtensionContext, port: ChromePort): () => vo
     if (tui.mode === "regular") clearVisibleScreenOnce();
     // Re-mount: dispose the previous instance before building the new one.
     if (header?.dispose !== undefined) header.dispose();
-    // Build the service layer and run construction synchronously at mount.
-    const svc = Context.get(
-      Effect.runSync(
-        Effect.context<HeaderRenderService>().pipe(Effect.provide(HeaderRenderService.layer(port))),
-      ),
-      HeaderRenderService,
-    );
+    // Build the service value synchronously at mount.
+    const svc = HeaderRenderService.make(port);
     header = defineComponent({
       render: (width: number) => Effect.runSync(svc.render(width)), // only sync run at the seam
       invalidate: () => {},

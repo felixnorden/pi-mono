@@ -1,12 +1,13 @@
 import { assert, it } from "@effect/vitest";
 import {
   ActivityTracker,
+  TRACKER_EVENT_SOURCE,
   toTrackerEvent,
   type ActivityEvent,
   type TimeBreakdown,
   type TrackerEventSource,
 } from "./activity.ts";
-import { Array as EffectArray } from "effect";
+import { Array as Arr } from "effect";
 
 // ---------------------------------------------------------------------------
 // ActivityTracker — pure scripted-event activity state machine. Every event
@@ -132,7 +133,7 @@ it("keeps inference plus tool plus wait at or below total active time at every i
     }
     return partial.breakdown(now);
   };
-  const observed: TimeBreakdown[] = EffectArray.map([1500, 2000, 2700, 3200], at);
+  const observed: TimeBreakdown[] = Arr.map([1500, 2000, 2700, 3200], at);
 
   // Assert — buckets are mutually exclusive, so the sum never exceeds the
   // run's wall clock; the difference is the implicit overhead.
@@ -239,27 +240,29 @@ it("parity: waitingMs reports the open wait span and 0 when no prompt is open", 
 
 it("toTrackerEvent maps pi message roles and tool calls onto tracker descriptors", () => {
   // Assistant message_start opens an inference span.
-  assert.deepStrictEqual(toTrackerEvent({ kind: "message_start", role: "assistant", now: 1000 }), {
+  assert.deepStrictEqual(toTrackerEvent(TRACKER_EVENT_SOURCE.messageStart("assistant", 1000)), {
     type: "message_start",
     role: "assistant",
     now: 1000,
   });
   // toolResult message_end never maps to an assistant span.
   assert.strictEqual(
-    toTrackerEvent({ kind: "message_end", role: "toolResult", now: 2000 }),
+    toTrackerEvent(TRACKER_EVENT_SOURCE.messageEnd("toolResult", 2000)),
     undefined,
   );
   // User messages never map either.
-  assert.strictEqual(toTrackerEvent({ kind: "message_start", role: "user", now: 2000 }), undefined);
+  assert.strictEqual(toTrackerEvent(TRACKER_EVENT_SOURCE.messageStart("user", 2000)), undefined);
   // Tool executions carry their call id through.
-  assert.deepStrictEqual(
-    toTrackerEvent({ kind: "tool_execution_start", toolCallId: "call_1", now: 3000 }),
-    { type: "tool_start", callId: "call_1", now: 3000 },
-  );
-  assert.deepStrictEqual(
-    toTrackerEvent({ kind: "tool_execution_end", toolCallId: "call_1", now: 4000 }),
-    { type: "tool_end", callId: "call_1", now: 4000 },
-  );
+  assert.deepStrictEqual(toTrackerEvent(TRACKER_EVENT_SOURCE.toolExecutionStart("call_1", 3000)), {
+    type: "tool_start",
+    callId: "call_1",
+    now: 3000,
+  });
+  assert.deepStrictEqual(toTrackerEvent(TRACKER_EVENT_SOURCE.toolExecutionEnd("call_1", 4000)), {
+    type: "tool_end",
+    callId: "call_1",
+    now: 4000,
+  });
 });
 
 it("toTrackerEvent feeds the tracker a live inference/tool script", () => {
@@ -268,10 +271,10 @@ it("toTrackerEvent feeds the tracker a live inference/tool script", () => {
   const tracker = new ActivityTracker();
   tracker.handle({ type: "run_start", now: 1000 });
   const script: TrackerEventSource[] = [
-    { kind: "message_start", role: "assistant", now: 1000 },
-    { kind: "tool_execution_start", toolCallId: "call_1", now: 2000 },
-    { kind: "tool_execution_end", toolCallId: "call_1", now: 4000 },
-    { kind: "message_end", role: "assistant", now: 5000 },
+    TRACKER_EVENT_SOURCE.messageStart("assistant", 1000),
+    TRACKER_EVENT_SOURCE.toolExecutionStart("call_1", 2000),
+    TRACKER_EVENT_SOURCE.toolExecutionEnd("call_1", 4000),
+    TRACKER_EVENT_SOURCE.messageEnd("assistant", 5000),
   ];
   for (const event of script) {
     const mapped = toTrackerEvent(event);

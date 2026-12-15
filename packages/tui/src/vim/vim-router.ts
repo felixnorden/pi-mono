@@ -25,16 +25,16 @@ export type NavigationIntent = {
  * getter — the settings UI does this so its h/j/k/l stay unconditional.
  *
  * House service pattern (config.ts, header.ts): `Context.Service` class with
- * `static layer(...)` → `Layer`, and `static make(...)` → the service value where
- * a caller needs the value itself. Importable by tracker/inquiry — they already
- * depend on `effect` via the catalog.
+ * `VimRouterLayer(...)` → `Layer`, and `VimRouter.make(...)` → the service value
+ * where a caller needs the value itself. Importable by tracker/inquiry — they
+ * already depend on `effect` via the catalog.
  */
 export class VimRouter extends Context.Service<
   VimRouter,
   { readonly decodeNavigation: (data: string) => NavigationIntent | undefined }
 >()("@ftrdotdev/pi-tui/vim/vim-router/VimRouter") {
   /**
-   * The service value over one gate getter. `layer` wraps it for a context; a
+   * The service value over one gate getter. `VimRouterLayer` wraps it for a context; a
    * caller in promise-land, which needs the intent and not a graph, uses it
    * directly instead of building a layer to read one value out of it.
    */
@@ -50,13 +50,11 @@ export class VimRouter extends Context.Service<
       },
     });
   }
-
-  static layer(getVimEnabled: () => boolean): Layer.Layer<VimRouter> {
-    return Layer.succeed(VimRouter, VimRouter.make(getVimEnabled));
-  }
-
-  /** Test layer with a stub getter for the toggle (London school). */
-  static layerTest(getVimEnabled: () => boolean): Layer.Layer<VimRouter> {
-    return VimRouter.layer(getVimEnabled);
-  }
 }
+
+export const VimRouterLayer = (getVimEnabled: () => boolean): Layer.Layer<VimRouter> =>
+  Layer.succeed(VimRouter, VimRouter.make(getVimEnabled));
+
+/** Test layer with a stub getter for the toggle (London school). */
+export const VimRouterTestLayer = (getVimEnabled: () => boolean): Layer.Layer<VimRouter> =>
+  VimRouterLayer(getVimEnabled);

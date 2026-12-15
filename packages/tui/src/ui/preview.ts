@@ -16,7 +16,7 @@
  * and byte slicing/base64 encoding uses the standard `Uint8Array`/`TextEncoder`
  * /`btoa` Web APIs. The
  * only platform primitive without an Effect service — the home directory used
- * for `~` expansion — is injected into {@link PreviewService.layer} and bound
+ * for `~` expansion — is injected into {@link PreviewServiceLayer} and bound
  * at the entry point (src/index.ts). The registrations run the pipeline
  * through the effect context captured there.
  */
@@ -29,8 +29,8 @@ import {
   Path,
   FileSystem,
   PlatformError,
-  Record as EffectRecord,
-  String as EffectString,
+  Record as Rec,
+  String as Str,
 } from "effect";
 import type { Component } from "@earendil-works/pi-tui";
 import type { ExtensionAPI, Theme } from "@earendil-works/pi-coding-agent";
@@ -51,7 +51,7 @@ import {
 import { makeBorderedBox } from "../components/bordered-box.ts";
 import { isNonEmptyString } from "../utils.ts";
 import { obj, str, type Static } from "@earendil-works/pi-schema";
-import { Array as EffectArray } from "effect";
+import { Array as Arr } from "effect";
 
 export const MAX_BYTES = 50 * 1024; // 50KB, matching the built-in read limits
 export const MAX_LINES = 2000;
@@ -83,9 +83,9 @@ const IMAGE_MIME_BY_EXT: Readonly<Record<string, string>> = {
  * case-insensitive.
  */
 export function mimeFromPath(path: string): string | undefined {
-  const lower = EffectString.toLowerCase(path);
-  for (const [ext, mime] of EffectRecord.toEntries(IMAGE_MIME_BY_EXT)) {
-    if (EffectString.endsWith(lower, ext)) return mime;
+  const lower = Str.toLowerCase(path);
+  for (const [ext, mime] of Rec.toEntries(IMAGE_MIME_BY_EXT)) {
+    if (Str.endsWith(lower, ext)) return mime;
   }
   return undefined;
 }
@@ -207,9 +207,9 @@ export function capContent(
   const buf = new TextEncoder().encode(raw);
   const truncatedBytes = buf.length > maxBytes;
   let content = truncatedBytes ? new TextDecoder().decode(sliceUtf8(buf, maxBytes)) : raw;
-  const lines = EffectString.split(content, "\n");
+  const lines = Str.split(content, "\n");
   const truncatedLines = lines.length > maxLines;
-  if (truncatedLines) content = EffectArray.join(lines.slice(0, maxLines), "\n");
+  if (truncatedLines) content = Arr.join(lines.slice(0, maxLines), "\n");
   return { content, truncated: truncatedBytes || truncatedLines };
 }
 
@@ -266,129 +266,126 @@ export class PreviewService extends Context.Service<
     ) => Effect.Effect<string, PlatformError.BadArgument>;
     readonly read: (absPath: string) => Effect.Effect<PreviewData, PreviewReadError>;
   }
->()("@ftrdotdev/pi-tui/ui/preview/PreviewService") {
-  /**
-   * @param homedir - provider for the user's home directory (`~` expansion).
-   *   Effect has no home-directory service, so the platform implementation is
-   *   bound at the entry point.
-   */
-  static layer(
-    homedir: () => string,
-    maxBytes: number = MAX_BYTES,
-    maxLines: number = MAX_LINES,
-    _collapsedLines: number = COLLAPSED_LINES,
-  ): Layer.Layer<PreviewService, never, FileSystem.FileSystem | Path.Path> {
-    return Layer.effect(
-      PreviewService,
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
+>()("@ftrdotdev/pi-tui/ui/preview/PreviewService") {}
+/**
+ * @param homedir - provider for the user's home directory (`~` expansion).
+ *   Effect has no home-directory service, so the platform implementation is
+ *   bound at the entry point.
+ */
+export const PreviewServiceLayer = (
+  homedir: () => string,
+  maxBytes: number = MAX_BYTES,
+  maxLines: number = MAX_LINES,
+  _collapsedLines: number = COLLAPSED_LINES,
+): Layer.Layer<PreviewService, never, FileSystem.FileSystem | Path.Path> =>
+  Layer.effect(
+    PreviewService,
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
 
-        /**
-         * Resolve a file reference the same way pi's built-in tools do:
-         * - strips a leading `@` (the @-autocomplete inserts `@path` or `@"path with spaces"`)
-         * - expands `~` to the home directory
-         * - handles `file://` URLs
-         * - resolves relative paths against cwd
-         */
-        const resolveFileRef = Effect.fn("PreviewService.resolveFileRef")(function* (
-          raw: string,
-          cwd: string,
-        ): Effect.fn.Return<string, PlatformError.BadArgument> {
-          let ref = EffectString.trim(raw);
-          if (EffectString.startsWith(ref, "@")) ref = EffectString.slice(ref, 1);
-          if (
-            ref.length >= 2 &&
-            ((EffectString.startsWith(ref, '"') && EffectString.endsWith(ref, '"')) ||
-              (EffectString.startsWith(ref, "'") && EffectString.endsWith(ref, "'")))
-          ) {
-            ref = EffectString.slice(ref, 1, -1);
-          }
-          if (ref === "~") return homedir();
-          if (EffectString.startsWith(ref, "~/"))
-            return path.join(homedir(), EffectString.slice(ref, 2));
-          if (EffectString.startsWith(ref, "file://")) {
-            const url = yield* Effect.try({
-              try: () => new URL(ref),
-              catch: () =>
-                new PlatformError.BadArgument({
-                  module: "Path",
-                  method: "fromFileUrl",
-                  description: `invalid file URL: ${ref}`,
-                }),
-            });
-            return yield* path.fromFileUrl(url);
-          }
-          return path.isAbsolute(ref) ? ref : path.resolve(cwd, ref);
-        });
+      /**
+       * Resolve a file reference the same way pi's built-in tools do:
+       * - strips a leading `@` (the @-autocomplete inserts `@path` or `@"path with spaces"`)
+       * - expands `~` to the home directory
+       * - handles `file://` URLs
+       * - resolves relative paths against cwd
+       */
+      const resolveFileRef = Effect.fn("PreviewService.resolveFileRef")(function* (
+        raw: string,
+        cwd: string,
+      ): Effect.fn.Return<string, PlatformError.BadArgument> {
+        let ref = Str.trim(raw);
+        if (Str.startsWith(ref, "@")) ref = Str.slice(ref, 1);
+        if (
+          ref.length >= 2 &&
+          ((Str.startsWith(ref, '"') && Str.endsWith(ref, '"')) ||
+            (Str.startsWith(ref, "'") && Str.endsWith(ref, "'")))
+        ) {
+          ref = Str.slice(ref, 1, -1);
+        }
+        if (ref === "~") return homedir();
+        if (Str.startsWith(ref, "~/")) return path.join(homedir(), Str.slice(ref, 2));
+        if (Str.startsWith(ref, "file://")) {
+          const url = yield* Effect.try({
+            try: () => new URL(ref),
+            catch: () =>
+              new PlatformError.BadArgument({
+                module: "Path",
+                method: "fromFileUrl",
+                description: `invalid file URL: ${ref}`,
+              }),
+          });
+          return yield* path.fromFileUrl(url);
+        }
+        return path.isAbsolute(ref) ? ref : path.resolve(cwd, ref);
+      });
 
-        const read = Effect.fn("PreviewService.read")(function* (
-          absPath: string,
-        ): Effect.fn.Return<PreviewData, PreviewReadError> {
-          const mime = mimeFromPath(absPath);
-          if (isNonEmptyString(mime)) {
-            // Image: read raw bytes (no string decoding, no byte/line capping), then
-            // base64-encode and dimension-detect for pi-tui's Image component. The
-            // base64 only lives in `details` for TUI rendering — it never reaches the
-            // model, which sees the same one-line confirmation stub.
-            const bytes = yield* fs
-              .readFile(absPath)
-              .pipe(
-                Effect.catch((err: PlatformError.PlatformError) =>
-                  PreviewReadError.make({ path: absPath, message: err.message }),
-                ),
-              );
-            const base64 = bytesToBase64(bytes);
-            // AVIF/HEIC sizes come from the ISO-BMFF `ispe` box (pi-tui has no
-            // AVIF parser); every other supported format is sized from base64.
-            const dimensions =
-              mime === "image/avif"
-                ? (getAvifDimensions(bytes) ?? undefined)
-                : (getImageDimensions(base64, mime) ?? undefined);
-            return {
-              kind: "image",
-              path: absPath,
-              mimeType: mime,
-              base64,
-              ...(dimensions === undefined ? {} : { dimensions }),
-              truncated: false,
-            };
-          }
-          const raw = yield* fs
-            .readFileString(absPath)
+      const read = Effect.fn("PreviewService.read")(function* (
+        absPath: string,
+      ): Effect.fn.Return<PreviewData, PreviewReadError> {
+        const mime = mimeFromPath(absPath);
+        if (isNonEmptyString(mime)) {
+          // Image: read raw bytes (no string decoding, no byte/line capping), then
+          // base64-encode and dimension-detect for pi-tui's Image component. The
+          // base64 only lives in `details` for TUI rendering — it never reaches the
+          // model, which sees the same one-line confirmation stub.
+          const bytes = yield* fs
+            .readFile(absPath)
             .pipe(
               Effect.catch((err: PlatformError.PlatformError) =>
                 PreviewReadError.make({ path: absPath, message: err.message }),
               ),
             );
-          const { content, truncated } = capContent(raw, maxBytes, maxLines);
-          const lang = getLanguageFromPath(absPath);
+          const base64 = bytesToBase64(bytes);
+          // AVIF/HEIC sizes come from the ISO-BMFF `ispe` box (pi-tui has no
+          // AVIF parser); every other supported format is sized from base64.
+          const dimensions =
+            mime === "image/avif"
+              ? (getAvifDimensions(bytes) ?? undefined)
+              : (getImageDimensions(base64, mime) ?? undefined);
           return {
-            kind: "text",
+            kind: "image",
             path: absPath,
-            content,
-            ...(lang === undefined ? {} : { lang }),
-            truncated,
+            mimeType: mime,
+            base64,
+            ...(dimensions === undefined ? {} : { dimensions }),
+            truncated: false,
           };
-        });
+        }
+        const raw = yield* fs
+          .readFileString(absPath)
+          .pipe(
+            Effect.catch((err: PlatformError.PlatformError) =>
+              PreviewReadError.make({ path: absPath, message: err.message }),
+            ),
+          );
+        const { content, truncated } = capContent(raw, maxBytes, maxLines);
+        const lang = getLanguageFromPath(absPath);
+        return {
+          kind: "text",
+          path: absPath,
+          content,
+          ...(lang === undefined ? {} : { lang }),
+          truncated,
+        };
+      });
 
-        return PreviewService.of({ resolveFileRef, read });
-      }),
-    );
-  }
+      return PreviewService.of({ resolveFileRef, read });
+    }),
+  );
 
-  static readonly layerTest = (
-    fileSystem: Partial<FileSystem.FileSystem>,
-    homedir: () => string,
-    maxBytes: number = MAX_BYTES,
-    maxLines: number = MAX_LINES,
-    collapsedLines: number = COLLAPSED_LINES,
-  ): Layer.Layer<PreviewService> =>
-    PreviewService.layer(homedir, maxBytes, maxLines, collapsedLines).pipe(
-      Layer.provide(FileSystem.layerNoop(fileSystem)),
-      Layer.provide(Path.layer),
-    );
-}
+export const PreviewServiceTestLayer = (
+  fileSystem: Partial<FileSystem.FileSystem>,
+  homedir: () => string,
+  maxBytes: number = MAX_BYTES,
+  maxLines: number = MAX_LINES,
+  collapsedLines: number = COLLAPSED_LINES,
+): Layer.Layer<PreviewService> =>
+  PreviewServiceLayer(homedir, maxBytes, maxLines, collapsedLines).pipe(
+    Layer.provide(FileSystem.layerNoop(fileSystem)),
+    Layer.provide(Path.layer),
+  );
 
 /**
  * Shared body renderer.
@@ -421,8 +418,8 @@ export function renderBodyComponent(
   if (isMarkdown) {
     const content = expanded
       ? data.content
-      : EffectArray.join(EffectString.split(data.content, "\n").slice(0, collapsedLines), "\n");
-    const lines = EffectString.split(data.content, "\n");
+      : Arr.join(Str.split(data.content, "\n").slice(0, collapsedLines), "\n");
+    const lines = Str.split(data.content, "\n");
     const note =
       expanded && data.truncated
         ? "\n... (truncated preview)"
@@ -434,13 +431,13 @@ export function renderBodyComponent(
 
   const lines = isNonEmptyString(data.lang)
     ? highlightCode(data.content, data.lang)
-    : EffectString.split(data.content, "\n");
+    : Str.split(data.content, "\n");
   const max = expanded ? lines.length : Math.min(collapsedLines, lines.length);
   const out = lines.slice(0, max);
   if (max < lines.length || data.truncated) {
     out.push(theme.fg("muted", `... (${lines.length - max} lines shown, expand to view all)`));
   }
-  return new Text(`\n${EffectArray.join(out, "\n")}`, 0, 0);
+  return new Text(`\n${Arr.join(out, "\n")}`, 0, 0);
 }
 
 /**
@@ -636,7 +633,7 @@ export function registerPreview(
     description:
       "Display a file in the chat for the user to read (TUI only, not sent to the model).",
     handler: async (args, ctx) => {
-      const path = EffectString.trim(args);
+      const path = Str.trim(args);
       if (path === "") {
         ctx.ui.notify("usage: /preview <path>", "warning");
         return;

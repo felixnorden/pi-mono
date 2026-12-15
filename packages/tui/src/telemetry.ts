@@ -9,7 +9,7 @@ import type {
   TurnStartEvent,
   Theme,
 } from "@earendil-works/pi-coding-agent";
-import { Array as EffectArray, Context, Layer } from "effect";
+import { Array as Arr, Context, Layer } from "effect";
 import type { IconMode, TelemetryConfig } from "./config.ts";
 import type { IconGlyphs } from "./icons.ts";
 import { resolveGlyphs } from "./icons.ts";
@@ -211,7 +211,7 @@ export class TurnTelemetryTracker {
       totalTokens += message.usage.totalTokens;
       costUsd += message.usage.cost.total;
     }
-    if (!EffectArray.every([inputTokens, outputTokens, totalTokens, costUsd], Number.isFinite)) {
+    if (!Arr.every([inputTokens, outputTokens, totalTokens, costUsd], Number.isFinite)) {
       throw new Error("Invalid assistant usage in turn telemetry");
     }
 
@@ -243,13 +243,13 @@ export class TurnTelemetryTracker {
     this.agentTurns = [];
     if (startMs === null || turns.length === 0) return;
 
-    const outputTokens = EffectArray.reduce(turns, 0, (sum, turn) => sum + turn.outputTokens);
-    const inputTokens = EffectArray.reduce(turns, 0, (sum, turn) => sum + turn.inputTokens);
-    const totalTokens = EffectArray.reduce(turns, 0, (sum, turn) => sum + turn.totalTokens);
-    const costUsd = EffectArray.reduce(turns, 0, (sum, turn) => sum + turn.costUsd);
-    const stallMs = EffectArray.reduce(turns, 0, (sum, turn) => sum + turn.stallMs);
-    const stallCount = EffectArray.reduce(turns, 0, (sum, turn) => sum + turn.stallCount);
-    const generationMs = EffectArray.reduce(turns, 0, (sum, turn) => sum + turn.generationMs);
+    const outputTokens = Arr.reduce(turns, 0, (sum, turn) => sum + turn.outputTokens);
+    const inputTokens = Arr.reduce(turns, 0, (sum, turn) => sum + turn.inputTokens);
+    const totalTokens = Arr.reduce(turns, 0, (sum, turn) => sum + turn.totalTokens);
+    const costUsd = Arr.reduce(turns, 0, (sum, turn) => sum + turn.costUsd);
+    const stallMs = Arr.reduce(turns, 0, (sum, turn) => sum + turn.stallMs);
+    const stallCount = Arr.reduce(turns, 0, (sum, turn) => sum + turn.stallCount);
+    const generationMs = Arr.reduce(turns, 0, (sum, turn) => sum + turn.generationMs);
     const measurementMs = outputTokens > 0 && generationMs > 0 ? generationMs : null;
     const tps = measurementMs === null ? null : round(outputTokens / (measurementMs / 1000), 1);
     const validRate = costUsd > 0 && totalTokens > 0;
@@ -352,9 +352,7 @@ export function planNotify(
 ): readonly Decision[] {
   const cap = narrowCap(width);
   return fitSurface(
-    EffectArray.filter(DECLARATIONS.notify, (declaration) =>
-      notifyFactEnabled(declaration.fact, config),
-    ),
+    Arr.filter(DECLARATIONS.notify, (declaration) => notifyFactEnabled(declaration.fact, config)),
     notifyParts(telemetry, theme, config, glyphs),
     width,
     {
@@ -392,18 +390,18 @@ export class TurnTelemetryService extends Context.Service<
     /** Session boundary: drop the open turn and the agent window (D6). */
     readonly reset: () => void;
   }
->()("@ftrdotdev/pi-tui/telemetry/TurnTelemetryService") {
-  static layer(now: () => number = () => performance.now()): Layer.Layer<TurnTelemetryService> {
-    return Layer.sync(TurnTelemetryService, () => {
-      let tracker = new TurnTelemetryTracker(now);
-      return TurnTelemetryService.of({
-        handle: (event) => tracker.handle(event),
-        reset: () => {
-          tracker = new TurnTelemetryTracker(now);
-        },
-      });
+>()("@ftrdotdev/pi-tui/telemetry/TurnTelemetryService") {}
+export const TurnTelemetryServiceLayer = (
+  now: () => number = () => performance.now(),
+): Layer.Layer<TurnTelemetryService> =>
+  Layer.sync(TurnTelemetryService, () => {
+    let tracker = new TurnTelemetryTracker(now);
+    return TurnTelemetryService.of({
+      handle: (event) => tracker.handle(event),
+      reset: () => {
+        tracker = new TurnTelemetryTracker(now);
+      },
     });
-  }
+  });
 
-  static readonly layerTest = (now?: () => number) => TurnTelemetryService.layer(now);
-}
+export const TurnTelemetryServiceTestLayer = (now?: () => number) => TurnTelemetryServiceLayer(now);

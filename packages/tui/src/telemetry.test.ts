@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Array as EffectArray, String as EffectString } from "effect";
+import { Array as Arr, String as Str } from "effect";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import { stubChromePort } from "../test-support/doubles.ts";
 import type { TelemetryConfig } from "./config.ts";
@@ -69,13 +69,13 @@ it("the default notify line keeps three fields and omits duration, tokens and co
   const line = notify(defaultNotifyConfig, 80);
 
   // Assert: exactly the three turn fields, in declaration order.
-  assert.deepStrictEqual(EffectString.split(line, " | "), [
+  assert.deepStrictEqual(Str.split(line, " | "), [
     "» TPS 42.3 tok/s",
     "◷ TTFT 0.4s",
     "⊘ stall 2x / 3.1s",
   ]);
-  assert.ok(!EffectString.includes(line, "$"));
-  assert.ok(!EffectString.includes(line, "↑"));
+  assert.ok(!Str.includes(line, "$"));
+  assert.ok(!Str.includes(line, "↑"));
 });
 
 it("the notify line degrades by priority at narrow widths", () => {
@@ -83,9 +83,9 @@ it("the notify line degrades by priority at narrow widths", () => {
   const line = notify(defaultNotifyConfig, 22);
 
   // Assert: TPS survives, TTFT and the stall chip yield, and the line fits.
-  assert.ok(EffectString.includes(line, "TPS"));
-  assert.ok(!EffectString.includes(line, "TTFT"));
-  assert.ok(!EffectString.includes(line, "stall"));
+  assert.ok(Str.includes(line, "TPS"));
+  assert.ok(!Str.includes(line, "TTFT"));
+  assert.ok(!Str.includes(line, "stall"));
   assert.ok(line.length <= 22);
 });
 
@@ -95,7 +95,7 @@ it("the declared ceiling is the default set, not a cap on configuration", () => 
   const defaultDecisions = planNotify(telemetry, defaultNotifyConfig, 120, glyphs, theme);
   const allOnDecisions = planNotify(telemetry, allOnNotifyConfig, 120, glyphs, theme);
   const kept = (decisions: readonly { action: string }[]) =>
-    EffectArray.filter(decisions, (decision) => decision.action !== "drop").length;
+    Arr.filter(decisions, (decision) => decision.action !== "drop").length;
 
   // Assert: the default set is the ceiling; a user-enabled extra still shows.
   assert.strictEqual(kept(defaultDecisions), 3);
@@ -115,7 +115,7 @@ it("styles the notify separators with the theme's dim token", () => {
   });
 
   // Assert: the field separators carry the dim token.
-  assert.ok(EffectString.includes(line, "dim: | "));
+  assert.ok(Str.includes(line, "dim: | "));
 });
 
 it("the notify width comes from the provider, not from the compositor", () => {
@@ -128,7 +128,7 @@ it("the notify width comes from the provider, not from the compositor", () => {
 
   // Assert: the stub's width bounds the line and fewer fields survive.
   assert.ok(narrow.length <= 24);
-  assert.ok(EffectString.split(narrow, " | ").length < EffectString.split(wide, " | ").length);
+  assert.ok(Str.split(narrow, " | ").length < Str.split(wide, " | ").length);
 });
 
 it("the notify table is frozen at 30/80/120 and encodes the default three fields", () => {
@@ -136,7 +136,7 @@ it("the notify table is frozen at 30/80/120 and encodes the default three fields
   for (const width of [30, 80, 120] as const) {
     assert.strictEqual(notify(defaultNotifyConfig, width), NOTIFY_EXPECTED[width]);
   }
-  assert.strictEqual(EffectString.split(NOTIFY_EXPECTED[80]!, " | ").length, 3);
+  assert.strictEqual(Str.split(NOTIFY_EXPECTED[80]!, " | ").length, 3);
 });
 
 it("the notify line is suppressed when its surface switch is off", () => {

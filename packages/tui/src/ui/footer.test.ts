@@ -4,7 +4,7 @@
 import { afterEach, assert, beforeEach, it, vi } from "@effect/vitest";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import { footerCtxDouble, stubChromePort } from "../../test-support/doubles.ts";
-import { Array as EffectArray, Effect, String as EffectString, Option } from "effect";
+import { Array as Arr, Effect, String as Str, Option } from "effect";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { GitStatus } from "../commands/git-status.ts";
 import type { TuiConfig } from "../config.ts";
@@ -18,6 +18,7 @@ import {
   planFooterLine1,
   planFooterLine2,
   type FooterHooks,
+  FooterRenderServiceLayer,
 } from "./footer.ts";
 import { composeLine } from "../chrome/budget.ts";
 import { makePlainChromeProvider, type ChromeFacts, type ChromePort } from "../chrome/port.ts";
@@ -265,8 +266,8 @@ const FOOTER_EXPECTED: Record<string, string[]> = {
 
 it("the footer renders identical lines across repeated runs under the deterministic fixture", () => {
   const { component } = runMount();
-  const first = EffectArray.map(WIDTHS, (w) => component.render(w));
-  const mirror = EffectArray.map(WIDTHS, (w) => component.render(w));
+  const first = Arr.map(WIDTHS, (w) => component.render(w));
+  const mirror = Arr.map(WIDTHS, (w) => component.render(w));
   assert.deepStrictEqual(mirror, first);
 });
 
@@ -357,8 +358,8 @@ const svcCtx = footerCtxDouble({
   ui: { theme: plainTheme },
 });
 
-const footerLayer = (getConfigOverride: () => TuiConfig = getConfig) =>
-  FooterRenderService.layer(portFor({ config: getConfigOverride }));
+const FooterRenderServiceTestLayer = (getConfigOverride: () => TuiConfig = getConfig) =>
+  FooterRenderServiceLayer(portFor({ config: getConfigOverride }));
 
 /** The plain provider over the service fixture context. */
 const portFor = (
@@ -423,11 +424,11 @@ it.effect("the footer never renders work-state words", () => {
     const line1 = (yield* svc.render(80))[0]!;
 
     // Assert: work state is pi's editor indicator, not a footer word.
-    assert.ok(!EffectString.includes(line1, "working"));
-    assert.ok(!EffectString.includes(line1, "waiting"));
-    assert.ok(!EffectString.includes(line1, "done"));
-    assert.ok(EffectString.includes(line1, "2s"));
-  }).pipe(Effect.provide(FooterRenderService.layer(portFor({ state: () => liveState }))));
+    assert.ok(!Str.includes(line1, "working"));
+    assert.ok(!Str.includes(line1, "waiting"));
+    assert.ok(!Str.includes(line1, "done"));
+    assert.ok(Str.includes(line1, "2s"));
+  }).pipe(Effect.provide(FooterRenderServiceLayer(portFor({ state: () => liveState }))));
 });
 
 it("the footer drops the cache-hit chip and keeps token totals and cost", () => {
@@ -450,11 +451,9 @@ it("line 2 is fitted by declared priority, not by a tail truncation", () => {
 
   // Assert: the token total (priority 8) survives, cost (7) yields in order.
   const token = Option.getOrUndefined(
-    EffectArray.findFirst(decisions, (entry) => entry.id === "tokenCounts"),
+    Arr.findFirst(decisions, (entry) => entry.id === "tokenCounts"),
   );
-  const cost = Option.getOrUndefined(
-    EffectArray.findFirst(decisions, (entry) => entry.id === "cost"),
-  );
+  const cost = Option.getOrUndefined(Arr.findFirst(decisions, (entry) => entry.id === "cost"));
   assert.ok(token);
   assert.ok(cost);
   assert.ok(token.action === "keep" || token.action === "truncate");
@@ -475,15 +474,13 @@ it("keeps the context ratio at 30 columns before any tokens are counted", () => 
 
     // Act: plan line 1 at the narrow width.
     const context = Option.getOrUndefined(
-      EffectArray.findFirst(planFooterLine1(port, 30), (entry) => entry.id === "contextOccupancy"),
+      Arr.findFirst(planFooterLine1(port, 30), (entry) => entry.id === "contextOccupancy"),
     );
 
     // Assert: the highest-priority fact is kept, not dropped by its floor.
     assert.ok(context, `${tokens}: missing context decision`);
     assert.notStrictEqual(context.action, "drop", `${tokens}: context dropped`);
-    assert.ok(
-      EffectString.includes(composeLine([context], 30), tokens === null ? "—/200k" : "0/200k"),
-    );
+    assert.ok(Str.includes(composeLine([context], 30), tokens === null ? "—/200k" : "0/200k"));
   }
 });
 
@@ -500,13 +497,13 @@ it("keeps every non-off thinking level, including low and max", () => {
 
     // Act: plan line 2 at the frozen 80-column width.
     const thinking = Option.getOrUndefined(
-      EffectArray.findFirst(planFooterLine2(port, 80), (entry) => entry.id === "thinking"),
+      Arr.findFirst(planFooterLine2(port, 80), (entry) => entry.id === "thinking"),
     );
 
     // Assert: the label is present, not dropped below its floor.
     assert.ok(thinking, `${effort}: missing thinking decision`);
     assert.notStrictEqual(thinking.action, "drop", `${effort}: dropped`);
-    assert.ok(EffectString.includes(thinking.text, effort), `${effort}: missing label`);
+    assert.ok(Str.includes(thinking.text, effort), `${effort}: missing label`);
   }
 });
 
@@ -528,10 +525,10 @@ it.effect("styles the line-2 separators with the theme's dim token", () => {
 
     // Assert: the stats pipe and both dots (model identity and the thinking
     // separator) are painted dim by the service wiring.
-    assert.ok(EffectString.includes(line, "↑"));
+    assert.ok(Str.includes(line, "↑"));
     assert.ok(dims.includes(" | "));
-    assert.ok(EffectArray.filter(dims, (text) => text === " · ").length >= 2);
-  }).pipe(Effect.provide(FooterRenderService.layer(themedPort(spyTheme))));
+    assert.ok(Arr.filter(dims, (text) => text === " · ").length >= 2);
+  }).pipe(Effect.provide(FooterRenderServiceLayer(themedPort(spyTheme))));
 });
 
 it.effect(
@@ -543,7 +540,7 @@ it.effect(
         const rendered = yield* svc.render(w);
         assert.deepStrictEqual(rendered, FOOTER_EXPECTED[String(w)]);
       }
-    }).pipe(Effect.provide(footerLayer())),
+    }).pipe(Effect.provide(FooterRenderServiceTestLayer())),
 );
 
 it.effect("FooterRenderService.render returns a single empty line for non-positive widths", () =>
@@ -553,7 +550,7 @@ it.effect("FooterRenderService.render returns a single empty line for non-positi
     assert.deepStrictEqual(zero, [""]);
     const negative = yield* svc.render(-1);
     assert.deepStrictEqual(negative, [""]);
-  }).pipe(Effect.provide(footerLayer())),
+  }).pipe(Effect.provide(FooterRenderServiceTestLayer())),
 );
 
 it.effect("FooterRenderService.render re-invokes the live getters on every run", () => {
@@ -562,16 +559,16 @@ it.effect("FooterRenderService.render re-invokes the live getters on every run",
     const svc = yield* FooterRenderService;
 
     const withContext = yield* svc.render(80);
-    assert.ok(EffectString.includes(withContext[0]!, "100k/200k"));
+    assert.ok(Str.includes(withContext[0]!, "100k/200k"));
 
     liveConfig = {
       ...config,
       footerSegments: { ...config.footerSegments, context: false },
     };
     const withoutContext = yield* svc.render(80);
-    assert.ok(!EffectString.includes(withoutContext[0]!, "100k/200k"));
-    assert.ok(EffectString.includes(withoutContext[0]!, "feature/refactor"));
-  }).pipe(Effect.provide(footerLayer(() => liveConfig)));
+    assert.ok(!Str.includes(withoutContext[0]!, "100k/200k"));
+    assert.ok(Str.includes(withoutContext[0]!, "feature/refactor"));
+  }).pipe(Effect.provide(FooterRenderServiceTestLayer(() => liveConfig)));
 });
 
 // ---------------------------------------------------------------------------
@@ -721,20 +718,20 @@ it.effect("the split yields before the total on narrow widths", () => {
     const wide = (yield* packSvc.render(40))[0]!;
 
     // Narrow: the split (priority 6) drops, the total (priority 12) survives.
-    assert.ok(EffectString.includes(narrow, "▶"));
-    assert.ok(!EffectString.includes(narrow, "✻"));
-    assert.ok(!EffectString.includes(narrow, "⚙"));
+    assert.ok(Str.includes(narrow, "▶"));
+    assert.ok(!Str.includes(narrow, "✻"));
+    assert.ok(!Str.includes(narrow, "⚙"));
     // Wide: both parts render.
-    assert.ok(EffectString.includes(wide, "▶"));
-    assert.ok(EffectString.includes(wide, "✻"));
-    assert.ok(EffectString.includes(wide, "⚙"));
+    assert.ok(Str.includes(wide, "▶"));
+    assert.ok(Str.includes(wide, "✻"));
+    assert.ok(Str.includes(wide, "⚙"));
     // The renderer must read the faked system Date and leave it alone; the
     // `Clock` service would read the real time this test never fakes.
     // oxlint-disable-next-line effecttsgo/global-date-in-effect -- the test fakes `Date` and asserts the render leaves it alone
     assert.strictEqual(Date.now(), base);
   }).pipe(
     Effect.provide(
-      FooterRenderService.layer(portFor({ state: () => liveState, config: () => bareConfig })),
+      FooterRenderServiceLayer(portFor({ state: () => liveState, config: () => bareConfig })),
     ),
   );
 });

@@ -1,5 +1,5 @@
 import { textFrom } from "@ftrdotdev/pi-test-kit";
-import { Array as EffectArray, Arbitrary, Schema } from "effect";
+import { Array as Arr, Arbitrary, Number as Num, Schema } from "effect";
 import { TuiConfig } from "../src/config.ts";
 
 /**
@@ -58,7 +58,7 @@ export const segmentPlanArbitrary = Arbitrary.map(
     { minLength: 0, maxLength: 8 },
   ),
   // Unique priorities are a total order, whichever way the row array is ordered.
-  (rows) => EffectArray.map(rows, (row, i) => ({ ...row, priority: i + 1 })),
+  (rows) => Arr.map(rows, (row, i) => ({ ...row, priority: i + 1 })),
 );
 
 /** Two percentages already ordered, for the monotonicity clause. */
@@ -86,7 +86,7 @@ export const pathArbitrary = Arbitrary.map(
     }),
     maxLen: Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 60 }))),
   }),
-  ({ pathSegments, maxLen }) => ({ path: EffectArray.join(pathSegments, "/"), maxLen }),
+  ({ pathSegments, maxLen }) => ({ path: Arr.join(pathSegments, "/"), maxLen }),
 );
 
 /** Two ASCII blocks and the width they share. */
@@ -180,15 +180,15 @@ export const wordCursorArbitrary = Arbitrary.map(
 
 /** A probability the file schema accepts: finite and strictly inside (0, 1). */
 const probability = (value: number): number =>
-  Number.isFinite(value) ? Math.min(0.95, Math.max(0.05, value)) : 0.5;
+  Number.isFinite(value) ? Num.clamp(value, { minimum: 0.05, maximum: 0.95 }) : 0.5;
 
 /** A candidate cap the file schema accepts: a finite integer in [1, 20]. */
 const candidateCap = (value: number): number =>
-  Number.isFinite(value) ? Math.min(20, Math.max(1, Math.round(value))) : 1;
+  Number.isFinite(value) ? Num.clamp(Math.round(value), { minimum: 1, maximum: 20 }) : 1;
 
 /** A token threshold the file schema accepts: a positive integer in [1, 2_000_000]. */
 const contextTokens = (value: number): number =>
-  Number.isFinite(value) ? Math.min(2_000_000, Math.max(1, Math.round(value))) : 1;
+  Number.isFinite(value) ? Num.clamp(Math.round(value), { minimum: 1, maximum: 2_000_000 }) : 1;
 
 /**
  * A complete config, with the smart-compaction knobs mapped into the ranges the
@@ -196,9 +196,9 @@ const contextTokens = (value: number): number =>
  * schema decodes with `Schema.Finite` and `Schema.Int`, so an unmapped
  * probability or candidate cap would falsify for JSON reasons, not code ones.
  */
-export const configArbitrary: Arbitrary.Arbitrary<TuiConfig> = Arbitrary.map(
-  Arbitrary.schema(TuiConfig),
-  (config) => ({
+export const configArbitrary: Arbitrary.Arbitrary<TuiConfig> = TuiConfig.pipe(
+  Arbitrary.schema,
+  Arbitrary.map((config) => ({
     ...config,
     smartCompaction: {
       ...config.smartCompaction,
@@ -212,5 +212,5 @@ export const configArbitrary: Arbitrary.Arbitrary<TuiConfig> = Arbitrary.map(
       nudgeContextTokens: contextTokens(config.smartCompaction.nudgeContextTokens),
       nudgeContextFraction: probability(config.smartCompaction.nudgeContextFraction),
     },
-  }),
+  })),
 );

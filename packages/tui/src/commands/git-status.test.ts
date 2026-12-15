@@ -3,10 +3,10 @@
 /* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it } from "@effect/vitest";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
-import { Array as EffectArray, Duration, Effect, Layer } from "effect";
+import { Duration, Effect, Layer, Number as Num } from "effect";
 import { porcelainLineArbitrary, porcelainLinesArbitrary } from "../../test-support/generators.ts";
 import type { StubEntry } from "./git-execution.ts";
-import { GitExecutionService } from "./git-execution.ts";
+import { GitExecutionServiceTestLayer } from "./git-execution.ts";
 import {
   FileCounts,
   GitCommitInfo,
@@ -18,12 +18,13 @@ import {
   parseStashCount,
   withCounts,
   withStatus,
+  GitStatusServiceLayer,
 } from "./git-status.ts";
 
 const PRIMARY_ARGS = ["status", "--porcelain=v1", "--branch", "--show-stash"];
 
 const statusLayer = (entries: ReadonlyArray<StubEntry>, cap?: Duration.Input) =>
-  GitStatusService.layer.pipe(Layer.provideMerge(GitExecutionService.layerTest(entries, cap)));
+  GitStatusServiceLayer.pipe(Layer.provideMerge(GitExecutionServiceTestLayer(entries, cap)));
 
 const runStatus = (
   entries: ReadonlyArray<StubEntry>,
@@ -401,10 +402,7 @@ it.prop(
       counts.renamed,
       counts.deleted,
     ];
-    assert.isAtMost(
-      EffectArray.reduce(fields, 0, (total, value) => total + value),
-      2,
-    );
+    assert.isAtMost(Num.sumAll(fields), 2);
     for (const value of fields) assert.isAtMost(value, 1);
   },
   { arbitrary: { runs: PROPERTY_RUNS } },

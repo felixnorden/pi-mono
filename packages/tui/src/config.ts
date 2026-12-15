@@ -1,7 +1,7 @@
 /* oxlint-disable-next-line effecttsgo/node-builtin-import -- `getConfigPath` is a pure resolver with no Effect runtime */
 import { dirname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { Context, Effect, Layer, Result, Schema } from "effect";
+import { Context, Effect, Layer, Number as Num, Result, Schema } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import * as PlatformError from "effect/PlatformError";
 import { FACTS } from "./chrome/facts.ts";
@@ -108,11 +108,11 @@ export const isSmartCompactionProbability = (value: number): boolean => value > 
 
 /** Nudge a probability knob by `delta`, rounded to two decimals and kept inside the bounds. */
 export const adjustSmartCompactionProbability = (value: number, delta: number): number => {
-  const next = Math.round((value + delta) * 100) / 100;
-  return Math.min(
-    SMART_COMPACTION_PROBABILITY_MAX,
-    Math.max(SMART_COMPACTION_PROBABILITY_MIN, next),
-  );
+  const next = Num.round(value + delta, 2);
+  return Num.clamp(next, {
+    minimum: SMART_COMPACTION_PROBABILITY_MIN,
+    maximum: SMART_COMPACTION_PROBABILITY_MAX,
+  });
 };
 
 /**
@@ -130,7 +130,10 @@ export const isMaxCandidates = (value: number): boolean =>
 
 /** Nudge a cap by `delta`, clamped to the bounds. */
 export const adjustMaxCandidates = (value: number, delta: number): number =>
-  Math.min(MAX_CANDIDATES_MAX, Math.max(MAX_CANDIDATES_MIN, Math.round(value + delta)));
+  Num.clamp(Math.round(value + delta), {
+    minimum: MAX_CANDIDATES_MIN,
+    maximum: MAX_CANDIDATES_MAX,
+  });
 
 /**
  * Step and bounds for the settings dialog's token editors. A token threshold is
@@ -152,7 +155,7 @@ export const adjustContextTokens = (
   delta: number,
   min: number,
   max: number,
-): number => Math.min(max, Math.max(min, Math.round(value + delta)));
+): number => Num.clamp(Math.round(value + delta), { minimum: min, maximum: max });
 
 export function getConfigPath(): string {
   return join(getAgentDir(), CONFIG_FILE_NAME);
@@ -350,79 +353,77 @@ export class TuiConfigService extends Context.Service<
     readonly loadOrDefault: Effect.Effect<TuiConfig, never, never>;
     readonly save: (config: TuiConfig) => Effect.Effect<void, ConfigWriteError>;
   }
->()("@ftrdotdev/pi-tui/config/TuiConfigService") {
-  static layer(
-    path: string = getConfigPath(),
-  ): Layer.Layer<TuiConfigService, never, FileSystem.FileSystem> {
-    return Layer.effect(
-      TuiConfigService,
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
+>()("@ftrdotdev/pi-tui/config/TuiConfigService") {}
+export const TuiConfigServiceLayer = (
+  path: string = getConfigPath(),
+): Layer.Layer<TuiConfigService, never, FileSystem.FileSystem> =>
+  Layer.effect(
+    TuiConfigService,
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
 
-        const load = Effect.gen(function* () {
-          const exists = yield* fs
-            .exists(path)
-            .pipe(
-              Effect.catch((err: PlatformError.PlatformError) =>
-                ConfigReadError.make({ path, message: err.message }),
-              ),
-            );
-
-          if (!exists) {
-            yield* fs.makeDirectory(dirname(path), { recursive: true }).pipe(
-              Effect.andThen(() => fs.writeFileString(path, encodeConfig(DEFAULT_CONFIG) + "\n")),
-              Effect.catch((err: PlatformError.PlatformError) =>
-                ConfigWriteError.make({ path, message: err.message }),
-              ),
-            );
-            return applyDefaults({});
-          }
-
-          const config = yield* fs.readFileString(path).pipe(
-            Effect.flatMap(decodeConfigEffect),
-            Effect.catchTags({
-              SchemaError: (err) => ConfigParseError.make({ path, message: err.message }),
-              PlatformError: (err) => ConfigReadError.make({ path, message: err.message }),
-            }),
+      const load = Effect.gen(function* () {
+        const exists = yield* fs
+          .exists(path)
+          .pipe(
+            Effect.catch((err: PlatformError.PlatformError) =>
+              ConfigReadError.make({ path, message: err.message }),
+            ),
           );
 
-          return applyDefaults(config);
-        });
+        if (!exists) {
+          yield* fs.makeDirectory(dirname(path), { recursive: true }).pipe(
+            Effect.andThen(() => fs.writeFileString(path, encodeConfig(DEFAULT_CONFIG) + "\n")),
+            Effect.catch((err: PlatformError.PlatformError) =>
+              ConfigWriteError.make({ path, message: err.message }),
+            ),
+          );
+          return applyDefaults({});
+        }
 
-        const loadOrDefault = load.pipe(
-          Effect.catch((err: ConfigError) =>
-            Effect.gen(function* () {
-              yield* Effect.logWarning(`TUI config load failed: ${err.message}`);
-              return applyDefaults({});
-            }),
-          ),
+        const config = yield* fs.readFileString(path).pipe(
+          Effect.flatMap(decodeConfigEffect),
+          Effect.catchTags({
+            SchemaError: (err) => ConfigParseError.make({ path, message: err.message }),
+            PlatformError: (err) => ConfigReadError.make({ path, message: err.message }),
+          }),
         );
 
-        const save = Effect.fn("save")(function* (config: TuiConfig) {
-          yield* fs
-            .makeDirectory(dirname(path), { recursive: true })
-            .pipe(
-              Effect.catch((err: PlatformError.PlatformError) =>
-                ConfigWriteError.make({ path, message: err.message }),
-              ),
-            );
-          yield* fs
-            .writeFileString(path, encodeConfig(config) + "\n")
-            .pipe(
-              Effect.catch((err: PlatformError.PlatformError) =>
-                ConfigWriteError.make({ path, message: err.message }),
-              ),
-            );
-        });
+        return applyDefaults(config);
+      });
 
-        return TuiConfigService.of({ path, load, loadOrDefault, save });
-      }),
-    );
-  }
+      const loadOrDefault = load.pipe(
+        Effect.catch((err: ConfigError) =>
+          Effect.gen(function* () {
+            yield* Effect.logWarning(`TUI config load failed: ${err.message}`);
+            return applyDefaults({});
+          }),
+        ),
+      );
 
-  static readonly layerTest = (
-    path: string,
-    fileSystem: Partial<FileSystem.FileSystem>,
-  ): Layer.Layer<TuiConfigService> =>
-    TuiConfigService.layer(path).pipe(Layer.provide(FileSystem.layerNoop(fileSystem)));
-}
+      const save = Effect.fn("save")(function* (config: TuiConfig) {
+        yield* fs
+          .makeDirectory(dirname(path), { recursive: true })
+          .pipe(
+            Effect.catch((err: PlatformError.PlatformError) =>
+              ConfigWriteError.make({ path, message: err.message }),
+            ),
+          );
+        yield* fs
+          .writeFileString(path, encodeConfig(config) + "\n")
+          .pipe(
+            Effect.catch((err: PlatformError.PlatformError) =>
+              ConfigWriteError.make({ path, message: err.message }),
+            ),
+          );
+      });
+
+      return TuiConfigService.of({ path, load, loadOrDefault, save });
+    }),
+  );
+
+export const TuiConfigServiceTestLayer = (
+  path: string,
+  fileSystem: Partial<FileSystem.FileSystem>,
+): Layer.Layer<TuiConfigService> =>
+  TuiConfigServiceLayer(path).pipe(Layer.provide(FileSystem.layerNoop(fileSystem)));

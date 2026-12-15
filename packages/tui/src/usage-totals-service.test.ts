@@ -7,7 +7,7 @@ import { Effect } from "effect";
 import { footerCtxDouble } from "../test-support/doubles.ts";
 import type { SessionEntry, UsageTotals } from "./state.ts";
 import { getUsageTotals, invalidateUsageCache } from "./state.ts";
-import { UsageTotalsService } from "./usage-totals-service.ts";
+import { UsageTotalsService, UsageTotalsServiceTestLayer } from "./usage-totals-service.ts";
 
 // ---------------------------------------------------------------------------
 // UsageTotalsService — the usage cache as service state, keyed by the session
@@ -72,7 +72,7 @@ const fixture = () => [
 
 const serviceOver = (getEntries: () => readonly SessionEntry[], getGeneration: () => number) =>
   Effect.service(UsageTotalsService).pipe(
-    Effect.provide(UsageTotalsService.layerTest(getEntries, getGeneration)),
+    Effect.provide(UsageTotalsServiceTestLayer(getEntries, getGeneration)),
   );
 
 const ctxOver = (entries: () => readonly SessionEntry[]) =>

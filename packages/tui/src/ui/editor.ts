@@ -8,7 +8,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { Color, EditorTheme, TUI } from "@earendil-works/pi-tui";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { Array as EffectArray, Option, Result, String as EffectString } from "effect";
+import { Array as Arr, Number as Num, Option, Result, String as Str } from "effect";
 import {
   inspectAutocompleteInternals,
   type AutocompleteInternals,
@@ -80,7 +80,7 @@ function resolveBorderStatus(
  */
 export function planBorder(state: BorderState, width: number): readonly Decision[] {
   const inner = Math.max(0, width - 2);
-  const resolved = EffectArray.filter(
+  const resolved = Arr.filter(
     [
       isNonEmptyString(state.statusText)
         ? { id: "editorStatus", text: state.statusText }
@@ -117,11 +117,9 @@ function roundedBorder(
   const scrollLabel =
     sourceLine === undefined
       ? undefined
-      : Option.getOrUndefined(
-          Option.map(
-            EffectString.match(stripAnsi(sourceLine), /([↑↓]\s+\d+\s+more)/),
-            (matches) => matches[1],
-          ),
+      : Str.match(stripAnsi(sourceLine), /([↑↓]\s+\d+\s+more)/).pipe(
+          Option.map((matches) => matches[1]),
+          Option.getOrUndefined,
         );
   const statusText =
     status === undefined ? undefined : resolveBorderStatus(status, width, modeGlyph);
@@ -133,7 +131,7 @@ function roundedBorder(
   const inner = Math.max(0, width - 2);
   const decisions = planBorder(state, width);
   const label = composeLine(decisions, inner);
-  const hasStatus = EffectArray.some(
+  const hasStatus = Arr.some(
     decisions,
     (decision) => decision.fact === "workState" && decision.action !== "drop",
   );
@@ -142,7 +140,7 @@ function roundedBorder(
   if (kind === "top" && hasStatus && visibleWidth(label) > 0) {
     const dashes = inner - 2 - visibleWidth(label) - 1;
     if (dashes >= 0) {
-      return paint("╭─ ") + label + paint(` ${EffectString.repeat("─", dashes)}`) + paint("╮");
+      return paint("╭─ ") + label + paint(` ${Str.repeat("─", dashes)}`) + paint("╮");
     }
   }
   const frame = buildBoxFrame(width, {
@@ -315,8 +313,8 @@ export class TuiEditor extends CustomEditor {
       setCursorCol?: (col: number) => void;
     };
     if (internal.state === undefined) return;
-    const line = Math.max(0, Math.min(c.line, this.getLineCount() - 1));
-    const col = Math.max(0, Math.min(c.col, this.lineLength(line)));
+    const line = Num.clamp(c.line, { minimum: 0, maximum: this.getLineCount() - 1 });
+    const col = Num.clamp(c.col, { minimum: 0, maximum: this.lineLength(line) });
     internal.state.cursorLine = line;
     if (typeof internal.setCursorCol === "function") internal.setCursorCol(col);
     else internal.state.cursorCol = col;
@@ -346,21 +344,21 @@ export class TuiEditor extends CustomEditor {
     const flat = this.getText();
     const startIdx = this.absoluteIndex(range.start);
     const endIdx = this.absoluteIndex(range.end);
-    this.setText(EffectString.slice(flat, 0, startIdx) + EffectString.slice(flat, endIdx));
+    this.setText(Str.slice(flat, 0, startIdx) + Str.slice(flat, endIdx));
     // setText resets the cursor to the end; restore it to the range start.
     this.moveCursorTo(range.start);
   }
 
   yankRange(range: Range): string {
     const flat = this.getText();
-    return EffectString.slice(flat, this.absoluteIndex(range.start), this.absoluteIndex(range.end));
+    return Str.slice(flat, this.absoluteIndex(range.start), this.absoluteIndex(range.end));
   }
 
   replaceRange(range: Range, text: string): void {
     const flat = this.getText();
     const startIdx = this.absoluteIndex(range.start);
     const endIdx = this.absoluteIndex(range.end);
-    this.setText(EffectString.slice(flat, 0, startIdx) + text + EffectString.slice(flat, endIdx));
+    this.setText(Str.slice(flat, 0, startIdx) + text + Str.slice(flat, endIdx));
     this.moveCursorTo(range.start);
   }
 
@@ -467,7 +465,7 @@ export class TuiEditor extends CustomEditor {
       result.push(...baseLines.slice(bottomIdx + 1));
     }
 
-    return EffectArray.map(result, (line) => truncateToWidth(line, width, ""));
+    return Arr.map(result, (line) => truncateToWidth(line, width, ""));
   }
 }
 

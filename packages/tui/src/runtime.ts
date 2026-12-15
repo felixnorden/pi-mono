@@ -1,13 +1,4 @@
-import {
-  Array as EffectArray,
-  Duration,
-  Effect,
-  Fiber,
-  Option,
-  Path,
-  Stream,
-  String as EffectString,
-} from "effect";
+import { Array as Arr, Duration, Effect, Fiber, Option, Path, Stream, String as Str } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import * as CP from "effect/process";
 import { isNonEmptyString } from "./utils.ts";
@@ -217,11 +208,7 @@ export const platformRuntimeEnv = (
     if (def.extensions !== undefined && def.extensions.length > 0) {
       const entries = yield* readDirectory(fs, cwd);
       const extensions = def.extensions ?? [];
-      if (
-        EffectArray.some(entries, (entry) =>
-          EffectArray.some(extensions, (ext) => EffectString.endsWith(entry, ext)),
-        )
-      ) {
+      if (Arr.some(entries, (entry) => Arr.some(extensions, (ext) => Str.endsWith(entry, ext)))) {
         return true;
       }
     }
@@ -251,7 +238,7 @@ export const platformRuntimeEnv = (
     }
     const envValue = def.env === undefined ? undefined : getEnv(def.env);
     if (isNonEmptyString(envValue)) parts.push(`${def.env}=${envValue}`);
-    return EffectArray.join(parts, "\0");
+    return Arr.join(parts, "\0");
   }),
   version: Effect.fnUntraced(
     function* (def: RuntimeDef, cwd: string) {
@@ -292,10 +279,11 @@ export const platformRuntimeEnv = (
       );
       if (output === undefined) return undefined;
       if (command.pattern !== undefined)
-        return Option.getOrUndefined(
-          Option.map(EffectString.match(output, command.pattern), (matches) => matches[1]),
+        return Str.match(output, command.pattern).pipe(
+          Option.map((matches) => matches[1]),
+          Option.getOrUndefined,
         );
-      return EffectString.trim(output) || undefined;
+      return Str.trim(output) || undefined;
     },
     Effect.timeoutOption(VERSION_TIMEOUT_MS),
     Effect.map(Option.getOrUndefined),

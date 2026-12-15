@@ -5,7 +5,12 @@ import { assert, it } from "@effect/vitest";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { Effect, Layer } from "effect";
 import { rangeEndpointsArbitrary, wordCursorArbitrary } from "../../test-support/generators.ts";
-import { makeRange, type VimTextModelShape, VimTextModel } from "./text-model.ts";
+import {
+  makeRange,
+  type VimTextModelShape,
+  VimTextModel,
+  VimTextModelFromLayer,
+} from "./text-model.ts";
 import { findWordBackStart, findWordEnd, findWordStart, wordForward } from "./word-motion.ts";
 
 // ---------------------------------------------------------------------------
@@ -68,11 +73,11 @@ const noopShape: VimTextModelShape = {
   insertTextAtCursor: () => {},
 };
 
-it.effect("VimTextModel.layerFrom provides the shape through the service tag", () =>
+it.effect("VimTextModelFromLayer provides the shape through the service tag", () =>
   Effect.gen(function* () {
     const model = yield* VimTextModel;
     assert.strictEqual(model.getText(), "hello");
-  }).pipe(Effect.provide(VimTextModel.layerFrom(noopShape) as Layer.Layer<VimTextModel>)),
+  }).pipe(Effect.provide(VimTextModelFromLayer(noopShape) as Layer.Layer<VimTextModel>)),
 );
 
 it.prop(

@@ -1,4 +1,4 @@
-import { Array as EffectArray, Context, Layer } from "effect";
+import { Array as Arr, Context, Layer } from "effect";
 import type { ThemeColor } from "@earendil-works/pi-coding-agent";
 import type { Color } from "@earendil-works/pi-tui";
 
@@ -36,25 +36,24 @@ export class EditorTintService extends Context.Service<
     ) => void;
     readonly getTint: () => ThemeColor | Color | undefined;
   }
->()("@ftrdotdev/pi-tui/ui/editor-tint/EditorTintService") {
-  static readonly layer = Layer.sync(EditorTintService, () => {
-    let providers: readonly BorderTintProvider[] = [];
+>()("@ftrdotdev/pi-tui/ui/editor-tint/EditorTintService") {}
+export const EditorTintServiceLayer = Layer.sync(EditorTintService, () => {
+  let providers: readonly BorderTintProvider[] = [];
 
-    const implementation = EditorTintService.of({
-      configure(update) {
-        providers = update(providers);
-      },
-      getTint() {
-        for (let i = providers.length - 1; i >= 0; i--) {
-          const tint = providers[i]?.getTint();
-          if (tint !== undefined) return tint;
-        }
-        return undefined;
-      },
-    });
-    return implementation;
+  const implementation = EditorTintService.of({
+    configure(update) {
+      providers = update(providers);
+    },
+    getTint() {
+      for (let i = providers.length - 1; i >= 0; i--) {
+        const tint = providers[i]?.getTint();
+        if (tint !== undefined) return tint;
+      }
+      return undefined;
+    },
   });
-}
+  return implementation;
+});
 
 /** Resolved instance shape (what `Effect.service(EditorTintService)` returns). */
 export type EditorTintServiceHandle = EditorTintService["Service"];
@@ -67,5 +66,5 @@ export function upsertBorderTintProvider(
   current: readonly BorderTintProvider[],
   provider: BorderTintProvider,
 ): readonly BorderTintProvider[] {
-  return [...EffectArray.filter(current, (p) => p.id !== provider.id), provider];
+  return [...Arr.filter(current, (p) => p.id !== provider.id), provider];
 }

@@ -4,7 +4,7 @@
 import { assert, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { ActivityService } from "./activity.ts";
-import { createTuiSessionHost, makeTuiServices } from "./layers.ts";
+import { createTuiSessionHost, TuiServicesLayer } from "./layers.ts";
 import { RuntimeInfoService } from "./runtime-service.ts";
 import { SessionLifecycleService } from "./session-lifecycle.ts";
 import { TurnTelemetryService } from "./telemetry.ts";
@@ -21,7 +21,7 @@ const platform = {
 } as const;
 
 // ---------------------------------------------------------------------------
-// makeTuiServices — the one per-program composition point. Building it must
+// TuiServicesLayer — the one per-program composition point. Building it must
 // resolve every stateful service from one graph, and the usage cache must see
 // the same session generation the handlers advance (D4/D11, end state 2).
 // ---------------------------------------------------------------------------
@@ -67,7 +67,7 @@ it.effect("every stateful service resolves from one build", () =>
       assert.notStrictEqual(after, before);
       assert.deepStrictEqual(after, before);
     });
-    yield* program.pipe(Effect.provide(makeTuiServices(host, platform)));
+    yield* program.pipe(Effect.provide(TuiServicesLayer(host, platform)));
   }),
 );
 
@@ -79,11 +79,11 @@ it.effect("two builds do not share service state", () =>
 
     // Act: open a run in the first build only.
     const first = yield* Effect.service(ActivityService).pipe(
-      Effect.provide(makeTuiServices(firstHost, platform)),
+      Effect.provide(TuiServicesLayer(firstHost, platform)),
     );
     first.handle({ type: "run_start", now: 0 });
     const second = yield* Effect.service(ActivityService).pipe(
-      Effect.provide(makeTuiServices(secondHost, platform)),
+      Effect.provide(TuiServicesLayer(secondHost, platform)),
     );
 
     // Assert

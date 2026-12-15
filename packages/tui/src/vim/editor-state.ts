@@ -27,6 +27,12 @@ export type VimDecision =
 const CONSUMED: VimDecision = { kind: "consumed" };
 const PASS_THROUGH: VimDecision = { kind: "pass-through" };
 
+const VIM_DECISION = {
+  consumed: (enteredNormal?: boolean): VimDecision =>
+    enteredNormal === undefined ? CONSUMED : { kind: "consumed", enteredNormal },
+  passThrough: (): VimDecision => PASS_THROUGH,
+};
+
 type Operator = "d" | "c" | "y";
 
 const MOTIONS = new Set(["h", "j", "k", "l", "w", "b", "e", "0", "^", "$"]);
@@ -83,7 +89,7 @@ export class VimEditorState {
       this.mode = "normal";
       this.selection = undefined;
       this.pendingOperator = undefined;
-      return { kind: "consumed", enteredNormal: true };
+      return VIM_DECISION.consumed(true);
     }
     return PASS_THROUGH; // plain always-insert editor in Insert mode
   }

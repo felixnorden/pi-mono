@@ -1,13 +1,4 @@
-import {
-  Array as EffectArray,
-  Context,
-  Effect,
-  Layer,
-  Match,
-  Option,
-  Schema,
-  String as EffectString,
-} from "effect";
+import { Array as Arr, Context, Effect, Layer, Match, Option, Schema, String as Str } from "effect";
 import {
   GitExecutionService,
   type CommandResult,
@@ -88,8 +79,8 @@ const BEHIND_PATTERN = /\bbehind (\d+)/;
  * without an `...upstream` reference), and ahead/behind divergence counts.
  */
 export function parseBranchLine(line: string): ParsedBranch {
-  const branchPart = EffectString.startsWith(line, "## ") ? EffectString.slice(line, 3) : line;
-  if (EffectString.startsWith(branchPart, "HEAD (no branch)")) {
+  const branchPart = Str.startsWith(line, "## ") ? Str.slice(line, 3) : line;
+  if (Str.startsWith(branchPart, "HEAD (no branch)")) {
     return ParsedBranch.make({ detached: true, name: undefined, ahead: 0, behind: 0 });
   }
   const nameMatch = BRANCH_NAME_PATTERN.exec(branchPart);
@@ -179,9 +170,9 @@ export const withStatus = (status: GitStatus, change: StatusChange): GitStatus =
 export function parseFileLines(lines: ReadonlyArray<string>): FileCounts {
   const counts = FileCounts.empty();
   for (const line of lines) {
-    if (line.length < 3 || EffectString.startsWith(line, "#")) continue; // skip empty and header lines
-    const x = Option.getOrElse(EffectString.charAt(line, 0), () => "");
-    const y = Option.getOrElse(EffectString.charAt(line, 1), () => "");
+    if (line.length < 3 || Str.startsWith(line, "#")) continue; // skip empty and header lines
+    const x = Option.getOrElse(Str.charAt(line, 0), () => "");
+    const y = Option.getOrElse(Str.charAt(line, 1), () => "");
     if (x === "U" || y === "U" || (x === "C" && y === "C")) counts.conflicted++;
     else if (x === "?" && y === "?") counts.untracked++;
     else if (x === "R") counts.renamed++;
@@ -199,11 +190,8 @@ export function parseFileLines(lines: ReadonlyArray<string>): FileCounts {
  * (no stashes) yields 0. The count contract only — subjects are not parsed.
  */
 export function parseStashCount(output: string): number {
-  if (EffectString.trim(output) === "") return 0;
-  return EffectArray.filter(
-    EffectString.split(output, "\n"),
-    (line) => EffectString.trim(line) !== "",
-  ).length;
+  if (Str.trim(output) === "") return 0;
+  return Arr.filter(Str.split(output, "\n"), (line) => Str.trim(line) !== "").length;
 }
 
 // ---------------------------------------------------------------------------
@@ -269,118 +257,117 @@ export class GitStatusService extends Context.Service<
       options?: GitStatusOptions,
     ) => Effect.Effect<GitStatus, GitError, GitExecutionService>;
   }
->()("@ftrdotdev/pi-tui/commands/git-status/GitStatusService") {
-  /** The status service over the execution service. */
-  static readonly layer = Layer.effect(
-    GitStatusService,
-    Effect.gen(function* () {
-      const exec = yield* GitExecutionService;
-      // One git invocation through the execution service.
-      const git = Effect.fn("GitStatusService.runGit")(function* (
-        args: ReadonlyArray<string>,
-        cwd: string,
-      ) {
-        return yield* exec.run("git", args, cwd);
-      });
+>()("@ftrdotdev/pi-tui/commands/git-status/GitStatusService") {}
+/** The status service over the execution service. */
+export const GitStatusServiceLayer = Layer.effect(
+  GitStatusService,
+  Effect.gen(function* () {
+    const exec = yield* GitExecutionService;
+    // One git invocation through the execution service.
+    const git = Effect.fn("GitStatusService.runGit")(function* (
+      args: ReadonlyArray<string>,
+      cwd: string,
+    ) {
+      return yield* exec.run("git", args, cwd);
+    });
 
-      // Exit-code interpretation boundary plus branch/file parsing.
-      const interpretPrimary = Effect.fn("GitStatusService.interpretPrimary")(function* (
-        primary: CommandResult,
-        cwd: string,
-      ): Effect.fn.Return<PrimaryOutcome, GitStatusError> {
-        if (primary.exitCode !== 0) {
-          if (EffectString.trim(primary.stdout) === "") {
-            // Not a repository / no output: silent empty status.
-            return TerminalOutcome.make({ status: GitStatus.empty() });
-          }
-          return yield* GitStatusError.make({
-            cwd,
-            command: PRIMARY_COMMAND,
-            exitCode: primary.exitCode,
-            stdout: primary.stdout,
+    // Exit-code interpretation boundary plus branch/file parsing.
+    const interpretPrimary = Effect.fn("GitStatusService.interpretPrimary")(function* (
+      primary: CommandResult,
+      cwd: string,
+    ): Effect.fn.Return<PrimaryOutcome, GitStatusError> {
+      if (primary.exitCode !== 0) {
+        if (Str.trim(primary.stdout) === "") {
+          // Not a repository / no output: silent empty status.
+          return TerminalOutcome.make({ status: GitStatus.empty() });
+        }
+        return yield* GitStatusError.make({
+          cwd,
+          command: PRIMARY_COMMAND,
+          exitCode: primary.exitCode,
+          stdout: primary.stdout,
+        });
+      }
+
+      let status = GitStatus.empty();
+      const lines = Str.split(primary.stdout, "\n");
+      const branchLine = Option.getOrUndefined(
+        Arr.findFirst(lines, (line) => Str.startsWith(line, "## ")),
+      );
+      if (isNonEmptyString(branchLine)) {
+        const parsed = parseBranchLine(branchLine);
+        if (parsed.detached) {
+          status = withStatus(status, {
+            commit: GitCommitInfo.make({ oid: null, detached: true, tag: null }),
+          });
+        } else {
+          status = withStatus(status, {
+            branch: parsed.name,
+            ahead: parsed.ahead,
+            behind: parsed.behind,
           });
         }
+      }
+      const counts = parseFileLines(lines);
+      return ContinueOutcome.make({
+        status: withStatus(status, {
+          modified: counts.modified,
+          untracked: counts.untracked,
+          staged: counts.staged,
+          conflicted: counts.conflicted,
+          renamed: counts.renamed,
+          deleted: counts.deleted,
+        }),
+      });
+    });
 
-        let status = GitStatus.empty();
-        const lines = EffectString.split(primary.stdout, "\n");
-        const branchLine = Option.getOrUndefined(
-          EffectArray.findFirst(lines, (line) => EffectString.startsWith(line, "## ")),
-        );
-        if (isNonEmptyString(branchLine)) {
-          const parsed = parseBranchLine(branchLine);
-          if (parsed.detached) {
-            status = withStatus(status, {
-              commit: GitCommitInfo.make({ oid: null, detached: true, tag: null }),
+    // Secondary reads: each degrades its own field on any failure.
+    const readStash = Effect.fn("GitStatusService.readStash")(function* (cwd: string) {
+      const result = yield* git(["stash", "list"], cwd).pipe(
+        Effect.orElseSucceed(() => ({ stdout: "", exitCode: 0 })),
+      );
+      return parseStashCount(result.stdout);
+    });
+
+    const readCommitOid = Effect.fn("GitStatusService.readCommitOid")(function* (cwd: string) {
+      const result = yield* git(["rev-parse", "HEAD"], cwd).pipe(
+        Effect.orElseSucceed(() => ({ stdout: "", exitCode: 0 })),
+      );
+      return Str.trim(result.stdout) || null;
+    });
+
+    const readCommitTag = Effect.fn("GitStatusService.readCommitTag")(function* (cwd: string) {
+      const result = yield* git(["describe", "--tags", "--exact-match", "HEAD"], cwd).pipe(
+        Effect.orElseSucceed(() => ({ stdout: "", exitCode: 0 })),
+      );
+      return Str.trim(result.stdout) || null;
+    });
+
+    const read = Effect.fn("GitStatusService.read")(function* (
+      cwd: string,
+      options: GitStatusOptions = {},
+    ) {
+      const primary = yield* git(PRIMARY_ARGS, cwd);
+      const outcome = yield* interpretPrimary(primary, cwd);
+      return yield* Match.value(outcome).pipe(
+        Match.tags({
+          Continue: Effect.fnUntraced(function* () {
+            const stashed = yield* readStash(cwd);
+            const base = withStatus(outcome.status, { stashed });
+            if (!(base.commit?.detached ?? false)) return base;
+
+            const oid = yield* readCommitOid(cwd);
+            const tag = (options.readTag ?? false) ? yield* readCommitTag(cwd) : null;
+            return withStatus(base, {
+              commit: GitCommitInfo.make({ oid, detached: true, tag }),
             });
-          } else {
-            status = withStatus(status, {
-              branch: parsed.name,
-              ahead: parsed.ahead,
-              behind: parsed.behind,
-            });
-          }
-        }
-        const counts = parseFileLines(lines);
-        return ContinueOutcome.make({
-          status: withStatus(status, {
-            modified: counts.modified,
-            untracked: counts.untracked,
-            staged: counts.staged,
-            conflicted: counts.conflicted,
-            renamed: counts.renamed,
-            deleted: counts.deleted,
           }),
-        });
-      });
+          Terminal: () => Effect.succeed(outcome.status),
+        }),
+        Match.exhaustive,
+      );
+    });
 
-      // Secondary reads: each degrades its own field on any failure.
-      const readStash = Effect.fn("GitStatusService.readStash")(function* (cwd: string) {
-        const result = yield* git(["stash", "list"], cwd).pipe(
-          Effect.orElseSucceed(() => ({ stdout: "", exitCode: 0 })),
-        );
-        return parseStashCount(result.stdout);
-      });
-
-      const readCommitOid = Effect.fn("GitStatusService.readCommitOid")(function* (cwd: string) {
-        const result = yield* git(["rev-parse", "HEAD"], cwd).pipe(
-          Effect.orElseSucceed(() => ({ stdout: "", exitCode: 0 })),
-        );
-        return EffectString.trim(result.stdout) || null;
-      });
-
-      const readCommitTag = Effect.fn("GitStatusService.readCommitTag")(function* (cwd: string) {
-        const result = yield* git(["describe", "--tags", "--exact-match", "HEAD"], cwd).pipe(
-          Effect.orElseSucceed(() => ({ stdout: "", exitCode: 0 })),
-        );
-        return EffectString.trim(result.stdout) || null;
-      });
-
-      const read = Effect.fn("GitStatusService.read")(function* (
-        cwd: string,
-        options: GitStatusOptions = {},
-      ) {
-        const primary = yield* git(PRIMARY_ARGS, cwd);
-        const outcome = yield* interpretPrimary(primary, cwd);
-        return yield* Match.value(outcome).pipe(
-          Match.tags({
-            Continue: Effect.fnUntraced(function* () {
-              const stashed = yield* readStash(cwd);
-              const base = withStatus(outcome.status, { stashed });
-              if (!(base.commit?.detached ?? false)) return base;
-
-              const oid = yield* readCommitOid(cwd);
-              const tag = (options.readTag ?? false) ? yield* readCommitTag(cwd) : null;
-              return withStatus(base, {
-                commit: GitCommitInfo.make({ oid, detached: true, tag }),
-              });
-            }),
-            Terminal: () => Effect.succeed(outcome.status),
-          }),
-          Match.exhaustive,
-        );
-      });
-
-      return GitStatusService.of({ read });
-    }),
-  );
-}
+    return GitStatusService.of({ read });
+  }),
+);

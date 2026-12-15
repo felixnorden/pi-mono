@@ -3,7 +3,11 @@
 /* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it } from "@effect/vitest";
 import { Effect } from "effect";
-import { TurnTelemetryService, type TurnTelemetry } from "./telemetry.ts";
+import {
+  TurnTelemetryService,
+  type TurnTelemetry,
+  TurnTelemetryServiceTestLayer,
+} from "./telemetry.ts";
 
 // ---------------------------------------------------------------------------
 // TurnTelemetryService — the same frozen measurements as the plain tracker
@@ -65,7 +69,7 @@ type Send = (instant: number, input: TelemetryInput) => TurnTelemetry | undefine
 
 /** Resolves the service over the test's mutable clock. */
 const serviceOver = (clock: () => number) =>
-  Effect.service(TurnTelemetryService).pipe(Effect.provide(TurnTelemetryService.layerTest(clock)));
+  Effect.service(TurnTelemetryService).pipe(Effect.provide(TurnTelemetryServiceTestLayer(clock)));
 
 /** The first scripted turn: one assistant message with a 2000 ms stall. */
 const scriptFirstTurn = (send: Send): TurnTelemetry | undefined => {

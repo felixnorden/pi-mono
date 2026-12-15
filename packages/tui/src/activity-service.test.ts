@@ -3,14 +3,14 @@
 /* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it } from "@effect/vitest";
 import { Effect } from "effect";
-import { ActivityService } from "./activity.ts";
+import { ActivityService, ActivityServiceTestLayer } from "./activity.ts";
 import { createTuiSessionHost, type TuiSessionHost } from "./layers.ts";
 
 const ZERO = { inference: 0, tool: 0, wait: 0, total: 0 };
 
 /** Resolves the service over a given host, the way `main` receives it. */
 const svcOver = (host: TuiSessionHost) =>
-  Effect.service(ActivityService).pipe(Effect.provide(ActivityService.layerTest(() => host.state)));
+  Effect.service(ActivityService).pipe(Effect.provide(ActivityServiceTestLayer(() => host.state)));
 
 // ---------------------------------------------------------------------------
 // ActivityService — owns dispatch and the per-session reset of the tracker

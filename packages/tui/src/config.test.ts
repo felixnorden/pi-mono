@@ -4,14 +4,14 @@
 import { assert, it } from "@effect/vitest";
 import { jsonText, jsonValue, PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import {
-  Array as EffectArray,
+  Array as Arr,
   Effect,
   Option,
   PlatformError,
   Result,
   Schema,
-  Record as EffectRecord,
-  String as EffectString,
+  Record as Rec,
+  String as Str,
 } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
@@ -34,6 +34,7 @@ import {
   TuiConfig,
   TuiConfigService,
   type TuiConfig as TuiConfigType,
+  TuiConfigServiceTestLayer,
 } from "./config.ts";
 
 const TEST_PATH = "/tmp/tui-test/tui.json";
@@ -96,35 +97,30 @@ it("the defaults are the registry's defaults", () => {
 it("every registry key exists in the schema and every schema flag maps to a fact", () => {
   // Arrange: the decoded config and the registry's keyed facts.
   const decoded = Result.getOrThrow(Schema.decodeResult(TuiConfig)(DEFAULT_CONFIG));
-  const facts: readonly FactRecord[] = EffectRecord.values(FACTS);
-  const registryKeys = EffectArray.flatMap(facts, (fact) =>
-    fact.key === undefined ? [] : [fact.key],
-  );
+  const facts: readonly FactRecord[] = Rec.values(FACTS);
+  const registryKeys = Arr.flatMap(facts, (fact) => (fact.key === undefined ? [] : [fact.key]));
 
   // Assert: every registry key resolves in the decoded config.
   for (const key of registryKeys) {
-    const container = EffectString.startsWith(key, "footerSegments.")
+    const container = Str.startsWith(key, "footerSegments.")
       ? decoded.footerSegments
       : decoded.telemetry;
-    const flag = EffectString.slice(
-      key,
-      Option.getOrElse(EffectString.indexOf(key, "."), () => -1) + 1,
-    );
+    const flag = Str.slice(key, Option.getOrElse(Str.indexOf(key, "."), () => -1) + 1);
     assert.strictEqual(typeof (container as Record<string, unknown>)[flag], "boolean", key);
   }
 
   // Assert: every section flag (except the surface switch) has exactly one fact.
   const sections = [
-    { name: "footerSegments", flags: EffectRecord.keys(decoded.footerSegments) },
+    { name: "footerSegments", flags: Rec.keys(decoded.footerSegments) },
     {
       name: "telemetry",
-      flags: EffectArray.filter(EffectRecord.keys(decoded.telemetry), (flag) => flag !== "enabled"),
+      flags: Arr.filter(Rec.keys(decoded.telemetry), (flag) => flag !== "enabled"),
     },
   ] as const;
   for (const section of sections) {
     for (const flag of section.flags) {
       const key = `${section.name}.${flag}`;
-      const owners = EffectArray.filter(registryKeys, (candidate) => candidate === key);
+      const owners = Arr.filter(registryKeys, (candidate) => candidate === key);
       assert.strictEqual(owners.length, 1, `${key}: expected one fact owner, got ${owners.length}`);
     }
   }
@@ -137,7 +133,7 @@ interface MemFs {
 }
 
 function makeMemFs(init: Record<string, string> = {}, dirs: ReadonlyArray<string> = []): MemFs {
-  const files = new Map<string, string>(EffectRecord.toEntries(init));
+  const files = new Map<string, string>(Rec.toEntries(init));
   const dirSet = new Set<string>(dirs);
 
   const fs: Partial<FileSystem.FileSystem> = {
@@ -164,8 +160,8 @@ function makeMemFs(init: Record<string, string> = {}, dirs: ReadonlyArray<string
           let current = path;
           while (current !== "/" && current !== ".") {
             dirSet.add(current);
-            const idx = Option.getOrElse(EffectString.lastIndexOf(current, "/"), () => -1);
-            current = idx <= 0 ? "/" : EffectString.slice(current, 0, idx);
+            const idx = Option.getOrElse(Str.lastIndexOf(current, "/"), () => -1);
+            current = idx <= 0 ? "/" : Str.slice(current, 0, idx);
           }
           dirSet.add(current);
         } else {
@@ -181,7 +177,7 @@ function runWithMem<A, E>(
   mem: MemFs,
   program: Effect.Effect<A, E, TuiConfigService>,
 ): Effect.Effect<A, E> {
-  return program.pipe(Effect.provide(TuiConfigService.layerTest(TEST_PATH, mem.fs)));
+  return program.pipe(Effect.provide(TuiConfigServiceTestLayer(TEST_PATH, mem.fs)));
 }
 
 it.effect("load creates defaults when the config file is missing", () =>
@@ -472,7 +468,7 @@ it.effect("save round-trips the vim field", () =>
     );
     assert.strictEqual(cfg.vim, true);
     const encoded = mem.files.get(TEST_PATH)!;
-    assert.strictEqual(EffectString.includes(encoded, '"vim": true'), true);
+    assert.strictEqual(Str.includes(encoded, '"vim": true'), true);
   }),
 );
 
@@ -485,7 +481,7 @@ it.effect("save creates missing directories recursively", () =>
       yield* svc.save(DEFAULT_CONFIG);
       return yield* svc.load;
     });
-    const cfg = yield* program.pipe(Effect.provide(TuiConfigService.layerTest(deepPath, mem.fs)));
+    const cfg = yield* program.pipe(Effect.provide(TuiConfigServiceTestLayer(deepPath, mem.fs)));
     assert.deepStrictEqual(cfg, DEFAULT_CONFIG);
     assert.strictEqual(mem.files.has(deepPath), true);
     assert.strictEqual(mem.dirs.has("/tmp/tui-test/deep"), true);

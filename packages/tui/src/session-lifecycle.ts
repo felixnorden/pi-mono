@@ -32,13 +32,19 @@ export class SessionLifecycle {
  */
 export class SessionLifecycleService extends Context.Service<
   SessionLifecycleService,
-  Pick<SessionLifecycle, "start" | "shutdown" | "isCurrent" | "currentGeneration">
->()("@ftrdotdev/pi-tui/session-lifecycle/SessionLifecycleService") {
-  static readonly layer: Layer.Layer<SessionLifecycleService> = Layer.sync(
-    SessionLifecycleService,
-    () => SessionLifecycleService.of(new SessionLifecycle()),
-  );
+  {
+    readonly start: () => void;
+    readonly shutdown: () => void;
+    readonly isCurrent: (generation?: number) => boolean;
+    readonly currentGeneration: () => number;
+  }
+>()("@ftrdotdev/pi-tui/session-lifecycle/SessionLifecycleService") {}
+export const SessionLifecycleServiceLayer: Layer.Layer<SessionLifecycleService> = Layer.sync(
+  SessionLifecycleService,
+  () => SessionLifecycleService.of(new SessionLifecycle()),
+);
 
-  /** Test layer: same construction, one fresh counter per build. */
-  static readonly layerTest: Layer.Layer<SessionLifecycleService> = SessionLifecycleService.layer;
-}
+/** Test layer: same construction, one fresh counter per build. */
+
+export const SessionLifecycleServiceTestLayer: Layer.Layer<SessionLifecycleService> =
+  SessionLifecycleServiceLayer;

@@ -255,6 +255,29 @@ export type TrackerEventSource =
   | { kind: "tool_execution_start"; toolCallId: string; now: number }
   | { kind: "tool_execution_end"; toolCallId: string; now: number };
 
+export const TRACKER_EVENT_SOURCE = {
+  messageStart: (role: string, now: number): TrackerEventSource => ({
+    kind: "message_start",
+    role,
+    now,
+  }),
+  messageEnd: (role: string, now: number): TrackerEventSource => ({
+    kind: "message_end",
+    role,
+    now,
+  }),
+  toolExecutionStart: (toolCallId: string, now: number): TrackerEventSource => ({
+    kind: "tool_execution_start",
+    toolCallId,
+    now,
+  }),
+  toolExecutionEnd: (toolCallId: string, now: number): TrackerEventSource => ({
+    kind: "tool_execution_end",
+    toolCallId,
+    now,
+  }),
+};
+
 /**
  * Translates a pi-shaped event field set into an `ActivityEvent`, or
  * `undefined` when the event must not charge a tracker bucket (every
@@ -292,21 +315,20 @@ export class ActivityService extends Context.Service<
     /** Per-session reset: a new machine, installed in the live state slot. */
     readonly reset: () => void;
   }
->()("@ftrdotdev/pi-tui/activity/ActivityService") {
-  static layer(getState: () => FooterState): Layer.Layer<ActivityService> {
-    return Layer.sync(ActivityService, () => {
-      const handle = (event: ActivityEvent): void => {
-        getState().tracker.handle(event);
-      };
-      return ActivityService.of({
-        tracker: () => getState().tracker,
-        handle,
-        reset: () => {
-          getState().tracker = new ActivityTracker();
-        },
-      });
+>()("@ftrdotdev/pi-tui/activity/ActivityService") {}
+export const ActivityServiceLayer = (getState: () => FooterState): Layer.Layer<ActivityService> =>
+  Layer.sync(ActivityService, () => {
+    const handle = (event: ActivityEvent): void => {
+      getState().tracker.handle(event);
+    };
+    return ActivityService.of({
+      tracker: () => getState().tracker,
+      handle,
+      reset: () => {
+        getState().tracker = new ActivityTracker();
+      },
     });
-  }
+  });
 
-  static readonly layerTest = (getState: () => FooterState) => ActivityService.layer(getState);
-}
+export const ActivityServiceTestLayer = (getState: () => FooterState) =>
+  ActivityServiceLayer(getState);

@@ -6,17 +6,17 @@ import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import { Effect } from "effect";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { footerCtxDouble } from "../../test-support/doubles.ts";
-import { ActivityService } from "../activity.ts";
+import { ActivityService, ActivityServiceTestLayer } from "../activity.ts";
 import { GitStatus } from "../commands/git-status.ts";
 import { DEFAULT_CONFIG, type TuiConfig } from "../config.ts";
 import { createTuiSessionHost, type TuiSessionHost } from "../layers.ts";
 import type { RuntimeEnv } from "../runtime.ts";
-import { RuntimeInfoService } from "../runtime-service.ts";
+import { RuntimeInfoService, RuntimeInfoServiceTestLayer } from "../runtime-service.ts";
 import { invalidateUsageCache, type ModelMeta, type SessionEntry } from "../state.ts";
-import { TurnTelemetryService } from "../telemetry.ts";
-import { UsageTotalsService } from "../usage-totals-service.ts";
-import { FooterRenderService } from "../ui/footer.ts";
-import { HeaderRenderService } from "../ui/header.ts";
+import { TurnTelemetryService, TurnTelemetryServiceTestLayer } from "../telemetry.ts";
+import { UsageTotalsService, UsageTotalsServiceTestLayer } from "../usage-totals-service.ts";
+import { FooterRenderService, FooterRenderServiceLayer } from "../ui/footer.ts";
+import { HeaderRenderService, HeaderRenderServiceLayer } from "../ui/header.ts";
 import { composeNotifyLine } from "../telemetry.ts";
 import { makeChromePortBuilder } from "./service-provider.ts";
 import { makePlainChromeProvider } from "./port.ts";
@@ -148,11 +148,11 @@ const sources = {
 /** Resolves the three handles once, then builds both providers over one fixture. */
 const providersOver = Effect.fnUntraced(function* (fixture: Fixture) {
   const activity = yield* Effect.service(ActivityService).pipe(
-    Effect.provide(ActivityService.layerTest(() => fixture.host.state)),
+    Effect.provide(ActivityServiceTestLayer(() => fixture.host.state)),
   );
   const usage = yield* Effect.service(UsageTotalsService).pipe(
     Effect.provide(
-      UsageTotalsService.layerTest(
+      UsageTotalsServiceTestLayer(
         () => fixture.entries as SessionEntry[],
         () => 1,
       ),
@@ -160,7 +160,7 @@ const providersOver = Effect.fnUntraced(function* (fixture: Fixture) {
   );
   const runtime = yield* Effect.service(RuntimeInfoService).pipe(
     Effect.provide(
-      RuntimeInfoService.layerTest(
+      RuntimeInfoServiceTestLayer(
         emptyEnv,
         () => fixture.host.state,
         () => 1,
@@ -272,7 +272,7 @@ it.effect("footer frames are byte-identical through both providers at every pinn
           lines.push(line);
         }
         return lines;
-      }).pipe(Effect.provide(FooterRenderService.layer(port)));
+      }).pipe(Effect.provide(FooterRenderServiceLayer(port)));
 
     // Act
     const plainFrames = yield* renderOver(plain);
@@ -299,7 +299,7 @@ it.effect("header frames are byte-identical at every pinned width", () =>
           lines.push(line);
         }
         return lines;
-      }).pipe(Effect.provide(HeaderRenderService.layer(port)));
+      }).pipe(Effect.provide(HeaderRenderServiceLayer(port)));
 
     // Act
     const plainFrames = yield* renderOver(plain);
@@ -316,7 +316,7 @@ it.effect("header frames are byte-identical at every pinned width", () =>
 const measurementOver = Effect.fnUntraced(function* () {
   let now = 0;
   const telemetry = yield* Effect.service(TurnTelemetryService).pipe(
-    Effect.provide(TurnTelemetryService.layerTest(() => now)),
+    Effect.provide(TurnTelemetryServiceTestLayer(() => now)),
   );
   const send = (instant: number, input: Parameters<typeof telemetry.handle>[0]) => {
     now = instant;

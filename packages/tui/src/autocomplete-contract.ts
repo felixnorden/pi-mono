@@ -1,4 +1,4 @@
-import { Array as EffectArray, Result, Schema, SchemaIssue } from "effect";
+import { Array as Arr, Result, Schema, SchemaIssue } from "effect";
 
 /**
  * Runtime contract for the parts of pi's built-in editor we reach into.
@@ -75,15 +75,15 @@ function describeIssue(issue: SchemaIssue.Issue, depth = 0): string {
   if (depth > 4) return "...";
   switch (issue._tag) {
     case "Pointer":
-      return `${EffectArray.join(EffectArray.map(issue.path, String), ".")}: ${describeIssue(issue.issue, depth + 1)}`;
+      return `${Arr.join(Arr.map(issue.path, String), ".")}: ${describeIssue(issue.issue, depth + 1)}`;
     case "Composite":
-      return EffectArray.join(
-        EffectArray.map(issue.issues, (sub) => describeIssue(sub, depth + 1)),
+      return Arr.join(
+        Arr.map(issue.issues, (sub) => describeIssue(sub, depth + 1)),
         "; ",
       );
     case "AnyOf":
-      return EffectArray.join(
-        EffectArray.map(issue.issues, (sub) => describeIssue(sub, depth + 1)),
+      return Arr.join(
+        Arr.map(issue.issues, (sub) => describeIssue(sub, depth + 1)),
         " | ",
       );
     case "Filter":

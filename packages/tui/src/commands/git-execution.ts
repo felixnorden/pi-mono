@@ -1,6 +1,6 @@
 // @effect-diagnostics unstableApiUsage:off
 import {
-  Array as EffectArray,
+  Array as Arr,
   Context,
   Duration,
   Effect,
@@ -80,57 +80,56 @@ export class GitExecutionService extends Context.Service<
       cwd: string,
     ) => Effect.Effect<CommandResult, GitExecutionError, never>;
   }
->()("@ftrdotdev/pi-tui/commands/git-execution/GitExecutionService") {
-  /**
-   * The real execution service over the platform
-   * `ChildProcessSpawner.ChildProcessSpawner`.
-   *
-   * @param cap - override the default execution cap (tests inject shorter caps)
-   */
-  static layer(
-    cap: Duration.Input = GIT_EXECUTION_CAP,
-  ): Layer.Layer<GitExecutionService, never, CP.ChildProcessSpawner.ChildProcessSpawner> {
-    return Layer.effect(
-      GitExecutionService,
-      Effect.gen(function* () {
-        const spawner = yield* CP.ChildProcessSpawner.ChildProcessSpawner;
-        const run = Effect.fn("GitExecutionService.run")(function* (
-          command: string,
-          args: ReadonlyArray<string>,
-          cwd: string,
-        ) {
-          const commandEffect = Effect.scoped(
-            Effect.gen(function* () {
-              const handle = yield* spawner.spawn(CP.ChildProcess.make(command, args, { cwd }));
-              const stdout = yield* Stream.decodeText(handle.stdout).pipe(Stream.mkString);
-              const exitCode = yield* handle.exitCode;
-              return { stdout, exitCode };
-            }),
-          );
-          return yield* withCap(
-            cap,
-            command,
-            commandEffect.pipe(
-              Effect.mapError((err: PlatformError.PlatformError) =>
-                GitSpawnError.make({ command, message: err.message }),
-              ),
-            ),
-          );
-        });
-        return GitExecutionService.of({ run });
-      }),
-    );
-  }
+>()("@ftrdotdev/pi-tui/commands/git-execution/GitExecutionService") {}
 
-  /**
-   * A stub execution service for tests, keyed by exact command + args.
-   * See {@link makeStubLayer} for the behavior contract.
-   */
-  static readonly layerTest = (
-    entries: ReadonlyArray<StubEntry>,
-    cap: Duration.Input = GIT_EXECUTION_CAP,
-  ): Layer.Layer<GitExecutionService> => makeStubLayer(entries, cap);
-}
+/**
+ * The real execution service over the platform
+ * `ChildProcessSpawner.ChildProcessSpawner`.
+ *
+ * @param cap - override the default execution cap (tests inject shorter caps)
+ */
+export const GitExecutionServiceLayer = (
+  cap: Duration.Input = GIT_EXECUTION_CAP,
+): Layer.Layer<GitExecutionService, never, CP.ChildProcessSpawner.ChildProcessSpawner> =>
+  Layer.effect(
+    GitExecutionService,
+    Effect.gen(function* () {
+      const spawner = yield* CP.ChildProcessSpawner.ChildProcessSpawner;
+      const run = Effect.fn("GitExecutionService.run")(function* (
+        command: string,
+        args: ReadonlyArray<string>,
+        cwd: string,
+      ) {
+        const commandEffect = Effect.scoped(
+          Effect.gen(function* () {
+            const handle = yield* spawner.spawn(CP.ChildProcess.make(command, args, { cwd }));
+            const stdout = yield* Stream.decodeText(handle.stdout).pipe(Stream.mkString);
+            const exitCode = yield* handle.exitCode;
+            return { stdout, exitCode };
+          }),
+        );
+        return yield* withCap(
+          cap,
+          command,
+          commandEffect.pipe(
+            Effect.mapError((err: PlatformError.PlatformError) =>
+              GitSpawnError.make({ command, message: err.message }),
+            ),
+          ),
+        );
+      });
+      return GitExecutionService.of({ run });
+    }),
+  );
+
+/**
+ * A scripted execution service for tests, keyed by exact command + args.
+ * See {@link GitExecutionServiceScriptedLayer} for the behavior contract.
+ */
+export const GitExecutionServiceTestLayer = (
+  entries: ReadonlyArray<StubEntry>,
+  cap: Duration.Input = GIT_EXECUTION_CAP,
+): Layer.Layer<GitExecutionService> => GitExecutionServiceScriptedLayer(entries, cap);
 
 /**
  * A scripted response for one exact command + args pair in the stub layer.
@@ -168,7 +167,7 @@ export type StubEntry =
  * - The same cap wrapping as the real layer applies, so the default 2-second
  *   cap (or an injected shorter one) behaves identically.
  */
-export const makeStubLayer = (
+export const GitExecutionServiceScriptedLayer = (
   entries: ReadonlyArray<StubEntry>,
   cap: Duration.Input = GIT_EXECUTION_CAP,
 ): Layer.Layer<GitExecutionService> =>
@@ -177,12 +176,12 @@ export const makeStubLayer = (
     Effect.sync(() => {
       const lookup = (command: string, args: ReadonlyArray<string>): StubEntry | undefined =>
         Option.getOrUndefined(
-          EffectArray.findFirst(
+          Arr.findFirst(
             entries,
             (entry) =>
               entry.command === command &&
               entry.args.length === args.length &&
-              EffectArray.every(entry.args, (arg, i) => arg === args[i]),
+              Arr.every(entry.args, (arg, i) => arg === args[i]),
           ),
         );
       const run = Effect.fn("GitExecutionService.stubRun")(function* (
@@ -194,7 +193,7 @@ export const makeStubLayer = (
         if (entry === undefined) {
           return yield* GitSpawnError.make({
             command,
-            message: `no stub response for ${command} ${EffectArray.join(args, " ")}`,
+            message: `no stub response for ${command} ${Arr.join(args, " ")}`,
           });
         }
         if ("neverCompletes" in entry) {

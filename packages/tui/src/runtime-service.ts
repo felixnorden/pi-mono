@@ -64,40 +64,37 @@ export class RuntimeInfoService extends Context.Service<
     /** Asynchronous probe; publishes only if the session generation is unchanged. */
     readonly refresh: (cwd: string) => Effect.Effect<void>;
   }
->()("@ftrdotdev/pi-tui/runtime-service/RuntimeInfoService") {
-  /** Real layer: platform services + the injected env read + the lifecycle generation. */
-  static layer(
-    getState: () => FooterState,
-    getEnv: (name: string) => string | undefined,
-  ): Layer.Layer<
-    RuntimeInfoService,
-    never,
-    | FileSystem.FileSystem
-    | Path.Path
-    | CP.ChildProcessSpawner.ChildProcessSpawner
-    | SessionLifecycleService
-  > {
-    return Layer.effect(
-      RuntimeInfoService,
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const spawner = yield* CP.ChildProcessSpawner.ChildProcessSpawner;
-        const lifecycle = yield* SessionLifecycleService;
-        return buildRuntimeInfoService(
-          platformRuntimeEnv(fs, spawner, path, getEnv),
-          getState,
-          () => lifecycle.currentGeneration(),
-        );
-      }),
-    );
-  }
+>()("@ftrdotdev/pi-tui/runtime-service/RuntimeInfoService") {}
 
-  /** Test layer: a scripted env, no platform requirement at all. */
-  static readonly layerTest = (
-    env: RuntimeEnv,
-    getState: () => FooterState,
-    getGeneration: () => number,
-  ): Layer.Layer<RuntimeInfoService> =>
-    Layer.sync(RuntimeInfoService, () => buildRuntimeInfoService(env, getState, getGeneration));
-}
+/** Real layer: platform services + the injected env read + the lifecycle generation. */
+export const RuntimeInfoServiceLayer = (
+  getState: () => FooterState,
+  getEnv: (name: string) => string | undefined,
+): Layer.Layer<
+  RuntimeInfoService,
+  never,
+  | FileSystem.FileSystem
+  | Path.Path
+  | CP.ChildProcessSpawner.ChildProcessSpawner
+  | SessionLifecycleService
+> =>
+  Layer.effect(
+    RuntimeInfoService,
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const spawner = yield* CP.ChildProcessSpawner.ChildProcessSpawner;
+      const lifecycle = yield* SessionLifecycleService;
+      return buildRuntimeInfoService(platformRuntimeEnv(fs, spawner, path, getEnv), getState, () =>
+        lifecycle.currentGeneration(),
+      );
+    }),
+  );
+
+/** Test layer: a scripted env, no platform requirement at all. */
+export const RuntimeInfoServiceTestLayer = (
+  env: RuntimeEnv,
+  getState: () => FooterState,
+  getGeneration: () => number,
+): Layer.Layer<RuntimeInfoService> =>
+  Layer.sync(RuntimeInfoService, () => buildRuntimeInfoService(env, getState, getGeneration));

@@ -42,34 +42,34 @@ export function makeRange(anchor: Cursor, active: Cursor): Range {
  * internals. `TuiEditor` implements it over the real editor; tests provide a
  * fake with real line/word geometry through the `VimTextModel` service tag.
  */
-export interface VimTextModelShape {
-  readonly getText: () => string;
-  readonly getCursor: () => Cursor;
-  readonly moveCursorTo: (c: Cursor) => void;
-  readonly getLineCount: () => number;
-  readonly lineLength: (line: number) => number;
-  // motion geometry
-  readonly moveWordForward: (from: Cursor) => Cursor;
-  readonly moveWordBackward: (from: Cursor) => Cursor;
-  readonly moveWordEnd: (from: Cursor) => Cursor;
-  readonly moveToLineStart: (c: Cursor) => Cursor;
-  readonly moveToLineEnd: (c: Cursor) => Cursor;
-  // operations (Slice 5): consume `[range.start, range.end)`
-  readonly deleteRange: (range: Range) => void;
-  readonly yankRange: (range: Range) => string;
-  readonly replaceRange: (range: Range, text: string) => void;
-  readonly insertTextAtCursor: (text: string) => void;
-}
-
 /**
  * Effect service tag over the same shape (house service pattern). Layers and
- * tests provide doubles via `layerFrom`; the host wires the real editor
- * through the session's effect context.
+ * tests provide doubles via `VimTextModelFromLayer`; the host wires the real
+ * editor through the session's effect context.
  */
-export class VimTextModel extends Context.Service<VimTextModel, VimTextModelShape>()(
-  "@ftrdotdev/pi-tui/vim/text-model/VimTextModel",
-) {
-  static layerFrom(model: VimTextModelShape): Layer.Layer<VimTextModel> {
-    return Layer.succeed(VimTextModel, VimTextModel.of(model));
+export class VimTextModel extends Context.Service<
+  VimTextModel,
+  {
+    readonly getText: () => string;
+    readonly getCursor: () => Cursor;
+    readonly moveCursorTo: (c: Cursor) => void;
+    readonly getLineCount: () => number;
+    readonly lineLength: (line: number) => number;
+    // motion geometry
+    readonly moveWordForward: (from: Cursor) => Cursor;
+    readonly moveWordBackward: (from: Cursor) => Cursor;
+    readonly moveWordEnd: (from: Cursor) => Cursor;
+    readonly moveToLineStart: (c: Cursor) => Cursor;
+    readonly moveToLineEnd: (c: Cursor) => Cursor;
+    // operations (Slice 5): consume `[range.start, range.end)`
+    readonly deleteRange: (range: Range) => void;
+    readonly yankRange: (range: Range) => string;
+    readonly replaceRange: (range: Range, text: string) => void;
+    readonly insertTextAtCursor: (text: string) => void;
   }
-}
+>()("@ftrdotdev/pi-tui/vim/text-model/VimTextModel") {}
+
+/** The service contract as a value interface for the pure editor state and its fakes. */
+export type VimTextModelShape = VimTextModel["Service"];
+export const VimTextModelFromLayer = (model: VimTextModelShape): Layer.Layer<VimTextModel> =>
+  Layer.succeed(VimTextModel, VimTextModel.of(model));
