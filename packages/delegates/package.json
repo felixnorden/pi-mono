@@ -1,6 +1,6 @@
 {
   "name": "@ftrdotdev/pi-delegates",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Durable agent delegation for Pi",
   "keywords": [
     "durable",
@@ -62,7 +62,7 @@
     "@earendil-works/pi-mcp": "catalog:pi",
     "@earendil-works/pi-schema": "catalog:pi",
     "@effect/platform-node": "catalog:effect",
-    "@ftrdotdev/pi-tui": "^0.11.0",
+    "@ftrdotdev/pi-tui": "^0.12.0",
     "effect": "catalog:effect",
     "jiti": "2.7.0"
   },

@@ -20,7 +20,7 @@
     },
     "packages/delegates": {
       "name": "@ftrdotdev/pi-delegates",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "dependencies": {
         "@earendil-works/chord": "catalog:pi",
         "@earendil-works/pi-codemode": "catalog:pi",
@@ -54,7 +54,7 @@
     },
     "packages/inquiry": {
       "name": "@ftrdotdev/pi-inquiry",
-      "version": "0.11.0",
+      "version": "0.12.0",
       "dependencies": {
         "@ftrdotdev/pi-tui": "^0.11.0",
         "effect": "catalog:effect",
@@ -112,7 +112,7 @@
     },
     "packages/tracker": {
       "name": "@ftrdotdev/pi-tracker",
-      "version": "0.11.0",
+      "version": "0.12.0",
       "dependencies": {
         "@earendil-works/pi-schema": "catalog:pi",
         "@effect/platform-node": "catalog:effect",
@@ -141,7 +141,7 @@
     },
     "packages/tui": {
       "name": "@ftrdotdev/pi-tui",
-      "version": "0.11.0",
+      "version": "0.12.0",
       "dependencies": {
         "@earendil-works/pi-schema": "catalog:pi",
         "@effect/platform-node": "catalog:effect",

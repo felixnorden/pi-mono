@@ -1,5 +1,30 @@
 # @ftrdotdev/pi-tui
 
+## 0.12.0
+
+### Patch Changes
+
+- d5f598e: Adopt `@ftrdotdev/effect-conventions` 0.1.2 and the `tsrs` type-aware lint
+  engine, replacing the repository-local Oxlint plugin. No public API change.
+
+  Services declare layers as module-level `<Service>Layer` and `<Service>TestLayer`
+  bindings beside the tag, keep their shape inline in `Context.Service`, and use
+  the shared Effect data-module aliases (`Arr`, `Str`, `Rec` and `Num`). The header
+  and footer render services expose `make` factories for their synchronous mount
+  seams, and `VimRouter` callers construct the service value where they need the
+  value itself. `bun run doctor` checks the shared preset, the patched toolchain
+  and the repository gate.
+
+  Dependency bump: `@effect/tsgo` 0.78.0, `oxlint` 1.97.0, `oxfmt` 0.82.0,
+  `typescript` 7.0.2, `tsrs` 7.1.0-rc.3 and the Effect packages 4.2.1.
+
+- 4ba2aae: Count session `usage` entries in the footer totals. Pi 1.8 records cache warming
+  and extension usage, such as `pi.appendUsage()` from a subagent, as these entries;
+  the fold ignored them and undercounted tokens and cost. The cache-hit rate still
+  comes from assistant messages only.
+
+  Dependency bump: Pi packages to 1.8.0.
+
 ## 0.11.0
 
 ### Patch Changes

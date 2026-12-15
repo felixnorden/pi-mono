@@ -1,5 +1,170 @@
 # @ftrdotdev/pi-delegates
 
+## 0.4.0
+
+### Minor Changes
+
+- ac8bd88: Refuse a delegated tool call whose path resolves inside a denied root, and add
+  the `policy` config group that decides which roots those are.
+
+  `policy.paths.deny` ships twenty-three roots (SSH, cloud, cluster and GPG
+  material, stored logins, registry and database credentials, the gcloud and Azure
+  CLIs' stores, any-depth `.env` files, direnv's `.envrc`, the `*.env` form,
+  `*.pem`, `*.key`, and the agent directory's JSON files at the top level and
+  nested) and `policy.paths.allow` ships three template names. A config entry extends a list, never replaces it, and an
+  allow beats every deny. A registered definition may add roots; a nested launch
+  inherits its parent's pair and cannot widen it.
+
+  A refused call returns a blocked result naming the matched root, and the agent is
+  told to ask for a narrower task. One `policy.refused` line records the run, the
+  tool, the rule and the reason, never the path or the file's contents. The
+  supervisor resolves the configured pair once when it builds its graph, records it
+  in each claim's launch plan, and hands it to the child in the bootstrap frame, so
+  a run parked across a restart keeps the rules it started under and an old plan
+  row resumes under the shipped list. A group run records its opening pair in its
+  own plan row too, so a member still queued when the supervisor restarts keeps
+  that pair.
+
+  The policy binds the model's `read`, `write` and `edit` through the tools' own
+  path resolution, including `file://`, `~user`, lexical `..` and the read tool's
+  fallback name variants. A delegated `bash` process is bound by the operating
+  system: on macOS it runs under a generated `sandbox-exec` seatbelt profile, on
+  Linux under `bwrap` with a fresh tmpfs over each existing denied directory and an
+  empty file over each denied file, rebuilt before each bash call by an Effect-based
+  scan. Existing allowed paths beneath a masked directory are bound back after the
+  mask, and an unlistable directory is masked only when a deny root can match inside
+  it. When the sandbox tool is missing, `bash` refuses to run and returns a blocked
+  result instead of falling back to an unsandboxed shell. The network is not
+  restricted, and on Linux a denied file whose parent directory is not masked and
+  which is created after the scan (including while the shell runs) is not masked;
+  both limits are documented in `OPERATIONS.md`.
+
+  `policy.env` is new too: `inherit` (the default) hands the child the host's whole
+  environment, and `allowlist` spawns it with `extendEnv: false` and exactly the
+  ten names it lists plus the nine `PI_DELEGATES_*` values.
+
+  A root must be absolute: it starts with `/`, `~`, `<agentDir>` or a drive letter,
+  and the `~` or each token is followed by `/` or ends the root, so `~user/.ssh/**`,
+  `<agentDir>x/*.json`, a second `<HOME>` token, Windows `..` traversal or a
+  trailing `\` are refused by name instead of expanding into a path no one wrote.
+  A launch refused for its definition's own root, or for a malformed `policy`
+  config entry, writes one `policy.refused` line with `reason: "invalid"` and no
+  `runId`, because no run exists yet.
+
+  A delegated child now uses the endpoint its host resolved: the frame's `baseUrl`
+  and headers reach the model the child asks for, so a gateway or private deployment
+  works in the child and not only in the supervisor. The child also fills the
+  frame's model into its own run input, the way a host launch does; without it a
+  spawned child settled `no_model` before its first turn.
+
+  A child's control stream now runs beside its task, so a settle, stop or steer
+  message reaches a task that is waiting on a signal or a model turn. A finished
+  child's settle is enqueued before the child is reaped, so a workflow script that
+  waits on its sibling resumes instead of stalling.
+
+- fbf1faf: Require Pi 1.8.0. The package now pins `pi-durable` 1.8.0, whose `pi-ai` pin the
+  load check compares with the host.
+
+  Report a delegate's model usage to the parent session with `pi.appendUsage()`,
+  once per terminal task, so the footer and `/session` include subagent cost.
+  The report reads Durable's per-conversation usage ledger, so compacted turns
+  still count, and a resumed task reports only the usage added since the previous
+  task. Runs written by an older package report once at the next start. The run
+  document moves to schema version 6 and records the task and totals each report
+  covers.
+
+  Honor `"protocol": "2026-07-28"` from `mcp.json` when the package builds its own
+  MCP client.
+
+  Dependency bump: `@earendil-works/chord`, `pi-ai`, `pi-coding-agent`,
+  `pi-codemode`, `pi-durable`, `pi-mcp`, `pi-schema` and `pi-tui` to 1.8.0. A run's
+  parked call now returns the tagged `{ kind: "sleep", ... }` shape.
+
+### Patch Changes
+
+- d5f598e: Adopt `@ftrdotdev/effect-conventions` 0.1.2 and the `tsrs` type-aware lint
+  engine, replacing the repository-local Oxlint plugin. No public API change.
+
+  Services declare layers as module-level `<Service>Layer` and `<Service>TestLayer`
+  bindings beside the tag, keep their shape inline in `Context.Service`, and use
+  the shared Effect data-module aliases (`Arr`, `Str`, `Rec` and `Num`). The header
+  and footer render services expose `make` factories for their synchronous mount
+  seams, and `VimRouter` callers construct the service value where they need the
+  value itself. `bun run doctor` checks the shared preset, the patched toolchain
+  and the repository gate.
+
+  Dependency bump: `@effect/tsgo` 0.78.0, `oxlint` 1.97.0, `oxfmt` 0.82.0,
+  `typescript` 7.0.2, `tsrs` 7.1.0-rc.3 and the Effect packages 4.2.1.
+
+- e82ac0d: Give the durable ports one Effect service each, so the domain reads the harness
+  through a service and every commit crosses the bridge in one place. No public API
+  change: the tool results, refusal text, log lines, golden listings and commit
+  contents are unchanged, and the extension's entry points keep their promise
+  shapes.
+
+  `DurableHarness` owns the read side of the port and the borrowed committer,
+  `CommitService` runs a callback's Effect inside one released commit with a
+  `TxService` for that call, and `ModelsService` owns the host facade's three
+  reads. `SessionAccess` carries the live handle to a tool that was built before
+  any session existed. The package's `async-function` override block is gone: each
+  surviving promise sits behind one header naming the released interface it wraps
+  (`ToolRegistration`, `TaskDefinition`, `PromptSection`, `McpClientFactory`).
+
+  ### The process boundary
+
+  A delegated run now executes in its own child process, one per run, with its own
+  session graph, store, registry, MCP connections and scheduler. The supervisor
+  keeps one control plane over `node:sqlite` and reaches a child over a unix socket
+  (named pipe on Windows). Control is durable: a control message is an outbox row
+  before it is a frame, the child applies it once by request id, and the applied
+  cursor resumes both ways after a crash. A lock file per run is the single-writer
+  marker and the orphan registry; a published heartbeat folds into the run row's
+  `last_seen_at` and never into a trace row, and three missed beats reap an idle
+  child, which a later action resumes from the recorded store.
+
+  The resolved launch plan is persisted with the claim, in the control plane and
+  without the provider credential, so a restarted supervisor can answer a child's
+  bootstrap: a run resumes from its own store instead of stalling because the plan
+  lived only in memory. Expiry is the supervisor's: an overdue gate or request is
+  marked expired at open and after a run reaches terminal.
+
+  Two config groups are new and are the supervisor's: `process` (`heartbeatMs`,
+  `controlAckTimeoutMs`, `idleMs` as the cap on the missed-beat window,
+  `handshakeTimeoutMs`, `spawnTimeoutMs` as the cold-start gate's budget,
+  `feedDepth`, and `childRuntime` — `inherit` for the host's own executable,
+  `node` or `bun` for a named runtime from `PATH`) and `retention` (`windowMs`). A child reads the file for its launch
+  defaults and takes no part in those decisions.
+
+  ### Deployment note
+
+  `delegates-<sessionId>.sqlite` is no longer written. A session's prior store is
+  **not migrated and not read**: opening a session beside one logs exactly one
+  `store.legacy` line naming the old file and the new layout, then starts a fresh
+  control plane and resumes nothing. Nothing shipped reads the old file — this is a
+  hard cutover, not a migration — so an old store may be deleted by hand once its
+  runs are no longer wanted. Closed runs' per-run stores are pruned after the
+  retention window (thirty days by default), and a run's row and answer stay
+  readable after its store is gone.
+
+- 2d69402: Turn on the `effectNative` preset and convert the tree, so `bun run lint` reports
+  nothing under it. No public API change.
+
+  The code now reaches for the Effect helper the rule asks for: `effect/Array`,
+  `effect/String` and `effect/Record` instead of the platform's methods, `Schema`
+  for a decode and an encode, `DateTime` and `Clock` for a timestamp, and `Console`
+  for a line. The sites that cannot convert keep their platform call behind a
+  one-line disable that names the interface they wrap — the pi host's callbacks and,
+  here, the Promise-only `@earendil-works/pi-durable` ports.
+
+  Dependency bump: oxlint 1.95, `@effect/tsgo` 0.74.2, effect 4.2.0, vitest 5.1.2.
+
+- fbf1faf: Keep the usage start scan running after one run's ledger read or marker commit
+  fails, and log the failing run id. A bad document no longer hides every later
+  terminal run from the same scan.
+- Updated dependencies [d5f598e]
+- Updated dependencies [4ba2aae]
+  - @ftrdotdev/pi-tui@0.12.0
+
 ## 0.3.0
 
 ### Minor Changes
