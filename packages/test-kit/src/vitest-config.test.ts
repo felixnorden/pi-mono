@@ -2,7 +2,7 @@ import { baseTestConfig, FALLBACK_RUNS, PROPERTY_RUNS } from "@ftrdotdev/pi-test
 import { expect, it } from "@effect/vitest";
 /* oxlint-disable-next-line effecttsgo/node-builtin-import -- the test reads the tree outside the runtime graph */
 import { readFileSync } from "node:fs";
-import { Array as EffectArray, String as EffectString } from "effect";
+import { Array as Arr, String as Str } from "effect";
 
 it("the policy subpath exports the run budget and the shared fragment unchanged", () => {
   expect(PROPERTY_RUNS).toBe(50);
@@ -17,16 +17,16 @@ it("the policy subpath exports the run budget and the shared fragment unchanged"
 
 it("the fragment module imports nothing but types", () => {
   const source = readFileSync(new URL("./vitest-config.ts", import.meta.url), "utf8");
-  const importLines = EffectArray.filter(
-    EffectArray.map(EffectString.split(source, "\n"), (line) => EffectString.trim(line)),
-    (line) => EffectString.startsWith(line, "import "),
+  const importLines = Arr.filter(
+    Arr.map(Str.split(source, "\n"), (line) => Str.trim(line)),
+    (line) => Str.startsWith(line, "import "),
   );
   expect(importLines.length).toBeGreaterThan(0);
   for (const line of importLines) {
-    expect(EffectString.startsWith(line, "import type ")).toBe(true);
+    expect(Str.startsWith(line, "import type ")).toBe(true);
   }
-  const relativeSources = EffectArray.map(
-    [...EffectString.matchAll(source, /from\s+"(\.[^"]+)"/g)],
+  const relativeSources = Arr.map(
+    [...Str.matchAll(source, /from\s+"(\.[^"]+)"/g)],
     (match) => match[1],
   );
   expect(relativeSources).toEqual(["./run-policy.ts"]);

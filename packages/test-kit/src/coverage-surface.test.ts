@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { Array as EffectArray, Effect, Record as EffectRecord } from "effect";
+import { Array as Arr, Effect, Record as Rec } from "effect";
 import { withVitest } from "@ftrdotdev/pi-test-kit/node";
 import { jsonValue } from "@ftrdotdev/pi-test-kit";
 /* oxlint-disable-next-line effecttsgo/node-builtin-import -- the test reads the tree outside the runtime graph */
@@ -13,7 +13,7 @@ const manifests = (): readonly {
   readonly path: string;
   readonly json: Record<string, unknown>;
 }[] =>
-  EffectArray.map(
+  Arr.map(
     [
       "package.json",
       "packages/test-kit/package.json",
@@ -55,7 +55,7 @@ it("the provider is installed once, at the root", () => {
       ...(manifest.json.dependencies as object),
       ...(manifest.json.devDependencies as object),
     };
-    expect(EffectRecord.keys(dependencies)).not.toContain("@vitest/coverage-v8");
+    expect(Rec.keys(dependencies)).not.toContain("@vitest/coverage-v8");
   }
 
   const rootDev = root?.json.devDependencies as Record<string, string>;

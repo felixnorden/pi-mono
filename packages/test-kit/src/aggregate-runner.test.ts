@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest";
 /* oxlint-disable-next-line effecttsgo/node-builtin-import -- the test runs a child process outside the runtime graph */
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { Array as EffectArray, Effect } from "effect";
+import { Array as Arr, Effect } from "effect";
 import { withVitest } from "./vitest-node.ts";
 
 const KIT_DIR = fileURLToPath(new URL("..", import.meta.url));
@@ -31,12 +31,8 @@ it("a root run that selects no project fails", () => {
 it.effect("the root configuration names the six unit projects and nothing else", () =>
   withVitest({ root: REPOSITORY_ROOT, watch: false }, (vitest) =>
     Effect.sync(() => {
-      expect(EffectArray.map(vitest.projects, (project) => project.name).sort()).toEqual(
-        UNIT_PROJECTS,
-      );
-      expect(EffectArray.map(vitest.projects, (project) => project.name)).not.toContain(
-        "tracker-evals",
-      );
+      expect(Arr.map(vitest.projects, (project) => project.name).sort()).toEqual(UNIT_PROJECTS);
+      expect(Arr.map(vitest.projects, (project) => project.name)).not.toContain("tracker-evals");
       expect(vitest.config.passWithNoTests).toBe(false);
     }),
   ),
