@@ -46,11 +46,11 @@
   },
   "catalogs": {
     "effect": {
-      "@effect/platform-node": "4.2.1",
-      "@effect/platform-node-shared": "4.2.1",
+      "@effect/platform-node": "4.2.0",
+      "@effect/platform-node-shared": "4.2.0",
       "@effect/tsgo": "0.78.0",
-      "@effect/vitest": "4.2.1",
-      "effect": "4.2.1"
+      "@effect/vitest": "4.2.0",
+      "effect": "4.2.0"
     },
     "pi": {
       "@earendil-works/chord": "1.9.0",
