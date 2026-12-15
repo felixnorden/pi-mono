@@ -1,5 +1,5 @@
 /* oxlint-disable effecttsgo/async-function -- the child entry owns the one dynamic module load; the promise stops here */
-import { Context, Effect, Layer, Schema } from "effect";
+import { Context, Effect, Fiber, Layer, Schema } from "effect";
 import type { Scope } from "effect";
 import { StoreLock, type LockHandle } from "./lock.ts";
 import { runChild } from "./run.ts";
@@ -193,21 +193,26 @@ export const main = async (): Promise<void> => {
   const program = Effect.scoped(
     Effect.gen(function* () {
       const booted = yield* bootstrap(invocation);
+      const link = yield* ChildLink;
+      // The control stream runs beside the task: a settle or a stop must reach a
+      // task that is waiting on a signal or a model turn, not only after it ends.
+      const guarding = yield* Effect.forkScoped(
+        guard(link, booted.frame.lastAppliedControl, (message) =>
+          applyControl(message, booted.graph.runtime).pipe(
+            Effect.provide(booted.graph.context),
+            Effect.flatMap(() =>
+              booted.graph.feed.publishControlApplied(message.id, message.requestId),
+            ),
+            Effect.catchTag("FeedFull", (error) => Effect.die(error)),
+          ),
+        ),
+      );
       // The run settles or parks and the feed has published every state; the
       // process then stays for control until the supervisor reaps it.
       yield* runChild(booted.frame, booted.graph.runtime, booted.graph.feed).pipe(
         Effect.provide(booted.graph.context),
       );
-      const link = yield* ChildLink;
-      return yield* guard(link, booted.frame.lastAppliedControl, (message) =>
-        applyControl(message, booted.graph.runtime).pipe(
-          Effect.provide(booted.graph.context),
-          Effect.flatMap(() =>
-            booted.graph.feed.publishControlApplied(message.id, message.requestId),
-          ),
-          Effect.catchTag("FeedFull", (error) => Effect.die(error)),
-        ),
-      );
+      return yield* Fiber.join(guarding);
     }),
   );
   // A child that dies must say why: its stderr is inherited, and the session log keeps

@@ -3,6 +3,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { CommitPublication, TaskRecord } from "@earendil-works/pi-durable";
 import type { TaskState } from "@earendil-works/pi-durable";
 import { RunDoc, runResultOf, type RunInput, type RunResult } from "../domain/run-records.ts";
+import { fillHost } from "../domain/orchestration/launch.ts";
 import { waitForRun, type WaitOutcome } from "../domain/orchestration/run-wait.ts";
 import { isTerminalLifecycle } from "../control/schema.ts";
 import { taskId as toTaskId } from "../domain/ids.ts";
@@ -109,8 +110,19 @@ const taskChangeOf = (
   return undefined;
 };
 
-const openingInput = (frame: BootstrapFrame, runId: string): RunInput => {
-  const definition = frame.plan.definition;
+/**
+ * The input a child commits for its own run: the frame's plan, with the host's model
+ * filled into the definition exactly as a host launch fills it. Exported so a test can
+ * pin the model: without it the harness settles `no_model` and no child ever answers.
+ */
+export const openingInput = (frame: BootstrapFrame, runId: string): RunInput => {
+  const host = {
+    model: { provider: frame.provider.provider, modelId: frame.provider.model },
+    thinkingLevel: frame.plan.definition.thinkingLevel ?? "off",
+  } as const;
+  // The host fills a definition's model before a launch; the child must fill its own
+  // copy the same way, or the harness settles `no_model` with no model at all.
+  const definition = fillHost(frame.plan.definition, host);
   return {
     runId,
     gateRunId: runId,
@@ -118,10 +130,7 @@ const openingInput = (frame: BootstrapFrame, runId: string): RunInput => {
     attempt: 1,
     definition,
     task: frame.plan.prompt,
-    host: {
-      model: { provider: frame.provider.provider, modelId: frame.provider.model },
-      thinkingLevel: definition.thinkingLevel ?? "off",
-    },
+    host,
     lane: "default",
     maxTurns: frame.plan.maxTurns,
     submissionKey: `${runId}:task`,

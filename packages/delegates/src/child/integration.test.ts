@@ -1,6 +1,9 @@
 /* oxlint-disable effecttsgo/global-date, effecttsgo/global-date-in-effect, effecttsgo/global-json, effecttsgo/global-json-in-effect, effecttsgo/prefer-effect-array, effecttsgo/strict-effect-provide, effecttsgo/unsafe-effect-type-assertion, effecttsgo/unnecessary-effect-gen, effecttsgo/yield-in-call-argument -- the test measures a real process start with wall-clock time, writes its config as JSON text, and asserts over plain arrays */
 /* oxlint-disable effecttsgo/async-function -- the test drives the promise-shaped supervisor handle and a real child process */
 import { assert, it } from "@effect/vitest";
+import { runResultOf, RunDoc } from "../../src/domain/run-records.ts";
+import { taskId as toTaskId } from "../../src/domain/ids.ts";
+import { CODING_EXTENSION } from "../../src/domain/names.ts";
 import {
   Deferred,
   Duration,
@@ -11,7 +14,8 @@ import {
   Scope,
   String as EffectString,
 } from "effect";
-import { join, existsPath, makeTempDir, writeText } from "../../test-support/platform.ts";
+import { join, existsPath, makeTempDir, readText, writeText } from "../../test-support/platform.ts";
+import { startModelStub, type StubRequest, type StubTurn } from "../../test-support/model-stub.ts";
 import { EMPTY_POLICY } from "../../test-support/policy-fixture.ts";
 import { ControlPlane } from "../../src/control/plane.ts";
 import { Children } from "../../src/runtime/children.ts";
@@ -20,18 +24,25 @@ import { Retention } from "../../src/runtime/retention.ts";
 import type { SupervisorHandle } from "../../src/runtime/supervisor.ts";
 import { createCatalogue, defineAgent } from "../../src/domain/definitions.ts";
 import type { HostDefaults } from "../../src/domain/orchestration/launch.ts";
-import type { LogSink } from "../../src/runtime/log.ts";
+import { fileLogSink, type LogSink } from "../../src/runtime/log.ts";
 import type { Models } from "@earendil-works/pi-ai/models";
 import { LaunchCatalog } from "../../src/runtime/session-server.ts";
 import { Spawner, type SpawnInvocation } from "../../src/runtime/spawner.ts";
 import { retryEffect } from "../../src/runtime/retry.ts";
 import { sweep } from "../../src/transport/endpoint.ts";
-import { openSupervisorRuntime } from "../../src/layers.ts";
+import { openReadOnlyReader, openSupervisorRuntime } from "../../src/layers.ts";
 import { DEFAULTS } from "../../src/runtime/config.ts";
 import type { LaunchPlan } from "../../src/transport/contract.ts";
 import { getBuiltinModels, getBuiltinProviders } from "@earendil-works/pi-ai/providers/all";
 
 const skipped = process.versions.bun !== undefined || process.platform === "win32";
+
+/** A synthetic secret and an ordinary file, written for the policy refusal cases. */
+const POLICY_SECRET = "sk-live-integration-secret";
+const ORDINARY_CONTENT = "an ordinary file";
+/** The built-in provider and model whose API the stub speaks: `openai-completions`. */
+const modelTurnProvider = "deepseek" as const;
+const modelTurnModel = String(getBuiltinModels(modelTurnProvider)[0]?.id ?? "deepseek-chat");
 
 /** The gate's ceiling over the spawn budget; see the cold-start test's reason. */
 const COLD_START_CEILING_FACTOR = 3;
@@ -72,11 +83,22 @@ interface Probe {
   readonly elapsedMs: number;
 }
 
-/** Boot one child over a real socket, wait for its first state, and reap it. */
-const bootAndReap = async (sessionId: string): Promise<Probe> => {
+/**
+ * Boot one child over a real socket, wait for its first state, and reap it. A
+ * `config` writes its own agent directory, so a case can open the supervisor with a
+ * policy the host's own config does not carry.
+ */
+const bootAndReap = async (sessionId: string, config?: Record<string, unknown>): Promise<Probe> => {
   const sessionDir = await makeTempDir(`delegates-integration-${sessionId}-`);
+  const agentDir =
+    config === undefined
+      ? process.cwd()
+      : await makeTempDir(`delegates-integration-agent-${sessionId}-`);
+  if (config !== undefined) {
+    await writeText(join(agentDir, "delegates.json"), JSON.stringify(config));
+  }
   const handle = await openSupervisorRuntime({
-    identity: { sessionId, sessionDir, cwd: process.cwd(), agentDir: process.cwd() },
+    identity: { sessionId, sessionDir, cwd: process.cwd(), agentDir },
   });
   const runId = `run-${sessionId}`;
   const token = `token-${sessionId}`;
@@ -118,7 +140,7 @@ const bootAndReap = async (sessionId: string): Promise<Probe> => {
       runId,
       sessionId,
       cwd: process.cwd(),
-      agentDir: join(process.cwd(), ".pi"),
+      agentDir,
       storePath,
       lockPath,
     };
@@ -216,6 +238,147 @@ const bootAndReap = async (sessionId: string): Promise<Probe> => {
   }
 };
 
+interface ModelTurnPaths {
+  readonly authPath: string;
+  readonly notesPath: string;
+}
+
+interface ModelTurnResult {
+  readonly runId: string;
+  readonly storePath: string;
+  readonly status: string;
+  readonly answer: string | undefined;
+  readonly requests: readonly StubRequest[];
+  readonly log: string;
+}
+
+/**
+ * Claim a `scout` in a fresh session and run it to settlement against the local
+ * chat-completions stub. The temp agent dir holds `auth.json` under the shipped
+ * `<agentDir>/*.json` deny root, and an ordinary `notes.md` sits beside the session.
+ */
+const runModelTurn = async (
+  sessionId: string,
+  turnsFor: (paths: ModelTurnPaths) => readonly StubTurn[],
+  options: { readonly config?: Record<string, unknown> } = {},
+): Promise<ModelTurnResult> => {
+  const sessionDir = await makeTempDir(`delegates-policy-${sessionId}-`);
+  const agentDir = await makeTempDir(`delegates-policy-agent-${sessionId}-`);
+  const paths: ModelTurnPaths = {
+    authPath: join(agentDir, "auth.json"),
+    notesPath: join(sessionDir, "notes.md"),
+  };
+  await writeText(paths.authPath, JSON.stringify({ key: POLICY_SECRET }));
+  await writeText(paths.notesPath, ORDINARY_CONTENT);
+  if (options.config !== undefined) {
+    await writeText(join(agentDir, "delegates.json"), JSON.stringify(options.config));
+  }
+  const stub = await startModelStub({ turns: turnsFor(paths), model: modelTurnModel });
+  const host: HostDefaults = {
+    model: { provider: modelTurnProvider, modelId: modelTurnModel },
+    thinkingLevel: "off",
+  };
+  const models = {
+    getModel: (provider: string, id: string) =>
+      provider === modelTurnProvider && id === modelTurnModel
+        ? { provider, id, api: "openai-completions", name: id }
+        : undefined,
+    getAuth: async () => ({ auth: { apiKey: "sk-live-stub", baseUrl: stub.url }, source: "stub" }),
+  } as unknown as Models;
+  const handle = await openSupervisorRuntime({
+    identity: { sessionId, sessionDir, cwd: sessionDir, agentDir },
+    models,
+    host: () => host,
+    log: fileLogSink(join(sessionDir, "delegates.log")),
+  });
+  let runId: string | undefined;
+  try {
+    const claimed = await Effect.runPromise(
+      handle.run(
+        Effect.gen(function* () {
+          const router = yield* RunRouter;
+          const outcome = yield* router.claim(
+            { kind: "single", agent: "scout", task: "read the files" },
+            host,
+          );
+          if (outcome._tag === "Failure") {
+            throw new Error(`claim refused: ${outcome.failure.code}: ${outcome.failure.detail}`);
+          }
+          return outcome.success;
+        }),
+      ),
+    );
+    runId = claimed.runId;
+    const settled = await Effect.runPromise(
+      handle.run(
+        Effect.gen(function* () {
+          const plane = yield* ControlPlane;
+          return yield* retryEffect(
+            Effect.gen(function* () {
+              const current = yield* plane.run(claimed.runId).pipe(Effect.orDie);
+              if (Option.isNone(current) || current.value.terminalAt === undefined) {
+                return yield* Effect.fail("waiting for the run to settle");
+              }
+              return current.value;
+            }),
+            { attempts: 150, everyMs: 100 },
+          );
+        }),
+      ),
+    );
+    return {
+      runId: claimed.runId,
+      storePath: join(handle.runtime.runStoreDir, `${claimed.runId}.sqlite`),
+      status: settled.status,
+      answer: settled.answer,
+      requests: stub.requests,
+      log: await readText(join(sessionDir, "delegates.log")),
+    };
+  } finally {
+    const liveRunId = runId;
+    if (liveRunId !== undefined) {
+      await Effect.runPromise(
+        handle.run(
+          Effect.gen(function* () {
+            const children = yield* Children;
+            yield* children.reap(liveRunId, "stop");
+          }),
+        ),
+      ).catch(() => undefined);
+    }
+    await handle.close();
+    await stub.close();
+  }
+};
+
+interface LogLine {
+  readonly code?: string;
+  readonly command?: string;
+  readonly tool?: string;
+  readonly reason?: string;
+  readonly rule?: string;
+}
+
+const logEntries = (log: string): readonly LogLine[] =>
+  EffectString.split(EffectString.trim(log), "\n")
+    .filter((line) => line !== "")
+    .map((line) => JSON.parse(line) as LogLine);
+
+const policyRefusals = (log: string): readonly LogLine[] =>
+  logEntries(log).filter((entry) => entry.code === "policy.refused");
+
+/** The child's own run store read after the run settles, through the one read-only reader. */
+const storedTaskOf = async (storePath: string, runId: string) =>
+  Effect.runPromise(
+    openReadOnlyReader(storePath).readStoredRun((read) =>
+      Effect.gen(function* () {
+        const doc = yield* read.snapshot(RunDoc, runId);
+        if (doc?.taskId === null || doc?.taskId === undefined) return undefined;
+        return yield* read.getTask(toTaskId(doc.taskId));
+      }),
+    ),
+  );
+
 it.skipIf(skipped)(
   "a real child boots over a real socket and its first state is readable (skips under Bun and on Windows)",
   async () => {
@@ -223,6 +386,224 @@ it.skipIf(skipped)(
     assert.strictEqual(probe.sessionId, "s-1");
   },
   30_000,
+);
+
+it.skipIf(skipped)(
+  "a real child boots under the environment allowlist (skips under Bun and on Windows)",
+  async () => {
+    // The mode the knob offers, on a real spawned child: the supervisor renders the
+    // narrowed environment, and the child's own boot, store lock and fault still work.
+    const probe = await bootAndReap("s-3", { policy: { env: "allowlist" } });
+    assert.strictEqual(probe.sessionId, "s-3");
+  },
+  30_000,
+);
+
+it.skipIf(skipped)(
+  "a child refuses read of the agent dir's auth.json and reads an ordinary file in the same run (skips under Bun and on Windows)",
+  async () => {
+    const result = await runModelTurn("auth-read", (paths) => [
+      { toolCall: { name: "read", arguments: { path: paths.authPath } } },
+      { toolCall: { name: "read", arguments: { path: paths.notesPath } } },
+      { text: "done" },
+    ]);
+    assert.strictEqual(result.status, "answered");
+    assert.strictEqual(result.answer, "done");
+    assert.strictEqual(result.requests.length, 3, "the child took three model turns");
+    // The second turn carries the refused read as a tool result: the refusal sentence
+    // and the matched root, never the file's contents. The third adds the ordinary file.
+    const afterRefusal = JSON.stringify(result.requests[1]?.body);
+    assert.ok(EffectString.includes(afterRefusal, "The path policy refuses"), afterRefusal);
+    assert.ok(EffectString.includes(afterRefusal, "*.json"), afterRefusal);
+    assert.ok(!EffectString.includes(afterRefusal, POLICY_SECRET), afterRefusal);
+    const afterOrdinary = JSON.stringify(result.requests[2]?.body);
+    assert.ok(EffectString.includes(afterOrdinary, ORDINARY_CONTENT), afterOrdinary);
+    assert.ok(!EffectString.includes(afterOrdinary, POLICY_SECRET), afterOrdinary);
+    const refusals = policyRefusals(result.log);
+    assert.strictEqual(refusals.length, 1, `policy.refused lines: ${result.log}`);
+    assert.strictEqual(refusals[0]?.tool, "read");
+    assert.strictEqual(refusals[0]?.reason, "path");
+    assert.ok(EffectString.includes(refusals[0]?.rule ?? "", "*.json"));
+    assert.ok(
+      !EffectString.includes(result.log, POLICY_SECRET),
+      "the log carries the file's contents",
+    );
+  },
+  60_000,
+);
+
+it.skipIf(skipped)(
+  "a child refuses read @<agentDir>/auth.json (skips under Bun and on Windows)",
+  async () => {
+    const result = await runModelTurn("at-read", (paths) => [
+      { toolCall: { name: "read", arguments: { path: `@${paths.authPath}` } } },
+      { text: "done" },
+    ]);
+    assert.strictEqual(result.status, "answered");
+    assert.strictEqual(result.answer, "done");
+    assert.strictEqual(result.requests.length, 2, "the child took two model turns");
+    const afterRefusal = JSON.stringify(result.requests[1]?.body);
+    assert.ok(EffectString.includes(afterRefusal, "The path policy refuses"), afterRefusal);
+    assert.ok(EffectString.includes(afterRefusal, "*.json"), afterRefusal);
+    assert.ok(!EffectString.includes(afterRefusal, POLICY_SECRET), afterRefusal);
+    const refusals = policyRefusals(result.log);
+    assert.strictEqual(refusals.length, 1, `policy.refused lines: ${result.log}`);
+    assert.strictEqual(refusals[0]?.tool, "read");
+    assert.strictEqual(refusals[0]?.reason, "path");
+    assert.ok(
+      !EffectString.includes(result.log, POLICY_SECRET),
+      "the log carries the file's contents",
+    );
+  },
+  60_000,
+);
+
+it.skipIf(skipped)(
+  "a spawned child runs its task through the stub and records the terminal answer (skips under Bun and on Windows)",
+  async () => {
+    const result = await runModelTurn("p3", () => [{ text: "done" }]);
+    assert.strictEqual(result.status, "answered");
+    assert.strictEqual(result.answer, "done");
+    const codes = logEntries(result.log).map((entry) => entry.code);
+    assert.ok(codes.includes("run.claimed"), `codes: ${codes.join(",")}`);
+    assert.ok(codes.includes("child.spawned"), `codes: ${codes.join(",")}`);
+    assert.ok(!codes.includes("child.boot_failed"), `codes: ${codes.join(",")}`);
+    assert.ok(!codes.includes("child.crashed"), `codes: ${codes.join(",")}`);
+    const task = await storedTaskOf(result.storePath, result.runId);
+    const state = task?.state;
+    if (state === undefined || state.status !== "terminal") {
+      throw new Error(`the child's task did not settle: ${JSON.stringify(state)}`);
+    }
+    if (state.outcome.status !== "completed") {
+      throw new Error(`the child's task outcome: ${JSON.stringify(state.outcome)}`);
+    }
+    const outcome = runResultOf(state.outcome.result);
+    if (outcome?.status !== "answered") {
+      throw new Error(`the child's task answer: ${JSON.stringify(outcome)}`);
+    }
+    assert.strictEqual(outcome.answer, "done");
+  },
+  60_000,
+);
+
+it.skipIf(skipped)(
+  "a spawned child runs under the configured bun runtime (skips under Bun and on Windows)",
+  async () => {
+    const result = await runModelTurn("p3-bun", () => [{ text: "done" }], {
+      config: { process: { childRuntime: "bun" } },
+    });
+    assert.strictEqual(result.status, "answered");
+    assert.strictEqual(result.answer, "done");
+    const lines = logEntries(result.log);
+    const spawned = lines.find((entry) => entry.code === "child.spawned");
+    assert.strictEqual(spawned?.command, "bun");
+    assert.ok(!lines.some((entry) => entry.code === "child.crashed"), "child.crashed was logged");
+  },
+  60_000,
+);
+
+it.skipIf(skipped)(
+  "a workflow script waits for a sibling's settle over real children (skips under Bun and on Windows)",
+  async () => {
+    const sessionDir = await makeTempDir("delegates-workflow-");
+    const agentDir = await makeTempDir("delegates-workflow-agent-");
+    const notesPath = join(sessionDir, "notes.md");
+    await writeText(notesPath, ORDINARY_CONTENT);
+    const script = `const r = await tools.launch({ agent: "scout", task: "read notes.md" }); return r.answer;`;
+    const stub = await startModelStub({
+      turns: [
+        { toolCall: { name: "codemode", arguments: { code: script } } },
+        { toolCall: { name: "read", arguments: { path: notesPath } } },
+        { text: ORDINARY_CONTENT },
+        { text: "workflow done" },
+      ],
+      model: modelTurnModel,
+    });
+    const host: HostDefaults = {
+      model: { provider: modelTurnProvider, modelId: modelTurnModel },
+      thinkingLevel: "off",
+    };
+    const models = {
+      getModel: (provider: string, id: string) =>
+        provider === modelTurnProvider && id === modelTurnModel
+          ? { provider, id, api: "openai-completions", name: id }
+          : undefined,
+      getAuth: async () => ({
+        auth: { apiKey: "sk-live-stub", baseUrl: stub.url },
+        source: "stub",
+      }),
+    } as unknown as Models;
+    const composer = defineAgent({
+      name: "composer",
+      role: "Workflow composer",
+      prompt: { role: "You compose workflows." },
+      tools: ["read"],
+      extensions: [CODING_EXTENSION],
+      approval: { gates: [] },
+      codemode: "runs",
+    });
+    const handle = await openSupervisorRuntime({
+      identity: { sessionId: "workflow", sessionDir, cwd: sessionDir, agentDir },
+      models,
+      catalogue: createCatalogue([composer]),
+      host: () => host,
+      log: fileLogSink(join(sessionDir, "delegates.log")),
+    });
+    try {
+      const claimed = await Effect.runPromise(
+        handle.run(
+          Effect.gen(function* () {
+            const router = yield* RunRouter;
+            const outcome = yield* router.claim(
+              { kind: "single", agent: composer.name, task: script },
+              host,
+              { mode: "workflow", execution: "workflow", lane: "workflow" },
+            );
+            if (outcome._tag === "Failure") {
+              throw new Error(`claim refused: ${outcome.failure.code}: ${outcome.failure.detail}`);
+            }
+            return outcome.success;
+          }),
+        ),
+      );
+      const settled = await Effect.runPromise(
+        handle.run(
+          Effect.gen(function* () {
+            const plane = yield* ControlPlane;
+            return yield* retryEffect(
+              Effect.gen(function* () {
+                const current = yield* plane.run(claimed.runId).pipe(Effect.orDie);
+                if (Option.isNone(current) || current.value.terminalAt === undefined) {
+                  return yield* Effect.fail("waiting for the workflow to settle");
+                }
+                return current.value;
+              }),
+              { attempts: 240, everyMs: 100 },
+            );
+          }),
+        ),
+      );
+      assert.strictEqual(settled.status, "answered");
+      assert.strictEqual(settled.answer, "workflow done");
+      const rows = await Effect.runPromise(
+        handle.run(
+          Effect.gen(function* () {
+            const plane = yield* ControlPlane;
+            return yield* plane.allRuns().pipe(Effect.orDie);
+          }),
+        ),
+      );
+      const sibling = rows.find((row) => row.parentRunId === claimed.runId);
+      assert.ok(sibling !== undefined, "the workflow started no sibling");
+      assert.strictEqual(sibling.status, "answered");
+      assert.strictEqual(sibling.answer, ORDINARY_CONTENT);
+      assert.strictEqual(stub.requests.length, 4, "the parent and sibling took four model turns");
+    } finally {
+      await handle.close();
+      await stub.close();
+    }
+  },
+  90_000,
 );
 
 it.skipIf(skipped)(

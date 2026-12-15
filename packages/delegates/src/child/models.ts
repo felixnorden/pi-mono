@@ -1,6 +1,11 @@
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
-import type { CreateModelsOptions, Models } from "@earendil-works/pi-ai/models";
-import { Redacted, Result, Schema } from "effect";
+import type {
+  CreateModelsOptions,
+  Models,
+  MutableModels,
+  Provider,
+} from "@earendil-works/pi-ai/models";
+import { Array as EffectArray, Redacted, Result, Schema } from "effect";
 import type { ProviderConfiguration } from "../transport/contract.ts";
 
 /**
@@ -30,6 +35,36 @@ const credentialsFor = (provider: ProviderConfiguration): CredentialStore => ({
   delete: () => Promise.resolve(),
 });
 
+/**
+ * The catalogue with the endpoint the host resolved: a gateway or a private
+ * deployment names a `baseUrl` and headers in the frame, and the built-in
+ * catalogue would otherwise call the provider's public endpoint with the key.
+ * The provider is re-registered with its models overlaid, because a model carries
+ * the `baseUrl` a request uses. A frame without either leaves the catalogue as is.
+ */
+const withFrameEndpoint = (models: MutableModels, frame: ProviderConfiguration): void => {
+  const baseUrl = frame.baseUrl;
+  const headers = frame.headers;
+  if (baseUrl === undefined && headers === undefined) return;
+  const catalogue = models.getProvider(frame.provider);
+  if (catalogue === undefined) return;
+  type CatalogueModel = ReturnType<Provider["getModels"]>[number];
+  const overlay = (model: CatalogueModel): CatalogueModel => ({
+    ...model,
+    ...(baseUrl === undefined ? {} : { baseUrl }),
+    ...(headers === undefined ? {} : { headers: { ...model.headers, ...headers } }),
+  });
+  const overlaid: Provider = {
+    ...catalogue,
+    ...(baseUrl === undefined ? {} : { baseUrl }),
+    ...(headers === undefined ? {} : { headers: { ...catalogue.headers, ...headers } }),
+    // Chat models carry the endpoint a request uses. Any other model type keeps the
+    // catalogue's own entry: a child asks for one chat model and nothing else.
+    getModels: () => EffectArray.map(catalogue.getModels(), overlay),
+  };
+  models.setProvider(overlaid);
+};
+
 /** The child's `Models`, or a named refusal when the built-in catalogue lacks the model. */
 export const childModels = (
   provider: ProviderConfiguration,
@@ -43,5 +78,7 @@ export const childModels = (
       }),
     );
   }
+  // After the catalogue answers, the frame's endpoint lands on the model it named.
+  withFrameEndpoint(models, provider);
   return Result.succeed(models);
 };
