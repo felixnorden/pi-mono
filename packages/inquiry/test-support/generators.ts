@@ -1,5 +1,5 @@
 import { textFrom } from "@ftrdotdev/pi-test-kit";
-import { Array as EffectArray, Arbitrary, Schema, String as EffectString } from "effect";
+import { Array as Arr, Arbitrary, Schema, String as Str } from "effect";
 import type { QuestionListParams } from "../src/core/domain.ts";
 
 /**
@@ -41,7 +41,7 @@ const bodyTextArbitrary = textFrom(permittedAlphabet, { minLength: 0, maxLength:
  * width the laws draw (the wrap law must break it).
  */
 const leadingEmojiCanary = "➡️ ➡️ twice";
-const longTokenCanary = EffectString.repeat("x", 220);
+const longTokenCanary = Str.repeat("x", 220);
 
 /** Permitted text, with the boundary canaries drawn as literals. */
 export const permittedTextArbitrary: Arbitrary.Arbitrary<string> = Arbitrary.map(
@@ -101,7 +101,7 @@ const questionParamsFrom = (text: Arbitrary.Arbitrary<string>) =>
     }),
     ({ prompt, id, hasId, label, hasLabel, allowOther, multiple, options, ...rest }) => ({
       prompt,
-      options: EffectArray.map(options, (option, index) => ({
+      options: Arr.map(options, (option, index) => ({
         label: option.label,
         ...(option.hasDescription ? { description: option.description } : {}),
         ...(multiple
@@ -125,11 +125,11 @@ export const questionParamsArbitrary: Arbitrary.Arbitrary<QuestionListParams> = 
 /** One code point from a small mixed alphabet, including an astral character. */
 const codePointAlphabet = ["a", "Z", " ", "😀", "界", "é", "\u0301", "\n"];
 
-export const singleCodePointArbitrary: Arbitrary.Arbitrary<string> = Arbitrary.map(
-  Arbitrary.schema(
-    Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: codePointAlphabet.length - 1 })),
-  ),
-  (index) => codePointAlphabet[index] ?? "a",
+export const singleCodePointArbitrary: Arbitrary.Arbitrary<string> = Schema.Int.check(
+  Schema.isBetween({ minimum: 0, maximum: codePointAlphabet.length - 1 }),
+).pipe(
+  Arbitrary.schema,
+  Arbitrary.map((index) => codePointAlphabet[index] ?? "a"),
 );
 
 /** An insert payload: permitted text of a few graphemes. */

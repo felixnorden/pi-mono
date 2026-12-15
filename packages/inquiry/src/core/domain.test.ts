@@ -1,11 +1,6 @@
 import { assert, describe, expect, it } from "@effect/vitest";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
-import {
-  Array as EffectArray,
-  Schema,
-  Record as EffectRecord,
-  String as EffectString,
-} from "effect";
+import { Array as Arr, Schema, Record as Rec, String as Str } from "effect";
 import { questionParamsArbitrary } from "../../test-support/generators.ts";
 import {
   Option,
@@ -133,7 +128,7 @@ describe("decodeParams", () => {
     };
     const message = decodeError(params);
     expect(message).toContain("has 3 recommended options");
-    expect(EffectString.startsWith(message, "this question is single-choice")).toBe(true);
+    expect(Str.startsWith(message, "this question is single-choice")).toBe(true);
     expect(message).toContain('at ["questions"][0]["options"][1]');
   });
 
@@ -222,7 +217,7 @@ describe("QuestionListParamsJsonSchema", () => {
     const option = question.properties.options.items;
     expect(option.additionalProperties).toBe(true);
     expect(option.required).toEqual(["label"]);
-    expect(EffectRecord.keys(option.properties)).toEqual(["label", "description", "recommended"]);
+    expect(Rec.keys(option.properties)).toEqual(["label", "description", "recommended"]);
   });
 
   it("does not project the recommendation rule", () => {
@@ -275,8 +270,8 @@ describe("normalizeQuestions", () => {
         ],
       }),
     );
-    expect(EffectArray.map(questions, (q) => q.id)).toEqual(["q1", "q2"]);
-    expect(EffectArray.map(questions, (q) => q.label)).toEqual(["Q1", "Q2"]);
+    expect(Arr.map(questions, (q) => q.id)).toEqual(["q1", "q2"]);
+    expect(Arr.map(questions, (q) => q.label)).toEqual(["Q1", "Q2"]);
   });
 
   it("preserves explicit values", () => {
@@ -381,12 +376,12 @@ it.prop(
   ({ params }) => {
     const normalized = normalizeQuestions(decodeParams(params));
     assert.strictEqual(normalized.length, params.questions.length);
-    EffectArray.forEach(params.questions, (wire, index) => {
+    Arr.forEach(params.questions, (wire, index) => {
       const question = normalized[index]!;
       assert.strictEqual(question.id, wire.id ?? `q${index + 1}`);
       assert.deepStrictEqual(
-        EffectArray.map(question.options, (option) => [option.label, option.description]),
-        EffectArray.map(wire.options, (option) => [option.label, option.description]),
+        Arr.map(question.options, (option) => [option.label, option.description]),
+        Arr.map(wire.options, (option) => [option.label, option.description]),
       );
     });
   },
@@ -399,10 +394,7 @@ it.prop(
   ({ params }) => {
     for (const question of normalizeQuestions(decodeParams(params))) {
       if (question.multiple) continue;
-      assert.isAtMost(
-        EffectArray.filter(question.options, (option) => option.recommended).length,
-        1,
-      );
+      assert.isAtMost(Arr.filter(question.options, (option) => option.recommended).length, 1);
     }
   },
   { arbitrary: { runs: PROPERTY_RUNS } },

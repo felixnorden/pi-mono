@@ -2,7 +2,7 @@ import { assert, describe, expect, it } from "@effect/vitest";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { permittedTextArbitrary, widthArbitrary } from "../../test-support/generators.ts";
 import { charWidth, stripLeadingEmoji, truncateToWidth, visibleWidth, wrapText } from "./text.ts";
-import { String as EffectString } from "effect";
+import { String as Str } from "effect";
 
 describe("visibleWidth", () => {
   it("counts ASCII as one column per character", () => {
@@ -179,10 +179,7 @@ it.prop(
   ({ text }) => {
     const once = stripLeadingEmoji(text);
     assert.strictEqual(stripLeadingEmoji(once), once);
-    assert.strictEqual(
-      EffectString.split(once, "\n").length,
-      EffectString.split(text, /\r\n|\r|\n/).length,
-    );
+    assert.strictEqual(Str.split(once, "\n").length, Str.split(text, /\r\n|\r|\n/).length);
   },
   { arbitrary: { runs: PROPERTY_RUNS } },
 );

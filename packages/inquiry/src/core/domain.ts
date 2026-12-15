@@ -6,7 +6,7 @@
  * `QuestionResult`) are the validated internal representation.
  */
 
-import { Array as EffectArray, Effect, Result, Schema } from "effect";
+import { Array as Arr, Effect, Result, Schema } from "effect";
 import { isNonEmptyString, stripLeadingEmoji } from "./text.ts";
 
 // ---------------------------------------------------------------------------
@@ -70,7 +70,7 @@ export type QuestionParams = typeof QuestionParamsStruct.Type;
  */
 const atMostOneRecommendation = Schema.makeFilter((q: QuestionParams): Schema.FilterOutput => {
   if (q.multiple ?? false) return undefined;
-  const recommended = EffectArray.flatMap(q.options, (option, index) =>
+  const recommended = Arr.flatMap(q.options, (option, index) =>
     (option.recommended ?? false) ? [index] : [],
   );
   const second = recommended[1];
@@ -120,12 +120,12 @@ export const decodeParams = (input: unknown): QuestionListParams =>
 export const prepareQuestionArgs = (args: unknown): unknown => {
   if (typeof args === "object" && args !== null) {
     const legacy = args as { question?: unknown; options?: unknown; questions?: unknown };
-    if (!EffectArray.isArray(legacy.questions) && typeof legacy.question === "string") {
+    if (!Arr.isArray(legacy.questions) && typeof legacy.question === "string") {
       return {
         questions: [
           {
             prompt: legacy.question,
-            options: EffectArray.isArray(legacy.options) ? legacy.options : [],
+            options: Arr.isArray(legacy.options) ? legacy.options : [],
           },
         ],
       };
@@ -194,12 +194,12 @@ export class QuestionResult extends Schema.Class<QuestionResult, { readonly bran
  * markers duplicate.
  */
 export const normalizeQuestions = (params: QuestionListParams): readonly Question[] =>
-  EffectArray.map(params.questions, (q, i) =>
+  Arr.map(params.questions, (q, i) =>
     Question.make({
       id: q.id ?? `q${i + 1}`,
       label: stripLeadingEmoji(q.label ?? `Q${i + 1}`),
       prompt: stripLeadingEmoji(q.prompt),
-      options: EffectArray.map(q.options, (o) => {
+      options: Arr.map(q.options, (o) => {
         const label = stripLeadingEmoji(o.label);
         const description =
           o.description === undefined ? undefined : stripLeadingEmoji(o.description);

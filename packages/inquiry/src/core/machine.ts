@@ -14,7 +14,7 @@
  * program (and its tests) drive it with keyboard events.
  */
 
-import { Array as EffectArray, Match, String as EffectString, Option } from "effect";
+import { Array as Arr, Match, Number as Num, String as Str, Option } from "effect";
 import type { KeyEvent } from "./keyboard.ts";
 import {
   editorBackspace,
@@ -56,6 +56,23 @@ export type MultiEntry =
   | { readonly kind: "custom"; readonly label: string }
   | { readonly kind: "add" };
 
+const MULTI_ENTRY = {
+  option: (
+    index: number,
+    label: string,
+    recommended: boolean,
+    description?: string,
+  ): MultiEntry => ({
+    kind: "option",
+    index,
+    label,
+    ...(description === undefined ? {} : { description }),
+    recommended,
+  }),
+  custom: (label: string): MultiEntry => ({ kind: "custom", label }),
+  add: (): MultiEntry => ({ kind: "add" }),
+};
+
 /**
  * The rows shown on the active multi-select question's tab: the checkbox
  * options, then any custom answers already added (as removable chips), and
@@ -65,17 +82,13 @@ export const multiEntries = (state: MachineState): readonly MultiEntry[] => {
   const question = state.questions[state.currentTab];
   if (question === undefined || question.multiple !== true) return [];
   const answers = state.answers.get(question.id) ?? [];
-  const entries: MultiEntry[] = EffectArray.map(question.options, (o, i) => ({
-    kind: "option",
-    index: i,
-    label: o.label,
-    ...(o.description === undefined ? {} : { description: o.description }),
-    recommended: o.recommended,
-  }));
+  const entries: MultiEntry[] = Arr.map(question.options, (o, i) =>
+    MULTI_ENTRY.option(i, o.label, o.recommended, o.description),
+  );
   for (const a of answers) {
-    if (a.wasCustom) entries.push({ kind: "custom", label: a.label });
+    if (a.wasCustom) entries.push(MULTI_ENTRY.custom(a.label));
   }
-  if (question.allowOther) entries.push({ kind: "add" });
+  if (question.allowOther) entries.push(MULTI_ENTRY.add());
   return entries;
 };
 
@@ -147,7 +160,7 @@ export const optionsForTab = (
 ): readonly OptionChoice[] => {
   const question = questions[tab];
   if (question === undefined) return [];
-  const options: OptionChoice[] = EffectArray.map(question.options, (o) => ({
+  const options: OptionChoice[] = Arr.map(question.options, (o) => ({
     label: o.label,
     ...(o.description === undefined ? {} : { description: o.description }),
     recommended: o.recommended,
@@ -160,7 +173,7 @@ export const optionsForTab = (
 };
 
 export const isAllAnswered = (state: MachineState): boolean =>
-  EffectArray.every(state.questions, (q) => state.answers.has(q.id));
+  Arr.every(state.questions, (q) => state.answers.has(q.id));
 
 export const step = (state: MachineState, event: KeyEvent): StepResult =>
   state.inputMode ? stepInEditor(state, event) : stepInOptions(state, event);
@@ -176,7 +189,7 @@ const ignore = (state: MachineState): StepResult => ({ state, action: { type: "n
  */
 export const textBeforeCursor = (editor: EditorState): string => {
   const chars = Array.from(editor.text);
-  return EffectArray.join(chars.slice(0, editor.cursor), "");
+  return Arr.join(chars.slice(0, editor.cursor), "");
 };
 
 /** Whether the text before the cursor should open the `@` file popup. */
@@ -209,12 +222,12 @@ const edit = (state: MachineState, editor: EditorState): StepResult => ({
  */
 const bestSuggestionIndex = (items: readonly SuggestionItem[], prefix: string): number => {
   const exact = Option.getOrElse(
-    EffectArray.findFirstIndex(items, (item) => item.value === prefix),
+    Arr.findFirstIndex(items, (item) => item.value === prefix),
     () => -1,
   );
   if (exact !== -1) return exact;
   const starting = Option.getOrElse(
-    EffectArray.findFirstIndex(items, (item) => EffectString.startsWith(item.value, prefix)),
+    Arr.findFirstIndex(items, (item) => Str.startsWith(item.value, prefix)),
     () => -1,
   );
   return starting === -1 ? 0 : starting;
@@ -290,7 +303,7 @@ const answeredOptionIndex = (state: MachineState): number | undefined => {
   const options = optionsForTab(state.questions, state.currentTab);
   if (answer.wasCustom) return options.length - 1; // the "Type something" entry
   if (answer.index === undefined) return undefined;
-  return Math.min(Math.max(0, answer.index - 1), options.length - 1);
+  return Num.clamp(answer.index - 1, { minimum: 0, maximum: options.length - 1 });
 };
 
 /** Number of rows the user can navigate on the active tab. */
@@ -301,7 +314,7 @@ const navigableCount = (state: MachineState): number => {
 
 const moveSelection = (state: MachineState, dir: -1 | 1): StepResult => {
   const count = navigableCount(state);
-  const optionIndex = Math.min(Math.max(0, state.optionIndex + dir), count - 1);
+  const optionIndex = Num.clamp(state.optionIndex + dir, { minimum: 0, maximum: count - 1 });
   return { state: { ...state, optionIndex }, action: { type: "none" } };
 };
 
@@ -456,7 +469,7 @@ const exitEditor = (state: MachineState): StepResult => ({
 const submitEditor = (state: MachineState): StepResult => {
   const question = state.questions[state.currentTab];
   if (question === undefined) return ignore(state);
-  const label = EffectString.trim(state.editor.text) || "(no response)";
+  const label = Str.trim(state.editor.text) || "(no response)";
   const closed = { inputMode: false, editor: emptyEditor(), suggestions: null } as const;
   if (question.multiple) {
     // Multi-select: each typed answer becomes one added alternative and the
@@ -471,7 +484,7 @@ const answersFor = (state: MachineState, question: Question): readonly Answer[] 
   state.answers.get(question.id) ?? [];
 
 const isOptionSelected = (answers: readonly Answer[], index: number): boolean =>
-  EffectArray.some(answers, (a) => !a.wasCustom && a.index === index + 1);
+  Arr.some(answers, (a) => !a.wasCustom && a.index === index + 1);
 
 /** Toggle a checkbox option on/off in the question's answer array. */
 const toggleOption = (
@@ -483,7 +496,7 @@ const toggleOption = (
   const current = answersFor(state, question);
   const answers = new Map(state.answers);
   if (isOptionSelected(current, optionIndex)) {
-    const next = EffectArray.filter(
+    const next = Arr.filter(
       current,
       (a) => !(a.wasCustom === false && a.index === optionIndex + 1),
     );
@@ -504,10 +517,7 @@ const toggleOption = (
 /** Remove a custom answer chip by label. */
 const removeCustom = (state: MachineState, question: Question, label: string): MachineState => {
   const answers = new Map(state.answers);
-  const next = EffectArray.filter(
-    answersFor(state, question),
-    (a) => !(a.wasCustom && a.label === label),
-  );
+  const next = Arr.filter(answersFor(state, question), (a) => !(a.wasCustom && a.label === label));
   if (next.length === 0) answers.delete(question.id);
   else answers.set(question.id, next);
   return { ...state, answers };
@@ -551,7 +561,7 @@ const complete = (state: MachineState, cancelled: boolean): StepResult => ({
     type: "complete",
     result: QuestionResult.make({
       questions: [...state.questions],
-      answers: EffectArray.flatMap([...state.answers.values()], (group) => group),
+      answers: Arr.flatMap([...state.answers.values()], (group) => group),
       cancelled,
     }),
   },

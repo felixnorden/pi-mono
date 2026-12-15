@@ -1,11 +1,6 @@
 /* oxlint-disable effecttsgo/node-builtin-import -- the test reads the tree outside the runtime graph */
 import { assert, it } from "@effect/vitest";
-import {
-  Array as EffectArray,
-  Option,
-  Record as EffectRecord,
-  String as EffectString,
-} from "effect";
+import { Array as Arr, Option, Record as Rec, String as Str } from "effect";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,11 +10,11 @@ const CORE_DIR = fileURLToPath(new URL(".", import.meta.url));
 
 /** Every non-test module of the real core, read as text (house technique). */
 const realCore = (): Record<string, string> =>
-  EffectRecord.fromEntries(
-    EffectArray.map(
-      EffectArray.filter(
+  Rec.fromEntries(
+    Arr.map(
+      Arr.filter(
         readdirSync(CORE_DIR),
-        (file) => EffectString.endsWith(file, ".ts") && !EffectString.endsWith(file, ".test.ts"),
+        (file) => Str.endsWith(file, ".ts") && !Str.endsWith(file, ".test.ts"),
       ),
       (file) => [file, readFileSync(join(CORE_DIR, file), "utf8")],
     ),
@@ -38,8 +33,8 @@ it("the detector reports a pi import outside the carve-out", () => {
 
   // Assert: one violation, naming the file and the specifier.
   assert.strictEqual(violations.length, 1);
-  assert.ok(EffectString.includes(violations[0]!, "hot.ts"));
-  assert.ok(EffectString.includes(violations[0]!, "@earendil-works/pi-tui"));
+  assert.ok(Str.includes(violations[0]!, "hot.ts"));
+  assert.ok(Str.includes(violations[0]!, "@earendil-works/pi-tui"));
 });
 
 it("the detector reports a platform import and a node: builtin", () => {
@@ -53,9 +48,9 @@ it("the detector reports a platform import and a node: builtin", () => {
 
   // Assert: one violation each, with the offending specifier in the message.
   assert.strictEqual(platformViolations.length, 1);
-  assert.ok(EffectString.includes(platformViolations[0]!, "@effect/platform-node"));
+  assert.ok(Str.includes(platformViolations[0]!, "@effect/platform-node"));
   assert.strictEqual(builtinViolations.length, 1);
-  assert.ok(EffectString.includes(builtinViolations[0]!, "node:fs"));
+  assert.ok(Str.includes(builtinViolations[0]!, "node:fs"));
 });
 
 it("the detector reports bare imports, re-exports and dynamic imports", () => {
@@ -71,32 +66,23 @@ it("the detector reports bare imports, re-exports and dynamic imports", () => {
 
   // Assert: one per file, each naming its specifier.
   assert.deepStrictEqual(
-    EffectArray.map(violations, (violation) => EffectString.split(violation, ":")[0]).sort((a, b) =>
+    Arr.map(violations, (violation) => Str.split(violation, ":")[0]).sort((a, b) =>
       a! < b! ? -1 : 1,
     ),
     ["dynamic.ts", "reexport.ts", "side-effect.ts"],
   );
-  assert.ok(
-    EffectArray.some(violations, (violation) => EffectString.includes(violation, "node:fs")),
-  );
-  assert.ok(
-    EffectArray.some(violations, (violation) =>
-      EffectString.includes(violation, "@effect/platform-node"),
-    ),
-  );
-  assert.ok(
-    EffectArray.some(violations, (violation) => EffectString.includes(violation, "node:path")),
-  );
+  assert.ok(Arr.some(violations, (violation) => Str.includes(violation, "node:fs")));
+  assert.ok(Arr.some(violations, (violation) => Str.includes(violation, "@effect/platform-node")));
+  assert.ok(Arr.some(violations, (violation) => Str.includes(violation, "node:path")));
 });
 
-it("the detector reports a Layer in the core, including a static layer on a service", () => {
+it("the detector reports a Layer in the core, including a module-level layer", () => {
   // Arrange
   const sources = {
-    "svc.ts": EffectArray.join(
+    "svc.ts": Arr.join(
       [
-        'export class K extends Context.Service<K, {}>()("k") {',
-        "  static readonly layer = Layer.succeed(K, K.of({}));",
-        "}",
+        'export class K extends Context.Service<K, {}>()("k") {}',
+        "export const KLayer = Layer.succeed(K, K.of({}));",
       ],
       "\n",
     ),
@@ -105,7 +91,7 @@ it("the detector reports a Layer in the core, including a static layer on a serv
   // Act / Assert
   const violations = findViolations(sources);
   assert.strictEqual(violations.length, 1);
-  assert.ok(EffectString.includes(violations[0]!, "Layer"));
+  assert.ok(Str.includes(violations[0]!, "Layer"));
 });
 
 it("the real core is clean, and the box-frame carve-out is exercised", () => {
@@ -123,7 +109,7 @@ it("the real core is clean, and the box-frame carve-out is exercised", () => {
   // reports exactly that file, so the empty result above is proof, not a stub.
   const poisoned = { ...sources, "hot.ts": 'import { TUI } from "@earendil-works/pi-tui";' };
   assert.deepStrictEqual(
-    EffectArray.map(findViolations(poisoned), (violation) => EffectString.split(violation, ":")[0]),
+    Arr.map(findViolations(poisoned), (violation) => Str.split(violation, ":")[0]),
     ["hot.ts"],
   );
 });
@@ -135,15 +121,15 @@ it("the three abstract services are still supplied per call, not layered", () =>
 
   // Act / Assert: three tags, no layer machinery, and the fringe supplies them.
   assert.strictEqual(
-    Option.match(EffectString.match(services, /Context\.Service/g), {
+    Option.match(Str.match(services, /Context\.Service/g), {
       onNone: () => 0,
       onSome: (matches) => matches.length,
     }),
     3,
   );
-  assert.ok(!EffectString.includes(services, ".layer"));
+  assert.ok(!Str.includes(services, ".layer"));
   assert.ok(!/\bLayer\b/.test(services));
-  assert.ok(EffectString.includes(piUi, "Effect.provideService(Keyboard"));
-  assert.ok(EffectString.includes(piUi, "Effect.provideService(Renderer"));
-  assert.ok(EffectString.includes(piUi, "Effect.provideService(FileSuggestions"));
+  assert.ok(Str.includes(piUi, "Effect.provideService(Keyboard"));
+  assert.ok(Str.includes(piUi, "Effect.provideService(Renderer"));
+  assert.ok(Str.includes(piUi, "Effect.provideService(FileSuggestions"));
 });

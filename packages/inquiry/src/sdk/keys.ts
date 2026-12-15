@@ -1,4 +1,4 @@
-/* oxlint-disable effecttsgo/prefer-effect-string -- imports no Effect module, so the Effect-native form is unavailable */
+/* oxlint-disable effecttsgo/prefer-effect-number, effecttsgo/prefer-effect-string -- imports no Effect module, so the Effect-native form is unavailable */
 /**
  * Map raw pi-tui key data to core key events.
  *
