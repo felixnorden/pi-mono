@@ -150,9 +150,9 @@ it("the terminal types resolve from inside this package", async () => {
 it("the workspace pins one effect version", async () => {
   const root = await readManifest(join(WORKSPACE_ROOT, "package.json"));
   const effect = root.catalogs?.effect;
-  assert.strictEqual(effect?.["effect"], "4.2.0");
-  assert.strictEqual(effect?.["@effect/vitest"], "4.2.0");
-  assert.strictEqual(effect?.["@effect/platform-node"], "4.2.0");
+  assert.strictEqual(effect?.["effect"], "4.2.1");
+  assert.strictEqual(effect?.["@effect/vitest"], "4.2.1");
+  assert.strictEqual(effect?.["@effect/platform-node"], "4.2.1");
 
   const specifiers = ["effect", "@effect/vitest", "@effect/platform-node"];
   for (const packageName of WORKSPACE_PACKAGES) {
