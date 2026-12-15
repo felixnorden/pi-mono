@@ -53,6 +53,7 @@ See each package README for usage.
 ```bash
 bun install           # install workspaces
 bun run check         # format check + typecheck + lint + the unit and eval runs
+bun run check:full    # commit gate: check plus the Node real-child suite and the policy check
 bun run test          # one runner invocation over the six unit projects
 bun run test:evals    # run the tracker's eval corpus; part of `check`
 bun run coverage      # one coverage report over the package source trees; no threshold

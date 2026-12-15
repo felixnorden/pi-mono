@@ -24,9 +24,10 @@ written before this change.
 Nothing rotates the file. A session writes short lines, so it stays small. A log
 that reaches 5 MB is a roadmap item, not a current behaviour.
 
-A child process writes no line to this file: the supervisor's process is its
-only writer. A child's own record travels as a `log` record over the one socket
-and is folded into the run's trace rows in the control plane.
+The supervisor's process writes almost every line. A child writes its own boot and
+death lines to the same file, and one `policy.refused` line for a call the path
+policy refused; its other records travel as `log` records over the one socket and
+are folded into the run's trace rows in the control plane.
 
 ### Fields
 
@@ -47,7 +48,8 @@ Each entry has `ts`, `level`, `code` and primitive fields. `level` is `debug`,
 - `tool.not_ready`
 - `launch.host_model_missing`
 - `control.missing_names`
-- `run.retry`, `run.failed`, `run.settled` and `run.rehydrated` for a run's lifecycle.
+- `run.retry`, `run.failed`, `run.settled`, `run.claimed` and `run.rehydrated` for a
+  run's lifecycle.
 - `child.<event>` for the spawn table and the child's own boot: `child.spawned`,
   `child.exited`, `child.reaped`, `child.respawned`, `child.handshake_timeout`,
   `child.boot_failed` and `child.crashed`.
@@ -60,6 +62,8 @@ Each entry has `ts`, `level`, `code` and primitive fields. `level` is `debug`,
 - `host.call_failed` for a host callback that threw.
 - `retention.pruned`, `retention.path_mismatch` and `retention.kept` for the
   retention pass.
+- `policy.refused` for a delegated call the path policy refused, or a nested launch
+  that would have widened it.
 - `store.legacy` for a store written before this change.
 - `settle.notify_failed`, `retry.observer_failed` and `settle.scan_truncated`
   for the observers' own narrow failures.
@@ -88,8 +92,23 @@ Each entry has `ts`, `level`, `code` and primitive fields. `level` is `debug`,
   mode and writes no line.
 - `run.rehydrated` — `info`: one line when a child's bootstrap finds no
   in-memory plan and the supervisor rebuilds it from the plan the claim
-  persisted, so a restarted supervisor answers the frame. Fields: `runId`. The
+  persisted, so a restarted supervisor answers the frame. Fields: `runId`,
+  `policyEnv` and `policyDenied` (the mode and the root count, never a path). The
   provider configuration is resolved fresh and never persisted with the plan.
+- `run.claimed` — `info`: one line per claim. Fields: `runId`, `lane`,
+  `definition`, `policyEnv` and `policyDenied`. The policy fields say which rules
+  the run starts under, so "what is in force" is answerable from the log alone.
+- `policy.refused` — `warn`: exactly one line per refused delegated call, and one
+  per launch refused before a child was claimed. Fields: `runId` (the parent run
+  for a widening refusal; absent when the definition's own root does not parse and
+  no run exists yet), `tool` (`read`, `write`, `edit` or `launch`), `rule` (the
+  matched entry, `..` for a traversal that does not resolve, `unresolved` when
+  the call has no execution environment or its path has no ancestor to anchor on,
+  or the config diagnostic detail when a policy diagnostic refuses the claim)
+  and `reason` (`path`, `widen` or `invalid`). `reason: "invalid"` says the entry
+  was never a path the policy could inspect. The line never carries the refused
+  path's contents, and never the call's own argument either: the arguments already
+  travelled to the provider.
 - `settle.skipped` — `info`: one line per reason per delivery pass that closed
   settle rows instead of delivering them. `reason: "terminal_recipient"` means
   the recipient run was already terminal; `"projection_only"` means no child
@@ -230,6 +249,115 @@ credential.
 - A logger never throws.
 - `detail` is display text, not machine-readable state.
 
+## What a delegated child can reach
+
+`policy` in `delegates.json` holds the policy layers this package applies to a
+delegated child: a denylist of filesystem roots on the delegated tools, the mode
+the child's environment is rendered in, and the operating-system boundary around
+`bash`. The supervisor resolves the configured policy once when it builds its
+graph, records the resolved pair in each claimed run's launch plan and in each
+group's plan row, and hands it to the child in the bootstrap frame, so a file
+inside the child can add no root and drop none.
+
+### The shipped roots
+
+`~` is the supervisor's home directory and `<agentDir>` is the Pi agent
+directory. Both are resolved before the frame is built.
+
+`policy.paths.deny` ships twenty-three roots:
+
+- `~/.ssh/**`, `~/.aws/**`, `~/.kube/**`, `~/.gnupg/**` — private keys, cloud
+  credentials, cluster credentials and the GPG home.
+- `~/.netrc`, `~/.git-credentials`, `~/.npmrc`, `~/.pypirc` — stored logins.
+- `~/.cargo/credentials.toml`, `~/.pgpass` — a registry token and a database login.
+- `~/.config/gcloud/**`, `~/.azure/**` — the two cloud CLIs' credential stores.
+- `~/.docker/config.json` — registry credentials.
+- `~/.config/gh/**` — the GitHub CLI's token store.
+- `/**/.env`, `/**/.env.*`, `/**/.envrc`, `/**/*.env` — environment files, their
+  variants, direnv's file and the `prod.env` form at any depth.
+- `/**/*.pem`, `/**/*.key` — certificates and private keys at any depth.
+- `<agentDir>/*.json`, `<agentDir>/**/*.json`, `<agentDir>/sessions/**` — the agent
+  directory's own credentials, a nested JSON file beneath it, and the session
+  stores beside them.
+
+`policy.paths.allow` ships three roots: `/**/.env.example`, `/**/.env.sample`
+and `/**/.env.template`. A checked-in template cannot hold a secret, and
+refusing it stops the first ordinary task a read-only child is asked to do.
+
+A config entry extends its list and never replaces it, so the shipped roots stay
+the whole protection. Any `allow` entry beats every deny root. A root must be
+absolute: it starts with `/`, `~`, `<agentDir>` or a drive letter, and the `~` or
+the token is followed by `/` or ends the root, because a relative root matches no
+absolute path and would deny nothing. `~user/.ssh/**` and `<agentDir>x/*.json` are
+refused by name for the same reason: their expansion would name a path no one
+wrote.
+
+### What the policy binds, and what it cannot
+
+`read`, `write` and `edit` are inspected at their `path` argument. The tools
+strip one leading `@` and fold Unicode spaces to a space before they open a path,
+and the policy resolves the argument the same way, so `@~/.ssh/id_rsa` is refused
+exactly as `~/.ssh/id_rsa` is. A refused call returns a blocked result that names
+the matched root and tells the agent to ask for a narrower task; the file's
+contents never reach the model.
+
+A `bash` child is bound by the operating system: the child wraps its `bash` tool
+in `sandbox-exec` on macOS and `bwrap` on Linux, and the resolved deny roots are
+blocked in that sandbox, with an allow root still winning. When `sandbox-exec` or
+`bwrap` is missing, `bash` refuses to run and returns a blocked result; it never
+falls back to an unsandboxed shell.
+
+The refused roots are still a list, not a workspace boundary: a shell can read
+any path the list does not name. The OS boundary does not restrict the network,
+so egress control is not part of this package; an MCP tool takes its own path
+arguments and is outside the policy, as before. On Linux, `bwrap` rebuilds its
+masks before each `bash` call over the paths that exist when that call starts; a
+denied directory is masked with a fresh tmpfs, so a write inside it stays in the
+sandbox; a denied file whose parent directory is not masked and which is created
+after the scan, including while the call runs, is not masked.
+An existing allowed path beneath a masked directory is bound back after the
+mask, so allow still wins. The scan runs in Effect in bounded batches; the
+any-depth roots scan from the filesystem root, so a bash call can wait on the
+scan. A directory the scan cannot list is
+masked whole when a deny root can match inside it; a literal allow path beneath
+it is bound back, while a glob allow path under an unlistable directory cannot
+be discovered and remains masked. The proc and dev mounts are fresh inside
+`bwrap`, and the other roots are scanned.
+
+### When a policy takes effect
+
+The supervisor resolves the configured policy once when it builds its graph, and
+a claim records that resolved pair in the run's launch plan. A group run records
+the same pair in its own plan row, so a member still queued when the supervisor
+restarts keeps that pair. The child reads
+the frame's copy, never `delegates.json`, so editing that file mid-run widens
+nothing. A config edit applies to new runs only: a run parked on a gate for a day
+resumes under the rules it was claimed with. A plan row written before this field
+existed resumes under the shipped list, resolved against the supervisor's agent
+directory. A legacy group row without the record inherits the router's resolved
+policy.
+
+A registered definition may add deny roots, and may add an allow root to a launch
+that starts from the host. A nested launch, from a child's `delegate_launch` or a
+workflow script's sibling, inherits the parent's pair: its deny roots are the
+parent's plus the definition's, and an allow the parent does not already hold is
+refused before a child is claimed, with a `policy.refused` line whose `reason` is
+`widen`. A user-written policy entry that does not parse refuses the claim by list
+and index (`policy.paths.deny[0]`) and the supervisor keeps serving every other
+surface.
+
+`policy.env` names what the child's process inherits. `inherit` is the default
+and hands over the host's whole environment; `allowlist` passes exactly the names
+[The child's environment](#the-childs-environment) lists. The mode is part of the
+claim, so a parked run keeps the one it started under.
+
+`run.claimed` and `run.rehydrated` carry `policyEnv` and `policyDenied`: the mode
+in force and the number of deny roots, never a path.
+
+The path policy inspects `read`, `write` and `edit` and nothing else. The OS
+sandbox binds `bash`; a tool an MCP server registers takes its own path
+arguments and is outside both layers: the four coding tools are the whole surface.
+
 ## Store
 
 A session keeps two kinds of store, and each file has exactly one writer:
@@ -261,9 +389,11 @@ The supervisor owns it and the projection is its only writer. It holds the run
 rows (status, lane, parent, generation token, both cursors, the rollup), the
 trace rows, the gate and request rows, the control outbox with its applied
 record, the settle rows, the run-to-store rows that name each run's file and
-lock, and one `plans` row per claimed run: the resolved launch plan, written in
-the same transaction as the claim so a restarted supervisor can answer a child's
-bootstrap. The plan row never holds the provider configuration; the provider is
+lock, and the `plans` rows: one per claimed run holds the resolved launch plan,
+written in the same transaction as the claim so a restarted supervisor can answer
+a child's bootstrap; one for a group's run holds the access policy the group
+opened under, written with the group and run rows so a queued member keeps that
+policy across a restart. A plan row never holds the provider configuration; the provider is
 resolved fresh at bootstrap from the definition's model. A run's row is what every read surface serves, so `/delegates:list`,
 `delegate_status` and the inspector answer with no child alive. A row may lag a
 run's own store by one feed record: a record the child committed but has not
@@ -356,6 +486,41 @@ shares a database handle: the file is portable SQLite, and the host reads a
 Bun-written store only after the child has gone. Pi's own floor is Node 22.19 and
 it does not support Bun upstream, so `inherit` exists to follow a Bun host rather
 than fight it, and `node` is the escape hatch when a Bun child misbehaves.
+
+### The child's environment
+
+`policy.env` names what the child's process inherits. There are two modes and no
+pattern filter between them:
+
+- `inherit` (the default) spawns with `extendEnv: true`, so the child gets the
+  supervisor's whole environment. That includes provider keys, `AWS_*`,
+  `GITHUB_TOKEN`, `SSH_AUTH_SOCK`, a proxy and a private CA.
+- `allowlist` spawns with `extendEnv: false` and exactly the names it lists:
+  `PATH`, `HOME`, `TMPDIR`, `SHELL`, `TERM`, `USER`, `LANG`, `LC_ALL`,
+  `LC_CTYPE`, `TZ`, plus the nine `PI_DELEGATES_*` values the child dials with.
+  Every other name is gone, because a name the list does not hold is simply not
+  passed. `NODE_OPTIONS`, `XDG_*`, proxy variables and TLS trust do not survive:
+  `inherit` is the documented escape for a host that needs one.
+
+  On Windows the list keeps `HOME` but not `USERPROFILE`, `SystemRoot`, `PATHEXT`
+  or `APPDATA`, so a child that starts a process of its own can miss them. Use
+  `inherit` on a Windows host until `allowlist` has been proven there.
+
+A `bash` child inherits the filtered environment too, so a command it runs sees
+the same names. `HOME` still points at the supervisor's home, so a shell can
+read dotfiles there that the policy does not deny: the allowlist bounds the
+environment, not the file system. The path policy refuses a delegated `read` of
+a denied root, and the OS sandbox above blocks a `bash` child from the same
+roots.
+
+No provider loses its key to `allowlist`. The supervisor resolves the model's
+credential once (`src/runtime/provider.ts`) and the frame carries it; the child's
+store answers for that provider and for no other (`src/child/models.ts`), so the
+matrix of "which providers authenticate from the credential store alone" has one
+row for every provider: all of them. What `allowlist` can still cost a provider
+is a proxy or CA variable its own SDK reads from the process — `inherit` is the
+escape, and `src/child/models.test.ts` pins that the frame's key is the only
+credential the child resolves.
 
 ## Composition
 

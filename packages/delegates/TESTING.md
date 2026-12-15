@@ -840,20 +840,24 @@ These two checks prove the supervisor and the child apart, without the model.
 cd <checkout>/packages/delegates && bun scripts/probe-child.ts
 ```
 
-Expect seven lines and exit code 0:
+Expect these seven lines and exit code 0 (the refused second child also writes
+`pi-delegates-child failed: BootFailed: lock held` to stderr, which may appear
+beside `second=refused`):
 
 ```text
 bound=<socket path in the temp session dir>
 contract=1
 lock=held
-state=running cursor=1 run=probe-run
+state=running cursor=<n> run=probe-run
 control=applied id=1
 second=refused pid=<a different pid>
 reaped
 ```
 
-`state=running cursor=1` is the child's first published state folded into the
-control plane, so the socket, the frame and the fold all worked. `lock=held` is
+`state=running cursor=<n>` is the child's running state folded into the control
+plane with `n >= 1`; the script waits for the first published state and prints
+the row it reads, which may already have advanced. This proves the socket, the
+frame and the fold all worked. `lock=held` is
 the lock file the child took before it opened its store. `control=applied` is a
 `steer` the child acknowledged, and `second=refused` is a second process for the
 same run refused by the lock, which is what one child per run means. `reaped` is
@@ -883,9 +887,10 @@ the reap exits the child and writes `reapReason: idle`, never a terminal state.
 Then `delegate_status` or a `delegate_control resume` starts a new child from the
 run's own store, and the run settles. Restore `delegates.json` afterwards.
 
-**`P3` — a real child runs its task.** The automated suite proves the child boots,
-runs its task and publishes what the task ends on, but its credential is a stub, so
-no child turn ever reaches a model. This check does, and is the only one that does:
+**`P3` — a real child runs its task against a live provider.** The child task,
+store record, log lines and `childRuntime: "bun"` path are scripted over real
+children against the local chat-completions stub in `bun run test:node` (§16); no
+scripted test calls a live provider's model. This check is the live-provider smoke:
 
 1. Open Pi in a scratch directory with the extension alone and no model-side fakes:
 
@@ -912,12 +917,17 @@ no child turn ever reaches a model. This check does, and is the only one that do
    process title to `pi-delegates-child`, which replaces the command line `ps`
    prints. Remove the setting afterwards.
 
-**`P4` — resume and settle over real processes.** `delegate_control` with
-`action: "resume"` on a stopped run, and a workflow launched with
-`{ kind: "workflow", script: "..." }` whose script waits for a sibling's settle: both
-need a child that answers a model call, so they are manual. Steps 1-2 of `P3` set the
-session up; expect `run.rehydrated`, one `control.resumed`, and
-`settle.delivered reason=applied`.
+**`P4` — resume and settle.** Resume is scripted in
+`src/domain/orchestration/control.test.ts` (`resume continues a run stopped in
+this session`) and `src/runtime/router.test.ts` (`the child is re-spawned from
+the recorded store path when a resume is asked for`); a workflow script waiting
+for a sibling's settle is scripted over real children in `bun run test:node`
+(`a workflow script waits for a sibling's settle over real children`). For a
+live-provider check, steps 1-2 of `P3` set the session up; stop a run, resume it
+with `delegate_control`, and expect the same run id and a settled status, with
+`control.resumed` in the log. After a supervisor restart, the re-spawned child
+logs `run.rehydrated`. Settle delivery is recorded on the control plane's
+`settles` row, not as a log line.
 
 **`P2` — the scripted live checks.** The three checks above that need no model,
 in one command:
@@ -931,19 +941,171 @@ Expect five lines and exit code 0:
 
 ```text
 legacy=named once runs=0 stores=0
-heartbeat=folded <first> stopped-at=<status>
+heartbeat=folded <first> stopped-at=failed
 retention=pruned run=live-old answer=kept
-codes=store.legacy,child.spawned,child.exited,retention.pruned,retention.kept
+codes=store.legacy,child.spawned,child.reaped,retention.kept,retention.pruned,retention.kept
 live-check=ok
 ```
 
 The first line is a pre-change store named once and resumed from zero times; the
 second is a live child's heartbeat folded and never a trace row, stopping when its
-task settles (a child now runs its task, and a terminal state ends the signal); the
-third is a closed run's store and lock gone while its answer stays readable.
+stub-credential task fails (a child now runs its task, and a terminal state ends
+the signal); the third is a closed run's store and lock gone while its answer stays
+readable.
 
 The idle reap over a real process is not in this script: a child lives only while
 its task runs, so an idle child needs a real model call. `I1` above covers it.
+
+**`P5` — the child's environment under `allowlist`.** Set the mode, then read the
+environment a child really has:
+
+1. Add `{"policy":{"env":"allowlist"}}` to `<agentDir>/delegates.json` and restart Pi.
+2. Launch a `builder` with the task: "run `env | sort` with bash and paste the output".
+3. Expect the ten kept names (`PATH`, `HOME`, `TMPDIR`, `SHELL`, `TERM`, `USER`,
+   `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ`) and the nine `PI_DELEGATES_*` values, and
+   nothing else: no `*_KEY`, no `*_TOKEN`, no `AWS_*`, no `SSH_AUTH_SOCK`, no
+   `HTTPS_PROXY`, no `NODE_OPTIONS`.
+4. Launch the same task with `"inherit"` and confirm the same variables now appear,
+   so the check reads a difference rather than an incomplete host environment.
+5. Remove the setting. No provider loses its key to `allowlist`: the supervisor
+   resolves the credential into the frame and the child's store answers for that
+   provider only. What the mode can still cost a host is a proxy or CA variable
+   its own SDK reads, so `inherit` stays the default until such a host opts in.
+   See [OPERATIONS.md](./OPERATIONS.md#the-childs-environment).
+
+## 16. The delegated access policy (`X`)
+
+Five checks cover this section. `bun run check:policy` runs the tool path
+against real files and the child's own log file. `bun run test` runs the
+model-driven journey and the in-process proof of the model stub. `bun run
+test:node` runs real spawned children against the local chat-completions stub
+(`test-support/model-stub.ts`), with no provider call: the policy refusal cases,
+a child whose store records the terminal answer under `inherit` and `bun`, and a
+workflow script waiting for a sibling's settle.
+
+**`X1` — a refused read.** `bun run check:policy` builds the child graph the
+launcher builds and a real log file, then calls the guarded `read` on
+`<agentDir>/auth.json`.
+
+Expect: `read=refused`, with the script's own assertion that the refusal names the
+agent directory's resolved `*.json` root and carries no file content. The same
+script's `read-allowed=content` proves the refusal is the policy and not a broken
+tool. Each step prints its own token: `read-at-prefix=refused`,
+`read-symlink=refused`, `write=refused edit=refused`,
+`env=refused env-variant=refused env-template=content`, `bash-allowed=ok`,
+`bash-cat=refused`, and `policy-check=ok` at the end.
+
+**`X2` — an allow opens a root the defaults deny.** `bun run test` runs
+`src/domain/policy-journey.test.ts`, whose `an allow entry opens the root a deny
+would refuse` denies `/**/*.json` and allows `/**/auth.json`.
+
+Expect: the read answers with the file's contents. Drop the allow entry and
+`X1`'s case refuses the same file: that is the two-line difference between a deny
+and an allow. A config edit is the same mechanism
+(`{"policy":{"paths":{"allow":["/tmp/denied-file"]}}}` in `delegates.json`), and
+`config.test.ts` pins that a config entry extends the shipped list.
+
+**`X3` — the OS boundary around `bash`.** `bun run check:policy` runs two bash
+commands under the same deny roots: `cat <agentDir>/auth.json` and `echo
+bash-allowed`. It prints `bash-cat=refused` and `bash-allowed=ok`.
+
+Expect **no secret** in the first output: the child's `bash` tool is wrapped in
+`sandbox-exec` on macOS and `bwrap` on Linux, and the resolved deny roots are
+blocked there. The second command proves the sandbox still runs an ordinary
+command. A host without the sandbox tool refuses bash with a blocked result
+instead of running it unsandboxed; on Windows the script asserts that refusal.
+
+**`X4` — the `.env` files.** `bun run check:policy` writes `pkg/.env`,
+`pkg/.env.local` and `pkg/.env.example` in the session directory and reads all
+three.
+
+Expect `env=refused env-variant=refused env-template=content`: the any-depth
+`/**/.env` root refuses the first, `/**/.env.*` refuses the second, and the
+shipped `/**/.env.example` allow opens the third (D15, D34). The same pair is
+pinned in `policy.test.ts` at depth two, where no file exists yet.
+
+**`X5` — layer 3, scripted.** `bun run test` runs
+`src/runtime/bash-sandbox.test.ts`: a real command under `sandbox-exec` (macOS)
+refuses a denied file, honours an allowed path, runs an ordinary command and
+keeps a write inside the denied root from reaching the host; on a Linux host
+with `bwrap` the same two cases run under the real sandbox (otherwise they
+return early, and `check:policy` still requires `bwrap` on Linux); a missing
+sandbox tool refuses without running the command; `bwrapMasks` masks a denied
+directory with tmpfs while leaving its allowed descendant for the restore bind,
+and builds masks for a literal and a glob deny root; a fake `bwrap` proves the
+Linux wrapper rebuilds its masks on every bash call, carries the new mask, and
+binds a literal allow path back after masking an execute-only directory; an
+unlistable directory no deny root can reach is left alone. The Linux-only mask
+and wrapper tests skip Windows, where `bwrap` is unavailable. `bun run
+check:policy` proves the same refusal end to end in the child graph (`X3`). On
+Linux, `bwrap` requires the tool and user namespaces; a failed `bwrap` start
+leaves the command unrun, masks cover the paths that exist when each bash call
+starts and are rebuilt before every call, denied directories use tmpfs so a
+write stays in the sandbox, and a directory the scan cannot list is masked whole
+when a deny root can reach inside it. The scan runs in Effect in bounded batches;
+the any-depth roots scan from the filesystem root, so a Linux bash call can wait
+on it.
+
+`bun run check:policy` prints one line per check and exits non-zero on the first
+failure. Emptying the deny list fails on the first check, and dropping the
+`/**/.env` pair from the defaults fails on `X4`'s own guard ("the shipped list
+lost its pair"), so a green run is not vacuous.
+
+### The spawned child
+
+`bun run test:node` runs `src/child/integration.test.ts` under Node, where the
+real-child cases are not skipped. The model-driven cases claim a child and drive
+it through model turns against `test-support/model-stub.ts`, a local OpenAI
+chat-completions endpoint the child reaches through the frame's `baseUrl`:
+
+- **`auth.json` is refused and an ordinary file is read.** The model asks for
+  `<agentDir>/auth.json` and then for an ordinary `notes.md` in the same run.
+  Expect the refusal sentence and the matched `*.json` root in the second
+  request's tool result, the ordinary file's contents in the third request, and
+  one `policy.refused` line in `<sessionDir>/delegates.log`. The secret never
+  appears in a request body, the log or the answer.
+- **`@<agentDir>/auth.json` is refused.** The model asks for the `@` form. Expect
+  the same refusal and no secret, which proves the policy resolves the path the
+  tool opens (D41).
+- **A spawned child runs its task and records the terminal answer.** The model
+  answers `done`. Expect `run.claimed` and `child.spawned` in the log, no
+  `child.boot_failed` or `child.crashed`, and the child store's task terminal
+  with the answered outcome `done`. The same case with
+  `{"process":{"childRuntime":"bun"}}` expects the `child.spawned` command to
+  read `bun`.
+- **A workflow script waits for a sibling's settle.** A `composer` runs a codemode
+  script that launches a `scout`, waits for its settle and returns its answer.
+  Expect both runs answered, the sibling's answer in its row, and four model
+  turns through the stub.
+
+`src/child/models.test.ts` proves the stub in process before the integration
+cases use it: `childModels` sends the frame's key and model to the frame's
+`baseUrl` and decodes the streamed reply.
+
+The provider matrix for `allowlist` is answered by the model path instead of a live
+run: the supervisor resolves the credential into the frame and the child's store
+answers for that provider only (`src/child/models.ts`), which `models.test.ts`
+pins. What remains is a provider SDK reading a proxy or CA variable of its own;
+`inherit` is the escape for that host.
+
+#### Recorded results
+
+| Check                     | Command                                                                    | Result                                                                     |
+| ------------------------- | -------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `X1`, `X3`, `X4`          | `bun run check:policy`                                                     | exit 0: 10 lines, `bash-allowed=ok`, `bash-cat=refused`, `policy-check=ok` |
+| the script's negative     | an empty deny list, same command                                           | exit 1: `read ... was not refused`                                         |
+| the script's negative     | the `/**/.env` pair dropped, same command                                  | exit 1: `the shipped list lost its pair`                                   |
+| `X1`, `X2`, `X3` (model)  | `bun run test` (`src/domain/policy-journey.test.ts`)                       | 4 passed                                                                   |
+| the whole gate            | `bun run check:full`                                                       | exit 0: 200 files, 2514 tests; `test:node` 9 passed; `check:policy` ok     |
+| the build                 | `bun run build`                                                            | exit 0, every package typecheck 0                                          |
+| the real-child gate       | `bun run test:node`                                                        | 9 passed (Node v26.15.0)                                                   |
+| the spawned-child refusal | `bun run test:node` (the two refusal cases)                                | both refused, secret absent from requests, log and answer                  |
+| the child task and store  | `bun run test:node` (P3 cases)                                             | answered `done`, terminal task, `bun` runtime logs `command: "bun"`        |
+| the workflow settle       | `bun run test:node` (P4 workflow case)                                     | parent and sibling answered, four model turns                              |
+| the allowlist boot        | `bun run test:node` (`a real child boots under the environment allowlist`) | boots, locks and faults under `allowlist`                                  |
+| the env allowlist         | `bun run test` (`src/runtime/spawner.test.ts`)                             | secret names absent, `PATH` and identity present                           |
+| the provider matrix       | `bun run test` (`src/child/models.test.ts`)                                | the frame's key is the only credential the child resolves                  |
+| `X5` (layer 3)            | `bun run test` (`src/runtime/bash-sandbox.test.ts`)                        | 9 passed: refusal, allow, per-call masks, unlistable dir, repeated glob    |
 
 ## Automated-only checks
 
@@ -1031,8 +1193,9 @@ merges a file's own layer with `platformLayer`. Two ways to use them:
 
 - `test-support/platform.ts` gives promise helpers over its own `ManagedRuntime`,
   built from `layerKit(Layer.empty)`: `makeTempDir`, `makeDir`, `writeText`,
-  `readText`, `readDir`, `dirEntries`, `removePath`, `existsPath`, `join`,
-  `relativePath`. Thirty files under `src` import them. The helpers reuse
+  `readText`, `readDir`, `dirEntries`, `removePath`, `existsPath`, `symlinkTo`,
+  `join`, `chmodPath`, `modeOf`, `relativePath`, `realPath`, `runFileSystem`,
+  `fileSystemService`. Files under `src` import them. The helpers reuse
   `platformLayer`, not a file's runtime instance. They suit a test whose
   assertions are plain `async` functions.
 - `it.layer(layerKit(TestLayer()))` runs a file's Effect tests against one build.
@@ -1047,16 +1210,18 @@ that constructs fresh state per test (`MemoryStorage`, a sqlite store, a temp
 directory) passes `buildPerTest: true`. Hoist a layer to suite scope only when
 the layer builds no mutable state, as `src/goldens.test.ts` does.
 
-**The one real-process test.** `src/child/integration.test.ts` spawns a real
-child over a real socket and asserts its first folded state, then the cold-start
-budget against `process.spawnTimeoutMs`. It is the only test that starts a
-process, and it skips itself when the pool runs under Bun or on Windows:
+**The real-child tests.** `src/child/integration.test.ts` spawns real children
+over a real socket, asserting the first folded state, the cold-start budget
+against `process.spawnTimeoutMs`, the model-driven policy refusals and task/workflow
+cases. They skip themselves when the pool runs under Bun or on Windows:
 `it.skipIf(process.versions.bun !== undefined || process.platform === "win32")`.
 The Vitest forks pool runs it under Node here, so it is not skipped in this
 checkout; `node node_modules/vitest/vitest.mjs run src/child/integration.test.ts`
-runs it on its own when a Bun-driven run would skip it. Nothing else in the
-suite spawns: the child's parts are proven through `ChildLink` and
-`ChildGraphBuilder` doubles.
+runs it on its own when a Bun-driven run would skip it. The suite's other
+process tests are local commands: `src/runtime/bash-sandbox.test.ts` starts
+sandboxed shells and fake `bwrap` scripts, and `src/runtime/spawner.test.ts` runs
+a short-lived Node probe for the allowlist. The child's parts are otherwise
+proven through `ChildLink` and `ChildGraphBuilder` doubles.
 
 **The Windows named-pipe limit.** On Windows the endpoint is a named pipe, not a
 socket file. A named pipe has a bounded name length, no directory entry and no
@@ -1078,9 +1243,10 @@ enforces four rules over `src`, with an empty allow list:
 
 The files that keep a `node:` import (`src/runtime/bridge.ts`,
 `src/runtime/session.ts`, `src/runtime/mcp.ts`, `src/runtime/log.ts`,
-`src/runtime/config.ts`, `src/extension/version.ts`,
-`src/extension/shortcut.ts`, `src/extension/commands.ts`,
-`src/extension/entry.ts`, `src/extension/inspector-command.ts`) are shipped code.
+`src/runtime/config.ts`, `src/runtime/bash-sandbox.ts`,
+`src/extension/version.ts`, `src/extension/shortcut.ts`,
+`src/extension/commands.ts`, `src/extension/entry.ts`,
+`src/extension/inspector-command.ts`) are shipped code.
 `src/runtime/log.ts` imports `node:fs` for `fileLogSink`, which appends one JSON
 line per write.
 

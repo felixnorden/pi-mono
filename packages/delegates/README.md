@@ -435,9 +435,10 @@ the launch returned. Call `delegate_control`:
 ```
 
 `coding-tools` is the built-in coding extension. The package adds the
-`gate-guard` extension when the definition has rules. A gate belongs to the
-registered definition. An inline definition of the same name can narrow the
-tools, but it cannot remove the rule.
+`gate-guard` extension whenever the definition selects a coding tool it wraps,
+so the path policy and any approval rules run through the same wrapper. A gate
+belongs to the registered definition. An inline definition of the same name can
+narrow the tools, but it cannot remove the rule.
 
 ## Configuration
 
@@ -458,6 +459,13 @@ diagnostic.
     "heartbeatMs": 5000,
     "idleMs": 600000
   },
+  "policy": {
+    "env": "inherit",
+    "paths": {
+      "deny": ["~/.ssh/**"],
+      "allow": ["/**/.env.example"]
+    }
+  },
   "retention": { "windowMs": 2592000000 }
 }
 ```
@@ -466,8 +474,9 @@ diagnostic.
 names one. `caps.maxTurns` is the ceiling every resolved budget is clamped to,
 and no budget goes below one round.
 
-`process` and `retention` are the supervisor's groups: the two process-boundary
-tables that decide when a child is started, reaped, pruned or refused. Only the
+`process`, `policy` and `retention` are the supervisor's groups: the
+process-boundary and tool-path tables that decide when a child is started,
+reaped, pruned or refused, and what a delegated tool call may reach. Only the
 supervisor spawns, reaps, prunes and enforces the ack deadline, and only it reads
 these keys to decide.
 `process.childRuntime` names the executable a child starts under: `inherit` (the
@@ -480,6 +489,18 @@ window, never extend it. `process.spawnTimeoutMs` bounds the spawn call itself,
 `retention.windowMs` (thirty days) is how long a closed run's store outlives its
 terminal fact. A child process reads this file for its launch
 defaults, and takes no part in any of those decisions.
+
+`policy` holds the policy layers this package applies to a delegated child: a
+path denylist on the delegated tools, the mode the child's environment is
+rendered in, and the operating-system boundary around `bash` (`sandbox-exec` on
+macOS, `bwrap` on Linux). `policy.paths.deny` extends a shipped list and never
+replaces it, so a config edit cannot fail open; `policy.paths.allow` beats every
+deny root, and a registered definition may add to either list. `policy.env` is
+`inherit` (the host's environment) or `allowlist`. A host without the OS sandbox
+tool refuses delegated `bash` calls instead of running them unsandboxed. The
+sample shows one root of each list;
+[OPERATIONS.md](./OPERATIONS.md#what-a-delegated-child-can-reach) holds the
+shipped roots and states what the policy does and does not bind.
 
 ## Failure log
 

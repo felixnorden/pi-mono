@@ -213,6 +213,24 @@ it("the README sample matches the defaults", async () => {
   assert.match(readme, /no\s+budget\s+goes\s+below\s+one\s+round/, "the README states the floor");
 });
 
+it("the README sample carries policy.env and one path root", async () => {
+  const readme = await read("README.md");
+  // Derived from the defaults, so a new mode or a retitled first root fails this.
+  assert.ok(
+    EffectString.includes(readme, `"env": "${DEFAULTS.policy.env}"`),
+    "the sample shows the default env mode",
+  );
+  const firstDeny = DEFAULTS.policy.paths.deny[0] ?? "";
+  assert.ok(
+    EffectString.includes(readme, `"${firstDeny}"`),
+    `the sample shows the first shipped root, ${firstDeny}`,
+  );
+  assert.ok(
+    EffectString.includes(readme, "policy") && EffectString.includes(readme, "denylist"),
+    "the README names the policy group's job",
+  );
+});
+
 it("the control reference documents the resume budget, the ceiling and the group limit", async () => {
   const reference = await read("skills/pi-delegates/references/control.md");
   assert.ok(
@@ -275,5 +293,133 @@ it("no agent-facing doc teaches polling a delegated run", async () => {
         `${file}:${index + 1} teaches polling: ${line}`,
       );
     }
+  }
+});
+
+/** The section a person reads before delegating, from its heading to the next one. */
+const reachSection = (operations: string): string => {
+  const start = Option.getOrElse(
+    EffectString.indexOf(operations, "## What a delegated child can reach"),
+    () => -1,
+  );
+  const end = Option.getOrElse(
+    EffectString.indexOf(operations, "## Store"),
+    () => operations.length,
+  );
+  return EffectString.slice(operations, Math.max(start, 0), Math.max(end, 0));
+};
+
+it("OPERATIONS states what the policy binds, and what it cannot", async () => {
+  const section = reachSection(await read("OPERATIONS.md"));
+
+  // The sentence is the promise: the shell is bound by the OS boundary, not left open.
+  assert.ok(
+    EffectString.includes(section, "A `bash` child is bound by the operating system:"),
+    "the section states the bash OS boundary",
+  );
+  assert.ok(
+    EffectString.includes(section, "`sandbox-exec`") &&
+      EffectString.includes(section, "`bwrap`") &&
+      EffectString.includes(section, "never\nfalls back to an unsandboxed shell"),
+    "the section names both OS sandboxes and the fail-closed rule",
+  );
+  assert.ok(
+    EffectString.includes(section, "The refused roots are still a list, not a workspace boundary:"),
+    "the section states the scope",
+  );
+  assert.ok(
+    EffectString.includes(section, "A config edit applies to new runs only"),
+    "the section states the resume rule",
+  );
+  assert.ok(
+    EffectString.includes(section, "A root must be\nabsolute") ||
+      EffectString.includes(section, "A root must be absolute"),
+    "the section states the absolute-root rule",
+  );
+  assert.ok(
+    EffectString.includes(section, "strip one leading `@`"),
+    "the section states the `@` prefix the tools strip",
+  );
+  assert.ok(
+    EffectString.includes(section, "The OS boundary does not restrict the network") &&
+      EffectString.includes(
+        section,
+        "On Linux, `bwrap` rebuilds its\nmasks before each `bash` call",
+      ) &&
+      EffectString.includes(section, "A directory the scan cannot list is\nmasked whole"),
+    "the section states the network and Linux limits",
+  );
+  // The env knob, the claim line and the MCP limit belong to this section too.
+  assert.ok(
+    EffectString.includes(section, "`policy.env`") &&
+      EffectString.includes(section, "`allowlist`") &&
+      EffectString.includes(section, "`inherit`"),
+    "the section names both env modes",
+  );
+  assert.ok(
+    EffectString.includes(section, "policyEnv") && EffectString.includes(section, "policyDenied"),
+    "the section names the claim line's policy fields",
+  );
+  assert.ok(
+    EffectString.includes(section, "an MCP tool takes its own path") &&
+      EffectString.includes(section, "is outside the policy"),
+    "the section states that an MCP tool is outside the policy",
+  );
+});
+
+it("the reach section's root list is the shipped list", async () => {
+  const section = reachSection(await read("OPERATIONS.md"));
+  const shipped = [...DEFAULTS.policy.paths.deny, ...DEFAULTS.policy.paths.allow];
+
+  // Every shipped root appears in the section, so prose cannot fall behind the list.
+  for (const root of shipped) {
+    assert.ok(EffectString.includes(section, `\`${root}\``), `the section names ${root}`);
+  }
+
+  // The section's root-shaped tokens are the shipped list: no entry is absent from the
+  // defaults and none is missing (D42). An example path is allowed, but only when it
+  // sits under a shipped root (`~/.ssh/id_rsa` under `~/.ssh/**`).
+  const prefixOf = (root: string) => {
+    const wildcard = Option.getOrElse(EffectString.search(root, /[?*[{]/), () => -1);
+    return wildcard === -1 ? root : EffectString.slice(root, 0, wildcard);
+  };
+  const covered = (token: string) =>
+    shipped.includes(token) ||
+    EffectArray.some(shipped, (root) => {
+      const prefix = prefixOf(root);
+      return prefix.length > 1 && EffectString.endsWith(prefix, "/")
+        ? EffectString.startsWith(token, prefix)
+        : false;
+    });
+  const tokens = new Set<string>();
+  for (const line of EffectString.split(section, "\n")) {
+    for (const match of EffectString.matchAll(line, /`([^`]+)`/g)) {
+      const token = match[1] ?? "";
+      if (token.length > 1 && /^(~\/|\/|<agentDir>\/|[A-Za-z]:[\\/])/.test(token)) {
+        tokens.add(token);
+      }
+    }
+  }
+  assert.ok(tokens.size > 0, "the section holds root-shaped tokens");
+  for (const token of tokens) {
+    assert.ok(covered(token), `${token} is not a shipped root`);
+  }
+});
+
+it("TESTING names the token every check:policy step prints", async () => {
+  const testing = await read("TESTING.md");
+  // §16 drifted from the script twice: the token list is what a person greps for.
+  for (const token of [
+    "read=refused",
+    "read-at-prefix=refused",
+    "read-symlink=refused",
+    "write=refused edit=refused",
+    "read-allowed=content",
+    "env=refused env-variant=refused env-template=content",
+    "bash-cat=refused",
+    "bash-allowed=ok",
+    "policy-check=ok",
+  ]) {
+    assert.ok(EffectString.includes(testing, `\`${token}\``), `TESTING names ${token}`);
   }
 });

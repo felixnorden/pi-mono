@@ -18,25 +18,29 @@ the exemplar's shape and names.
 Run the full gate from the repository root:
 
 ```sh
-bun run check
+bun run check:full
 ```
 
 It runs format check, the package and root typechecks, the package and root
-lints, tests and evals. Fix every failure before you commit.
+lints, tests, evals, the Node real-child suite and the policy check. Fix every
+failure before you commit.
 
 Fix every lint warning. Each `lint` and `lint:fix` script passes
 `--deny-warnings`, so one warning fails the run. Run `bun run lint:fix` for the
 fixes oxlint can apply, then fix the rest by hand. Add a suppression comment,
 and state the reason, only when the rule is wrong for that line.
 
-`bun run check` must exit 0. A warning is a failure, not a note.
+`bun run check:full` must exit 0. A warning is a failure, not a note.
 
 # Learning more about Effect
 
 This repository uses the Effect Typescript library.
 
-Before writing any Effect code, first read `node_modules/effect/AGENTS.md`
-**completely**, and follow the links in the file when required.
+Before writing any Effect code, first read the editing package's
+`node_modules/effect/AGENTS.md` (for example
+`packages/delegates/node_modules/effect/AGENTS.md`) **completely**, and follow the
+links in the file when required.
 
 If you need to learn more about particular Effect apis and concepts that the
-guide doesn't cover, search through the source code in `node_modules/effect/src`.
+guide doesn't cover, search through the source code in that package's
+`node_modules/effect/src`.
