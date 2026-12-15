@@ -1,75 +1,79 @@
 # Effect conventions
 
-These rules apply to every package that uses Effect. No linter or type checker
-enforces all of them, so read this file before you write Effect code. The
-`effecttsgo` presets, `oxlint-plugins/effect-conventions.ts` and `bun run check`
-hold the ones a machine can see.
+The shared conventions live in the package guide:
+[`node_modules/@ftrdotdev/effect-conventions/docs/effect-conventions.md`](../node_modules/@ftrdotdev/effect-conventions/docs/effect-conventions.md).
+Read it before the first line of Effect code. The ten structural rules and their
+fixes are in that package's `AGENTS.md` and `docs/rules/`; `oxlint.config.ts`
+extends its `recommended` preset, and the gate denies warnings.
 
-The library guide is `node_modules/effect/AGENTS.md`. Read it first. This file
-adds the repository's own decisions. Each rule names one exemplar: copy its shape
-and names instead of inventing a variant.
+This file adds the repository's own decisions. Each rule names one exemplar:
+copy its shape and names instead of inventing a variant.
+
+The lint gate runs
+`effect-tsgo --tsrs-lint oxlint --type-aware --deny-warnings` through the
+patched toolchain. `bun run doctor` checks the pinned versions and the patched
+Oxlint binding. Do not suppress a rule to reach a green gate: fix the
+code, or record a path override with its reason in `oxlint.config.ts`.
 
 ## Build in this order
 
-1. Read `node_modules/effect/AGENTS.md`, then this file.
+1. Read the editing package's `node_modules/effect/AGENTS.md` completely, then
+   the package guide, then this file.
 2. Name the result shape of the step. Choose an Effect error channel, a `Result`,
    or an `Option`.
-3. Declare the service tag with its shape inline. Put the layer next to the tag.
+3. Declare the service tag with its shape inline. Put the layer at module scope
+   next to the tag.
 4. Compose the layers in the package's `layers.ts`.
 5. Test with a test layer.
 6. Run the package checks and then `bun run check`.
 
 ## Import from the package root
 
-Import each Effect module from `effect` as a namespace: `import { Result } from
-"effect"`. Name the qualified type: `Result.Result<A, E>`, `Option.Option<A>`,
-`Effect.Effect<A, E, R>`. The qualifier is the module name, so `Effect.Effect` and
-`Result.Result` follow one rule.
+Import each stable Effect module from `effect` as a namespace: `import { Result }
+from "effect"`. Name the qualified type: `Result.Result<A, E>`,
+`Option.Option<A>`, `Effect.Effect<A, E, R>`.
 
-Do not import the namespace and the type under the same name. TypeScript rejects
-it. `import { Result } from "effect"` plus `import type { Result } from
-"effect/Result"` reports `Duplicate identifier 'Result'`, and `import type {
-Result } from "effect"` imports the namespace, so `Result<A, E>` reports `Cannot
-use namespace 'Result' as a type`.
+Import the Effect data modules under their aliases: `Array as Arr`,
+`String as Str`, `Record as Rec`, `Number as Num`. The import then leaves the
+global constructors in place and the alias marks where the module is used.
 
-Do not rename a type to hide the qualifier (`ResultType`, `Outcome`). That is a
-second name for one concept. A module that names a type and calls no function
-still imports the namespace and writes the qualified type.
-
-Import an unstable module by its path (`effect/Arbitrary`, `effect/FileSystem`)
-and list the path in `allowedUnstableApis` in `tsconfig.json`.
+Do not import the namespace and the type under the same name, and do not rename a
+type to hide the qualifier (`ResultType`, `Outcome`). Import an unstable module by
+its path (`effect/FileSystem`) and list the path in `allowedUnstableApis` in
+`tsconfig.json`.
 
 ## One name per kind of result
 
-Define a service's layer as a static member next to the tag, in the service's own
-module.
+A layer is a module-level binding beside its service, named `<Service>Layer`,
+`<Service>Layer(args)`, `<Service><Source>Layer` or `<Service>TestLayer`. It is
+never a `static` member of the service class: `effecttsgo/no-static-layer-on-service`
+owns the static half, and `layer-binding` owns the module-level name.
 
-| You need                              | Name it                  | Exemplar                                                        |
-| ------------------------------------- | ------------------------ | --------------------------------------------------------------- |
-| A layer that never varies             | `static readonly layer`  | `TrackerStore.layer`, `packages/tracker/src/core/store.ts`      |
-| A layer that takes arguments          | `static layer(args)`     | `TuiConfigService.layer`, `packages/tui/src/config.ts`          |
-| A layer for tests                     | `static layerTest(args)` | `TuiConfigService.layerTest`, `packages/tui/src/config.ts`      |
-| The service value itself              | `static make(args)`      | `VimRouter.make`, `packages/tui/src/vim/vim-router.ts`          |
-| A second way to bind the same service | `static <source>(args)`  | `McpHostService.adopt`, `packages/delegates/src/runtime/mcp.ts` |
+| You need                              | Name it                    | Exemplar                                                            |
+| ------------------------------------- | -------------------------- | ------------------------------------------------------------------- |
+| A layer that never varies             | `<Service>Layer`           | `TrackerStoreLayer`, `packages/tracker/src/core/store.ts`           |
+| A layer that takes arguments          | `<Service>Layer(args)`     | `TuiConfigServiceLayer`, `packages/tui/src/config.ts`               |
+| A layer for tests                     | `<Service>TestLayer(args)` | `TuiConfigServiceTestLayer`, `packages/tui/src/config.ts`           |
+| The service value itself              | `static make(args)`        | `VimRouter.make`, `packages/tui/src/vim/vim-router.ts`              |
+| A second way to bind the same service | `<Service><Source>Layer`   | `McpHostServiceAdoptLayer`, `packages/delegates/src/runtime/mcp.ts` |
 
 Give a layer factory a default when its argument varies:
-`TuiConfigService.layer(path = getConfigPath())`.
+`TuiConfigServiceLayer(path = getConfigPath())`.
 
 Use `make` only where plain `async` code needs the value and has no Effect
 context to read it from. Everywhere else, provide the layer.
 
 ## The shape lives in the type parameter
 
-A service shape is `Tag["Service"]`, and the shape lives inline in the
-`Context.Service` type parameter. Alias the shape with `Tag["Service"]`. Never
-declare a `…Service` or `…Shape` interface for a tag's contract.
+A service shape is `Tag["Service"]`, and the shape lives inline as an object type
+literal in the `Context.Service` type parameter. Alias the shape with
+`Tag["Service"]` when a value interface is needed. Never declare a `…Service` or
+`…Shape` interface for a tag's contract.
 
 An exemplar with an inline shape: `TrackerStore`,
-`packages/tracker/src/core/store.ts`. An exemplar that carries a value type:
-`StorageService`, `packages/delegates/src/runtime/storage.ts`.
-
-A named interface is for a value a service carries or returns, not for the
-service itself: `LogSink` (`packages/delegates/src/runtime/log.ts`), `ChromePort`
+`packages/tracker/src/core/store.ts`. A named interface is for a value a service
+carries or returns, not for the service itself: `LogSink`
+(`packages/delegates/src/runtime/log.ts`), `ChromePort`
 (`packages/tui/src/chrome/port.ts`).
 
 ## One composition root per package
@@ -95,7 +99,7 @@ A service whose binding varies by environment (a file path, a clock, a store, a
 host) takes that binding as a layer argument. A test replaces the binding with a
 layer. A test never builds the service by hand.
 
-- `TuiConfigService.layerTest(TEST_PATH, mem.fs)` in
+- `TuiConfigServiceTestLayer(TEST_PATH, mem.fs)` in
   `packages/tui/src/config.test.ts`.
 - `packages/delegates/OPERATIONS.md` lists the seven bindings a session graph
   takes, and the edits a new one costs.
@@ -137,7 +141,7 @@ broken pairing.
 | ---------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------ |
 | A service method                         | `Effect.fn("Service.method")` | `Nudger.plan`, `packages/tracker/src/compaction/nudge.ts`                            |
 | A helper inside a service method         | `Effect.fnUntraced`           | `midComponent`, `packages/tracker/src/compaction/settle.ts`                          |
-| A value built once at layer construction | plain `Effect.gen`            | `SmartCompactionSettingsService.load`, `packages/tracker/src/compaction/settings.ts` |
+| A value built once at layer construction | plain `Effect.gen`            | `SmartCompactionSettingsServiceLayer`, `packages/tracker/src/compaction/settings.ts` |
 
 A layer initializer is not a method and gets no span of its own.
 

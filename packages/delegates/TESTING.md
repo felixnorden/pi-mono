@@ -1187,23 +1187,23 @@ another, so every test file must leave no state behind.
 file's layer when the file ends. That close is why a test opens its resources
 through a layer and not by hand.
 
-`test-support/layer-kit.ts` holds the shared pieces. `platformLayer` is
-`Layer.mergeAll(NodeFileSystem.layer, NodePath.layer)`, and `layerKit(layer)`
-merges a file's own layer with `platformLayer`. Two ways to use them:
+`test-support/layer-kit.ts` holds the shared pieces. `PlatformServicesLayer` is
+`Layer.mergeAll(NodeFileSystem.layer, NodePath.layer)`, and `MergePlatformLayer(layer)`
+merges a file's own layer with `PlatformServicesLayer`. Two ways to use them:
 
 - `test-support/platform.ts` gives promise helpers over its own `ManagedRuntime`,
-  built from `layerKit(Layer.empty)`: `makeTempDir`, `makeDir`, `writeText`,
+  built from `MergePlatformLayer(Layer.empty)`: `makeTempDir`, `makeDir`, `writeText`,
   `readText`, `readDir`, `dirEntries`, `removePath`, `existsPath`, `symlinkTo`,
   `join`, `chmodPath`, `modeOf`, `relativePath`, `realPath`, `runFileSystem`,
   `fileSystemService`. Files under `src` import them. The helpers reuse
-  `platformLayer`, not a file's runtime instance. They suit a test whose
+  `PlatformServicesLayer`, not a file's runtime instance. They suit a test whose
   assertions are plain `async` functions.
-- `it.layer(layerKit(TestLayer()))` runs a file's Effect tests against one build.
-  `it.layer(layerKit(TestLayer()), { buildPerTest: true })` gives every test its
+- `it.layer(MergePlatformLayer(TestLayer()))` runs a file's Effect tests against one build.
+  `it.layer(MergePlatformLayer(TestLayer()), { buildPerTest: true })` gives every test its
   own build. Two files hoist a layer this way:
   `src/presentation/repaint.test.ts` and `src/goldens.test.ts`. Both still inline
   `Layer.mergeAll(NodeFileSystem.layer, NodePath.layer)` instead of calling
-  `layerKit`.
+  `PlatformServicesLayer`.
 
 **The `buildPerTest` rule.** Per-test is the default, not the exception. A file
 that constructs fresh state per test (`MemoryStorage`, a sqlite store, a temp

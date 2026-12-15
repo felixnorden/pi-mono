@@ -52,13 +52,14 @@ See each package README for usage.
 
 ```bash
 bun install           # install workspaces
-bun run check         # format check + typecheck + lint + the unit and eval runs
+bun run check         # format check + doctor + typecheck + lint + the unit and eval runs
 bun run check:full    # commit gate: check plus the Node real-child suite and the policy check
 bun run test          # one runner invocation over the six unit projects
 bun run test:evals    # run the tracker's eval corpus; part of `check`
 bun run coverage      # one coverage report over the package source trees; no threshold
 bun run test:shuffle  # the same run under three recorded seeds; not part of `check`
 bun lint              # lint the package you're in (from the repo root: all)
+bun run doctor        # check the pinned lint toolchain and patch
 bun run typecheck     # type check the package you're in (from the root: all)
 ```
 
@@ -83,10 +84,13 @@ its own design.
 The compiler options and the `@effect/language-service` plugin live in the root
 `tsconfig.json`. The plugin runs with `diagnostics: false`: it keeps its
 refactors and `Effect.fn` rewrites only. The root `oxlint.config.ts` extends the
-Effect `style`, `correctness` and `antipattern` presets, with `recommended` last
-so its 13 error severities survive, and it is the sole owner of the Effect
-diagnostics. Packages inherit both and override only what they must — `pi-qrspi`
-sets Node ESM resolution.
+`recommended` preset from `@ftrdotdev/effect-conventions`, which composes the
+Effect `style`, `correctness`, `antipattern`, `effectNative` and `recommended`
+presets with the package's ten structural rules, and it is the sole owner of
+the Effect diagnostics. Packages inherit both and override only what they must —
+`pi-qrspi` sets Node ESM resolution. The lint gate runs
+`effect-tsgo --tsrs-lint oxlint --type-aware` so the type-aware rules run on the
+patched `tsrs` backend; `bun run doctor` checks the pinned toolchain.
 
 The packages share a dev toolchain via the `catalogs` in the root
 `package.json`: `effect`, `pi`, and `tooling`.

@@ -6,8 +6,11 @@ TypeScript library.
 
 # Effect conventions
 
-Read [`docs/effect-conventions.md`](docs/effect-conventions.md) before you write
-Effect code. It holds the build order, the layer, naming and modelling
+Read the shared guide
+[`node_modules/@ftrdotdev/effect-conventions/docs/effect-conventions.md`](node_modules/@ftrdotdev/effect-conventions/docs/effect-conventions.md)
+and the repository additions in
+[`docs/effect-conventions.md`](docs/effect-conventions.md) before you write
+Effect code. They hold the build order, the layer, naming and modelling
 decisions, and the lint rule or check that proves each one.
 
 Do not invent a pattern. The document names one exemplar service per case. Copy
@@ -21,9 +24,9 @@ Run the full gate from the repository root:
 bun run check:full
 ```
 
-It runs format check, the package and root typechecks, the package and root
-lints, tests, evals, the Node real-child suite and the policy check. Fix every
-failure before you commit.
+It runs format check, doctor, the package and root typechecks, the package and
+root lints, tests, evals, the Node real-child suite and the policy check. Fix
+every failure before you commit.
 
 Fix every lint warning. Each `lint` and `lint:fix` script passes
 `--deny-warnings`, so one warning fails the run. Run `bun run lint:fix` for the

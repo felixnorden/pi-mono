@@ -546,7 +546,7 @@ value.
 
 ### The child's seams
 
-One child process per run builds its own session graph in `childGraphBuilder`
+One child process per run builds its own session graph in `ChildGraphBuilderFromInvocationLayer`
 ([`src/layers.ts`](./src/layers.ts)): the same graph a host session builds, with
 that run's store, its registry, its MCP connections, its execution environment
 and its scheduler. Its environment-specific seams are the seven
@@ -577,7 +577,7 @@ Two tags live inside the graph and name no seam: `DurableHarness`
 ([`src/runtime/harness.ts`](./src/runtime/harness.ts)) is the read half of the
 harness port plus the borrowed committer, and `CommitService`
 ([`src/runtime/commit.ts`](./src/runtime/commit.ts)) is every commit, with
-`TxService` provided for one call. `CommitService.layer` requires
+`TxService` provided for one call. `CommitServiceLayer` requires
 `DurableBridge`, so each commit crosses the bridge inside that layer and keeps
 its abort signal and its closed-session guard. `SessionSeams` is unchanged: the
 harness and the bridge are not environment-specific bindings, and a test that
@@ -608,7 +608,7 @@ that fold is readiness — and then replays the supervisor's tail. Its heartbeat
 starts after readiness and stops at the terminal state.
 
 The inspector does not join the graph. `openInspectorActivation`
-([`src/layers.ts`](./src/layers.ts)) builds `Inspector.layer` fresh in its own
+([`src/layers.ts`](./src/layers.ts)) builds `InspectorLayer` fresh in its own
 `Scope` through `handle.run`, so a keypress after a teardown gets a new instance
 whose `finish` has not run. `teardownActivation`
 ([`src/extension/inspector-command.ts`](./src/extension/inspector-command.ts))
@@ -618,9 +618,9 @@ subscription, then closes the activation's scope.
 ### A new seam
 
 `src/layers.ts` is the only file that builds a graph. It defines no service
-construction of its own: each service defines its own layer as a static member
-(`ClockService.layer(now)`, `McpHostService.layer(options)`,
-`McpHostService.adopt(host)`). The file merges those layers with the
+construction of its own: each service defines its module-level layer beside its
+tag (`ClockServiceLayer(now)`, `McpHostServiceLayer(options)`,
+`McpHostServiceAdoptLayer(host)`). The file merges those layers with the
 graph-internal `SessionCore`, the bridge, the harness service, the commit service
 and the runtime layer, and it is the only production file that holds a
 `ManagedRuntime`. `test-support/platform.ts` holds its own for the platform
@@ -628,7 +628,7 @@ helpers.
 
 A new session seam costs seven edits under `src`, plus one in the test fixture.
 Add a member to `SessionSeams` ([`src/runtime/handle.ts`](./src/runtime/handle.ts)),
-a field to `SessionConfig` and one to `SeamDoubles`, a line to `makeSessionSeams`
+a field to `SessionConfig` and one to `SeamDoubles`, a line to `SessionSeamsLayer`
 (all three in [`src/layers.ts`](./src/layers.ts)), a field to `HarnessParts` and
 one to `SessionRuntime`, and a line to `buildSessionRuntime` (all three in
 [`src/runtime/session.ts`](./src/runtime/session.ts)). The fixture helper
