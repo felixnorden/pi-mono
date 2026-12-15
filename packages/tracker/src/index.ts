@@ -1,4 +1,5 @@
 import type {
+  AgentBeforeSettleEvent,
   BoundaryResult,
   ExtensionAPI,
   ExtensionContext,
@@ -467,7 +468,17 @@ export default function (pi: ExtensionAPI, options: TrackerExtensionOptions = {}
     );
   });
 
-  pi.on("agent_before_settle", async (event, ctx): Promise<BoundaryResult | undefined> => {
+  /**
+   * Decide and apply the smart-compaction outcome at a boundary. Both
+   * `turn_end` (the end of the turn that completed an item) and
+   * `agent_before_settle` (the fallback when no turn end ran) call this; the
+   * decider consumes the completion record once, so only the first boundary
+   * decides.
+   */
+  const decideAtBoundary = async (
+    ctx: ExtensionContext,
+    event: Pick<AgentBeforeSettleEvent, "entries" | "outcome">,
+  ): Promise<BoundaryResult | undefined> => {
     // Read the host's usage once, as a plain snapshot: the decision never
     // touches the host again, and a missing reading stays unknown.
     const usage = ctx.getContextUsage();
@@ -556,7 +567,20 @@ export default function (pi: ExtensionAPI, options: TrackerExtensionOptions = {}
       }),
       Match.exhaustive,
     );
+  };
+
+  pi.on("turn_end", async (event, ctx): Promise<BoundaryResult | undefined> => {
+    // Only a pending completion decides here. Checking first keeps the
+    // captured footprint intact for the turn that completes an item; a turn
+    // with nothing pending must not drain it or call the classifier.
+    const pending = await runtime.runPromise(withCompletionObserver((observer) => observer.peek));
+    if (Option.isNone(pending)) return undefined;
+    return decideAtBoundary(ctx, event);
   });
+
+  pi.on("agent_before_settle", async (event, ctx): Promise<BoundaryResult | undefined> =>
+    decideAtBoundary(ctx, event),
+  );
 
   // --- Tool ---------------------------------------------------------------
 

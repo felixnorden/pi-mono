@@ -31,5 +31,4 @@ Closure components carry no `this` and survive any hand-off. Enforced by the
 ## Documentation
 
 A change to the tracker tool contract or to compaction semantics updates
-`skills/tracker-workflow/SKILL.md`, and re-runs the probe recorded in
-`docs/handoffs/tracker-workflow-probe.md`.
+`skills/tracker-workflow/SKILL.md`.

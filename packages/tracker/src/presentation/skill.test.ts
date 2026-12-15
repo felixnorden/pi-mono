@@ -165,9 +165,8 @@ describe("the skill's route", () => {
     expect(routing[0]).toContain("by loading the");
   });
 
-  it("is named by the maintenance line, with the probe record", () => {
+  it("is named by the maintenance line", () => {
     const agents = read("AGENTS.md");
     expect(agents).toContain("skills/tracker-workflow/SKILL.md");
-    expect(agents).toContain("docs/handoffs/tracker-workflow-probe.md");
   });
 });

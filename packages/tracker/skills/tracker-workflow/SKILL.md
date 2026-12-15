@@ -39,6 +39,8 @@ finishes stops compaction.
 
 A compaction can happen only after an item in the active list completes. It waits
 until that item's group has nothing open. Until then the work stays in context.
+The check runs at the end of the turn that completed the item, so the run does
+not have to end first.
 
 A compaction leaves a summary. Titles and descriptions survive a compaction, and the
 conversation does not. The first paragraph of a description is what you keep. Put

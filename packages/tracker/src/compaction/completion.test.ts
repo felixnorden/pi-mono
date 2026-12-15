@@ -165,34 +165,38 @@ it.effect(
     ),
 );
 
-it.effect("CompletionObserver record drops a completed item that was reopened before settle", () =>
-  withObserver(
-    Effect.gen(function* () {
-      const observer = yield* CompletionObserver;
-      const s0 = state([list(1, "Work", [{ id: 1, done: false }])], 1);
-      const s1 = state([list(1, "Work", [{ id: 1, done: true }])], 1);
-      const s2 = state([list(1, "Work", [{ id: 1, done: false }])], 1);
-      yield* observer.record(s0, s1);
-      yield* observer.record(s1, s2);
-      const pending = yield* observer.consume;
-      assert.strictEqual(Option.isNone(pending), true);
-    }),
-  ),
+it.effect(
+  "CompletionObserver record drops a completed item that was reopened before a decision",
+  () =>
+    withObserver(
+      Effect.gen(function* () {
+        const observer = yield* CompletionObserver;
+        const s0 = state([list(1, "Work", [{ id: 1, done: false }])], 1);
+        const s1 = state([list(1, "Work", [{ id: 1, done: true }])], 1);
+        const s2 = state([list(1, "Work", [{ id: 1, done: false }])], 1);
+        yield* observer.record(s0, s1);
+        yield* observer.record(s1, s2);
+        const pending = yield* observer.consume;
+        assert.strictEqual(Option.isNone(pending), true);
+      }),
+    ),
 );
 
-it.effect("CompletionObserver record drops a completed item that was removed before settle", () =>
-  withObserver(
-    Effect.gen(function* () {
-      const observer = yield* CompletionObserver;
-      const s0 = state([list(1, "Work", [{ id: 1, done: false }])], 1);
-      const s1 = state([list(1, "Work", [{ id: 1, done: true }])], 1);
-      const s2 = state([list(1, "Work", [])], 1);
-      yield* observer.record(s0, s1);
-      yield* observer.record(s1, s2);
-      const pending = yield* observer.consume;
-      assert.strictEqual(Option.isNone(pending), true);
-    }),
-  ),
+it.effect(
+  "CompletionObserver record drops a completed item that was removed before a decision",
+  () =>
+    withObserver(
+      Effect.gen(function* () {
+        const observer = yield* CompletionObserver;
+        const s0 = state([list(1, "Work", [{ id: 1, done: false }])], 1);
+        const s1 = state([list(1, "Work", [{ id: 1, done: true }])], 1);
+        const s2 = state([list(1, "Work", [])], 1);
+        yield* observer.record(s0, s1);
+        yield* observer.record(s1, s2);
+        const pending = yield* observer.consume;
+        assert.strictEqual(Option.isNone(pending), true);
+      }),
+    ),
 );
 
 it.effect(
@@ -247,6 +251,34 @@ it.effect(
         assert.strictEqual(batch.list.name, "Other");
       }),
     ),
+);
+
+it.effect("CompletionObserver peek reports a pending batch without clearing it", () =>
+  withObserver(
+    Effect.gen(function* () {
+      const observer = yield* CompletionObserver;
+      const s0 = state([list(1, "Work", [{ id: 1, done: false }])], 1);
+      const s1 = state([list(1, "Work", [{ id: 1, done: true }])], 1);
+      yield* observer.record(s0, s1);
+      const seen = yield* observer.peek;
+      const consumed = yield* observer.consume;
+      const after = yield* observer.peek;
+      assert.strictEqual(Option.isSome(seen), true);
+      assert.deepStrictEqual(Option.getOrThrow(seen).completedItemIds, [1]);
+      assert.strictEqual(Option.isSome(consumed), true);
+      assert.strictEqual(Option.isNone(after), true);
+    }),
+  ),
+);
+
+it.effect("CompletionObserver peek reports none before any completion", () =>
+  withObserver(
+    Effect.gen(function* () {
+      const observer = yield* CompletionObserver;
+      const seen = yield* observer.peek;
+      assert.strictEqual(Option.isNone(seen), true);
+    }),
+  ),
 );
 
 it.effect("CompletionObserver consume clears the record", () =>

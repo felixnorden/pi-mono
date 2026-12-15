@@ -10,7 +10,7 @@ import type { TodoList, TrackerState } from "../core/domain.ts";
  * subject is always the next unfinished candidate.
  */
 
-/** The completions a settle decision may act on. In memory only, never persisted. */
+/** The completions a boundary decision may act on. In memory only, never persisted. */
 export interface PendingCompletion {
   /** The active list as it stands now; refreshed on every same-list mutation. */
   readonly list: TodoList;
@@ -51,7 +51,7 @@ export const completedInActiveList = (
  * Live-record fold: refresh the snapshot from `after`; keep the previously
  * completed ids that are still done and present; add the new ones. A different
  * active list (or none) clears the record. An empty result clears it too, so a
- * reopen or removal between the completion and the settle cannot leave a
+ * reopen or removal between the completion and the decision cannot leave a
  * stale batch behind.
  */
 const mergeLiveBatch = (
@@ -81,6 +81,8 @@ export class CompletionObserver extends Context.Service<
   CompletionObserver,
   {
     readonly record: (before: TrackerState, after: TrackerState) => Effect.Effect<void>;
+    /** Read the pending record without clearing it, so a boundary can skip unrelated work. */
+    readonly peek: Effect.Effect<Option.Option<PendingCompletion>>;
     /** Read and clear in one step, so one completion set yields one decision. */
     readonly consume: Effect.Effect<Option.Option<PendingCompletion>>;
   }
@@ -101,6 +103,7 @@ export class CompletionObserver extends Context.Service<
       });
       return CompletionObserver.of({
         record,
+        peek: Ref.get(pending),
         consume: Ref.modify(pending, (current) => [current, Option.none<PendingCompletion>()]),
       });
     }),

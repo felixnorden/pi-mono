@@ -262,14 +262,15 @@ the `✓` there; the `(waiting on ...)` note appears in the `list` output and th
 ### Smart compaction
 
 When you complete an item in the active list, pi-tracker decides whether the
-**ready items** need the completed work. A measured rule row runs first. When
-an accepted row fires, it decides every ready item on its own. Every other row
-reports its name and hands the ready items to the classifier, which judges up
-to `maxCandidates` entries, dependents first. Each candidate gets one two-label
-choice question: `needs-context` or `stands-alone`. The answer carries a
-probability and a `confidence`. When no ready item needs the detail,
-pi-tracker starts Pi's compaction when the item's work closes and then resumes
-the session with a pointer to the next ready item.
+**ready items** need the completed work. It decides at the end of the turn that
+completed the item, with the run's settle boundary as the fallback. A measured
+rule row runs first. When an accepted row fires, it decides every ready item on
+its own. Every other row reports its name and hands the ready items to the
+classifier, which judges up to `maxCandidates` entries, dependents first. Each
+candidate gets one two-label choice question: `needs-context` or `stands-alone`.
+The answer carries a probability and a `confidence`. When no ready item needs
+the detail, pi-tracker starts Pi's compaction when the item's work closes and
+then resumes the session with a pointer to the next ready item.
 
 The feature reads nine keys from `tui.json`, under `smartCompaction`:
 
@@ -496,7 +497,7 @@ or a legacy `data-<version>/` or `<version>-evidence/` path.
 | `src/compaction/observations.ts`    | Resolves declared references and products against disk           |
 | `src/compaction/rules.ts`           | The rule table, `ACCEPTED_RULES`, and the gate constants         |
 | `src/compaction/footprint.ts`       | Records what each batch wrote, read, and ran                     |
-| `src/compaction/settle.ts`          | The settle decision: rules first, then the classifier            |
+| `src/compaction/settle.ts`          | The boundary decision: rules first, then the classifier          |
 | `src/compaction/digest.ts`          | The bounded classifier input                                     |
 | `src/compaction/decision-record.ts` | The `tracker/reliance-decision` session entry                    |
 | `src/compaction/classifier.ts`      | The classifier gateway                                           |

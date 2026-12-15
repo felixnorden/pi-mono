@@ -19,7 +19,7 @@ import { acceptedRoute, buildRuleInput, resolveCandidates, route } from "./rules
 import { SmartCompactionSettingsService } from "./settings.ts";
 import { bandOf, type ContextUsageReading } from "./thresholds.ts";
 
-/** How the run that just reached the settle boundary ended. */
+/** How the run or turn that just reached the decision boundary ended. */
 export type SettleOutcome = "completed" | "aborted" | "error";
 
 /** Keep the context; a truncated chunk carries the notice the bridge shows. */
@@ -90,12 +90,13 @@ const openRefsOf = (view: TrackerView, listName: string): readonly string[] => {
 };
 
 /**
- * The settle decision. It consumes the completion record first, so every
+ * The boundary decision. It consumes the completion record first, so every
  * terminal path clears it and one completion set yields at most one decision,
- * then requires a completed run before it classifies anything. It judges the
- * whole ready frontier and never fails: every failure path keeps the context.
+ * then requires a completed outcome before it classifies anything. It judges
+ * the whole ready frontier and never fails: every failure path keeps the
+ * context.
  *
- * Usage is read once per settle and passed in as a plain snapshot. Below the
+ * Usage is read once per decision and passed in as a plain snapshot. Below the
  * floor, with no readable window, or with an inverted threshold pair, the
  * decision is "keep" whatever the rules or the classifier would say.
  *

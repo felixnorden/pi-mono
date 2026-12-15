@@ -16,6 +16,7 @@ import {
   type ContextUsage,
   type ExtensionToolContext,
   type ToolDefinition,
+  type TurnEndEvent,
 } from "@earendil-works/pi-coding-agent";
 import type {
   ClassifierApi,
@@ -79,6 +80,10 @@ interface Harness {
   readonly userSends: unknown[];
   /** Invoke the captured `agent_before_settle` handler and return its result. */
   readonly settle: (event?: Partial<AgentBeforeSettleEvent>) => Promise<BoundaryResult | undefined>;
+  /** Invoke the captured `turn_end` handler and return its result. */
+  readonly turnEnd: (event?: Partial<TurnEndEvent>) => Promise<BoundaryResult | undefined>;
+  /** Invoke any captured extension handler with the shared context. */
+  readonly emit: (eventName: string, event: unknown) => Promise<unknown>;
   /** Invoke the captured `session_compact_failed` handler. */
   readonly compactFailed: (aborted: boolean) => Promise<void>;
   /** Build the `/tracker` overlay through the registered command handler. */
@@ -169,6 +174,18 @@ const prepareAgentDir = (config: unknown): Promise<string> =>
  * factory runs, so the settings reader never touches the developer's real
  * `~/.pi/agent/tui.json`.
  */
+/** Write a temp file and return its path, so the production probe can read it. */
+const writeTempFile = (contents: string): Promise<string> =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectory({ prefix: "tracker-footprint-" });
+      const path = join(directory, "written.txt");
+      yield* fs.writeFileString(path, contents);
+      return path;
+    }).pipe(Effect.provide(NodeFileSystem.layer)),
+  );
+
 const makeHarness = async (options: HarnessOptions = {}): Promise<Harness> => {
   const agentDir = await prepareAgentDir(options.config);
   vi.stubEnv(AGENT_DIR_ENV, agentDir);
@@ -252,6 +269,30 @@ const makeHarness = async (options: HarnessOptions = {}): Promise<Harness> => {
     )) as BoundaryResult | undefined;
   };
 
+  const turnEnd = async (
+    event: Partial<TurnEndEvent> = {},
+  ): Promise<BoundaryResult | undefined> => {
+    const handler = handlers.get("turn_end");
+    if (handler === undefined) throw new Error("tracker did not register a turn_end handler");
+    return (await handler(
+      {
+        type: "turn_end",
+        outcome: "completed",
+        entries: [],
+        continue: false,
+        turnIndex: 0,
+        ...event,
+      },
+      ctx,
+    )) as BoundaryResult | undefined;
+  };
+
+  const emit = async (eventName: string, event: unknown): Promise<unknown> => {
+    const handler = handlers.get(eventName);
+    if (handler === undefined) throw new Error(`tracker did not register a ${eventName} handler`);
+    return await handler(event, ctx);
+  };
+
   const compactFailed = async (aborted: boolean): Promise<void> => {
     const handler = handlers.get("session_compact_failed");
     if (handler === undefined)
@@ -298,6 +339,8 @@ const makeHarness = async (options: HarnessOptions = {}): Promise<Harness> => {
     sends,
     userSends,
     settle,
+    turnEnd,
+    emit,
     compactFailed,
     openOverlay,
     settled,
@@ -958,6 +1001,147 @@ describe("tracker smart-compaction bridge", () => {
     expect(harness.compacts[0]?.customInstructions).toBeUndefined();
     expect(typeof harness.compacts[0]?.onComplete).toBe("function");
     expect(typeof harness.compacts[0]?.onError).toBe("function");
+  });
+
+  it("a completed item with a compact verdict starts compaction at the next turn end", async () => {
+    const harness = await makeHarness({ registry: compactRegistry(0.1) });
+    await completeFirst(harness);
+
+    await harness.turnEnd({ outcome: "completed" });
+
+    expect(harness.compacts).toHaveLength(1);
+  });
+
+  it("a turn end without a pending completion calls no classifier and compacts nothing", async () => {
+    let classifyCalls = 0;
+    const harness = await makeHarness({
+      registry: {
+        getAvailableOfType: async () => available,
+        classify: async (_model, context) => {
+          classifyCalls += 1;
+          return choiceResult(0.1, context);
+        },
+      },
+    });
+    await run(harness, {
+      action: "create_list",
+      name: "Work",
+      initial_items: [{ title: "first" }, { title: "second", deps: ["Work:1"] }],
+    });
+
+    await harness.turnEnd({ outcome: "completed" });
+
+    expect(classifyCalls).toBe(0);
+    expect(harness.compacts).toHaveLength(0);
+  });
+
+  it("a turn end consumes the completion so the settle boundary cannot compact twice", async () => {
+    const harness = await makeHarness({ registry: compactRegistry(0.1) });
+    await completeFirst(harness);
+
+    await harness.turnEnd({ outcome: "completed" });
+    await harness.settle({ outcome: "completed" });
+
+    expect(harness.compacts).toHaveLength(1);
+  });
+
+  it("an aborted turn end clears the record without compacting", async () => {
+    const harness = await makeHarness({ registry: compactRegistry(0.1) });
+    await completeFirst(harness);
+
+    await harness.turnEnd({ outcome: "aborted" });
+    await harness.turnEnd({ outcome: "completed" });
+
+    expect(harness.compacts).toHaveLength(0);
+  });
+
+  it("a turn end with no completion keeps the captured footprint for the next decision", async () => {
+    let classifyCalls = 0;
+    const harness = await makeHarness({
+      registry: {
+        getAvailableOfType: async () => available,
+        classify: async (_model, context) => {
+          classifyCalls += 1;
+          return choiceResult(0.1, context);
+        },
+      },
+    });
+    await run(harness, {
+      action: "create_list",
+      name: "Work",
+      initial_items: [{ title: "first" }, { title: "second", deps: ["Work:1"] }],
+    });
+    const written = await writeTempFile("tracked footprint\n");
+    await harness.emit("tool_execution_start", {
+      type: "tool_execution_start",
+      toolCallId: "write-1",
+      toolName: "write",
+      args: { path: written },
+    });
+    await harness.emit("tool_execution_end", {
+      type: "tool_execution_end",
+      toolCallId: "write-1",
+      toolName: "write",
+      result: { details: {} },
+    });
+
+    // A turn with nothing pending must not drain the footprint.
+    await harness.turnEnd({ outcome: "completed" });
+    await run(harness, { action: "update_items", item_id: "Work:1", done: true });
+    await harness.turnEnd({ outcome: "completed" });
+
+    expect(harness.compacts).toHaveLength(1);
+    expect(classifyCalls).toBe(0);
+  });
+
+  it("compaction completion at a turn end sends one resume turn naming the next ready item", async () => {
+    const harness = await makeHarness({ registry: compactRegistry(0.1) });
+    await completeFirst(harness);
+    await harness.turnEnd({ outcome: "completed" });
+
+    harness.compacts[0]?.onComplete?.({
+      summary: "summary",
+      firstKeptEntryId: "entry-1",
+      tokensBefore: 100,
+    });
+
+    expect(harness.sends).toHaveLength(1);
+    const message = harness.sends[0]?.message as { content: string; customType: string };
+    expect(message.content).toContain("Next: #2 (group");
+    expect(message.customType).toBe("tracker/smart-compaction");
+    const options = harness.sends[0]?.options as { triggerTurn?: boolean };
+    expect(options.triggerTurn).toBe(true);
+  });
+
+  it("a nudge at a turn end appends one boundary entry, requests continuation, and notifies the user", async () => {
+    const decision: SettleDecision = {
+      kind: "nudge",
+      message:
+        "The context is at 78% and group ‹1› still has 2 open items: #2, #3; nothing was compacted. Finish them, or clear the group edges with groups: [], before the window fills.",
+      notice: "Context at 78% — group ‹1› has 2 items left.",
+    };
+    const harness = await makeHarness({
+      decider: Layer.succeed(
+        SettleDecider,
+        SettleDecider.of({
+          decide: Effect.fn("SettleDecider.decide")(() => Effect.succeed(decision)),
+        }),
+      ),
+    });
+    await completeFirst(harness);
+
+    const result = await harness.turnEnd({ outcome: "completed" });
+
+    expect(harness.compacts).toHaveLength(0);
+    expect(harness.notifications).toHaveLength(1);
+    expect(harness.notifications[0]?.message).toBe(decision.notice);
+    expect(result).toMatchObject({ continue: true });
+    expect(result?.entries).toHaveLength(1);
+    expect(result?.entries?.[0]).toMatchObject({
+      type: "custom_message",
+      customType: "tracker/context-warning",
+      display: true,
+    });
   });
 
   it("the settle handler passes the host usage reading into the decision", async () => {
