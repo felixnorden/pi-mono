@@ -12,6 +12,7 @@ import {
   String as EffectString,
 } from "effect";
 import { join, existsPath, makeTempDir, writeText } from "../../test-support/platform.ts";
+import { EMPTY_POLICY } from "../../test-support/policy-fixture.ts";
 import { ControlPlane } from "../../src/control/plane.ts";
 import { Children } from "../../src/runtime/children.ts";
 import { RunRouter } from "../../src/runtime/router.ts";
@@ -61,6 +62,7 @@ const plan = (runId: string): LaunchPlan => ({
   },
   maxTurns: 40,
   prompt: "inspect",
+  policy: EMPTY_POLICY,
 });
 
 interface Probe {

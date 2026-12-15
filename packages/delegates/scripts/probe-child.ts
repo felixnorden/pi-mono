@@ -33,6 +33,7 @@ const plan = (runId: string): LaunchPlan => ({
   },
   maxTurns: 40,
   prompt: "probe",
+  policy: { env: "inherit", paths: { deny: [], allow: [] } },
 });
 
 const sessionDir = mkdtempSync(join(tmpdir(), "pi-delegates-probe-"));

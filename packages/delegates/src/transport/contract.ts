@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 import { Rpc, RpcClient, RpcGroup } from "effect/rpc";
 import { AgentDefinition } from "../domain/definitions.ts";
+import { POLICY_ENV_MODES } from "../domain/policy.ts";
 import { HostDefaultsSchema, RunResultSchema } from "../domain/run-records.ts";
 import { LaunchRequestSchema } from "../domain/orchestration/launch.ts";
 import { ToolkitRecord } from "../domain/toolkit.ts";
@@ -14,6 +15,21 @@ import { RunLifecycle } from "../control/schema.ts";
  */
 
 export const CONTRACT_VERSION = 1 as const;
+
+/**
+ * The policy a run was claimed under, resolved by the supervisor: the mode the
+ * child's environment renders in and the roots a delegated tool call is compared
+ * against. Both lists are absolute and lexically expanded when the frame is built
+ * (D2, D31).
+ */
+export const ResolvedPolicy = Schema.Struct({
+  env: Schema.Literals(POLICY_ENV_MODES),
+  paths: Schema.Struct({
+    deny: Schema.Array(Schema.String),
+    allow: Schema.Array(Schema.String),
+  }),
+});
+export type ResolvedPolicy = typeof ResolvedPolicy.Type;
 
 /** The provider configuration the frame carries once: memory only, never a store or a log. */
 export const ProviderConfiguration = Schema.Struct({
@@ -33,6 +49,8 @@ export const LaunchPlan = Schema.Struct({
   toolkit: ToolkitRecord,
   maxTurns: Schema.Finite,
   prompt: Schema.String,
+  /** The policy resolved at claim; the durable copy is the control plane's plan row (D24). */
+  policy: ResolvedPolicy,
 });
 export type LaunchPlan = typeof LaunchPlan.Type;
 
@@ -52,6 +70,11 @@ export type SpawnIdentity = typeof SpawnIdentity.Type;
 export const BootstrapFrame = Schema.Struct({
   plan: LaunchPlan,
   provider: ProviderConfiguration,
+  /**
+   * The policy in force for this run, read by the child and never by a config file
+   * (D18). Required: an absent value would decode as "nothing denied" (D27).
+   */
+  policy: ResolvedPolicy,
   /** The supervisor's per-run feed cursor: the child replays records after it. */
   resumeFrom: Schema.Finite,
   /** The child subscribes to control after this id. */
@@ -261,7 +284,7 @@ export const SessionRpc = RpcGroup.make(
   Rpc.make("launchRun", {
     payload: SiblingLaunch,
     success: Schema.Result(Schema.String, Refusal),
-  }),
+  }).annotate(Rpc.ParseOptions, { onExcessProperty: "error" }),
   Rpc.make("control", {
     payload: ResumeControls,
     success: ControlMessage,

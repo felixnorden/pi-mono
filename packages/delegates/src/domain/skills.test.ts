@@ -14,7 +14,7 @@ import {
   DefinitionFieldNotAllowed,
   type AgentDefinition,
 } from "./definitions.ts";
-import { CODING_EXTENSION, SKILLS_EXTENSION } from "./names.ts";
+import { CODING_EXTENSION, GATE_GUARD_EXTENSION, SKILLS_EXTENSION } from "./names.ts";
 import { AgentDoc } from "@earendil-works/pi-durable";
 import { RunDoc, RunIndexDoc } from "./run-records.ts";
 import { resolverFor } from "./run-records.ts";
@@ -242,7 +242,12 @@ it("a declared skill binds and is carried by name", async () => {
       ),
     );
     assert.deepStrictEqual(bound.names.skills, ["alpha"]);
-    assert.deepStrictEqual(bound.names.extensions, [CODING_EXTENSION, SKILLS_EXTENSION]);
+    // The guard comes with the coding tool it wraps, so the path policy is enforced (D1).
+    assert.deepStrictEqual(bound.names.extensions, [
+      CODING_EXTENSION,
+      SKILLS_EXTENSION,
+      GATE_GUARD_EXTENSION,
+    ]);
   } finally {
     await runtime.close();
   }

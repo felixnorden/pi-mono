@@ -132,10 +132,11 @@ const inlineValue = {
   tools: ["read"],
 };
 
-it("an inline definition cannot carry extensions or approval", () => {
+it("an inline definition cannot carry extensions, approval or policy", () => {
   const forbidden = [
     ["extensions", ["coding"]],
     ["approval", { gates: [] }],
+    ["policy", { paths: { deny: [], allow: [] } }],
   ] as const;
   for (const [field, value] of forbidden) {
     let caught: unknown;

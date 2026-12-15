@@ -17,6 +17,20 @@ const throughFileSystem = <A>(
 const throughPath = <A>(use: (path: Path.Path) => A): A =>
   platform.runSync(Effect.map(Path.Path, use));
 
+/** Runs an Effect that needs the test platform's FileSystem service. */
+export const runFileSystem = <A, E>(
+  effect: Effect.Effect<A, E, FileSystem.FileSystem>,
+): Promise<A> =>
+  platform.runPromise(
+    Effect.flatMap(FileSystem.FileSystem, (fs) =>
+      Effect.provideService(effect, FileSystem.FileSystem, fs),
+    ),
+  );
+
+/** The test platform's FileSystem service, for a promise-shaped tool that runs an Effect scan. */
+export const fileSystemService = (): Promise<FileSystem.FileSystem> =>
+  throughFileSystem((fs) => Effect.succeed(fs));
+
 /** A fresh directory under the host's temp root. */
 export const makeTempDir = (prefix: string): Promise<string> =>
   throughFileSystem((fs) => fs.makeTempDirectory({ prefix }));
@@ -36,7 +50,6 @@ export const readText = (path: string): Promise<string> =>
 /** The names in one directory. */
 export const readDir = (path: string): Promise<readonly string[]> =>
   throughFileSystem((fs) => fs.readDirectory(path));
-
 /** The names in one directory, with the kind of each entry. */
 export const dirEntries = (
   path: string,
@@ -65,6 +78,10 @@ export const removePath = (path: string): Promise<void> =>
 export const existsPath = (path: string): Promise<boolean> =>
   throughFileSystem((fs) => fs.exists(path));
 
+/** Creates one symbolic link at `path`, pointing at `target`. */
+export const symlinkTo = (target: string, path: string): Promise<void> =>
+  throughFileSystem((fs) => fs.symlink(target, path));
+
 /** One path from its parts, with the platform's separator rules. */
 export const join = (...parts: readonly string[]): string =>
   throughPath((path) => path.join(...parts));
@@ -80,3 +97,7 @@ export const modeOf = (path: string): Promise<number> =>
 /** The path of `to` seen from `from`. */
 export const relativePath = (from: string, to: string): string =>
   throughPath((path) => path.relative(from, to));
+
+/** One path resolved to its canonical absolute form, as `realpath` reports it. */
+export const realPath = (path: string): Promise<string> =>
+  throughFileSystem((fs) => fs.realPath(path));

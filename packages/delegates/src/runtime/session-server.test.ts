@@ -4,7 +4,7 @@ import { assert, it } from "@effect/vitest";
 import { Array as EffectArray, Effect, Layer, Option, Redacted, Result, Stream } from "effect";
 import { ControlPlane } from "../control/plane.ts";
 import { Projection } from "../control/projection.ts";
-import type { LaunchPlan } from "../transport/contract.ts";
+import type { LaunchPlan, SiblingLaunch } from "../transport/contract.ts";
 import { ClockService } from "./clock.ts";
 import { LogSinkService, type LogSink } from "./log.ts";
 import { ControlOutbox } from "./outbox.ts";
@@ -16,6 +16,7 @@ import { RetentionSignal } from "./retention.ts";
 import { RunRouter, type ClaimOptions } from "./router.ts";
 import { GroupCoordinator } from "../domain/orchestration/group.ts";
 import { layerKit } from "../../test-support/layer-kit.ts";
+import { EMPTY_POLICY } from "../../test-support/policy-fixture.ts";
 
 const log: LogSink & { readonly lines: { code: string; fields?: unknown }[] } = {
   lines: [],
@@ -141,6 +142,7 @@ const plan: LaunchPlan = {
   },
   maxTurns: 40,
   prompt: "inspect",
+  policy: EMPTY_POLICY,
 };
 
 const entry: LaunchEntry = {
@@ -441,11 +443,16 @@ perTest("bootstrap", (it) => {
       assert.ok(Result.isSuccess(outcome), String(outcome));
       assert.deepStrictEqual(outcome.success.plan, plan);
       assert.strictEqual(outcome.success.provider.model, "demo-model");
+      // The frame carries the plan's own policy, and the line says which one (D18, D43).
+      assert.deepStrictEqual(outcome.success.policy, plan.policy);
       // The fallback is named once.
       assert.deepStrictEqual(
         log.lines.map((line) => line.code),
         ["run.rehydrated"],
       );
+      const fields = log.lines[0]?.fields as Record<string, unknown> | undefined;
+      assert.strictEqual(fields?.policyEnv, plan.policy.env);
+      assert.strictEqual(fields?.policyDenied, plan.policy.paths.deny.length);
     }),
   );
 
@@ -550,6 +557,49 @@ perTest("launchRun", (it) => {
 
       assert.ok(Result.isFailure(outcome));
       assert.strictEqual(outcome.failure.code, "not_workflow");
+    }),
+  );
+
+  it.effect("a sibling launch refuses an inline definition carrying policy", () =>
+    Effect.gen(function* () {
+      const plane = yield* ControlPlane;
+      const server = yield* SessionServer;
+      claims.length = 0;
+      yield* plane.upsertRun({
+        runId: "run-1",
+        status: "running",
+        mode: "workflow",
+        lane: "workflow",
+        generation: "token-1",
+        feedCursor: 0,
+        appliedControl: 0,
+        createdAt: 0,
+        updatedAt: 0,
+      });
+      const sibling = {
+        runId: "run-1",
+        token: "token-1",
+        request: {
+          kind: "single",
+          agent: "nomad",
+          task: "inspect",
+          definition: {
+            name: "nomad",
+            role: "auditor",
+            prompt: { role: "audit" },
+            tools: ["read"],
+            policy: { paths: { deny: [], allow: ["/tmp/allowed/**"] } },
+          },
+        },
+        host: { model: { provider: "demo", modelId: "m" }, thinkingLevel: "low" },
+      } as unknown as SiblingLaunch;
+
+      const outcome = yield* server.launchRun(sibling);
+
+      assert.ok(Result.isFailure(outcome));
+      assert.strictEqual(outcome.failure.code, "invalid_request");
+      assert.match(outcome.failure.detail, /policy/);
+      assert.deepStrictEqual(claims, []);
     }),
   );
 });

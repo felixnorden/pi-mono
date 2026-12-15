@@ -1,27 +1,45 @@
 /* oxlint-disable effecttsgo/prefer-effect-array, effecttsgo/yield-in-call-argument -- a fixture keeps plain arrays and asserts yielded values inline */
 import { assert, it } from "@effect/vitest";
-import { createRegistry } from "@earendil-works/pi-durable";
+import { createRegistry, defineExtension } from "@earendil-works/pi-durable";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
-import { Effect, Layer, Option, Redacted, Result, Stream, String as EffectString } from "effect";
+import { GATE_GUARD_EXTENSION } from "../domain/names.ts";
+import {
+  Array as EffectArray,
+  Effect,
+  Layer,
+  Option,
+  Redacted,
+  Result,
+  Schema,
+  Stream,
+  String as EffectString,
+} from "effect";
 import { ControlPlane } from "../control/plane.ts";
 import { createCatalogue, defineAgent } from "../domain/definitions.ts";
 import { SkillsCatalogue } from "../domain/skills.ts";
 import { AdmissionService, AdmissionRefused, type AdmissionRoom } from "./admission-service.ts";
 import { childrenRecorder, Children } from "./children.ts";
 import { ClockService } from "./clock.ts";
-import { LogSinkService, type LogSink } from "./log.ts";
+import { LogSinkService, type LogFields, type LogSink } from "./log.ts";
 import { ControlOutbox, type ControlDraft } from "./outbox.ts";
 import { ReadOnlyReader } from "./reader.ts";
 import { RunRouter } from "./router.ts";
 import { LaunchCatalog } from "./session-server.ts";
 import type { HostDefaults } from "../domain/orchestration/launch.ts";
-import { MAX_SCRIPT_BYTES } from "../domain/orchestration/launch.ts";
-import type { ProviderConfiguration } from "../transport/contract.ts";
-import { layerKit } from "../../test-support/layer-kit.ts";
+import { MAX_SCRIPT_BYTES, type LaunchRequest } from "../domain/orchestration/launch.ts";
+import type { ProviderConfiguration, ResolvedPolicy } from "../transport/contract.ts";
+import { DEFAULTS, type ConfigDiagnostic } from "./config.ts";
+import { layerKit, platformLayer } from "../../test-support/layer-kit.ts";
+import { EMPTY_POLICY } from "../../test-support/policy-fixture.ts";
 import { join, makeTempDir } from "../../test-support/platform.ts";
 import { createRunStore } from "../../test-support/run-store.ts";
 
-const log: LogSink = { write: () => {} };
+const logged: { readonly code: string; readonly fields: LogFields }[] = [];
+const log: LogSink = {
+  write: (_level, code, fields) => {
+    logged.push({ code, fields: fields ?? {} });
+  },
+};
 const host: HostDefaults = {
   model: { provider: "demo", modelId: "demo-model" },
   thinkingLevel: "off",
@@ -80,12 +98,16 @@ const router = RunRouter.layer({
   registry: (() => {
     const created = createRegistry();
     created.install(CodingTools);
+    // The binder binds the guard with a coding tool, so the name must resolve (D1).
+    created.install(defineExtension({ name: GATE_GUARD_EXTENSION, tools: [] }));
     return created;
   })(),
   presence: { unconnected: [] },
   childEntry: "/tmp/launcher.mjs",
   socketPath: "/tmp/supervisor.sock",
   defaultMaxTurns: 40,
+  policy: EMPTY_POLICY,
+  policyDiagnostics: [],
   providerFor: () => Effect.succeed(provider),
 });
 
@@ -109,13 +131,18 @@ const base = Layer.mergeAll(
   LogSinkService.layer(log),
 );
 
-const perTest = it.layer(layerKit(router.pipe(Layer.provideMerge(base))), { buildPerTest: true });
+const perTest = it.layer(
+  layerKit(router.pipe(Layer.provideMerge(Layer.mergeAll(base, platformLayer)))),
+  { buildPerTest: true },
+);
 
 const reset = () => {
+  logged.length = 0;
   children.ensured.length = 0;
   children.reaped.length = 0;
   children.reconciled.length = 0;
   children.spawned.length = 0;
+  children.policyEnvs.length = 0;
   outbox.drafts.length = 0;
   admissionAnswer = () => Result.succeed({ laneLive: 0, sessionLive: 0 });
 };
@@ -186,9 +213,10 @@ const openedOverRows = Layer.unwrap(
   }),
 );
 
-const openPerTest = it.layer(layerKit(openedOverRows.pipe(Layer.provideMerge(base))), {
-  buildPerTest: true,
-});
+const openPerTest = it.layer(
+  layerKit(openedOverRows.pipe(Layer.provideMerge(Layer.mergeAll(base, platformLayer)))),
+  { buildPerTest: true },
+);
 
 perTest("claim", (it) => {
   it.effect("one claim row and one run-to-store record are written when every check passes", () =>
@@ -758,6 +786,556 @@ openPerTest("open", (it) => {
       assert.deepStrictEqual(children.ensured, []);
       assert.deepStrictEqual(children.spawned, []);
       assert.deepStrictEqual(children.reconciled, []);
+    }),
+  );
+});
+
+/** A definition that adds a deny root, and one that tries to allow a root of its own. */
+const extender = defineAgent({
+  name: "extender",
+  role: "reader",
+  prompt: { role: "read" },
+  tools: ["read"],
+  extensions: [],
+  approval: { gates: [] },
+  policy: { paths: { deny: ["/tmp/policy-extra"], allow: [] } },
+});
+
+const widener = defineAgent({
+  name: "widener",
+  role: "reader",
+  prompt: { role: "read" },
+  tools: ["read"],
+  extensions: [],
+  approval: { gates: [] },
+  policy: { paths: { deny: [], allow: ["/tmp/policy-allowed/**"] } },
+});
+
+const brokenPolicy = defineAgent({
+  name: "broken-policy",
+  role: "reader",
+  prompt: { role: "read" },
+  tools: ["read"],
+  extensions: [],
+  approval: { gates: [] },
+  policy: { paths: { deny: [], allow: ["[unclosed"] } },
+});
+
+/** A definition with a good deny and a bad allow, so an index has a chance to slip. */
+const halfBroken = defineAgent({
+  name: "half-broken",
+  role: "reader",
+  prompt: { role: "read" },
+  tools: ["read"],
+  extensions: [],
+  approval: { gates: [] },
+  policy: { paths: { deny: ["/tmp/extra-deny"], allow: ["[unclosed"] } },
+});
+
+/** A policy the parent run was claimed under, distinct from the router's own. */
+const parentPolicy: ResolvedPolicy = {
+  env: "inherit",
+  paths: { deny: ["/tmp/parent-denied/**"], allow: ["/tmp/parent-allowed/**"] },
+};
+
+const planJson = (runId: string, policy: ResolvedPolicy | undefined): string => {
+  const plan = {
+    request: { kind: "single", agent: "scout", task: "parent task" },
+    definition: {
+      name: "scout",
+      role: "explorer",
+      prompt: { role: "explore" },
+      tools: ["read"],
+      extensions: [],
+      approval: { gates: [] },
+      model: { provider: "demo", modelId: "demo-model" },
+    },
+    toolkit: {
+      definition: "scout",
+      runId,
+      runTaskId: 1,
+      childRunId: runId,
+      approval: { gates: [] },
+      skills: [],
+    },
+    maxTurns: 40,
+    prompt: "parent task",
+    ...(policy === undefined ? {} : { policy }),
+  };
+  return Effect.runSync(Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(plan));
+};
+
+/** One parent run with a recorded plan, as a resumed supervisor finds it. */
+const parentRun = Effect.fnUntraced(function* (policy: ResolvedPolicy | undefined) {
+  const plane = yield* ControlPlane;
+  const runId = "run-parent";
+  yield* plane.upsertRun({
+    runId,
+    sessionId: identity.sessionId,
+    lane: "default",
+    definition: "scout",
+    mode: "single",
+    execution: "wait",
+    status: "parked",
+    generation: "gen-parent",
+    feedCursor: 1,
+    appliedControl: 0,
+    createdAt: 0,
+    updatedAt: 1,
+  });
+  yield* plane.upsertPlan(runId, planJson(runId, policy), 0);
+  return runId;
+});
+
+/** A router built over its own catalogue and policy, for one row of the policy table. */
+const routerWith = (
+  definitions: readonly ReturnType<typeof defineAgent>[],
+  options: {
+    readonly policy: ResolvedPolicy;
+    readonly policyDiagnostics?: readonly ConfigDiagnostic[];
+  },
+) =>
+  RunRouter.layer({
+    identity,
+    host: () => host,
+    catalogue: createCatalogue(definitions),
+    skills: SkillsCatalogue.make(),
+    registry: (() => {
+      const created = createRegistry();
+      created.install(CodingTools);
+      created.install(defineExtension({ name: GATE_GUARD_EXTENSION, tools: [] }));
+      return created;
+    })(),
+    presence: { unconnected: [] },
+    childEntry: "/tmp/launcher.mjs",
+    socketPath: "/tmp/supervisor.sock",
+    defaultMaxTurns: 40,
+    policy: options.policy,
+    policyDiagnostics: options.policyDiagnostics ?? [],
+    providerFor: () => Effect.succeed(provider),
+  });
+
+/** One router suite over its own catalogue and policy, sharing the file's doubles. */
+const suiteOf = (
+  definitions: readonly ReturnType<typeof defineAgent>[],
+  options: {
+    readonly policy: ResolvedPolicy;
+    readonly policyDiagnostics?: readonly ConfigDiagnostic[];
+  },
+) =>
+  it.layer(
+    layerKit(
+      routerWith(definitions, options).pipe(
+        Layer.provideMerge(Layer.mergeAll(base, platformLayer)),
+      ),
+    ),
+    { buildPerTest: true },
+  );
+
+const policySuite = suiteOf([extender, widener, brokenPolicy, halfBroken], {
+  policy: { env: "allowlist", paths: { deny: [], allow: [] } },
+});
+
+policySuite("the policy a claim inherits", (it) => {
+  it.effect("a registered definition's wider allow set is refused", () =>
+    Effect.gen(function* () {
+      reset();
+      const service = yield* RunRouter;
+      const plane = yield* ControlPlane;
+      const parentRunId = yield* parentRun(parentPolicy);
+
+      const claimed = yield* service.claim(
+        { kind: "single", agent: "widener", task: "widen it" },
+        host,
+        { parentRunId },
+      );
+
+      assert.ok(Result.isFailure(claimed));
+      assert.strictEqual(claimed.failure.code, "policy");
+      // The refusal names the definition's own entry, the one the parent does not hold.
+      assert.match(claimed.failure.detail, /policy-allowed/);
+      assert.match(claimed.failure.detail, /cannot widen/);
+      // Nothing was claimed for the child: the parent's row is the only one.
+      const rows = yield* plane.allRuns();
+      assert.deepStrictEqual(
+        rows.map((row) => row.runId),
+        [parentRunId],
+      );
+      assert.deepStrictEqual(children.ensured, []);
+    }),
+  );
+
+  it.effect("a nested launch unions the parent's deny with the definition's", () =>
+    Effect.gen(function* () {
+      reset();
+      const service = yield* RunRouter;
+      const catalog = yield* LaunchCatalog;
+      const parentRunId = yield* parentRun(parentPolicy);
+
+      const claimed = yield* service.claim(
+        { kind: "single", agent: "extender", task: "deny more" },
+        host,
+        { parentRunId },
+      );
+
+      assert.ok(Result.isSuccess(claimed));
+      const entry = yield* catalog.get(claimed.success.runId);
+      assert.ok(Option.isSome(entry));
+      const policy = entry.value.plan.policy;
+      // The parent's pair first, then what the definition adds; the allow stays the
+      // parent's. Both entries are canonical here, so each is named by its tail.
+      assert.strictEqual(policy.paths.deny.length, parentPolicy.paths.deny.length + 1);
+      assert.ok(
+        EffectString.endsWith(policy.paths.deny[0] ?? "", "/parent-denied/**"),
+        policy.paths.deny[0],
+      );
+      assert.ok(
+        EffectString.endsWith(policy.paths.deny[1] ?? "", "/policy-extra"),
+        policy.paths.deny[1],
+      );
+      assert.deepStrictEqual(policy.paths.allow, parentPolicy.paths.allow);
+      assert.strictEqual(policy.env, parentPolicy.env);
+    }),
+  );
+
+  it.effect("a registered definition's allow entry that does not parse fails the launch", () =>
+    Effect.gen(function* () {
+      reset();
+      const service = yield* RunRouter;
+      const plane = yield* ControlPlane;
+
+      const claimed = yield* claim(service, "broken-policy");
+
+      assert.ok(Result.isFailure(claimed));
+      assert.strictEqual(claimed.failure.code, "policy");
+      assert.match(claimed.failure.detail, /policy\.paths\.allow\[0\]/);
+      assert.deepStrictEqual(yield* plane.allRuns(), []);
+      assert.deepStrictEqual(children.ensured, []);
+    }),
+  );
+
+  it.effect("the bad entry's index is its place in its own list", () =>
+    Effect.gen(function* () {
+      reset();
+      const service = yield* RunRouter;
+      const plane = yield* ControlPlane;
+
+      // One good deny and one bad allow: the allow is index 0, not index 1 of the
+      // deny-then-allow union.
+      const claimed = yield* claim(service, "half-broken");
+
+      assert.ok(Result.isFailure(claimed));
+      assert.match(claimed.failure.detail, /policy\.paths\.allow\[0\]/);
+      assert.deepStrictEqual(yield* plane.allRuns(), []);
+      assert.deepStrictEqual(children.ensured, []);
+      // The entry never parsed, so the line says so and names no run (D20).
+      const refused = EffectArray.filter(logged, (line) => line.code === "policy.refused");
+      assert.strictEqual(refused.length, 1);
+      assert.strictEqual(refused[0]?.fields.reason, "invalid");
+      assert.ok(!("runId" in (refused[0]?.fields ?? {})), "no run id exists yet");
+    }),
+  );
+
+  it.effect("a claim spawns under the resolved policy env mode", () =>
+    Effect.gen(function* () {
+      reset();
+      const service = yield* RunRouter;
+
+      const claimed = yield* claim(service);
+
+      assert.ok(Result.isSuccess(claimed));
+      assert.deepStrictEqual(children.policyEnvs, ["allowlist"]);
+    }),
+  );
+
+  it.effect("a group parent without a plan row inherits the router's policy", () =>
+    Effect.gen(function* () {
+      reset();
+      const service = yield* RunRouter;
+      const plane = yield* ControlPlane;
+      const catalog = yield* LaunchCatalog;
+      yield* plane.upsertRun({
+        runId: "run-group",
+        sessionId: identity.sessionId,
+        lane: "default",
+        definition: "fanout",
+        mode: "fanout",
+        execution: "wait",
+        status: "running",
+        generation: "gen-group",
+        feedCursor: 0,
+        appliedControl: 0,
+        createdAt: 0,
+        updatedAt: 1,
+      });
+
+      const claimed = yield* service.claim(
+        { kind: "single", agent: "extender", task: "deny more" },
+        host,
+        { parentRunId: "run-group" },
+      );
+
+      assert.ok(Result.isSuccess(claimed));
+      const entry = yield* catalog.get(claimed.success.runId);
+      assert.ok(Option.isSome(entry));
+      const policy = entry.value.plan.policy;
+      assert.strictEqual(policy.env, "allowlist");
+      assert.strictEqual(policy.paths.deny.length, 1);
+      assert.ok(EffectString.endsWith(policy.paths.deny[0] ?? "", "/policy-extra"));
+      assert.deepStrictEqual(children.policyEnvs, ["allowlist"]);
+    }),
+  );
+
+  it.effect("a group's recorded policy wins over the router's edited policy", () =>
+    Effect.gen(function* () {
+      reset();
+      const service = yield* RunRouter;
+      const plane = yield* ControlPlane;
+      const catalog = yield* LaunchCatalog;
+      yield* plane.upsertRun({
+        runId: "run-group-recorded",
+        sessionId: identity.sessionId,
+        lane: "audit",
+        definition: "fanout",
+        mode: "fanout",
+        execution: "wait",
+        status: "running",
+        generation: "gen-group",
+        feedCursor: 0,
+        appliedControl: 0,
+        createdAt: 0,
+        updatedAt: 1,
+      });
+      yield* plane.upsertGroup({
+        groupId: "group-recorded",
+        runId: "run-group-recorded",
+        mode: "fanout",
+        lane: "audit",
+        policy: "allSettled",
+        status: "open",
+        openedAt: 0,
+      });
+      const recordedPolicy: ResolvedPolicy = { ...parentPolicy, env: "allowlist" };
+      const recordJson = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))({
+        kind: "group_access_policy",
+        policy: recordedPolicy,
+      });
+      yield* plane.upsertPlan("run-group-recorded", recordJson, 0);
+
+      const claimed = yield* service.claim(
+        { kind: "single", agent: "scout", task: "read the files" },
+        host,
+        { parentRunId: "run-group-recorded" },
+      );
+
+      assert.ok(Result.isSuccess(claimed));
+      const entry = yield* catalog.get(claimed.success.runId);
+      assert.ok(Option.isSome(entry));
+      assert.deepStrictEqual(entry.value.plan.policy, recordedPolicy);
+      assert.deepStrictEqual(children.policyEnvs, ["allowlist"]);
+    }),
+  );
+
+  it.effect("a nested definition root that does not parse logs no run id", () =>
+    Effect.gen(function* () {
+      reset();
+      const service = yield* RunRouter;
+      const parentRunId = yield* parentRun(parentPolicy);
+
+      const claimed = yield* service.claim(
+        { kind: "single", agent: "broken-policy", task: "look" },
+        host,
+        { parentRunId },
+      );
+
+      assert.ok(Result.isFailure(claimed));
+      assert.strictEqual(claimed.failure.code, "policy");
+      const refused = EffectArray.filter(logged, (line) => line.code === "policy.refused");
+      assert.strictEqual(refused.length, 1);
+      assert.strictEqual(refused[0]?.fields.reason, "invalid");
+      assert.ok(!("runId" in (refused[0]?.fields ?? {})), "an invalid root names no run");
+    }),
+  );
+
+  it.effect("a claim refuses an inline definition carrying policy before planning", () =>
+    Effect.gen(function* () {
+      reset();
+      const service = yield* RunRouter;
+      const plane = yield* ControlPlane;
+      const raw = {
+        kind: "single",
+        agent: "nomad",
+        task: "look",
+        definition: {
+          name: "nomad",
+          role: "auditor",
+          prompt: { role: "audit" },
+          tools: ["read"],
+          policy: { paths: { deny: [], allow: ["/tmp/allowed/**"] } },
+        },
+      } as unknown as LaunchRequest;
+
+      const claimed = yield* service.claim(raw, host);
+
+      assert.ok(Result.isFailure(claimed));
+      assert.strictEqual(claimed.failure.code, "invalid_request");
+      assert.match(claimed.failure.detail, /policy/);
+      assert.deepStrictEqual(yield* plane.allRuns(), []);
+      assert.deepStrictEqual(children.ensured, []);
+    }),
+  );
+});
+
+const diagnosticSuite = suiteOf([], {
+  policy: EMPTY_POLICY,
+  policyDiagnostics: [
+    {
+      code: "config.invalid_value",
+      detail: '/agent/delegates.json: policy.paths.deny[0] a root cannot hold "..".',
+      scope: "policy",
+    },
+  ],
+});
+
+diagnosticSuite("a policy diagnostic", (it) => {
+  it.effect("refuses every claim and names its index", () =>
+    Effect.gen(function* () {
+      reset();
+      const service = yield* RunRouter;
+      const plane = yield* ControlPlane;
+
+      const claimed = yield* claim(service);
+
+      assert.ok(Result.isFailure(claimed));
+      assert.strictEqual(claimed.failure.code, "policy");
+      assert.match(claimed.failure.detail, /policy\.paths\.deny\[0\]/);
+      // The supervisor still serves: no claim row, no child, no run.claimed line.
+      assert.deepStrictEqual(yield* plane.allRuns(), []);
+      assert.deepStrictEqual(children.ensured, []);
+      const refused = EffectArray.filter(logged, (line) => line.code === "policy.refused");
+      assert.strictEqual(refused.length, 1);
+      assert.strictEqual(refused[0]?.fields.tool, "launch");
+      assert.strictEqual(refused[0]?.fields.reason, "invalid");
+      assert.ok(
+        EffectString.includes(String(refused[0]?.fields.rule ?? ""), "policy.paths.deny[0]"),
+        String(refused[0]?.fields.rule),
+      );
+      assert.ok(!("runId" in (refused[0]?.fields ?? {})), "no run id exists yet");
+      assert.ok(!logged.some((line) => line.code === "run.claimed"));
+    }),
+  );
+
+  // The guard sits in the claim, which is the one step every entry point crosses:
+  // `delegate_launch` (above), a workflow's sibling, and a script's `launchRun`,
+  // which claims with the parent run id (D33, D40).
+  it.effect("refuses a workflow claim", () =>
+    Effect.gen(function* () {
+      reset();
+      const service = yield* RunRouter;
+
+      const claimed = yield* service.claim({ kind: "single", agent: "scout", task: "x" }, host, {
+        mode: "workflow",
+        execution: "workflow",
+        lane: "workflow",
+      });
+
+      assert.ok(Result.isFailure(claimed));
+      assert.strictEqual(claimed.failure.code, "policy");
+    }),
+  );
+
+  it.effect("refuses a nested claim before the parent is read", () =>
+    Effect.gen(function* () {
+      reset();
+      const service = yield* RunRouter;
+      const plane = yield* ControlPlane;
+
+      const claimed = yield* service.claim({ kind: "single", agent: "scout", task: "x" }, host, {
+        parentRunId: "run-parent-missing",
+      });
+
+      assert.ok(Result.isFailure(claimed));
+      assert.strictEqual(claimed.failure.code, "policy");
+      assert.deepStrictEqual(yield* plane.allRuns(), []);
+    }),
+  );
+});
+
+perTest("the recorded policy", (it) => {
+  it.effect("the resolved policy is recorded with the run and survives a reopen", () =>
+    Effect.gen(function* () {
+      reset();
+      const service = yield* RunRouter;
+      const plane = yield* ControlPlane;
+      const catalog = yield* LaunchCatalog;
+
+      const claimed = yield* claim(service);
+      assert.ok(Result.isSuccess(claimed));
+      const runId = claimed.success.runId;
+
+      const stored = yield* plane.readPlan(runId);
+      assert.ok(Option.isSome(stored));
+      assert.ok(EffectString.includes(stored.value, "policy"), "the row records the policy");
+      // A reopened supervisor holds no catalogue entry: the row is the record (D24).
+      yield* catalog.remove(runId);
+      const rebuilt = yield* service.rehydrate(runId);
+      assert.ok(Option.isSome(rebuilt));
+      assert.deepStrictEqual(rebuilt.value.plan.policy, EMPTY_POLICY);
+    }),
+  );
+
+  it.effect("a plan row written without a policy rehydrates under the resolved shipped list", () =>
+    Effect.gen(function* () {
+      reset();
+      const service = yield* RunRouter;
+      const parentRunId = yield* parentRun(undefined);
+
+      const rebuilt = yield* service.rehydrate(parentRunId);
+
+      assert.ok(Option.isSome(rebuilt));
+      const policy = rebuilt.value.plan.policy;
+      assert.strictEqual(policy.env, "inherit");
+      assert.strictEqual(policy.paths.deny.length, DEFAULTS.policy.paths.deny.length);
+      // Every root is absolute and free of a token: nothing unexpanded survives (D32).
+      for (const root of [...policy.paths.deny, ...policy.paths.allow]) {
+        assert.ok(EffectString.startsWith(root, "/") || /^[A-Za-z]:\//.test(root), root);
+        assert.ok(!EffectString.includes(root, "~"), root);
+        assert.ok(!EffectString.includes(root, "<agentDir>"), root);
+      }
+    }),
+  );
+
+  it.effect("a resume keeps the recorded policy after a config edit", () =>
+    Effect.gen(function* () {
+      reset();
+      const service = yield* RunRouter;
+      // The router's own policy is EMPTY_POLICY, as a newly edited config would be.
+      // The run parked under another pair keeps the pair it started with (D25).
+      const parentRunId = yield* parentRun(parentPolicy);
+
+      const rebuilt = yield* service.rehydrate(parentRunId);
+
+      assert.ok(Option.isSome(rebuilt));
+      assert.deepStrictEqual(rebuilt.value.plan.policy, parentPolicy);
+    }),
+  );
+
+  it.effect("a resume spawns under the recorded policy env mode", () =>
+    Effect.gen(function* () {
+      reset();
+      const service = yield* RunRouter;
+      const plane = yield* ControlPlane;
+      yield* pausedRun("run-env");
+      const policy: ResolvedPolicy = {
+        env: "allowlist",
+        paths: { deny: [], allow: [] },
+      };
+      yield* plane.upsertPlan("run-env", planJson("run-env", policy), 0);
+
+      const outcome = yield* service.act("run-env", { kind: "resume" });
+
+      assert.ok(Result.isSuccess(outcome));
+      assert.deepStrictEqual(children.policyEnvs, ["allowlist"]);
     }),
   );
 });

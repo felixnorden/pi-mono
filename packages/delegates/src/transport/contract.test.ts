@@ -4,6 +4,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { Arbitrary, Effect, Option, Redacted, Result, Schema } from "effect";
 import { fakeDocRuntime } from "../../test-support/fake-doc-runtime.ts";
+import { EMPTY_POLICY } from "../../test-support/policy-fixture.ts";
 import { applyControl } from "../child/control.ts";
 import { waitForSettle } from "../child/settle.ts";
 import {
@@ -43,12 +44,14 @@ const frame = (apiKey: string): BootstrapFrame => ({
     },
     maxTurns: 40,
     prompt: "explore the tree",
+    policy: EMPTY_POLICY,
   },
   provider: {
     provider: "demo",
     model: "demo-model",
     apiKey: Redacted.make(apiKey),
   },
+  policy: EMPTY_POLICY,
   resumeFrom: 3,
   lastAppliedControl: 5,
 });
@@ -56,7 +59,6 @@ const frame = (apiKey: string): BootstrapFrame => ({
 const apiKeyArbitrary = Arbitrary.schema(
   Schema.String.check(Schema.isMinLength(24), Schema.isMaxLength(48)),
 );
-
 it.prop(
   "the bootstrap frame round-trips and never stringifies its credential",
   { apiKey: apiKeyArbitrary },
@@ -72,6 +74,36 @@ it.prop(
   },
   { arbitrary: { runs: PROPERTY_RUNS } },
 );
+
+it("a bootstrap frame round-trips with the expanded policy attached", () => {
+  const policy = {
+    env: "allowlist" as const,
+    paths: { deny: ["/home/u/.ssh/**", "/agent/auth.json"], allow: ["/repo/.env.example"] },
+  };
+  const input: BootstrapFrame = {
+    ...frame("sk-live-0123456789abcdef"),
+    policy,
+  };
+  const decoded = decode(BootstrapFrame, encode(BootstrapFrame, input).pipe(Result.getOrThrow));
+  assert.ok(Result.isSuccess(decoded), String(decoded));
+  assert.deepStrictEqual(decoded.success.policy, policy);
+
+  // An empty policy is a value too: nothing denied, the environment inherited.
+  const empty = decode(BootstrapFrame, {
+    ...frame("sk-live-0123456789abcdef"),
+    policy: EMPTY_POLICY,
+  });
+  assert.ok(Result.isSuccess(empty), String(empty));
+  assert.deepStrictEqual(empty.success.policy, EMPTY_POLICY);
+});
+
+it("a frame without a policy fails to decode", () => {
+  // A field with an empty default would decode to "nothing denied", so it is required (D27).
+  const { policy, ...rest } = frame("sk-live-0123456789abcdef");
+  assert.ok(policy !== undefined);
+  const decoded = decode(BootstrapFrame, rest);
+  assert.ok(Result.isFailure(decoded), String(decoded));
+});
 
 const controlSamples: readonly ControlMessage[] = [
   { kind: "steer", id: 1, runId: "run-1", requestId: "c-1", message: "narrow it" },

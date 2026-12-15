@@ -22,7 +22,7 @@ import {
 } from "../domain/definitions.ts";
 import {
   textFor,
-  LaunchRequestSchema,
+  decodeLaunchRequest,
   type FanoutRequest,
   type HostDefaults,
   type LaunchResult,
@@ -56,8 +56,8 @@ export interface ToolDeps {
 
 /**
  * The same fields as `InlineDefinition`: no `extensions`, no `approval`. The
- * objects are open so unknown fields reach the launch path, which strips them;
- * `assertInlineDefinition` names the owner-only fields before that.
+ * objects are open so unknown fields reach the strict launch decode, which
+ * refuses them by name; `assertInlineDefinition` names the owner-only fields first.
  */
 const definitionSchema = obj(
   {
@@ -242,8 +242,6 @@ const lineComponent = (text: string) => ({
   invalidate: () => {},
 });
 
-/** The model's tool arguments, decoded at the boundary instead of cast. */
-const LaunchParams = Schema.Struct({ request: LaunchRequestSchema });
 // A model that wants the listing may send `run: null` or an empty string instead of
 // omitting the key. Both mean "no run", never the id "null".
 const OptionalName = Schema.String.pipe(Schema.NullOr, Schema.optional);
@@ -532,12 +530,13 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
     parameters: launchParameters,
     async execute(_toolCallId, rawParams, signal, _onUpdate, ctx) {
       try {
-        // Owner-only fields are checked before decode: the schema strips what it does not know.
+        // Owner-only fields are checked before decode so the refusal names the owner field;
+        // the strict launch decode refuses every other unknown field.
         const rawRequest = Predicate.isObject(rawParams) ? rawParams.request : undefined;
         if (Predicate.isObject(rawRequest) && rawRequest.kind === "single") {
           assertInlineDefinition(rawRequest.definition);
         }
-        const { request } = Result.getOrThrow(Schema.decodeUnknownResult(LaunchParams)(rawParams));
+        const request = Result.getOrThrow(decodeLaunchRequest(rawRequest));
         const handle = currentSupervisor(deps);
         const wait = {
           waitMs: deps.launchWaitMs(),

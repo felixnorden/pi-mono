@@ -27,6 +27,16 @@ import { DurableHarness } from "../../runtime/harness.ts";
 import type { HarnessClosed, HarnessFailure } from "../../runtime/bridge.ts";
 import { ToolkitDoc, type ApprovalRule } from "../toolkit.ts";
 import { taskId as toTaskId } from "../ids.ts";
+import type { ResolvedPolicy } from "../../transport/contract.ts";
+import {
+  decide,
+  hostPlatform,
+  inspectedPath,
+  isEmptyPolicy,
+  UNRESOLVED_DECISION,
+  type RefusalCause,
+} from "../policy.ts";
+import type { LogSink } from "../../runtime/log.ts";
 
 export class GateNotFound extends Schema.TaggedError<
   GateNotFound,
@@ -275,6 +285,69 @@ export const gatedTool = (
     };
   },
 });
+
+/** What the one policy-then-gate wrapper needs: the session, the policy in force and the sink. */
+export interface ToolGuard {
+  readonly access: SessionAccess["Service"];
+  /** The resolved policy this conversation runs under; an empty one refuses nothing (D18). */
+  readonly policy: ResolvedPolicy;
+  readonly log: LogSink;
+  /**
+   * The refusal sentence a refused call returns. The caller supplies it, so this
+   * domain module never imports a presentation module (D19).
+   */
+  readonly refusalText: (rule: string, cause: RefusalCause) => string;
+}
+
+/**
+ * The one wrapper the delegated tools pass through (D1). The policy is checked
+ * first: a refused call returns a blocked result and never parks, because no
+ * decision can make a denied path acceptable. An allowed call runs today's
+ * `gatedTool` unchanged.
+ */
+export const guardedTool = (base: ToolRegistration, guard: ToolGuard): ToolRegistration => {
+  const gated = gatedTool(base, guard.access);
+  return {
+    ...gated,
+    execute: async (
+      args: JsonObject,
+      api: ToolExecutionApi,
+      context: Context,
+    ): Promise<ToolExecutionResult | ToolPark> => {
+      const path = inspectedPath(base.name, args);
+      // The policy is the captured value, never a snapshot, and an empty one is
+      // skipped whole: the host session's own tools are never refused (D18).
+      if (Option.isSome(path) && !isEmptyPolicy(guard.policy)) {
+        const cwd = api.env?.cwd;
+        // A call with no execution env cannot be resolved, and an unresolved path is
+        // refused rather than allowed: the process's own directory need not be the
+        // base the tool would have opened (D11).
+        const decision =
+          cwd === undefined
+            ? UNRESOLVED_DECISION
+            : await Effect.runPromise(
+                guard.access.run(
+                  decide({ tool: base.name, path: path.value }, guard.policy, cwd, hostPlatform()),
+                ),
+              );
+        if (!decision.allowed) {
+          // One line with the rule and the tool, never the file's contents (D5, D20).
+          const toolkit = await api.snapshot(ToolkitDoc, api.conversationId, context);
+          guard.log.write("warn", "policy.refused", {
+            // A snapshot that names no run omits the field rather than writing an empty
+            // one: the launch refusal already reads that way (D20).
+            ...(toolkit === undefined ? {} : { runId: toolkit.runId }),
+            tool: base.name,
+            rule: decision.rule,
+            reason: "path",
+          });
+          return blockedResult(guard.refusalText(decision.rule, decision.cause));
+        }
+      }
+      return gated.execute(args, api, context);
+    },
+  };
+};
 
 export interface GateDecisionInput {
   readonly decision: "approve" | "deny";

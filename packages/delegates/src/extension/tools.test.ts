@@ -701,7 +701,8 @@ it("launching a preset writes its toolkit into the child conversation", async ()
     const childId = doc!.childConversationId!;
     const agent = await childAgent(runtime.harness, childId);
     assert.deepStrictEqual(agent?.tools, ["read"]);
-    assert.deepStrictEqual(agent?.extensions, [CODING_EXTENSION]);
+    // The guard rides with the coding tool it wraps, so the policy is enforced (D1).
+    assert.deepStrictEqual(agent?.extensions, [CODING_EXTENSION, GATE_GUARD_EXTENSION]);
     assert.deepStrictEqual(agent?.model, host.model);
     assert.strictEqual(agent?.thinkingLevel, "low");
     assert.strictEqual(agent?.maxTurns, 120);
@@ -884,7 +885,7 @@ it("an inline definition tolerates unknown fields and names owner fields", async
   }
 });
 
-it("an inline definition drops unknown fields before the claim", async () => {
+it("an inline definition's excess field is refused by name, never stripped", async () => {
   const seen: LaunchRequest[] = [];
   const router = recordingRouter({
     claim: (request) => {
@@ -902,7 +903,10 @@ it("an inline definition drops unknown fields before the claim", async () => {
         signal: undefined,
         onUpdate: undefined,
         ctx: unknown,
-      ) => Promise<{ details?: { readonly run?: { readonly runId: string } } }>;
+      ) => Promise<{
+        readonly content: readonly { readonly text: string }[];
+        readonly details?: { readonly run?: { readonly runId: string } };
+      }>;
     };
     const definition = {
       name: "nomad",
@@ -918,11 +922,16 @@ it("an inline definition drops unknown fields before the claim", async () => {
         undefined,
         stub.context,
       );
-    const first = await launchOnce({ ...definition, extra: true });
+    // An excess key is refused by name instead of disappearing in silence, so an
+    // inline definition's `policy` cannot ride along unnoticed (D39).
+    const refused = await launchOnce({ ...definition, extra: true });
+    assert.strictEqual(refused.details?.run, undefined);
+    assert.match(refused.content[0]?.text ?? "", /extra/);
+    assert.strictEqual(seen.length, 0);
+
     const second = await launchOnce(definition);
-    assert.strictEqual(first.details?.run?.runId, "run:strip");
     assert.strictEqual(second.details?.run?.runId, "run:strip");
-    assert.strictEqual(seen.length, 2);
+    assert.strictEqual(seen.length, 1);
     for (const request of seen) {
       assert.strictEqual(request.kind, "single");
       if (request.kind === "single") {

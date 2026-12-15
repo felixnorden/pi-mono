@@ -8,7 +8,7 @@ export type { ApprovalRule } from "./toolkit.ts";
 /**
  * A one-off definition sent with a single launch. It narrows a registered
  * agent, or defines an unknown name with the coding toolkit. It owns no
- * extensions and no approval rules.
+ * extensions, approval rules, or policy fields.
  */
 export const InlineDefinition = Schema.Struct({
   /** The registered or preset name to narrow, or a new one-off name. */
@@ -32,6 +32,16 @@ export const InlineDefinition = Schema.Struct({
 export type InlineDefinition = typeof InlineDefinition.Type;
 
 /**
+ * The policy roots a registered definition adds. `deny` extends the config's
+ * list and `allow` must sit inside the parent's, so a definition can never
+ * widen a run it inherits (D23, D39).
+ */
+export const DefinitionPolicy = Schema.Struct({
+  paths: Schema.Struct({ deny: Schema.Array(Schema.String), allow: Schema.Array(Schema.String) }),
+});
+export type DefinitionPolicy = typeof DefinitionPolicy.Type;
+
+/**
  * A definition registered by an extension and passed to
  * `createDelegatesExtension({ definitions })`. It adds the owner-only fields to
  * the inline shape. A registered name overrides the preset of the same name.
@@ -40,7 +50,8 @@ export const AgentDefinition = Schema.Struct({
   ...InlineDefinition.fields,
   /**
    * Installed durable extension names. `coding-tools` is the built-in coding
-   * extension. `gate-guard` is added when `approval.gates` is non-empty.
+   * extension. `gate-guard` is added when a coding tool it wraps is selected, or
+   * when `approval.gates` is non-empty.
    */
   extensions: Schema.Array(Schema.String),
   /** Rules committed with the run's toolkit at launch. Empty: no gate. */
@@ -55,6 +66,11 @@ export const AgentDefinition = Schema.Struct({
   codemode: Schema.optional(Schema.Literal("runs")),
   /** The turn budget for every run of this agent; a request or child value wins. */
   maxTurns: Schema.optional(Schema.Finite),
+  /**
+   * The roots this definition adds to the supervisor's policy. Omitted: none.
+   * An inline definition owns no policy field, exactly as it owns no rule (D39).
+   */
+  policy: Schema.optional(DefinitionPolicy),
 });
 export type AgentDefinition = typeof AgentDefinition.Type;
 
@@ -73,7 +89,14 @@ export class DefinitionFieldNotAllowed extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("DefinitionFieldNotAllowed", { field: Schema.String, message: Schema.String }) {}
 
-const OWNER_ONLY_FIELDS = ["extensions", "approval", "skills", "codemode", "maxTurns"] as const;
+const OWNER_ONLY_FIELDS = [
+  "extensions",
+  "approval",
+  "skills",
+  "codemode",
+  "maxTurns",
+  "policy",
+] as const;
 
 /** Pre-decode guard: only a registered definition owns these fields. */
 export const assertInlineDefinition = (input: unknown): void => {
@@ -106,6 +129,7 @@ const preset = (
   tools,
   extensions: [CODING_EXTENSION],
   approval: { gates: [] },
+  policy: { paths: { deny: [], allow: [] } },
 });
 
 /** The built-in presets. Gates are opt-in: a preset carries no rules. */

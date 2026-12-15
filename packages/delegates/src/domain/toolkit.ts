@@ -28,6 +28,7 @@ import {
   TOOL_SEARCH_EXTENSION,
 } from "./names.ts";
 import type { AgentDefinition } from "./definitions.ts";
+import { TOOL_POLICY } from "./policy.ts";
 import type { TxService } from "../runtime/commit.ts";
 
 /**
@@ -224,7 +225,7 @@ export const expandToolNames = (
 /**
  * Resolves names to registry objects; the names go into `pi.agent` and
  * `ToolkitDoc`. Extensions are the definition's selection plus `skills` when it
- * declares skills and `gate-guard` when its rules are non-empty.
+ * declares skills and `gate-guard` when a tool it wraps is selected.
  */
 export const bindToolkit = (
   definition: AgentDefinition,
@@ -258,6 +259,10 @@ export const bindToolkit = (
     ),
     (server) => server.extension,
   );
+  // The guard is bound whenever a tool it wraps is selected, not only when a rule
+  // exists: the path policy is enforced at that one wrapper, so a preset with no
+  // rules still passes through it (D1, D21).
+  const guarded = EffectArray.some(expanded, (name) => TOOL_POLICY[name] !== undefined);
   const extensionNames = [
     ...new Set([
       ...definition.extensions,
@@ -266,7 +271,7 @@ export const bindToolkit = (
         : []),
       ...(codemode ? [CODEMODE_EXTENSION, RUNS_EXTENSION] : []),
       ...(needsCodemode && !codemode ? [CODEMODE_EXTENSION] : []),
-      ...(definition.approval.gates.length > 0 ? [GATE_GUARD] : []),
+      ...(definition.approval.gates.length > 0 || guarded ? [GATE_GUARD] : []),
       ...mcpExtensions,
       ...(needsToolSearch ? [TOOL_SEARCH_EXTENSION] : []),
     ]),

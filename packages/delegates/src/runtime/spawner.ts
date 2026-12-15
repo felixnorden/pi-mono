@@ -1,5 +1,6 @@
 import { NodeChildProcessSpawner } from "@effect/platform-node";
 import type { ChildRuntime } from "./config.ts";
+import type { PolicyEnvMode } from "../domain/policy.ts";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 type ExitCode = ChildProcessSpawner.ExitCode;
 import { Context, Deferred, Effect, Layer, Schema } from "effect";
@@ -74,6 +75,45 @@ export const spawnEnv = (invocation: SpawnInvocation): Record<string, string> =>
   [SPAWN_ENV.entry]: invocation.entry,
 });
 
+/**
+ * The ten names an allowlisted child keeps, beside its own identity (D22). Proxy,
+ * TLS trust, `NODE_OPTIONS` and `XDG_*` do not survive: `inherit` is the documented
+ * escape for a corporate proxy or a private CA.
+ */
+export const ALLOWLIST_ENV = [
+  "PATH",
+  "HOME",
+  "TMPDIR",
+  "SHELL",
+  "TERM",
+  "USER",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "TZ",
+] as const;
+
+/**
+ * The child's environment under one mode: `inherit` adds nothing here and lets the
+ * spawn extend the host's, while `allowlist` keeps exactly the named set and the
+ * call spawns with `extendEnv: false`, so every other name is gone (D6, D22).
+ */
+export const envFor = (
+  invocation: SpawnInvocation,
+  envMode: PolicyEnvMode,
+  host: Readonly<Record<string, string | undefined>> = process.env,
+): Record<string, string> => {
+  const identity = spawnEnv(invocation);
+  if (envMode === "inherit") return identity;
+  const kept: Record<string, string> = {};
+  for (const name of ALLOWLIST_ENV) {
+    const value = host[name];
+    if (value !== undefined) kept[name] = value;
+  }
+  // The identity wins: a host name can never overwrite the one socket and token.
+  return { ...kept, ...identity };
+};
+
 /** The command line: the node executable and the launcher path, with no argument carrying a secret. */
 export interface RenderedSpawn {
   readonly command: string;
@@ -86,6 +126,7 @@ export const renderSpawn = (
   invocation: SpawnInvocation,
   execPath: string = process.execPath,
   runtime: ChildRuntime = "inherit",
+  envMode: PolicyEnvMode = "inherit",
 ): RenderedSpawn => ({
   // `inherit` follows the host: a Bun-hosted pi already gives a Bun child, and nothing
   // switches on its own. A named runtime comes from PATH, so a wrong name fails the spawn
@@ -93,21 +134,27 @@ export const renderSpawn = (
   command: runtime === "inherit" ? execPath : runtime,
   args: [invocation.entry],
   cwd: invocation.cwd,
-  env: spawnEnv(invocation),
+  env: envFor(invocation, envMode),
 });
 
 const make = (
   spawner: ChildProcessSpawner.ChildProcessSpawner["Service"],
   childRuntime: ChildRuntime,
+  envMode: PolicyEnvMode,
 ): Spawner["Service"] => ({
-  spawn: Effect.fn("Spawner.spawn")(function* (invocation: SpawnInvocation) {
-    const rendered = renderSpawn(invocation, process.execPath, childRuntime);
+  spawn: Effect.fn("Spawner.spawn")(function* (
+    invocation: SpawnInvocation,
+    envModeOverride?: PolicyEnvMode,
+  ) {
+    const mode = envModeOverride ?? envMode;
+    const rendered = renderSpawn(invocation, process.execPath, childRuntime, mode);
     const handle = yield* spawner
       .spawn(
         ChildProcess.make(rendered.command, rendered.args, {
           cwd: rendered.cwd,
           env: rendered.env,
-          extendEnv: true,
+          // A bounded set is the whole point: the host's names must not leak back in.
+          extendEnv: mode === "inherit",
           stdin: "ignore",
           stdout: "ignore",
           stderr: "inherit",
@@ -142,21 +189,24 @@ export class Spawner extends Context.Service<
   {
     readonly spawn: (
       invocation: SpawnInvocation,
+      envMode?: PolicyEnvMode,
     ) => Effect.Effect<SpawnedChild, SpawnFailed, import("effect/Scope").Scope>;
   }
 >()("@ftrdotdev/pi-delegates/runtime/spawner") {
   /**
    * The production binding: the Effect-native spawner, provided by the platform package.
-   * `childRuntime` picks the executable the child starts under, resolved once here and
-   * never at a call site.
+   * `childRuntime` picks the executable the child starts under; `envMode` is the default
+   * environment mode for a spawn that names none, while a run spawn passes its recorded
+   * policy's mode so a restart cannot change a parked run's environment.
    */
   static readonly layer = (
     childRuntime: ChildRuntime = "inherit",
+    envMode: PolicyEnvMode = "inherit",
   ): Layer.Layer<Spawner, never, FileSystem.FileSystem | Path.Path> =>
     Layer.effect(
       Spawner,
       Effect.map(ChildProcessSpawner.ChildProcessSpawner, (spawner) =>
-        Spawner.of(make(spawner, childRuntime)),
+        Spawner.of(make(spawner, childRuntime, envMode)),
       ),
     ).pipe(Layer.provide(NodeChildProcessSpawner.layer));
 

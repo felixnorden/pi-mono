@@ -2,6 +2,7 @@
 import { assert, it } from "@effect/vitest";
 import { Context, Effect, Layer, Redacted, Stream } from "effect";
 import { countingStorage } from "../../test-support/counting-storage.ts";
+import { EMPTY_POLICY } from "../../test-support/policy-fixture.ts";
 import { fakeSessionEndpoint } from "../../test-support/fake-session-endpoint.ts";
 import type { BootstrapFrame } from "../transport/contract.ts";
 import { ChildLink } from "../runtime/link.ts";
@@ -50,12 +51,14 @@ const frame = (runId = "run-1"): BootstrapFrame => ({
     },
     maxTurns: 40,
     prompt: "inspect",
+    policy: EMPTY_POLICY,
   },
   provider: {
     provider: "demo",
     model: "demo-model",
     apiKey: Redacted.make("sk-live-SECRET"),
   },
+  policy: EMPTY_POLICY,
   resumeFrom: 2,
   lastAppliedControl: 3,
 });

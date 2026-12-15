@@ -45,13 +45,15 @@
   },
   "scripts": {
     "test": "vitest run",
+    "test:node": "node ../../node_modules/vitest/vitest.mjs run src/child/integration.test.ts",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint --deny-warnings && oxlint --type-aware -A all -D typescript/unbound-method",
     "lint:fix": "oxlint --fix --deny-warnings",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
-    "check:identity": "bun run scripts/check-dependency-identity.ts"
+    "check:identity": "bun run scripts/check-dependency-identity.ts",
+    "check:policy": "bun run scripts/policy-check.ts"
   },
   "dependencies": {
     "@earendil-works/chord": "catalog:pi",

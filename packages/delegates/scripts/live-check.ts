@@ -112,6 +112,7 @@ try {
     },
     maxTurns: 40,
     prompt: "live",
+    policy: { env: "inherit", paths: { deny: [], allow: [] } },
   });
   await runOf(
     Effect.gen(function* () {

@@ -5,6 +5,7 @@ import type { FailureFact } from "../domain/failure.ts";
 import type { Execution } from "../domain/failure.ts";
 import type { Resolution } from "../domain/failure.ts";
 import { truncate } from "../runtime/log.ts";
+import type { RefusalCause } from "../domain/policy.ts";
 import { DEFAULT_INSPECT_SHORTCUT } from "./shortcut.ts";
 import type { GateRow, InspectorRow, InspectorSnapshot, RequestRow } from "./snapshot.ts";
 
@@ -138,6 +139,25 @@ export const failedText = (view: RunView): string => {
   return resumable ? `${headline}${turnsPart(view.maxTurns)}. ${RESUME_REMEDY}` : `${headline}.`;
 };
 
+/** The matched entry as a refusal repeats it: bounded, and marked when it was cut (D19). */
+const boundedRule = (rule: string): string => {
+  const cut = truncate(rule, POLICY_RULE_CHARS);
+  return cut.length === rule.length ? cut : `${cut}…`;
+};
+
+/**
+ * A delegated call the path policy refused: the matched entry, then one fixed
+ * instruction. It never names the call's path — the arguments already carried it
+ * to the provider — and every arm is short enough to read in one line (D19).
+ */
+export const policyRefusalText = (rule: string, cause: RefusalCause): string =>
+  cause === "root"
+    ? // The entry is the only variable part, so it carries the bound (D19).
+      `The path policy refuses ${boundedRule(rule)}; ask for a narrower task.`
+    : cause === "traversal"
+      ? `The path policy refuses a ".." whose target does not exist; ask for a narrower task.`
+      : `The path policy cannot resolve this path; ask for a narrower task.`;
+
 /** One settle row: a run that settled, its outcome and its failure fact. */
 export interface SettleRow {
   readonly runId: string;
@@ -214,6 +234,9 @@ export const requestRowLine = (row: RequestRow): string =>
 
 /** The overlay's minimum box is 44 columns; a detail line wraps below that. */
 export const REQUEST_DETAIL_WIDTH = 40;
+
+/** How much of a matched root a refusal repeats: a tool result is read in one line. */
+export const POLICY_RULE_CHARS = 120;
 
 /** Break on spaces so no word is cut; a word longer than the width keeps its own line. */
 const wrapWords = (text: string, width: number): string[] => {

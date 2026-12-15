@@ -6,6 +6,7 @@ import type { BootstrapFrame, ControlMessage } from "../transport/contract.ts";
 import { ChildLink } from "./link.ts";
 import type { SpawnInvocation } from "./spawner.ts";
 import { fakeSessionEndpoint } from "../../test-support/fake-session-endpoint.ts";
+import { EMPTY_POLICY } from "../../test-support/policy-fixture.ts";
 
 const frame: BootstrapFrame = {
   plan: {
@@ -28,12 +29,14 @@ const frame: BootstrapFrame = {
     },
     maxTurns: 40,
     prompt: "inspect",
+    policy: EMPTY_POLICY,
   },
   provider: {
     provider: "demo",
     model: "demo-model",
     apiKey: Redacted.make("secret-value"),
   },
+  policy: EMPTY_POLICY,
   resumeFrom: 2,
   lastAppliedControl: 3,
 };

@@ -11,6 +11,7 @@ import { RetentionSignal } from "./retention.ts";
 import { RunRouter } from "./router.ts";
 import { LogSinkService } from "./log.ts";
 import { ClockService } from "./clock.ts";
+import { decodeLaunchRequest } from "../domain/orchestration/launch.ts";
 import { GroupCoordinator } from "../domain/orchestration/group.ts";
 import type {
   BootstrapFrame,
@@ -130,15 +131,21 @@ const make = (
     const catalogued = yield* catalog.get(identity.runId);
     const entry = Option.isSome(catalogued)
       ? catalogued
-      : yield* router
-          .rehydrate(identity.runId)
-          .pipe(
-            Effect.tap((rehydrated) =>
-              Option.isSome(rehydrated)
-                ? Effect.sync(() => log.write("info", "run.rehydrated", { runId: identity.runId }))
-                : Effect.void,
-            ),
-          );
+      : yield* router.rehydrate(identity.runId).pipe(
+          Effect.tap((rehydrated) =>
+            Option.isSome(rehydrated)
+              ? Effect.sync(() =>
+                  log.write("info", "run.rehydrated", {
+                    runId: identity.runId,
+                    // A run that parked across a restart is exactly when a person asks
+                    // what policy is in force (D43).
+                    policyEnv: rehydrated.value.plan.policy.env,
+                    policyDenied: rehydrated.value.plan.policy.paths.deny.length,
+                  }),
+                )
+              : Effect.void,
+          ),
+        );
     if (Option.isNone(entry)) {
       // The child exits on this answer and the row keeps its status, so the one place
       // an operator can see why is this line: the run id and the refusal code.
@@ -151,6 +158,8 @@ const make = (
     return Result.succeed({
       plan: entry.value.plan,
       provider: entry.value.provider,
+      // The child reads the frame's own field, never the definition's copy (D18).
+      policy: entry.value.plan.policy,
       resumeFrom: verified.value.feedCursor,
       lastAppliedControl: verified.value.appliedControl,
     });
@@ -206,11 +215,10 @@ const make = (
         sequence: record.sequence,
         outcome: outcomeOf(record),
       });
-      // A settled child has no live task and no parked call left, so it exits now:
-      // its lock leaves with it, which is what lets the retention pass prune the
-      // store. A parked run never reaches this line, because parking is not terminal.
-      yield* children.reap(record.runId, "settle");
       if (fresh) {
+        // The delivery pass runs before the reap: reaping this child closes the
+        // connection whose handler is running, which would otherwise interrupt
+        // the settle enqueue a waiting workflow parent needs.
         // The closed run schedules the retention pass; the burst is one pass.
         yield* signal.note;
         yield* settleBus.pass;
@@ -219,6 +227,10 @@ const make = (
         const expired = yield* plane.sweepExpired(now()).pipe(Effect.orDie);
         if (expired > 0) log.write("info", "expiry.swept", { count: expired });
       }
+      // A settled child has no live task and no parked call left, so it exits now:
+      // its lock leaves with it, which is what lets the retention pass prune the
+      // store. A parked run never reaches this line, because parking is not terminal.
+      yield* children.reap(record.runId, "settle");
     }
     return Result.succeed({ runId: batch.runId, applied });
   }),
@@ -232,9 +244,13 @@ const make = (
     if (caller.mode !== "workflow") {
       return resultFailure<string>("not_workflow", "only a workflow run may launch a sibling");
     }
+    const decoded = decodeLaunchRequest(sibling.request);
+    if (Result.isFailure(decoded)) {
+      return resultFailure<string>("invalid_request", decoded.failure.message);
+    }
     // The sibling is minted here, in the caller's lane and under the caller's run:
     // no nested process, and the claim starts the child exactly as a launch does.
-    const claimed = yield* router.claim(sibling.request, sibling.host, {
+    const claimed = yield* router.claim(decoded.success, sibling.host, {
       parentRunId: caller.runId,
       ...(caller.lane === undefined ? {} : { lane: caller.lane }),
     });

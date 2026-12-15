@@ -18,6 +18,7 @@ import * as Path from "effect/Path";
 import type { ChildProcessSpawner } from "effect/process";
 import type { SpawnIdentity } from "../transport/contract.ts";
 import { ControlPlane } from "../control/plane.ts";
+import type { PolicyEnvMode } from "../domain/policy.ts";
 import { isUnresponsive } from "../domain/orchestration/liveness.ts";
 import { LOCK_SUFFIX, lockRecordOf, type LockRecord } from "../child/lock.ts";
 import { pidIsAlive } from "../transport/endpoint.ts";
@@ -118,6 +119,8 @@ export interface ChildrenRecorder {
   readonly reconciled: string[];
   /** One identity per process actually started, so a resume proves the path it used. */
   readonly spawned: SpawnIdentity[];
+  /** The env mode each ensure asked for, so a router test proves the recorded mode reaches spawn. */
+  readonly policyEnvs: (PolicyEnvMode | undefined)[];
 }
 
 export const childrenRecorder = (): ChildrenRecorder => ({
@@ -126,6 +129,7 @@ export const childrenRecorder = (): ChildrenRecorder => ({
   reapReasons: [],
   reconciled: [],
   spawned: [],
+  policyEnvs: [],
 });
 
 /** The launcher module every child runs and the one supervisor socket. */
@@ -163,7 +167,10 @@ export class Children extends Context.Service<
   Children,
   {
     /** A live child, or a fresh one when the table has none for this run. */
-    readonly ensure: (identity: SpawnIdentity) => Effect.Effect<SpawnedChild, ChildSpawnFailed>;
+    readonly ensure: (
+      identity: SpawnIdentity,
+      envMode?: PolicyEnvMode,
+    ) => Effect.Effect<SpawnedChild, ChildSpawnFailed>;
     /** A live process for the run, without starting one. */
     readonly live: (runId: string) => Effect.Effect<boolean>;
     /** Kill and forget one run's process, naming why it stopped. */
@@ -172,7 +179,7 @@ export class Children extends Context.Service<
     /** Reclaim a dead writer's lock and kill every live pid the table does not hold. */
     readonly sweepOrphans: Effect.Effect<OrphanSweep>;
     /** One stale-claim pass: re-spawn once, then name the failure on the second look. */
-    readonly reconcile: (runId: string) => Effect.Effect<ClaimReconcile>;
+    readonly reconcile: (runId: string, envMode?: PolicyEnvMode) => Effect.Effect<ClaimReconcile>;
     /** Reap a running child past three missed beats; a parked row is never a candidate. */
     readonly evaluateIdle: (runId: string) => Effect.Effect<IdleEvaluation>;
   }
@@ -252,22 +259,26 @@ export class Children extends Context.Service<
         /** One process for one run, from the spawn call to the row the table holds. */
         const spawnOnce = Effect.fnUntraced(function* (
           identity: SpawnIdentity,
+          envMode?: PolicyEnvMode,
         ): Effect.fn.Return<SpawnedChild, ChildSpawnFailed> {
           // Before every attempt, not only at start: a dead writer's lock would
           // refuse the child's own exclusive create.
           yield* reclaimStaleLock(identity.lockPath);
           const spawned = yield* spawner
-            .spawn({
-              entry: options.entry,
-              socketPath: options.socketPath,
-              token: identity.token,
-              runId: identity.runId,
-              sessionId: identity.sessionId,
-              cwd: identity.cwd,
-              agentDir: options.agentDir,
-              storePath: identity.storePath,
-              lockPath: identity.lockPath,
-            })
+            .spawn(
+              {
+                entry: options.entry,
+                socketPath: options.socketPath,
+                token: identity.token,
+                runId: identity.runId,
+                sessionId: identity.sessionId,
+                cwd: identity.cwd,
+                agentDir: options.agentDir,
+                storePath: identity.storePath,
+                lockPath: identity.lockPath,
+              },
+              envMode,
+            )
             .pipe(
               Effect.provideService(Scope.Scope, scope),
               Effect.mapError((cause) => ChildSpawnFailed.make({ runId: identity.runId, cause })),
@@ -333,7 +344,10 @@ export class Children extends Context.Service<
          * spawns and the others await its answer. The entry leaves with the answer,
          * so a later ensure after an exit starts the run's next child.
          */
-        const ensure = Effect.fn("Children.ensure")(function* (identity: SpawnIdentity) {
+        const ensure = Effect.fn("Children.ensure")(function* (
+          identity: SpawnIdentity,
+          envMode?: PolicyEnvMode,
+        ) {
           while (true) {
             // A row is a child only while its process runs. A row whose process ended
             // — its watcher was missed, or the handle was killed — is not a child, so
@@ -357,7 +371,7 @@ export class Children extends Context.Service<
             // The slot is freed and the waiters answered on every exit, interruption
             // included: an interrupted spawn that left the entry behind would hang
             // every later ensure for this run for the supervisor's lifetime.
-            return yield* spawnOnce(identity).pipe(
+            return yield* spawnOnce(identity, envMode).pipe(
               Effect.onExit((exit) =>
                 Deferred.done(mine, exit).pipe(
                   Effect.ignore,
@@ -457,7 +471,10 @@ export class Children extends Context.Service<
           return { reclaimed, killed } satisfies OrphanSweep;
         });
 
-        const reconcile = Effect.fn("Children.reconcile")(function* (runId: string) {
+        const reconcile = Effect.fn("Children.reconcile")(function* (
+          runId: string,
+          envMode?: PolicyEnvMode,
+        ) {
           const row = yield* plane.run(runId).pipe(Effect.orDie);
           if (Option.isNone(row)) return "unchanged" as const;
           const claim = row.value;
@@ -479,7 +496,7 @@ export class Children extends Context.Service<
               lockPath: store.value.lockPath,
             };
             yield* Ref.update(respawned, (claims) => new Set(claims).add(runId));
-            const started = yield* ensure(identity).pipe(Effect.result);
+            const started = yield* ensure(identity, envMode).pipe(Effect.result);
             if (Result.isFailure(started)) return "unchanged" as const;
             log.write("warn", "child.respawned", { runId });
             return "respawned" as const;
@@ -561,8 +578,12 @@ export class Children extends Context.Service<
             } satisfies SpawnedChild;
           });
         return Children.of({
-          ensure: Effect.fn("Children.ensureTest")(function* (identity: SpawnIdentity) {
+          ensure: Effect.fn("Children.ensureTest")(function* (
+            identity: SpawnIdentity,
+            envMode?: PolicyEnvMode,
+          ) {
             recorder.ensured.push(identity.runId);
+            recorder.policyEnvs.push(envMode);
             const current = yield* Ref.get(table);
             const existing = current.get(identity.runId);
             if (existing !== undefined) return existing.handle;

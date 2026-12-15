@@ -7,6 +7,7 @@ import { ChildLink } from "../runtime/link.ts";
 import type { LogSink } from "../runtime/log.ts";
 import type { BootstrapFrame, PublishedRecord } from "../transport/contract.ts";
 import { fakeSessionEndpoint } from "../../test-support/fake-session-endpoint.ts";
+import { EMPTY_POLICY } from "../../test-support/policy-fixture.ts";
 import { layerKit } from "../../test-support/layer-kit.ts";
 import { FeedFull, makeFeed, type ChildFeed } from "./feed.ts";
 
@@ -31,8 +32,10 @@ const frame: BootstrapFrame = {
     },
     maxTurns: 40,
     prompt: "inspect",
+    policy: EMPTY_POLICY,
   },
   provider: { provider: "demo", model: "demo-model", apiKey: Redacted.make("secret") },
+  policy: EMPTY_POLICY,
   resumeFrom: 0,
   lastAppliedControl: 0,
 };

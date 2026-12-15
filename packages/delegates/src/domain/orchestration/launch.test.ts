@@ -3,7 +3,7 @@
 import { AgentDoc, MemoryStorage } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { assert, it } from "@effect/vitest";
-import { Array as EffectArray, Effect, Schema, String as EffectString } from "effect";
+import { Array as EffectArray, Effect, Result, Schema, String as EffectString } from "effect";
 import { makeTempDir } from "../../../test-support/platform.ts";
 import { rejects } from "../../../test-support/assertions.ts";
 import { countingCommitRuntime } from "../../../test-support/counting-runtime.ts";
@@ -20,6 +20,7 @@ import { requestId } from "../../runtime/bridge.ts";
 import { type SessionRuntime } from "../../runtime/session.ts";
 
 import {
+  decodeLaunchRequest,
   HostModelMissing,
   launch,
   requestForIdentity,
@@ -519,3 +520,23 @@ it("a turn-limit launch names the budget and points at resume", async () => {
     await runtime.close();
   }
 }, 20_000);
+
+it("an inline definition cannot carry a policy key", () => {
+  // The decode refuses an excess key by name; the default would strip it and the
+  // definition would silently lose a field its owner never granted it (D39).
+  const decoded = decodeLaunchRequest({
+    kind: "single",
+    agent: "nomad",
+    task: "look",
+    definition: {
+      name: "nomad",
+      role: "auditor",
+      prompt: { role: "audit" },
+      tools: ["read"],
+      policy: { paths: { deny: [], allow: ["/tmp/allowed/**"] } },
+    },
+  });
+
+  assert.ok(Result.isFailure(decoded));
+  assert.match(decoded.failure.message, /policy/);
+});

@@ -111,6 +111,14 @@ export const LaunchRequestSchema = Schema.Union([
   WorkflowRequest,
 ]);
 
+/**
+ * The one decode a launch request crosses. The default would strip an unknown key
+ * in silence, so an inline definition's `policy` would vanish rather than be
+ * refused by name (D39).
+ */
+export const decodeLaunchRequest = (input: unknown) =>
+  Schema.decodeUnknownResult(LaunchRequestSchema, { onExcessProperty: "error" })(input);
+
 export interface HostDefaults {
   readonly model: { readonly provider: string; readonly modelId: string };
   readonly thinkingLevel: ModelThinkingLevel;
@@ -176,7 +184,7 @@ const planFor = (request: SingleRequest, deps: LaunchDeps): Effect.Effect<RunPla
     Effect.orDie,
   );
 
-const fillHost = (definition: AgentDefinition, host: HostDefaults): AgentDefinition => ({
+export const fillHost = (definition: AgentDefinition, host: HostDefaults): AgentDefinition => ({
   ...definition,
   model: definition.model ?? host.model,
   thinkingLevel: definition.thinkingLevel ?? host.thinkingLevel,

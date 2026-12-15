@@ -9,10 +9,17 @@ import { ClockService } from "../../runtime/clock.ts";
 import { RunRouter, type ClaimOptions } from "../../runtime/router.ts";
 import { textFor, type HostDefaults, type LaunchRequest } from "./launch.ts";
 import { GroupCoordinator, type GroupOpenInput } from "./group.ts";
+import { decodeGroupAccessPolicy } from "./group-policy.ts";
+import type { ResolvedPolicy } from "../../transport/contract.ts";
 import { viewOfRow } from "../view.ts";
 import { layerKit } from "../../../test-support/layer-kit.ts";
 
 const NOW = 1_000;
+
+const groupAccessPolicy: ResolvedPolicy = {
+  env: "allowlist",
+  paths: { deny: ["/tmp/group-policy/**"], allow: [] },
+};
 
 const host: HostDefaults = {
   model: { provider: "demo", modelId: "demo-model" },
@@ -130,7 +137,7 @@ const admission = AdmissionService.layerTest(
   caps,
 ).pipe(Layer.provideMerge(base));
 
-const app = GroupCoordinator.layer({ host: () => host }).pipe(
+const app = GroupCoordinator.layer({ host: () => host, policy: groupAccessPolicy }).pipe(
   Layer.provideMerge(Layer.mergeAll(base, router, admission)),
 );
 
@@ -162,6 +169,20 @@ perTest("open", (it) => {
       assert.strictEqual(claims.length, 1);
       assert.strictEqual(claims[0]?.options?.parentRunId, group.runId);
       assert.strictEqual(claims[0]?.options?.lane, "audit");
+    }),
+  );
+
+  it.effect("a group records its access policy with its run", () =>
+    Effect.gen(function* () {
+      reset();
+      const coordinator = yield* GroupCoordinator;
+      const plane = yield* ControlPlane;
+
+      const group = yield* coordinator.open(twoMembers);
+
+      const stored = yield* plane.readPlan(group.runId);
+      assert.ok(Option.isSome(stored), "the group run records its access policy");
+      assert.deepStrictEqual(decodeGroupAccessPolicy(stored.value), Option.some(groupAccessPolicy));
     }),
   );
 });

@@ -28,6 +28,7 @@
     "test:shuffle": "vitest run --sequence.shuffle --sequence.seed=4242 && vitest run --sequence.shuffle --sequence.seed=90210 && vitest run --sequence.shuffle --sequence.seed=7",
     "coverage": "vitest run --coverage",
     "check": "bun run fmt:check && bun run typecheck && bun run typecheck:root && bun run lint && bun run lint:root && bun run test && bun run test:evals",
+    "check:full": "bun run check && bun run --filter \"./packages/delegates\" test:node && bun run --filter \"./packages/delegates\" check:policy",
     "fmt:check": "oxfmt --check ."
   },
   "devDependencies": {

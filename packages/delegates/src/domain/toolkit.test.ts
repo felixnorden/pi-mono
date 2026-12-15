@@ -17,7 +17,7 @@ import {
   presets,
   type AgentDefinition,
 } from "./definitions.ts";
-import { CODING_EXTENSION, SKILLS_EXTENSION } from "../domain/names.ts";
+import { CODING_EXTENSION, GATE_GUARD_EXTENSION, SKILLS_EXTENSION } from "../domain/names.ts";
 import {
   bindToolkit,
   expandToolNames,
@@ -62,9 +62,13 @@ const scout = Option.getOrUndefined(
 
 it.effect("a definition's tools replace the inherited selection", () =>
   Effect.gen(function* () {
-    const bound = yield* bindToolkit(scout, resolver([CODING_EXTENSION], ["read", "bash"]));
+    const bound = yield* bindToolkit(
+      scout,
+      resolver([CODING_EXTENSION, GATE_GUARD_EXTENSION], ["read", "bash"]),
+    );
     assert.deepStrictEqual(bound.names.tools, ["read"]);
-    assert.deepStrictEqual(bound.names.extensions, [CODING_EXTENSION]);
+    // The guard is bound with the tool it wraps, so the path policy is enforced (D1).
+    assert.deepStrictEqual(bound.names.extensions, [CODING_EXTENSION, GATE_GUARD_EXTENSION]);
     assert.deepStrictEqual(toolsOf(bound.change), ["read"]);
   }),
 );
@@ -200,11 +204,15 @@ it.effect("a definition that selects skills and declares them names the extensio
       skills: ["alpha"],
     };
     const bound = yield* bindToolkit(definition, {
-      ...resolver([CODING_EXTENSION, SKILLS_EXTENSION], ["read"]),
+      ...resolver([CODING_EXTENSION, SKILLS_EXTENSION, GATE_GUARD_EXTENSION], ["read"]),
       availableSkills: ["alpha"],
       skill: (name) => (name === "alpha" ? ({} as never) : undefined),
     });
-    assert.deepStrictEqual(bound.names.extensions, [CODING_EXTENSION, SKILLS_EXTENSION]);
+    assert.deepStrictEqual(bound.names.extensions, [
+      CODING_EXTENSION,
+      SKILLS_EXTENSION,
+      GATE_GUARD_EXTENSION,
+    ]);
     assert.deepStrictEqual(bound.names.skills, ["alpha"]);
   }),
 );

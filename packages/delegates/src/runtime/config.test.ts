@@ -1,8 +1,12 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { assert, it } from "@effect/vitest";
-import { Array as EffectArray, String as EffectString } from "effect";
+import { Array as EffectArray, Option, Result, String as EffectString } from "effect";
 import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { join, makeTempDir, writeText } from "../../test-support/platform.ts";
+import { defineAgent } from "../domain/definitions.ts";
+import { decodeLaunchRequest } from "../domain/orchestration/launch.ts";
+import { parseRoot, PATH_ROOT } from "../domain/policy.ts";
+import { CODING_EXTENSION } from "../domain/names.ts";
 import { DEFAULTS, readDelegatesConfig } from "./config.ts";
 
 it("delegates.json overrides the caps and default turn limit", async () => {
@@ -21,6 +25,7 @@ it("delegates.json overrides the caps and default turn limit", async () => {
     maxTurnsCeiling: 400,
     launchWaitMs: 1000,
     process: DEFAULTS.process,
+    policy: DEFAULTS.policy,
     retention: DEFAULTS.retention,
     diagnostics: [],
   });
@@ -145,4 +150,269 @@ it("the retention window comes from config when config names a value", () => {
   );
   assert.strictEqual(invalid.length, 1);
   assert.ok(EffectString.includes(invalid[0]?.detail ?? "", "retention.windowMs"));
+});
+
+it("the policy's defaults are the shipped deny list and env inherit", () => {
+  const config = readDelegatesConfig("/does/not/exist");
+  assert.strictEqual(config.policy.env, "inherit");
+  assert.deepStrictEqual(config.policy.paths.deny, DEFAULTS.policy.paths.deny);
+  for (const root of [
+    "~/.ssh/**",
+    "~/.aws/**",
+    "~/.kube/**",
+    "~/.gnupg/**",
+    "~/.netrc",
+    "~/.git-credentials",
+    "~/.npmrc",
+    "~/.pypirc",
+    "~/.docker/config.json",
+    "~/.config/gh/**",
+    "~/.cargo/credentials.toml",
+    "~/.pgpass",
+    "~/.config/gcloud/**",
+    "~/.azure/**",
+    "/**/.env",
+    "/**/.env.*",
+    "/**/.envrc",
+    "/**/*.env",
+    "/**/*.pem",
+    "/**/*.key",
+    "<agentDir>/*.json",
+    "<agentDir>/**/*.json",
+    "<agentDir>/sessions/**",
+  ]) {
+    assert.ok(config.policy.paths.deny.includes(root), `the shipped list holds ${root}`);
+  }
+  assert.strictEqual(config.policy.paths.deny.length, 23);
+});
+
+it("the shipped allow list is the three template names", () => {
+  assert.deepStrictEqual(DEFAULTS.policy.paths.allow, [
+    "/**/.env.example",
+    "/**/.env.sample",
+    "/**/.env.template",
+  ]);
+});
+
+it("every documented env value parses and an unknown one is a named diagnostic", () => {
+  for (const mode of ["inherit", "allowlist"] as const) {
+    const read = readDelegatesConfig("/agent", () => jsonText({ policy: { env: mode } }));
+    assert.strictEqual(read.policy.env, mode, `${mode} is read back`);
+    assert.strictEqual(read.diagnostics.length, 0, `${mode} raises no diagnostic`);
+  }
+
+  const malformed = readDelegatesConfig("/agent", () => jsonText({ policy: { env: "deny-all" } }));
+  assert.strictEqual(malformed.policy.env, DEFAULTS.policy.env);
+  const invalid = EffectArray.filter(
+    malformed.diagnostics,
+    (entry) => entry.code === "config.invalid_value",
+  );
+  assert.strictEqual(invalid.length, 1);
+  const detail = invalid[0]?.detail ?? "";
+  assert.ok(EffectString.includes(detail, "policy.env"), "the diagnostic names the knob");
+  assert.ok(EffectString.includes(detail, '"inherit", "allowlist"'), "it lists every value");
+});
+
+it("a malformed path entry fails with its own index named", () => {
+  // `[unclosed` is refused for its missing `/`; `/repo/[ab` has the `/` and must
+  // still be refused, or `Glob` reads the bracket as a literal and the root denies
+  // nothing (D10). A closed class and a brace list are refused too.
+  for (const root of ["[unclosed", "/repo/[ab", "/repo/a]b", "/repo/{a,b}"]) {
+    const config = readDelegatesConfig("/agent", () =>
+      jsonText({ policy: { paths: { deny: [root] } } }),
+    );
+    const invalid = EffectArray.filter(
+      config.diagnostics,
+      (diagnostic) => diagnostic.code === "config.invalid_value",
+    );
+    assert.strictEqual(invalid.length, 1, `${root} is refused`);
+    assert.ok(
+      EffectString.includes(invalid[0]?.detail ?? "", "policy.paths.deny[0]"),
+      `${root} names its index`,
+    );
+    // The shipped list is untouched: a bad entry never narrows it.
+    assert.deepStrictEqual(config.policy.paths.deny, DEFAULTS.policy.paths.deny);
+  }
+});
+
+it("an unresolvable token in a root names its own index", () => {
+  const config = readDelegatesConfig("/agent", () =>
+    jsonText({ policy: { paths: { allow: ["<$HOME>/.ssh/**"] } } }),
+  );
+  const invalid = EffectArray.filter(
+    config.diagnostics,
+    (entry) => entry.code === "config.invalid_value",
+  );
+  assert.strictEqual(invalid.length, 1);
+  const detail = invalid[0]?.detail ?? "";
+  assert.ok(EffectString.includes(detail, "policy.paths.allow[0]"), detail);
+  assert.ok(EffectString.includes(detail, "<$HOME>"), detail);
+  assert.deepStrictEqual(config.policy.paths.allow, DEFAULTS.policy.paths.allow);
+});
+
+it("a root refuses a second token and Windows traversal or trailing separators", () => {
+  for (const root of ["<agentDir>/x/<HOME>", "C:\\repo\\..\\secret", "C:\\foo\\"]) {
+    const config = readDelegatesConfig("/agent", () =>
+      jsonText({ policy: { paths: { deny: [root] } } }),
+    );
+    const invalid = EffectArray.filter(
+      config.diagnostics,
+      (diagnostic) => diagnostic.code === "config.invalid_value",
+    );
+    assert.strictEqual(invalid.length, 1, `${root} is refused`);
+    assert.ok(
+      EffectString.includes(invalid[0]?.detail ?? "", "policy.paths.deny[0]"),
+      `${root} names its index`,
+    );
+    assert.deepStrictEqual(config.policy.paths.deny, DEFAULTS.policy.paths.deny);
+  }
+});
+
+it("config denies extend the defaults and config allows are kept", () => {
+  const config = readDelegatesConfig("/agent", () =>
+    jsonText({ policy: { paths: { deny: ["/tmp/x"], allow: ["~/.aws/README"] } } }),
+  );
+  assert.deepStrictEqual(config.policy.paths.deny, [...DEFAULTS.policy.paths.deny, "/tmp/x"]);
+  assert.deepStrictEqual(config.policy.paths.allow, [
+    ...DEFAULTS.policy.paths.allow,
+    "~/.aws/README",
+  ]);
+  assert.strictEqual(config.diagnostics.length, 0);
+});
+
+it("a root that is not absolute is refused by name, with the working form shown", () => {
+  const config = readDelegatesConfig("/agent", () =>
+    jsonText({ policy: { paths: { deny: ["**/.env"] } } }),
+  );
+  const invalid = EffectArray.filter(
+    config.diagnostics,
+    (entry) => entry.code === "config.invalid_value",
+  );
+  assert.strictEqual(invalid.length, 1);
+  const detail = invalid[0]?.detail ?? "";
+  assert.ok(EffectString.includes(detail, "policy.paths.deny[0]"), detail);
+  assert.ok(EffectString.includes(detail, "/**/.env"), detail);
+});
+
+it("a drive-relative root is shown its drive form, never a / prefix", () => {
+  // `C:rel/x` is relative to the drive's own directory. A `/C:rel/x` root would
+  // parse and then match nothing, because every win32 path matches as `/c:/…` (D36).
+  const config = readDelegatesConfig("/agent", () =>
+    jsonText({ policy: { paths: { deny: ["C:rel/x"] } } }),
+  );
+  const invalid = EffectArray.filter(
+    config.diagnostics,
+    (entry) => entry.code === "config.invalid_value",
+  );
+  assert.strictEqual(invalid.length, 1);
+  const detail = invalid[0]?.detail ?? "";
+  assert.ok(EffectString.includes(detail, "policy.paths.deny[0]"), detail);
+  assert.ok(EffectString.includes(detail, `"C:/rel/x"`), detail);
+  assert.ok(!EffectString.includes(detail, `"/C:rel/x"`), detail);
+});
+
+it("a definition's policy parses through the same roots, and an inline one is refused by name", () => {
+  const registered = defineAgent({
+    name: "auditor",
+    role: "reviewer",
+    prompt: { role: "review" },
+    tools: ["read"],
+    extensions: [CODING_EXTENSION],
+    approval: { gates: [] },
+    policy: { paths: { deny: [], allow: ["~/.aws/README"] } },
+  });
+  const allow = registered.policy?.paths.allow ?? [];
+  assert.strictEqual(allow.length, 1);
+  assert.ok(Result.isSuccess(parseRoot(allow[0] ?? "")), "the definition's root parses");
+
+  // An inline definition owns no policy: the excess key is refused by name, so it
+  // never disappears in silence on the way to the claim (D39).
+  const inline = decodeLaunchRequest({
+    kind: "single",
+    agent: "nomad",
+    task: "look",
+    definition: {
+      name: "nomad",
+      role: "auditor",
+      prompt: { role: "audit" },
+      tools: ["read"],
+      policy: { paths: { deny: [], allow: ["~/.aws/README"] } },
+    },
+  });
+  assert.ok(Result.isFailure(inline));
+  assert.ok(EffectString.includes(inline.failure.message, "policy"), inline.failure.message);
+});
+
+it("a root whose token or ~ does not end at a separator is refused", () => {
+  // Both forms would expand into a path the writer did not name (`~home` becomes
+  // `<home>home`, `<agentDir>x` becomes `<agentDir>x` with no slash), and a deny
+  // root that names nothing denies nothing in silence (D35).
+  for (const [entry, index] of [
+    ["~home/.ssh/**", "policy.paths.deny[0]"],
+    ["<agentDir>x/*.json", "policy.paths.deny[1]"],
+  ] as const) {
+    const config = readDelegatesConfig("/agent", () =>
+      jsonText({
+        policy: { paths: { deny: ["~home/.ssh/**", "<agentDir>x/*.json"] } },
+      }),
+    );
+    const detail = Option.match(
+      EffectArray.findFirst(config.diagnostics, (diagnostic) =>
+        EffectString.includes(diagnostic.detail, entry),
+      ),
+      { onNone: () => "", onSome: (diagnostic) => diagnostic.detail },
+    );
+    assert.ok(EffectString.includes(detail, index), `no ${index} diagnostic: ${detail}`);
+    // A `/` rewrite is offered only where it names a path someone could mean:
+    // `/~home/.ssh/**` parses and then denies nothing (D35).
+    assert.ok(
+      !EffectString.includes(detail, `"/${entry}"`),
+      `a dead "/" form for ${entry}: ${detail}`,
+    );
+    if (EffectString.startsWith(entry, "~")) {
+      assert.ok(EffectString.includes(detail, `"~/${EffectString.slice(entry, 1)}"`), detail);
+    } else {
+      assert.ok(EffectString.includes(detail, `${PATH_ROOT}/`), detail);
+    }
+  }
+});
+
+it("a malformed policy or paths group refuses with a policy diagnostic", () => {
+  for (const [label, config] of [
+    ["array policy", { policy: [] }],
+    ["string policy", { policy: "~/.ssh/**" }],
+    ["array paths", { policy: { paths: [] } }],
+    ["string paths", { policy: { paths: "~/.ssh/**" } }],
+  ] as const) {
+    const read = readDelegatesConfig("/agent", () => jsonText(config));
+    const invalid = EffectArray.filter(
+      read.diagnostics,
+      (diagnostic) => diagnostic.code === "config.invalid_value",
+    );
+    assert.strictEqual(invalid.length, 1, label);
+    assert.strictEqual(invalid[0]?.scope, "policy", label);
+    assert.deepStrictEqual(read.policy, DEFAULTS.policy);
+  }
+});
+
+it("a path list that is not an array keeps the shipped list and names itself", () => {
+  const config = readDelegatesConfig("/agent", () =>
+    jsonText({ policy: { paths: { deny: "x", allow: [42] } } }),
+  );
+  const invalid = EffectArray.filter(
+    config.diagnostics,
+    (entry) => entry.code === "config.invalid_value",
+  );
+  assert.strictEqual(invalid.length, 2);
+  assert.ok(
+    EffectString.includes(invalid[0]?.detail ?? "", "policy.paths.deny"),
+    invalid[0]?.detail,
+  );
+  assert.ok(
+    EffectString.includes(invalid[1]?.detail ?? "", "policy.paths.allow[0]"),
+    invalid[1]?.detail,
+  );
+  // Neither entry can narrow or widen: the shipped lists stay whole (D13, D14).
+  assert.deepStrictEqual(config.policy.paths.deny, DEFAULTS.policy.paths.deny);
+  assert.deepStrictEqual(config.policy.paths.allow, DEFAULTS.policy.paths.allow);
 });

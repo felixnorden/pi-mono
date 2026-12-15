@@ -2,18 +2,20 @@
 /* oxlint-disable effecttsgo/global-timers -- these waits run on real timers because they wait on a Promise-shaped host double, never on the test Clock */
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { ToolExecutionApi } from "@earendil-works/pi-durable";
 import { assert, it } from "@effect/vitest";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import {
   Array as EffectArray,
   DateTime,
   Effect,
+  Option,
+  Record as EffectRecord,
   Ref,
   Schema,
   String as EffectString,
-  Option,
 } from "effect";
-import { makeTempDir } from "../../../test-support/platform.ts";
+import { join, makeTempDir, realPath, writeText } from "../../../test-support/platform.ts";
 import { rejects } from "../../../test-support/assertions.ts";
 import { ruleCallArbitrary, ruleListArbitrary } from "../../../test-support/arbitraries.ts";
 import { stubHostSource } from "../../../test-support/stub-model-source.ts";
@@ -30,6 +32,7 @@ import {
   gateKey,
   gateRecords,
   gatedTool,
+  guardedTool,
   matchRule,
   pendingGates,
   type GateRecord,
@@ -42,6 +45,7 @@ import { HarnessFailure } from "../../runtime/bridge.ts";
 import type { HandleAccessor } from "../../runtime/handle.ts";
 import { countingHarness, failingCommitHarness } from "../../../test-support/counting-runtime.ts";
 import { type SessionIdentity } from "../../runtime/session.ts";
+import type { LogSink } from "../../runtime/log.ts";
 import { openTestSession, runIn } from "../../../test-support/seams.ts";
 
 const host: HostDefaults = {
@@ -574,4 +578,146 @@ it("a gate query ignores other runs' keys", async () => {
   } finally {
     await runtime.close();
   }
+});
+
+/** The agent whose every `read` a gate would park, so the policy's order is visible. */
+const reader = defineAgent({
+  name: "reader",
+  role: "Read-only",
+  prompt: { role: "You read one file." },
+  tools: ["read"],
+  extensions: [CODING_EXTENSION],
+  approval: { gates: [{ name: "read-gate", tools: ["read"] }] },
+});
+
+it("a policy-refused call does not park and writes no gate row", async () => {
+  const sessionDir = await makeTempDir("delegates-gates-policy-");
+  const secretPath = join(sessionDir, "auth.json");
+  await writeText(secretPath, '{"key":"sk-live-policy-secret"}');
+  // The supervisor hands the registry a canonical pair; a lexical root would compare
+  // a different text than the kernel reports (D11, D31).
+  const denyRoot = await realPath(secretPath);
+  const lines: { readonly code: string; readonly fields?: Record<string, unknown> }[] = [];
+  const log: LogSink = {
+    write: (_level, code, fields) => {
+      lines.push(fields === undefined ? { code } : { code, fields });
+    },
+  };
+  const runtime = await openTestSession({
+    identity: { sessionId: "s-1", sessionDir, cwd: sessionDir, agentDir: sessionDir },
+    models: new HostModelAdapter(
+      stubHostSource({
+        text: "done",
+        toolCall: { name: "read", arguments: { path: secretPath } },
+      }),
+    ),
+    log,
+    // The refused path is a root of its own: nothing about the toolkit decides here.
+    policy: { env: "inherit", paths: { deny: [denyRoot], allow: [] } },
+  });
+  try {
+    const result = await runIn(
+      runtime,
+      launch(
+        { kind: "single", agent: "reader", task: "read the file" },
+        { runtime, catalogue: createCatalogue([reader]), host, waitMs: 10_000 },
+      ),
+    );
+    // Policy before gate: the call returns a blocked result, so the run answers
+    // instead of parking, and no gate row exists (D1).
+    assert.strictEqual(result.view.status, "answered");
+    assert.deepStrictEqual(result.view.gates, []);
+    assert.strictEqual(
+      await runtime.snapshot(GateDoc, gateKey(result.view.runId, "read-gate")),
+      undefined,
+    );
+
+    // One line, and no line carries the file's text (D5, D20).
+    const refused = EffectArray.filter(lines, (line) => line.code === "policy.refused");
+    assert.strictEqual(refused.length, 1);
+    assert.strictEqual(refused[0]?.fields?.rule, denyRoot);
+    assert.strictEqual(refused[0]?.fields?.tool, "read");
+    assert.strictEqual(refused[0]?.fields?.reason, "path");
+    for (const line of lines) {
+      for (const value of EffectRecord.values(line.fields ?? {})) {
+        assert.ok(!EffectString.includes(String(value), "sk-live-policy-secret"));
+      }
+    }
+
+    // The model sees the refusal text, never the contents.
+    const doc = await runtime.snapshot(RunDoc, result.view.runId);
+    const conversation = await runtime.harness.conversation(
+      doc!.childConversationId as never,
+      BACKGROUND_CONTEXT,
+    );
+    const context = await conversation!.context(BACKGROUND_CONTEXT);
+    const toolResult = Option.getOrUndefined(
+      EffectArray.findFirst(context.messages, (message) => message.role === "toolResult"),
+    );
+    const text = EffectArray.join(
+      EffectArray.map(toolResult?.content ?? [], (part) => (part.type === "text" ? part.text : "")),
+      "",
+    );
+    assert.ok(EffectString.includes(text, "path policy"), text);
+    assert.ok(!EffectString.includes(text, "sk-live-policy-secret"), text);
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("a guarded call with no execution env is refused, never resolved elsewhere", async () => {
+  const lines: { readonly code: string; readonly fields?: Record<string, unknown> }[] = [];
+  const access = SessionAccess.make(Ref.makeUnsafe<HandleAccessor | undefined>(undefined));
+  const fakeTool = {
+    name: "read",
+    parameters: {},
+    execute: async () => ({ output: [{ type: "text", text: "ran" }] }),
+  } as unknown as Parameters<typeof gatedTool>[0];
+  const api = {
+    conversationId: 1,
+    // No `env`: the process's own directory is not the base the tool would open.
+    snapshot: async () => ({ runId: "run-1", approval: reader.approval }),
+  } as unknown as ToolExecutionApi;
+  // A snapshot that names no run at all, as a call outside a toolkit doc sees it.
+  const bare = {
+    conversationId: 1,
+    snapshot: async () => undefined,
+  } as unknown as ToolExecutionApi;
+  type Outcome = {
+    readonly isError?: boolean;
+    readonly output: readonly { readonly text?: string }[];
+  };
+
+  const guard = guardedTool(fakeTool, {
+    access,
+    policy: { env: "inherit", paths: { deny: ["/**/*.json"], allow: [] } },
+    log: {
+      write: (_level, code, fields) => {
+        lines.push(fields === undefined ? { code } : { code, fields });
+      },
+    },
+    refusalText: () => "refused",
+  });
+  const result = (await guard.execute({ path: "auth.json" }, api, BACKGROUND_CONTEXT)) as Outcome;
+  assert.strictEqual(result.isError, true);
+  assert.strictEqual(lines.length, 1);
+  assert.strictEqual(lines[0]?.code, "policy.refused");
+  assert.strictEqual(lines[0]?.fields?.rule, "unresolved");
+  assert.strictEqual(lines[0]?.fields?.reason, "path");
+  assert.strictEqual(lines[0]?.fields?.runId, "run-1");
+  assert.strictEqual(result.output[0]?.text, "refused");
+
+  // A snapshot that names no run omits the field: an empty `runId` would say a run
+  // exists and then name nothing (D20).
+  const bareResult = (await guard.execute(
+    { path: "auth.json" },
+    bare,
+    BACKGROUND_CONTEXT,
+  )) as Outcome;
+  assert.strictEqual(bareResult.isError, true);
+  assert.strictEqual(lines.length, 2);
+  assert.ok(
+    !("runId" in (lines[1]?.fields ?? {})),
+    EffectArray.join(EffectRecord.keys(lines[1]?.fields ?? {}), ","),
+  );
 });

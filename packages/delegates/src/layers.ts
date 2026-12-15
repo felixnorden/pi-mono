@@ -26,6 +26,7 @@ import {
   Scope,
 } from "effect";
 import { RpcSerialization, RpcServer } from "effect/rpc";
+import * as FileSystem from "effect/FileSystem";
 import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
@@ -33,7 +34,7 @@ import * as NodePath from "@effect/platform-node/NodePath";
 import { ControlPlane } from "./control/plane.ts";
 import { Projection } from "./control/projection.ts";
 import type { GateRow, RequestRow } from "./control/schema.ts";
-import { SessionRpc } from "./transport/contract.ts";
+import { SessionRpc, type ResolvedPolicy } from "./transport/contract.ts";
 import { sessionPathFor, sweep } from "./transport/endpoint.ts";
 import { socketServerLayer } from "./transport/socket.ts";
 import { ChildLink } from "./runtime/link.ts";
@@ -80,7 +81,8 @@ import { DurableHarness } from "./runtime/harness.ts";
 import { makeRuntimeState } from "./runtime/runtime-state.ts";
 import { operationContext } from "./runtime/context.ts";
 import { reasonOf } from "./runtime/log.ts";
-import { readDelegatesConfig } from "./runtime/config.ts";
+import { policyDiagnostics, readDelegatesConfig } from "./runtime/config.ts";
+import { resolveRoots } from "./domain/policy.ts";
 import { conversationEnv } from "./runtime/execution-env.ts";
 import { logReport } from "./runtime/log.ts";
 import { makeSettleSignal } from "./domain/settlement.ts";
@@ -137,6 +139,11 @@ export interface SessionConfig {
   readonly projectTrusted?: boolean;
   readonly mcpFactory?: McpClientFactory;
   readonly notify?: (message: string) => void;
+  /**
+   * The policy a delegated child was claimed under, handed to its registry; absent
+   * in the host session, whose own tools are never refused (D18).
+   */
+  readonly policy?: ResolvedPolicy;
 }
 
 /** The roots Pi scans for skills, from the identity and the config's extra paths. */
@@ -213,7 +220,14 @@ export const makeSessionSeams = (
       ? () => openNodeSqliteStorage(storePathFor(config.identity))
       : () => Promise.resolve(storage),
   );
-  return Layer.mergeAll(storageLayer, makeDomainSeams(config, doubles));
+  // The platform pair is a seam of its own: a delegated tool call canonicalises its
+  // path with the FileSystem the graph carries, never with one it builds (D11).
+  return Layer.mergeAll(
+    storageLayer,
+    NodeFileSystem.layer,
+    NodePath.layer,
+    makeDomainSeams(config, doubles),
+  );
 };
 
 /**
@@ -233,6 +247,7 @@ const openParts = (
     const skills = yield* SkillsCatalogue;
     const modelSource = yield* ModelSourceService;
     const mcp = yield* McpHostService;
+    const fs = yield* FileSystem.FileSystem;
     const delegatesConfig = config.config ?? readDelegatesConfig(config.identity.agentDir);
     for (const diagnostic of delegatesConfig.diagnostics) {
       log.write("warn", diagnostic.code, { detail: diagnostic.detail });
@@ -254,7 +269,9 @@ const openParts = (
         mcp,
         log,
         timers,
+        filesystem: fs,
         session: current,
+        ...(config.policy === undefined ? {} : { policy: config.policy }),
       },
       (registry) => {
         installedTasks = installRunTasks(registry, {
@@ -608,6 +625,9 @@ export const childGraphBuilder = (
     Effect.gen(function* () {
       const link = yield* ChildLink;
       const now = yield* ClockService;
+      // The child's own sink, so a policy refusal reaches the session's log file: the
+      // graph builds its seams below, and a fresh default sink would drop the line.
+      const sink = yield* LogSinkService;
       const delegates = readDelegatesConfig(invocation.agentDir);
       const feed = yield* makeFeed({
         link,
@@ -634,6 +654,9 @@ export const childGraphBuilder = (
             },
             models: resolved.success,
             config: delegates,
+            // The frame the supervisor answered with is the only policy source: a
+            // file the child can edit widens nothing (D18, D24).
+            policy: frame.policy,
             catalogue: createCatalogue([frame.plan.definition]),
             host: () => ({
               model: {
@@ -650,9 +673,11 @@ export const childGraphBuilder = (
           const current = Ref.makeUnsafe<HandleAccessor | undefined>(undefined);
           // The child's one link is provided by name: a workflow script's launch crosses it.
           const context = yield* Layer.build(
-            makeSessionGraph(config, current, makeSessionSeams(config, { storage })).pipe(
-              Layer.provideMerge(Layer.succeed(ChildLink, link)),
-            ),
+            makeSessionGraph(
+              config,
+              current,
+              makeSessionSeams(config, { storage, log: sink }),
+            ).pipe(Layer.provideMerge(Layer.succeed(ChildLink, link))),
           ).pipe(
             Effect.mapError(() => BootFailed.make({ detail: "graph open failed", exitCode: 1 })),
           );
@@ -780,7 +805,9 @@ export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLa
     feedDepth: delegates.process.feedDepth,
     ackTimeoutMs: delegates.process.controlAckTimeoutMs,
   }).pipe(Layer.provideMerge(base));
-  const spawner = Spawner.layer(delegates.process.childRuntime).pipe(Layer.provideMerge(base));
+  const spawner = Spawner.layer(delegates.process.childRuntime, delegates.policy.env).pipe(
+    Layer.provideMerge(base),
+  );
   const children = Children.layer({
     entry: join(import.meta.dirname, "child/launcher.mjs"),
     socketPath,
@@ -805,19 +832,26 @@ export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLa
     sessionCeiling: delegates.sessionCeiling,
     pollMs: 1_000,
   }).pipe(Layer.provideMerge(tables));
-  const router = Layer.unwrap(
+  const routing = Layer.unwrap(
     Effect.gen(function* () {
       const skills = yield* SkillsCatalogue;
       const mcp = yield* McpHostService;
+      // The one resolve site: each root is canonicalised here once, and both the
+      // router and the group coordinator use the pair it saw, so a child never
+      // widens its own rules (D2, D18, D31).
+      const policy = yield* resolveRoots(delegates.policy, {
+        agentDir: config.identity.agentDir,
+      });
       // The run tools are registered here so a workflow definition's toolkit binds:
       // the supervisor only records the names in a plan and never calls one, and the
       // empty session holder is what says so. No run task is installed either way.
       const session = yield* Ref.make<HandleAccessor | undefined>(undefined);
       const installed = createDelegatesRegistry({ skills, mcp, log, session });
-      return RunRouter.layer({
+      const host =
+        config.host ?? (() => ({ model: { provider: "", modelId: "" }, thinkingLevel: "low" }));
+      const router = RunRouter.layer({
         identity: config.identity,
-        host:
-          config.host ?? (() => ({ model: { provider: "", modelId: "" }, thinkingLevel: "low" })),
+        host,
         catalogue: config.catalogue ?? createCatalogue([]),
         skills,
         registry: installed.registry,
@@ -825,22 +859,22 @@ export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLa
         childEntry: join(import.meta.dirname, "child/launcher.mjs"),
         socketPath,
         defaultMaxTurns: delegates.maxTurns,
+        policy,
+        // A policy entry that does not work refuses every claim, before a child exists (D33, D40).
+        policyDiagnostics: policyDiagnostics(delegates),
         providerFor: config.models === undefined ? providerUnavailable : providerFor(config.models),
       });
+      const groups = GroupCoordinator.layer({ host, policy });
+      return Layer.merge(router, groups.pipe(Layer.provide(router)));
     }),
   ).pipe(Layer.provideMerge(Layer.mergeAll(tables, children, admission)));
   const settleBus = SettleBus.layer.pipe(
-    Layer.provideMerge(Layer.mergeAll(tables, router, children)),
+    Layer.provideMerge(Layer.mergeAll(tables, routing, children)),
   );
-  const groupCoordinator = GroupCoordinator.layer({
-    host: config.host ?? (() => ({ model: { provider: "", modelId: "" }, thinkingLevel: "low" })),
-  }).pipe(Layer.provideMerge(Layer.mergeAll(tables, router, admission)));
   // The terminal reaction: a closed run notes the fact, and the debounced pass follows.
   const retentionSignal = RetentionSignal.layer;
   const sessionServer = SessionServer.layer.pipe(
-    Layer.provideMerge(
-      Layer.mergeAll(tables, router, settleBus, groupCoordinator, retentionSignal),
-    ),
+    Layer.provideMerge(Layer.mergeAll(tables, routing, settleBus, retentionSignal)),
   );
   const idleWatch = makeIdleWatch(delegates.process.heartbeatMs).pipe(
     Layer.provideMerge(Layer.mergeAll(children, base)),
@@ -858,9 +892,8 @@ export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLa
     children,
     admission,
     broker,
-    router,
+    routing,
     settleBus,
-    groupCoordinator,
     sessionServer,
     idleWatch,
     retention,

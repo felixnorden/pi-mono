@@ -1,5 +1,9 @@
 /** Names the package and durable's registry agree on. */
 export const CODING_EXTENSION = "coding-tools";
+/**
+ * The wrapper over the coding tools: a call may be refused by the path policy
+ * before it ever parks on a gate, and a gated call parks until a decision.
+ */
 export const GATE_GUARD_EXTENSION = "gate-guard";
 /** Internal extension that registers the run task definition. */
 export const RUN_TASK_EXTENSION = "delegates-runs";

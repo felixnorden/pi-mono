@@ -17,11 +17,13 @@ import {
   RUN_TASK_EXTENSION,
   SKILLS_EXTENSION,
 } from "../domain/names.ts";
-import { gatedTool } from "../domain/orchestration/gates.ts";
+import { guardedTool } from "../domain/orchestration/gates.ts";
 import { askTool } from "../domain/orchestration/requests.ts";
 import { createRunsExtension, diagnosticSandbox } from "../domain/orchestration/workflow.ts";
 import type { SkillsCatalogue } from "../domain/skills.ts";
 import { ToolkitDoc } from "../domain/toolkit.ts";
+import { EMPTY_POLICY, isEmptyPolicy } from "../domain/policy.ts";
+import { policyRefusalText } from "../presentation/wording.ts";
 import {
   createRunTask,
   type RunInput,
@@ -29,6 +31,8 @@ import {
   type RunState,
 } from "../domain/run-records.ts";
 import type { Ref } from "effect";
+import type * as FileSystem from "effect/FileSystem";
+import type { ResolvedPolicy } from "../transport/contract.ts";
 import type { HandleAccessor } from "../runtime/handle.ts";
 import { SessionAccess } from "./access.ts";
 import { CommitService } from "./commit.ts";
@@ -37,10 +41,16 @@ import type { SettleSignal } from "../domain/settlement.ts";
 import { systemTimers, type Timers } from "./clock.ts";
 import { Array as EffectArray } from "effect";
 import { mcpTool, type McpHost, type McpPresence } from "./mcp.ts";
+import { sandboxBashTool } from "./bash-sandbox.ts";
 
 export interface RegistryDeps {
   /** Slice 10 adds the gate rules. */
   readonly gates?: readonly unknown[];
+  /**
+   * The resolved policy a delegated child was claimed under, captured by the wrapper
+   * at build time; absent means the host session, whose tools are never refused (D18).
+   */
+  readonly policy?: ResolvedPolicy;
   /** The one catalogue the run task binds skill names against. */
   readonly skills: SkillsCatalogue["Service"];
   /**
@@ -51,6 +61,8 @@ export interface RegistryDeps {
   readonly session?: Ref.Ref<HandleAccessor | undefined>;
   /** Overrides the sandbox in tests; default one worker sandbox per runtime. */
   readonly sandbox?: CodemodeSandboxBase;
+  /** The graph's FileSystem, for the Linux bash scan; absent leaves bash fail-closed. */
+  readonly filesystem?: FileSystem.FileSystem;
   /** The connected MCP servers; absent when the runtime opens none. */
   readonly mcp?: McpHost;
   /** The sink an MCP call writes a timeout to; default none. */
@@ -104,9 +116,20 @@ export const createDelegatesRegistry = (
 ): DelegatesInstallation => {
   // Tools are built before the graph exists; this reads the session at call time.
   const access = SessionAccess.make(deps.session);
+  const policy = deps.policy ?? EMPTY_POLICY;
+  const log = deps.log ?? nullLogSink;
   const sandbox = diagnosticSandbox(deps.sandbox ?? new CodemodeSandbox());
   const registry = createRegistry();
-  registry.install(CodingTools);
+  // A delegated bash is bound by the OS sandbox; the host's empty policy leaves its tools unchanged.
+  const codingTools = EffectArray.map(CodingTools.tools ?? [], (tool) =>
+    tool.name === "bash" && !isEmptyPolicy(policy)
+      ? sandboxBashTool(
+          policy,
+          deps.filesystem === undefined ? {} : { filesystem: deps.filesystem },
+        )
+      : tool,
+  );
+  registry.install({ ...CodingTools, tools: codingTools });
   registry.install(
     defineExtension({ name: SKILLS_EXTENSION, sections: [skillsSection(deps.skills)] }),
   );
@@ -133,7 +156,9 @@ export const createDelegatesRegistry = (
   registry.install(
     defineExtension({
       name: GATE_GUARD_EXTENSION,
-      tools: EffectArray.map(CodingTools.tools ?? [], (tool) => gatedTool(tool, access)),
+      tools: EffectArray.map(codingTools, (tool) =>
+        guardedTool(tool, { access, policy, log, refusalText: policyRefusalText }),
+      ),
     }),
   );
   registry.install(

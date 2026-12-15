@@ -28,6 +28,8 @@ import {
   gateRowLine,
   laneLine,
   omittedLine,
+  POLICY_RULE_CHARS,
+  policyRefusalText,
   requestAgentMessage,
   requestDetailLines,
   requestQuestions,
@@ -518,4 +520,26 @@ it("every failed row without a budget clause keeps today's line", () => {
   ] as const;
 
   for (const item of cases) assert.strictEqual(textFor(item.row), item.line, item.name);
+});
+
+it("a policy refusal names the rule, bounded, and asks for a narrower task", () => {
+  const rule = `/${EffectString.repeat("a", 300)}/**`;
+  const text = policyRefusalText(rule, "root");
+  assert.ok(
+    EffectString.includes(text, EffectString.slice(rule, 0, POLICY_RULE_CHARS)),
+    "the rule is named",
+  );
+  assert.ok(!EffectString.includes(text, rule), "the rule is bounded (D19)");
+  // A cut entry is marked, so the text never names a prefix as if it were the root.
+  assert.ok(EffectString.includes(text, "…; ask for a narrower task."), "the cut is marked");
+  // The fixed instruction is the same length whatever the rule is.
+  assert.ok(
+    text.length <=
+      "The path policy refuses ".length + POLICY_RULE_CHARS + "…; ask for a narrower task.".length,
+  );
+  for (const cause of ["traversal", "unresolved"] as const) {
+    const reason = policyRefusalText(rule, cause);
+    assert.ok(EffectString.endsWith(reason, "ask for a narrower task."), cause);
+    assert.ok(!EffectString.includes(reason, "aaaa"), `${cause} names no rule`);
+  }
 });

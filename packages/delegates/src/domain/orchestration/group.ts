@@ -17,6 +17,8 @@ import type { Execution } from "../failure.ts";
 import { available } from "./admission.ts";
 import type { HostDefaults } from "./launch.ts";
 import { reviewRecord, reviewRow } from "./review.ts";
+import { encodeGroupAccessPolicy } from "./group-policy.ts";
+import type { ResolvedPolicy } from "../../transport/contract.ts";
 
 /**
  * A group as a collection of independent children. It holds no process and no
@@ -61,6 +63,8 @@ export class GroupCoordinator extends Context.Service<
   static layer(options: {
     /** The host model a member inherits when its definition names none. */
     readonly host: () => HostDefaults;
+    /** The access policy a new group records for its members (D25). */
+    readonly policy: ResolvedPolicy;
   }): Layer.Layer<
     GroupCoordinator,
     never,
@@ -74,10 +78,13 @@ export class GroupCoordinator extends Context.Service<
         const admission = yield* AdmissionService;
         const now = yield* ClockService;
 
-        /** The group and run row a group writes, together: one status, read by two tables. */
-        const persist = Effect.fnUntraced(function* (group: GroupRow, execution?: Execution) {
-          yield* plane.upsertGroup(group);
-          yield* plane.upsertRun({
+        /** The group, its run row and its opening access policy, together: one status, read by two tables. */
+        const persist = Effect.fnUntraced(function* (
+          group: GroupRow,
+          execution?: Execution,
+          accessPolicy?: ResolvedPolicy,
+        ) {
+          const run: RunRow = {
             runId: group.runId,
             lane: group.lane,
             definition: group.mode,
@@ -91,8 +98,23 @@ export class GroupCoordinator extends Context.Service<
             ...(group.status === "open" ? {} : { terminalAt: group.terminalAt ?? now() }),
             ...(group.answer === undefined ? {} : { answer: group.answer }),
             ...(group.diagnostic === undefined ? {} : { diagnostic: group.diagnostic }),
-          });
-        }, Effect.orDie);
+          };
+          yield* plane
+            .transaction((tx) =>
+              Effect.gen(function* () {
+                yield* tx.upsertGroup(group);
+                yield* tx.upsertRun(run);
+                if (accessPolicy !== undefined) {
+                  yield* tx.upsertPlan(
+                    group.runId,
+                    encodeGroupAccessPolicy(accessPolicy),
+                    group.openedAt,
+                  );
+                }
+              }),
+            )
+            .pipe(Effect.orDie);
+        });
 
         /**
          * The room a lane has now. A full lane's refusal names why and when to
@@ -280,7 +302,7 @@ export class GroupCoordinator extends Context.Service<
             status: "open",
             openedAt: now(),
           };
-          yield* persist(group, input.execution);
+          yield* persist(group, input.execution, options.policy);
           for (const [index, member] of input.members.entries()) {
             yield* plane
               .upsertGroupMember({

@@ -29,6 +29,7 @@ import { TestClock } from "effect/testing";
 import { ControlPlane } from "./control/plane.ts";
 import { Children } from "./runtime/children.ts";
 import { RunRouter } from "./runtime/router.ts";
+import { readDelegatesConfig } from "./runtime/config.ts";
 
 const counted = countingLayer;
 
@@ -157,6 +158,34 @@ const models = () => new HostModelAdapter(stubHostSource());
 /** A temp identity whose session id differs, so a swap moves the store. */
 const nextIdentity = (sessionId: string): Effect.Effect<SessionIdentity> =>
   Effect.map(Effect.promise(identityFor), (identity) => ({ ...identity, sessionId }));
+
+it.effect("the supervisor resolves the configured policy once", () =>
+  Effect.gen(function* () {
+    const identity = yield* nextIdentity("s-policy-once");
+    const base = readDelegatesConfig(identity.agentDir);
+    let denyReads = 0;
+    const config = {
+      ...base,
+      policy: {
+        ...base.policy,
+        paths: {
+          get deny() {
+            denyReads += 1;
+            return base.policy.paths.deny;
+          },
+          allow: base.policy.paths.allow,
+        },
+      },
+    };
+
+    const supervisor = yield* Effect.promise(() => openSupervisorRuntime({ identity, config }));
+    try {
+      assert.strictEqual(denyReads, 1);
+    } finally {
+      yield* Effect.promise(() => supervisor.close());
+    }
+  }),
+);
 
 it.effect(
   "two awaiters of the same close share one settled result when close is called twice",

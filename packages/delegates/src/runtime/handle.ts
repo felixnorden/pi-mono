@@ -1,5 +1,7 @@
 import { Context as EffectContext } from "effect";
 import type { Effect, Layer } from "effect";
+import type * as FileSystem from "effect/FileSystem";
+import type * as Path from "effect/Path";
 import type { ModelSourceService } from "../domain/model-source.ts";
 import type { WorkflowService } from "../domain/orchestration/workflow.ts";
 import type { SkillsCatalogue } from "../domain/skills.ts";
@@ -23,6 +25,10 @@ import type { StorageError, StorageService } from "./storage.ts";
 /** Every service the seam layer provides. */
 export type SessionSeams =
   | StorageService
+  // A delegated tool call canonicalises its path through the platform, so the graph
+  // a tool runs inside carries both services (D11, D30).
+  | FileSystem.FileSystem
+  | Path.Path
   | ClockService
   | TimersService
   | LogSinkService

@@ -8,6 +8,7 @@ import type { Message } from "@earendil-works/pi-ai";
 import { assert, it } from "@effect/vitest";
 import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { makeTempDir } from "../../../test-support/platform.ts";
+import { EMPTY_POLICY } from "../../../test-support/policy-fixture.ts";
 import { rejects, throws } from "../../../test-support/assertions.ts";
 import {
   Array as EffectArray,
@@ -1573,8 +1574,10 @@ const bootstrapFrame = (): BootstrapFrame => ({
     },
     maxTurns: 40,
     prompt: "inspect",
+    policy: EMPTY_POLICY,
   },
   provider: { provider: "demo", model: "demo-model", apiKey: Redacted.make("sk-live-SECRET") },
+  policy: EMPTY_POLICY,
   resumeFrom: 0,
   lastAppliedControl: 0,
 });
