@@ -26,14 +26,7 @@ import type {
   JsonObject,
 } from "@earendil-works/pi-ai";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
-import {
-  Effect,
-  Layer,
-  Option,
-  Schema,
-  Record as EffectRecord,
-  String as EffectString,
-} from "effect";
+import { Effect, Layer, Option, Schema, Record as Rec, String as Str } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import { trackerApiDouble, trackerCtxDouble } from "../test-support/doubles.ts";
@@ -48,7 +41,7 @@ import {
 import tracker from "./index.ts";
 import { SettleDecider, type SettleDecision } from "./compaction/settle.ts";
 import type { TrackerToolDetails, TrackerToolParams } from "./presentation/tool-metadata.ts";
-import { Array as EffectArray } from "effect";
+import { Array as Arr } from "effect";
 
 /**
  * The variable `getAgentDir()` reads. Pi 1.0.2 does not re-export the
@@ -130,7 +123,7 @@ const choiceResult = (
   confidence = 1,
 ): ClassifierResult => {
   const answers: Record<string, ClassifierChoiceAnswer> = {};
-  for (const key of EffectRecord.keys(context.questions)) {
+  for (const key of Rec.keys(context.questions)) {
     answers[key] = {
       type: "choice",
       choice: needsMass >= 0.5 ? NEEDS_CONTEXT_LABEL : NEEDS_NONE_LABEL,
@@ -368,8 +361,8 @@ const identityTheme = themeDouble();
 
 /** Render a tool call through the registered `renderCall`. */
 const renderCallText = (harness: Harness, args: unknown): string =>
-  EffectString.replace(
-    EffectArray.join(
+  Str.replace(
+    Arr.join(
       harness.tool.renderCall!(args as never, identityTheme, harness.ctx as never).render(400),
       "\n",
     ),
@@ -383,8 +376,8 @@ const renderList = (
   result: AgentToolResult<TrackerToolDetails>,
   expanded: boolean,
 ): string =>
-  EffectString.replace(
-    EffectArray.join(
+  Str.replace(
+    Arr.join(
       harness.tool.renderResult!(
         result,
         { expanded, isPartial: false },
@@ -405,7 +398,7 @@ const renderList = (
 const captureConsole = async (body: () => Promise<unknown>): Promise<string[]> => {
   const lines: string[] = [];
   const record = (...args: unknown[]) => {
-    lines.push(EffectArray.join(EffectArray.map(args, String), " "));
+    lines.push(Arr.join(Arr.map(args, String), " "));
   };
   vi.spyOn(console, "log").mockImplementation(record);
   vi.spyOn(console, "error").mockImplementation(record);
@@ -584,7 +577,7 @@ describe("tracker tool bridge", () => {
     overlay.handleInput("m");
     await harness.settled();
 
-    expect(EffectArray.join(overlay.render(120), "\n")).toContain("outside the active group");
+    expect(Arr.join(overlay.render(120), "\n")).toContain("outside the active group");
   });
 
   it("prints bare item ids in the list rows, the ready line and the next line", async () => {
@@ -646,7 +639,7 @@ describe("tracker tool bridge", () => {
 
   it("shows the full description in the expanded list view", async () => {
     const harness = await makeHarness();
-    const description = EffectString.trim(EffectString.repeat("detail ", 30));
+    const description = Str.trim(Str.repeat("detail ", 30));
     await run(harness, { action: "create_list", name: "Work" });
     await run(harness, {
       action: "add_items",
@@ -940,8 +933,8 @@ describe("tracker tool bridge", () => {
 
     // "write plan" is the dependency, so it is listed before "ship" even
     // though "ship" was created first.
-    expect(Option.getOrThrow(EffectString.indexOf(text, "write plan"))).toBeLessThan(
-      Option.getOrThrow(EffectString.indexOf(text, "ship")),
+    expect(Option.getOrThrow(Str.indexOf(text, "write plan"))).toBeLessThan(
+      Option.getOrThrow(Str.indexOf(text, "ship")),
     );
     expect(text).toContain("#2: write plan");
   });
@@ -1360,8 +1353,8 @@ describe("tracker smart-compaction bridge", () => {
           questions = context.questions;
           const answers: Record<string, ClassifierChoiceAnswer> = {};
           // Work:2 (dependent) says no; Work:3 (independent) says yes.
-          for (const key of EffectRecord.keys(context.questions)) {
-            const needsMass = EffectString.includes(key, "Work_3") ? 0.9 : 0.1;
+          for (const key of Rec.keys(context.questions)) {
+            const needsMass = Str.includes(key, "Work_3") ? 0.9 : 0.1;
             answers[key] = {
               type: "choice",
               choice: needsMass >= 0.5 ? NEEDS_CONTEXT_LABEL : NEEDS_NONE_LABEL,
@@ -1396,7 +1389,7 @@ describe("tracker smart-compaction bridge", () => {
 
     await harness.settle();
 
-    expect(EffectRecord.keys(questions).length).toBe(2);
+    expect(Rec.keys(questions).length).toBe(2);
     expect(harness.compacts).toHaveLength(0);
   });
 
@@ -1569,16 +1562,16 @@ describe("tracker smart-compaction bridge", () => {
     });
 
     const result = await run(harness, { action: "update_items", item_id: "Work:1", done: true });
-    const appendsBefore = EffectArray.filter(
+    const appendsBefore = Arr.filter(
       harness.appendTypes,
       (type) => type === "tracker/state",
     ).length;
 
     await harness.settle();
 
-    expect(
-      EffectArray.filter(harness.appendTypes, (type) => type === "tracker/state"),
-    ).toHaveLength(appendsBefore);
+    expect(Arr.filter(harness.appendTypes, (type) => type === "tracker/state")).toHaveLength(
+      appendsBefore,
+    );
     expect(textOf(result)).toBe("Updated 1 item: #1 (completed)");
   });
 

@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Array as EffectArray, Record as EffectRecord, String as EffectString } from "effect";
+import { Array as Arr, Record as Rec, String as Str } from "effect";
 import { jsonText, PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { pendingCompletionArbitrary } from "../../test-support/generators.ts";
 import { digestOf } from "../../test-support/doubles.ts";
@@ -43,7 +43,7 @@ const subject: Subject = {
 
 it("buildDigests carries only the candidates, the completed batch, and the survival instruction", () => {
   const digest = buildDigests([dependent], noFacts, subject);
-  assert.deepStrictEqual(EffectRecord.keys(digest).sort(), [
+  assert.deepStrictEqual(Rec.keys(digest).sort(), [
     "candidates",
     "chunk",
     "completed",
@@ -84,17 +84,14 @@ it("buildDigests carries the completed batch once as prior work", () => {
 // ---------------------------------------------------------------------------
 
 it("buildDigests carries a long description as its first paragraph with a named cut", () => {
-  const first = EffectString.repeat("a", DESCRIPTION_LIMIT + 50);
+  const first = Str.repeat("a", DESCRIPTION_LIMIT + 50);
   const candidate: CompactionCandidate = {
     ...readyQueue,
     description: `${first}\n\nsecond paragraph`,
   };
   const digest = digestOf([candidate], noFacts, subject);
   const description = digest.candidates[0]!.description!;
-  assert.strictEqual(
-    description,
-    `${EffectString.repeat("a", DESCRIPTION_LIMIT)}… [50 more characters]`,
-  );
+  assert.strictEqual(description, `${Str.repeat("a", DESCRIPTION_LIMIT)}… [50 more characters]`);
   assert.notInclude(description, "second paragraph");
 });
 
@@ -110,11 +107,11 @@ it("buildDigests caps references at eight and products at four with a marker", (
     path: `src/f${index}.ts`,
   }));
   const produces = Array.from({ length: 6 }, (_value, index) => ({ path: `src/p${index}.ts` }));
-  const references: ResolvedReference[] = EffectArray.map(refs, (reference) => ({
+  const references: ResolvedReference[] = Arr.map(refs, (reference) => ({
     reference,
     state: "readable",
   }));
-  const products: ResolvedProduct[] = EffectArray.map(produces, (product) => ({
+  const products: ResolvedProduct[] = Arr.map(produces, (product) => ({
     product,
     state: "exists",
   }));
@@ -150,7 +147,7 @@ it("buildDigests carries the survival instruction and no transcript text", () =>
 it("compactQuestions keys each question by its candidate reference and index", () => {
   const questions = compactQuestions([dependent, readyQueue], subject);
   assert.deepStrictEqual(
-    EffectArray.map(questions, (entry) => entry.key),
+    Arr.map(questions, (entry) => entry.key),
     [questionKey("Work:2", 0), questionKey("Work:3", 1)],
   );
   assert.strictEqual(questions[0]!.key, `${QUESTION_KEY_PREFIX}.Work_2.0`);
@@ -164,7 +161,7 @@ it("compactQuestions asks one two-label choice question per candidate", () => {
     if (question.type !== "choice") continue;
     assert.isAtLeast(question.instructions.length, 1);
     assert.deepStrictEqual(
-      EffectRecord.keys(question.criteria).sort(),
+      Rec.keys(question.criteria).sort(),
       [NEEDS_CONTEXT_LABEL, NEEDS_NONE_LABEL].sort(),
     );
     assert.isAtLeast(question.criteria[NEEDS_CONTEXT_LABEL]!.length, 1);
@@ -197,7 +194,7 @@ const candidatesOfPending = (pending: {
     readonly items: readonly { readonly id: number; readonly title: string }[];
   };
 }): readonly CompactionCandidate[] =>
-  EffectArray.map(pending.list.items, (item) => ({
+  Arr.map(pending.list.items, (item) => ({
     class: "ready-queue",
     listName: pending.list.name,
     id: item.id,
@@ -217,7 +214,7 @@ const subjectOfPending = (pending: {
   return {
     chunk: {
       name: pending.list.name,
-      members: EffectArray.map(candidates, refOf),
+      members: Arr.map(candidates, refOf),
       remaining: candidates.length,
       ordinal: 1,
     },
@@ -242,7 +239,7 @@ it.prop(
   "question keys are unique within one candidate list",
   { pending: pendingCompletionArbitrary },
   ({ pending }) => {
-    const keys = EffectArray.map(
+    const keys = Arr.map(
       compactQuestions(candidatesOfPending(pending), subjectOfPending(pending)),
       (entry) => entry.key,
     );
@@ -270,13 +267,13 @@ it("there is one two-label question per judged member and none for done members"
   const questions = compactQuestions([dependent, readyQueue], subject);
   assert.strictEqual(questions.length, 2);
   assert.deepStrictEqual(
-    EffectArray.map(questions, (question) => question.key),
+    Arr.map(questions, (question) => question.key),
     [questionKey("Work:2", 0), questionKey("Work:3", 1)],
   );
   for (const question of questions) {
     assert.strictEqual(question.question.type, "choice");
     assert.deepStrictEqual(
-      EffectRecord.keys(question.question.criteria as Readonly<Record<string, string>>).sort(),
+      Rec.keys(question.question.criteria as Readonly<Record<string, string>>).sort(),
       [NEEDS_CONTEXT_LABEL, NEEDS_NONE_LABEL].sort(),
     );
   }
@@ -297,7 +294,7 @@ it("relationship is chunk-relative", () => {
 
 it("the digest is descriptive and carries no threshold, band or magnitude", () => {
   const digest = buildDigests([dependent], noFacts, subject);
-  const keys = EffectRecord.keys(digest).sort();
+  const keys = Rec.keys(digest).sort();
   assert.deepStrictEqual(keys, ["candidates", "chunk", "completed", "marker", "survival"]);
   const serialized = jsonText(digest);
   for (const word of ["threshold", "band", "percent", "floor", "magnitude"]) {
@@ -317,7 +314,7 @@ it("the chunk digest keeps the caps", () => {
     [many],
     [
       {
-        references: EffectArray.map(many.refs ?? [], (reference) => ({
+        references: Arr.map(many.refs ?? [], (reference) => ({
           reference,
           state: "readable" as const,
         })),

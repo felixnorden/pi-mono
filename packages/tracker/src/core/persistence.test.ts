@@ -2,10 +2,10 @@
 import { assert, layer } from "@effect/vitest";
 import { Effect, Option, Result, Schema } from "effect";
 import { TodoItem, TodoList, TrackerState, emptyState, encodeState } from "./domain.ts";
-import { TrackerPersistence } from "./persistence.ts";
+import { TrackerPersistence, TrackerPersistenceLayer } from "./persistence.ts";
 
 /**
- * The suite shares one `TrackerPersistence.layer`, whose `append` callback
+ * The suite shares one `TrackerPersistenceLayer`, whose `append` callback
  * writes into this module-level capture. Every test resets the capture first.
  */
 const capture: { latest: unknown; snapshots: unknown[] } = { latest: undefined, snapshots: [] };
@@ -18,7 +18,7 @@ const resetCapture = () => {
 };
 
 layer(
-  TrackerPersistence.layer((encoded) => {
+  TrackerPersistenceLayer((encoded) => {
     capture.latest = encoded;
     capture.snapshots.push(encoded);
   }),

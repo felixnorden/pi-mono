@@ -1,5 +1,5 @@
 import type { JsonObject } from "@earendil-works/pi-ai";
-import { Array as EffectArray, Option, Record as EffectRecord } from "effect";
+import { Array as Arr, Option, Record as Rec } from "effect";
 import { type BoundaryKind, judgedChunkOf } from "../src/compaction/boundary.ts";
 import {
   type CompactionCandidate,
@@ -137,7 +137,7 @@ export interface CompletionEvent {
 }
 
 const asRecord = (value: unknown): Record<string, unknown> =>
-  typeof value === "object" && value !== null && !EffectArray.isArray(value)
+  typeof value === "object" && value !== null && !Arr.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
 
@@ -156,9 +156,9 @@ export const candidateViews = (
   candidates: readonly CompactionCandidate[] = [],
 ): readonly EventCandidate[] => {
   const raw = digest.candidates;
-  if (!EffectArray.isArray(raw)) return [];
+  if (!Arr.isArray(raw)) return [];
   const chunk = chunkView(digest);
-  return EffectArray.map(raw, (entry, index) => {
+  return Arr.map(raw, (entry, index) => {
     const record = asRecord(entry);
     const candidate = candidates[index];
     // The stored description is the item's full text; the digest's cut is a
@@ -184,11 +184,9 @@ export const candidateViews = (
 /** The digest's chunk identity, when it carried one. */
 export const chunkView = (digest: JsonObject): EventChunk | undefined => {
   const raw = digest.chunk;
-  if (typeof raw !== "object" || raw === null || EffectArray.isArray(raw)) return undefined;
+  if (typeof raw !== "object" || raw === null || Arr.isArray(raw)) return undefined;
   const record = raw as Record<string, unknown>;
-  const members = EffectArray.isArray(record.members)
-    ? EffectArray.map(record.members, String)
-    : [];
+  const members = Arr.isArray(record.members) ? Arr.map(record.members, String) : [];
   const remaining = typeof record.remaining === "number" ? record.remaining : members.length;
   const ordinal = typeof record.ordinal === "number" ? record.ordinal : 1;
   return { name: stringField(record, "name"), members, remaining, ordinal };
@@ -198,12 +196,12 @@ export const questionViews = (
   candidates: readonly CompactionCandidate[],
   subject: Subject,
 ): readonly EventQuestion[] =>
-  EffectArray.map(compactQuestions(candidates, subject), ({ key, question }) => ({
+  Arr.map(compactQuestions(candidates, subject), ({ key, question }) => ({
     key,
     instructions: question.instructions,
-    criteria: EffectRecord.fromEntries(
-      EffectArray.map(
-        EffectRecord.toEntries(question.criteria as Readonly<Record<string, string>>),
+    criteria: Rec.fromEntries(
+      Arr.map(
+        Rec.toEntries(question.criteria as Readonly<Record<string, string>>),
         ([label, description]) => [label, String(description)] as const,
       ),
     ),
@@ -262,10 +260,7 @@ export const deriveEvents = (
     const completedItemIds = completedInActiveList(previous.state, current.state);
     if (completedItemIds.length === 0) continue;
     const list = Option.getOrUndefined(
-      EffectArray.findFirst(
-        current.state.lists,
-        (entry) => entry.id === current.state.activeListId,
-      ),
+      Arr.findFirst(current.state.lists, (entry) => entry.id === current.state.activeListId),
     );
     if (list === undefined) continue;
 
@@ -308,7 +303,7 @@ export const deriveEvents = (
       at: current.at,
       listId: list.id,
       listName: list.name,
-      items: EffectArray.map(list.items, (item) => ({
+      items: Arr.map(list.items, (item) => ({
         id: item.id,
         text: item.title,
         ...(item.description.length === 0 ? {} : { description: item.description }),
@@ -319,10 +314,8 @@ export const deriveEvents = (
         ...(item.groups.length === 0 ? {} : { groups: [...item.groups] }),
       })),
       completedItemIds,
-      completed: EffectArray.flatMap(completedItemIds, (id) => {
-        const item = Option.getOrUndefined(
-          EffectArray.findFirst(list.items, (entry) => entry.id === id),
-        );
+      completed: Arr.flatMap(completedItemIds, (id) => {
+        const item = Option.getOrUndefined(Arr.findFirst(list.items, (entry) => entry.id === id));
         return item === undefined
           ? []
           : [
@@ -340,14 +333,13 @@ export const deriveEvents = (
       questions: questionViews(judgedCandidates, digestSubject),
       frontier: judgedCandidates.length,
       itemCount: list.items.length,
-      openCount: EffectArray.filter(list.items, (item) => !item.done).length,
-      doneCount: EffectArray.filter(list.items, (item) => item.done).length,
-      declaredDeps: EffectArray.filter(list.items, (item) => !item.done && item.deps.length > 0)
-        .length,
+      openCount: Arr.filter(list.items, (item) => !item.done).length,
+      doneCount: Arr.filter(list.items, (item) => item.done).length,
+      declaredDeps: Arr.filter(list.items, (item) => !item.done && item.deps.length > 0).length,
       markerId: list.markerId ?? null,
       strict: list.strict,
       ...(view.marker === null ? {} : { marker: view.marker.ref }),
-      justCompleted: EffectArray.map(completedItemIds, (id) => formatItemRef(list.name, id)),
+      justCompleted: Arr.map(completedItemIds, (id) => formatItemRef(list.name, id)),
       ...Option.match(subject, {
         onNone: () => ({}),
         onSome: (picked) => ({ chunk: picked.chunk }),

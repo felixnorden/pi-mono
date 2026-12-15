@@ -4,7 +4,7 @@
 /* oxlint-disable effecttsgo/new-promise -- these doubles hold a Promise-shaped host API, so the promise is the double's contract */
 /* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it } from "@effect/vitest";
-import { Effect, Fiber, Option, Record as EffectRecord } from "effect";
+import { Effect, Fiber, Option, Record as Rec } from "effect";
 import { TestClock } from "effect/testing";
 import type {
   ClassifierApi,
@@ -21,6 +21,7 @@ import {
   NEEDS_CONTEXT_LABEL,
   NEEDS_NONE_LABEL,
   ClassifierGateway,
+  ClassifierGatewayLayer,
   classifyVerdict,
   resolveClassifier,
   type ClassifierIdentity,
@@ -107,7 +108,7 @@ const input = (
 });
 
 const withGateway = <A, E>(program: Effect.Effect<A, E, ClassifierGateway>): Effect.Effect<A, E> =>
-  program.pipe(Effect.provide(ClassifierGateway.layer));
+  program.pipe(Effect.provide(ClassifierGatewayLayer));
 
 // ---------------------------------------------------------------------------
 // resolveClassifier
@@ -429,7 +430,7 @@ it.effect("gateway sends exactly one choice question with the digest as the clas
       assert.deepStrictEqual(result, { kind: "compact" });
       assert.deepStrictEqual(captured.state, DIGEST);
       const questions = captured.questions ?? {};
-      const keys = EffectRecord.keys(questions);
+      const keys = Rec.keys(questions);
       assert.strictEqual(keys.length, 1);
       assert.strictEqual(keys[0], QUESTION_KEY);
       const asked = questions[QUESTION_KEY];

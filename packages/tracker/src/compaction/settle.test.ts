@@ -3,14 +3,14 @@
 // runs its effects inside it, so providing there is the pattern the rule allows.
 /* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it } from "@effect/vitest";
-import { Array as EffectArray, Effect, Layer, Record as EffectRecord } from "effect";
+import { Array as Arr, Effect, Layer, Record as Rec } from "effect";
 import type { ClassifierApi, ClassifierModel, ClassifierResult } from "@earendil-works/pi-ai";
 import { NEEDS_CONTEXT_LABEL, NEEDS_NONE_LABEL } from "./classifier.ts";
-import { ClassifierGateway, type ClassifierRegistry } from "./classifier.ts";
+import { ClassifierGatewayLayer, type ClassifierRegistry } from "./classifier.ts";
 import type { CompactionCandidate } from "./candidate.ts";
-import { CompletionObserver } from "./completion.ts";
+import { CompletionObserver, CompletionObserverLayer } from "./completion.ts";
 import { FootprintRecorder, type ToolEvent } from "./footprint.ts";
-import { Nudger } from "./nudge.ts";
+import { NudgerLayer } from "./nudge.ts";
 import {
   containsSymbol,
   emptyFootprint,
@@ -19,7 +19,7 @@ import {
   type FileProbe,
 } from "./observations.ts";
 import { acceptedRoute, buildRuleInput, resolveCandidates } from "./rules.ts";
-import { SettleDecider, type SettleDecision } from "./settle.ts";
+import { SettleDecider, SettleDeciderLayer, type SettleDecision } from "./settle.ts";
 import { SmartCompactionSettingsService, defaultSmartCompactionSettings } from "./settings.ts";
 import type { SmartCompactionSettings } from "./settings.ts";
 import type { ContextUsageReading } from "./thresholds.ts";
@@ -41,8 +41,8 @@ const model: ClassifierModel<ClassifierApi> = {
 const probeOf = (files: Readonly<Record<string, string>>): FileProbe => ({
   read: (path) => files[path],
   findSymbol: (symbol) =>
-    EffectArray.map(
-      EffectArray.filter(EffectRecord.toEntries(files), ([, text]) => containsSymbol(text, symbol)),
+    Arr.map(
+      Arr.filter(Rec.toEntries(files), ([, text]) => containsSymbol(text, symbol)),
       ([path]) => path,
     ),
 });
@@ -62,7 +62,7 @@ const registrySpy = (needsMass: number): RegistrySpy => {
       classify: async (_model, context) => {
         calls += 1;
         const answers: ClassifierResult["answers"] = {};
-        for (const key of EffectRecord.keys(context.questions)) {
+        for (const key of Rec.keys(context.questions)) {
           answers[key] = {
             type: "choice",
             choice: needsMass >= 0.5 ? NEEDS_CONTEXT_LABEL : NEEDS_NONE_LABEL,
@@ -83,7 +83,7 @@ const registrySpy = (needsMass: number): RegistrySpy => {
   };
 };
 
-const settingsLayer = (
+const SmartCompactionSettingsTestLayer = (
   overrides: Partial<ReturnType<typeof defaultSmartCompactionSettings>> = {},
 ): Layer.Layer<SmartCompactionSettingsService> =>
   Layer.succeed(
@@ -94,7 +94,7 @@ const settingsLayer = (
     }),
   );
 
-const footprintLayer = (
+const FootprintRecorderTestLayer = (
   footprint: BatchFootprint,
   options: { readonly emptySnapshot?: boolean } = {},
 ): Layer.Layer<FootprintRecorder> =>
@@ -197,17 +197,17 @@ const decide = (input: {
     });
   }).pipe(
     Effect.provide(
-      SettleDecider.layer(input.probe).pipe(
+      SettleDeciderLayer(input.probe).pipe(
         Layer.provideMerge(
           Layer.mergeAll(
-            CompletionObserver.layer,
-            ClassifierGateway.layer,
-            Nudger.layer,
-            footprintLayer(
+            CompletionObserverLayer,
+            ClassifierGatewayLayer,
+            NudgerLayer,
+            FootprintRecorderTestLayer(
               input.footprint,
               input.emptySnapshot === true ? { emptySnapshot: true } : {},
             ),
-            settingsLayer(input.settings ?? {}),
+            SmartCompactionSettingsTestLayer(input.settings ?? {}),
           ),
         ),
       ),
@@ -354,7 +354,7 @@ const stateOfList = (list: TodoList, doneIds: readonly number[]): TrackerState =
         id: list.id,
         name: list.name,
         nextItemId: list.nextItemId,
-        items: EffectArray.map(list.items, (entry) =>
+        items: Arr.map(list.items, (entry) =>
           withDone(entry, doneIds.includes(entry.id) || entry.done),
         ),
       }),
@@ -677,14 +677,14 @@ it.effect("a disabled setting keeps the context without a classifier call", () =
       return yield* decider.decide({ registry: spy.registry, outcome: "completed" });
     }).pipe(
       Effect.provide(
-        SettleDecider.layer(probeOf({})).pipe(
+        SettleDeciderLayer(probeOf({})).pipe(
           Layer.provideMerge(
             Layer.mergeAll(
-              CompletionObserver.layer,
-              ClassifierGateway.layer,
-              Nudger.layer,
-              footprintLayer(emptyFootprint()),
-              settingsLayer({ enabled: false }),
+              CompletionObserverLayer,
+              ClassifierGatewayLayer,
+              NudgerLayer,
+              FootprintRecorderTestLayer(emptyFootprint()),
+              SmartCompactionSettingsTestLayer({ enabled: false }),
             ),
           ),
         ),
@@ -732,7 +732,7 @@ it.effect("a decision sends one classifier call over the next chunk", () =>
         calls += 1;
         contexts.push(context as never);
         const answers: ClassifierResult["answers"] = {};
-        for (const key of EffectRecord.keys(context.questions)) {
+        for (const key of Rec.keys(context.questions)) {
           answers[key] = {
             type: "choice",
             choice: NEEDS_CONTEXT_LABEL,
@@ -779,7 +779,7 @@ it.effect("a decision sends one classifier call over the next chunk", () =>
     assert.deepStrictEqual(digest.chunk.members, ["Work:2", "Work:3"]);
     assert.strictEqual(digest.chunk.remaining, 2);
     assert.strictEqual(digest.marker, "Work:2");
-    assert.deepStrictEqual(EffectRecord.keys(contexts[0]!.questions), [
+    assert.deepStrictEqual(Rec.keys(contexts[0]!.questions), [
       "needsCompletedContext.Work_2.0",
       "needsCompletedContext.Work_3.1",
     ]);

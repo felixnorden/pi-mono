@@ -24,7 +24,7 @@ import {
   readiness,
   resolveRef,
 } from "./deps.ts";
-import { Array as EffectArray, Option } from "effect";
+import { Array as Arr, Option } from "effect";
 
 /**
  * A list whose items have ids 1..n in order, the given dependency sets, and
@@ -40,7 +40,7 @@ const listWith = (
     id: 1,
     name,
     nextItemId: deps.length + 1,
-    items: EffectArray.map(deps, (itemDeps, index) =>
+    items: Arr.map(deps, (itemDeps, index) =>
       TodoItem.make({
         id: index + 1,
         title: `item ${index + 1}`,
@@ -158,7 +158,7 @@ it("cyclePath ignores a dependency naming another list", () => {
 
 /** The dependency refs of one item whose target is absent or not done. */
 const openDeps = (list: TodoList, index: number): readonly string[] =>
-  EffectArray.filter(list.items[index]?.deps ?? [], (ref) => {
+  Arr.filter(list.items[index]?.deps ?? [], (ref) => {
     const target = resolveRef(list, ref);
     return target === undefined || !(list.items[target]?.done ?? false);
   });
@@ -204,7 +204,7 @@ it.prop(
   ({ list }) => {
     const entries = readiness(list);
     const expected = Option.getOrElse(
-      EffectArray.findFirstIndex(list.items, (_, index) => entries[index]!.ready),
+      Arr.findFirstIndex(list.items, (_, index) => entries[index]!.ready),
       () => -1,
     );
     assert.strictEqual(firstReadyIndex(list), expected === -1 ? undefined : expected);
@@ -249,7 +249,7 @@ it("dependentsOf lists the items that depend on a given item", () => {
 
 /** The ids of the given items, so an order is easy to assert. */
 const idsOf = (items: readonly { readonly id?: number }[]): number[] =>
-  EffectArray.map(items, (item) => item.id ?? 0);
+  Arr.map(items, (item) => item.id ?? 0);
 
 it.prop(
   "orderedItems is a permutation of the stored items that places every dependency first",
@@ -259,7 +259,7 @@ it.prop(
     const compare = (a: number, b: number): number => a - b;
     // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the comparator is a domain ranking, not an `Order`
     assert.deepStrictEqual(idsOf(ordered).toSorted(compare), idsOf(list.items).toSorted(compare));
-    const position = new Map(EffectArray.map(ordered, (item, index) => [item.id, index]));
+    const position = new Map(Arr.map(ordered, (item, index) => [item.id, index]));
     for (const item of ordered) {
       for (const ref of item.deps ?? []) {
         const dependency = parseItemRef(ref);
@@ -316,7 +316,7 @@ const listWithGroups = (
     id: 1,
     name: "Work",
     nextItemId: deps.length + 1,
-    items: EffectArray.map(deps, (itemDeps, index) =>
+    items: Arr.map(deps, (itemDeps, index) =>
       TodoItem.make({
         id: index + 1,
         title: `item ${index + 1}`,

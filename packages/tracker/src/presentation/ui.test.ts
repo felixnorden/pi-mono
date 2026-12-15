@@ -2,8 +2,8 @@
 import { assert, it, vi } from "@effect/vitest";
 import { jsonText, themeDouble } from "@ftrdotdev/pi-test-kit";
 import { visibleWidth } from "@earendil-works/pi-tui";
-import { VimRouter } from "@ftrdotdev/pi-tui";
-import { Array as EffectArray, Effect, Option, String as EffectString } from "effect";
+import { VimRouter, VimRouterLayer } from "@ftrdotdev/pi-tui";
+import { Array as Arr, Effect, Option, String as Str } from "effect";
 import { orderedItems } from "../core/deps.ts";
 import { at } from "../core/at.ts";
 import { TodoItem, TodoList, TrackerState } from "../core/domain.ts";
@@ -49,7 +49,7 @@ const twoListState = (): TrackerState =>
 /** Assert `text` does not contain `needle` (@effect/vitest lacks doesNotMatch). */
 const notContain = (text: string, needle: string): void => {
   assert.equal(
-    EffectString.includes(text, needle),
+    Str.includes(text, needle),
     false,
     `expected text not to contain ${jsonText(needle)}`,
   );
@@ -62,7 +62,7 @@ interface OverlayHarness {
 
 /** Build a real `VimRouter` service gated on `enabled`. */
 const vimRouter = (enabled: boolean): VimRouter["Service"] =>
-  Effect.service(VimRouter).pipe(Effect.provide(VimRouter.layer(() => enabled)), Effect.runSync);
+  Effect.service(VimRouter).pipe(Effect.provide(VimRouterLayer(() => enabled)), Effect.runSync);
 
 /**
  * Build an overlay over a scripted state. `onAction` mirrors the real
@@ -112,17 +112,17 @@ it("overlay renders a multi-line description as separate lines", () => {
   const h = makeOverlay(TrackerState.make({ lists: [list], activeListId: 1, nextListId: 2 }));
   const lines = h.overlay.render(80);
   assert.equal(
-    EffectArray.some(lines, (line) => EffectString.includes(line, "\n")),
+    Arr.some(lines, (line) => Str.includes(line, "\n")),
     false,
   );
-  const text = EffectArray.join(lines, "\n");
+  const text = Arr.join(lines, "\n");
   assert.include(text, "first line");
   assert.include(text, "second line");
 });
 
 it("previews the focused list's items while navigating the lists pane", () => {
   const h = makeOverlay(twoListState());
-  const text = () => EffectArray.join(h.overlay.render(80), "\n");
+  const text = () => Arr.join(h.overlay.render(80), "\n");
 
   // The cursor starts on the active list (Work) and previews its items.
   assert.match(text(), /Items — Work/);
@@ -149,7 +149,7 @@ it("enter commits the focused list as active and opens its items", async () => {
   await vi.waitFor(() => {
     assert.deepStrictEqual(h.actions, [{ type: "setActive", listId: 2 }]);
   });
-  const text = EffectArray.join(h.overlay.render(80), "\n");
+  const text = Arr.join(h.overlay.render(80), "\n");
   assert.match(text, /Items — Home/);
   assert.match(text, /water plants/);
 });
@@ -158,7 +158,7 @@ it("items pane follows the active list in items mode (preview is not a commit)",
   const h = makeOverlay(twoListState());
   h.overlay.handleInput("\x1b[B"); // preview Home
   h.overlay.handleInput("\t"); // switch to items without committing
-  const text = EffectArray.join(h.overlay.render(80), "\n");
+  const text = Arr.join(h.overlay.render(80), "\n");
 
   // No enter was pressed, so the items pane still targets the active list.
   assert.match(text, /Items — Work/);
@@ -171,7 +171,7 @@ it("items pane follows the active list in items mode (preview is not a commit)",
 
 it("hjkl moves the list cursor and switches panes when vim is on", () => {
   const h = makeOverlay(twoListState(), { router: vimRouter(true), enabled: true });
-  const text = () => EffectArray.join(h.overlay.render(80), "\n");
+  const text = () => Arr.join(h.overlay.render(80), "\n");
 
   // j previews the next list; k returns to the previous one.
   h.overlay.handleInput("j");
@@ -188,7 +188,7 @@ it("hjkl moves the list cursor and switches panes when vim is on", () => {
 
 it("hjkl is inert when the vim toggle is off", () => {
   const h = makeOverlay(twoListState(), { router: vimRouter(false), enabled: false });
-  const text = () => EffectArray.join(h.overlay.render(80), "\n");
+  const text = () => Arr.join(h.overlay.render(80), "\n");
 
   h.overlay.handleInput("j");
   assert.match(text(), /Items — Work/);
@@ -198,7 +198,7 @@ it("hjkl is inert when the vim toggle is off", () => {
 
 it("arrow left and right switch panes", () => {
   const h = makeOverlay(twoListState());
-  const text = () => EffectArray.join(h.overlay.render(80), "\n");
+  const text = () => Arr.join(h.overlay.render(80), "\n");
 
   h.overlay.handleInput("\x1b[C"); // right
   assert.match(text(), /\[tab\] lists/);
@@ -208,12 +208,12 @@ it("arrow left and right switch panes", () => {
 
 it("help shows hjkl only when vim is on", () => {
   const off = makeOverlay(twoListState(), { router: vimRouter(false), enabled: false });
-  const offText = EffectArray.join(off.overlay.render(200), "\n");
+  const offText = Arr.join(off.overlay.render(200), "\n");
   assert.match(offText, /\[↑↓←→\] move/);
-  assert.equal(EffectString.includes(offText, "hjkl"), false);
+  assert.equal(Str.includes(offText, "hjkl"), false);
 
   const on = makeOverlay(twoListState(), { router: vimRouter(true), enabled: true });
-  assert.match(EffectArray.join(on.overlay.render(200), "\n"), /\[↑↓←→\/hjkl\] move/);
+  assert.match(Arr.join(on.overlay.render(200), "\n"), /\[↑↓←→\/hjkl\] move/);
 });
 
 // --------------------------------------------------------------------------
@@ -251,7 +251,7 @@ it("overlay recomputes when the cursor moves", () => {
 
   h.overlay.handleInput("\x1b[B"); // listIndex changed → signature changed
   assert.notStrictEqual(h.overlay.render(80), first);
-  assert.match(EffectArray.join(h.overlay.render(80), "\n"), /Items — Home/);
+  assert.match(Arr.join(h.overlay.render(80), "\n"), /Items — Home/);
 });
 
 // --------------------------------------------------------------------------
@@ -274,8 +274,8 @@ it("shows the list's strict mode in the header", () => {
   const strict = makeOverlay(stateWith(listWithDeps([[], []], [], { strict: true })));
   const soft = makeOverlay(stateWith(listWithDeps([[], []])));
 
-  assert.match(EffectArray.join(strict.overlay.render(80), "\n"), /Strict: on/);
-  assert.match(EffectArray.join(soft.overlay.render(80), "\n"), /Strict: off/);
+  assert.match(Arr.join(strict.overlay.render(80), "\n"), /Strict: on/);
+  assert.match(Arr.join(soft.overlay.render(80), "\n"), /Strict: off/);
 });
 
 it("shows an error returned by onAction in its error line", async () => {
@@ -296,7 +296,7 @@ it("shows an error returned by onAction in its error line", async () => {
   overlay.handleInput("m");
 
   await vi.waitFor(() => {
-    assert.match(EffectArray.join(overlay.render(80), "\n"), /outside the active group/);
+    assert.match(Arr.join(overlay.render(80), "\n"), /outside the active group/);
   });
   assert.deepStrictEqual(actions, [{ type: "moveMarker", listId: 1, itemId: "#2" }]);
 });
@@ -306,17 +306,13 @@ it("keeps the cursor positional while the marker is authoritative", () => {
   const list = listWithDeps([[], [], []], [], { markerId: 3 });
   const overlay = makeOverlay(stateWith(list)).overlay;
   overlay.handleInput("\t"); // items pane, cursor stays on item 1
-  const text = EffectArray.join(overlay.render(80), "\n");
+  const text = Arr.join(overlay.render(80), "\n");
 
   const cursorRow = Option.getOrUndefined(
-    EffectArray.findFirst(EffectString.split(text, "\n"), (line) =>
-      EffectString.includes(line, "item 1"),
-    ),
+    Arr.findFirst(Str.split(text, "\n"), (line) => Str.includes(line, "item 1")),
   );
   const markerRow = Option.getOrUndefined(
-    EffectArray.findFirst(EffectString.split(text, "\n"), (line) =>
-      EffectString.includes(line, "item 3"),
-    ),
+    Arr.findFirst(Str.split(text, "\n"), (line) => Str.includes(line, "item 3")),
   );
 
   assert.match(cursorRow ?? "", /→/);
@@ -329,7 +325,7 @@ it("keeps the cursor positional while the marker is authoritative", () => {
 
 it("widget renders the active list's items", () => {
   const lines = renderTrackerWidget(twoListState(), identityTheme, 40);
-  const text = EffectArray.join(lines, "\n");
+  const text = Arr.join(lines, "\n");
   assert.match(text, /Work \(1\/2\)/);
   assert.match(text, /write plan/);
   notContain(text, "water plants");
@@ -345,7 +341,7 @@ it("widget renders nothing when no list is active (bridge hides it)", () => {
 });
 
 it("widget shows a dimmed description line truncated to the width", () => {
-  const description = EffectString.repeat("x", 120);
+  const description = Str.repeat("x", 120);
   const list = TodoList.make({
     id: 1,
     name: "Work",
@@ -354,11 +350,11 @@ it("widget shows a dimmed description line truncated to the width", () => {
   const state = TrackerState.make({ lists: [list], activeListId: 1, nextListId: 2 });
   const width = 40;
   const lines = renderTrackerWidget(state, identityTheme, width);
-  const text = EffectArray.join(lines, "\n");
+  const text = Arr.join(lines, "\n");
   assert.include(text, "long item");
   notContain(text, description);
   const descriptionLine = Option.getOrUndefined(
-    EffectArray.findFirst(lines, (line) => EffectString.includes(line, "x")),
+    Arr.findFirst(lines, (line) => Str.includes(line, "x")),
   );
   assert.isDefined(descriptionLine);
   assert.isAtMost(visibleWidth(descriptionLine!), width);
@@ -375,10 +371,10 @@ it("widget collapses a multi-line description into one line", () => {
   const state = TrackerState.make({ lists: [list], activeListId: 1, nextListId: 2 });
   const lines = renderTrackerWidget(state, identityTheme, 60);
   assert.equal(
-    EffectArray.some(lines, (line) => EffectString.includes(line, "\n")),
+    Arr.some(lines, (line) => Str.includes(line, "\n")),
     false,
   );
-  assert.include(EffectArray.join(lines, "\n"), "first line second line");
+  assert.include(Arr.join(lines, "\n"), "first line second line");
 });
 
 it("widget survives the setWidget bridge wrapper (render/invalidate handed off by reference)", () => {
@@ -391,9 +387,9 @@ it("widget survives the setWidget bridge wrapper (render/invalidate handed off b
   const wrapper = { render: widget.render, invalidate: widget.invalidate };
   // oxlint-enable typescript/unbound-method
   const lines = wrapper.render(40);
-  assert.match(EffectArray.join(lines, "\n"), /Work \(1\/2\)/);
+  assert.match(Arr.join(lines, "\n"), /Work \(1\/2\)/);
   wrapper.invalidate();
-  assert.match(EffectArray.join(wrapper.render(40), "\n"), /Work \(1\/2\)/);
+  assert.match(Arr.join(wrapper.render(40), "\n"), /Work \(1\/2\)/);
   assert.deepStrictEqual(wrapper.render(40), lines);
 });
 
@@ -431,7 +427,7 @@ const listWithDeps = (
     nextItemId: deps.length + 1,
     markerId: options.markerId ?? null,
     strict: options.strict ?? false,
-    items: EffectArray.map(deps, (itemDeps, index) =>
+    items: Arr.map(deps, (itemDeps, index) =>
       TodoItem.make({
         id: index + 1,
         title: `item ${index + 1}`,
@@ -456,10 +452,10 @@ const stateWith = (list: TodoList): TrackerState =>
   TrackerState.make({ lists: [list], activeListId: list.id, nextListId: 2 });
 
 const shownIndexes = (rows: readonly WidgetRow[]): number[] =>
-  EffectArray.flatMap(rows, (row) => (row.kind === "item" ? [row.index] : []));
+  Arr.flatMap(rows, (row) => (row.kind === "item" ? [row.index] : []));
 
 const ellipsisCount = (rows: readonly WidgetRow[]): number =>
-  EffectArray.filter(rows, (row) => row.kind === "ellipsis").length;
+  Arr.filter(rows, (row) => row.kind === "ellipsis").length;
 
 it("planner returns every item with no ellipsis when the list fits", () => {
   const plan = planWidgetItems(listOfCount(3, 1), 12);
@@ -525,13 +521,11 @@ it("planner emits an ellipsis between rendered items only when items are hidden"
 
 it("widget renders a vertical ellipsis and hides collapsed items", () => {
   const list = listOfCount(30, 5);
-  const text = EffectArray.join(renderTrackerWidget(stateWith(list), identityTheme, 60), "\n");
+  const text = Arr.join(renderTrackerWidget(stateWith(list), identityTheme, 60), "\n");
 
   assert.match(text, /⋮/);
   // The rendered item rows stay within the budget instead of printing all 30.
-  const itemLines = EffectArray.filter(EffectString.split(text, "\n"), (line) =>
-    /item \d+/.test(line),
-  );
+  const itemLines = Arr.filter(Str.split(text, "\n"), (line) => /item \d+/.test(line));
   assert.isAtMost(itemLines.length, 12);
 });
 
@@ -541,25 +535,19 @@ it("widget renders a vertical ellipsis and hides collapsed items", () => {
 
 it("marks the current item (first not-done) with a filled circle", () => {
   // Item 1 is done, so item 2 is the current item.
-  const text = EffectArray.join(
-    renderTrackerWidget(stateWith(listOfCount(4, 1)), identityTheme, 40),
-    "\n",
-  );
+  const text = Arr.join(renderTrackerWidget(stateWith(listOfCount(4, 1)), identityTheme, 40), "\n");
 
   assert.match(text, /● item 2/);
   assert.match(text, /○ item 3/);
   assert.match(text, /✓ item 1/);
   // Only the current item carries the filled circle.
-  assert.equal(EffectString.includes(text, "● item 1"), false);
-  assert.equal(EffectString.includes(text, "● item 3"), false);
+  assert.equal(Str.includes(text, "● item 1"), false);
+  assert.equal(Str.includes(text, "● item 3"), false);
 });
 
 it("marks no item as current when every item is done", () => {
-  const text = EffectArray.join(
-    renderTrackerWidget(stateWith(listOfCount(3, 3)), identityTheme, 40),
-    "\n",
-  );
-  assert.equal(EffectString.includes(text, "●"), false);
+  const text = Arr.join(renderTrackerWidget(stateWith(listOfCount(3, 3)), identityTheme, 40), "\n");
+  assert.equal(Str.includes(text, "●"), false);
 });
 
 it("marks the effective marker when it differs from the first ready item", () => {
@@ -576,19 +564,19 @@ it("marks the effective marker when it differs from the first ready item", () =>
     ],
   });
 
-  const text = EffectArray.join(renderTrackerWidget(stateWith(list), identityTheme, 40), "\n");
+  const text = Arr.join(renderTrackerWidget(stateWith(list), identityTheme, 40), "\n");
 
   assert.match(text, /● item 2/);
   assert.match(text, /○ item 1/);
-  assert.equal(EffectString.includes(text, "● item 1"), false);
+  assert.equal(Str.includes(text, "● item 1"), false);
 });
 
 it("distinguishes a set marker from an auto one", () => {
-  const chosen = EffectArray.join(
+  const chosen = Arr.join(
     renderTrackerWidget(stateWith(listWithDeps([[], []], [], { markerId: 2 })), identityTheme, 40),
     "\n",
   );
-  const auto = EffectArray.join(
+  const auto = Arr.join(
     renderTrackerWidget(stateWith(listWithDeps([[], []])), identityTheme, 40),
     "\n",
   );
@@ -609,37 +597,34 @@ const joinedList = (): TodoList =>
   });
 
 it("collects the group's members in a rounded gutter", () => {
-  const text = EffectArray.join(
-    renderTrackerWidget(stateWith(joinedList()), identityTheme, 40),
-    "\n",
-  );
+  const text = Arr.join(renderTrackerWidget(stateWith(joinedList()), identityTheme, 40), "\n");
 
   // One component, so both members carry the same ordinal; the bar sits
   // between the state glyph and the title.
   assert.match(text, /╭1 item 2/);
   assert.match(text, /╰1 item 4/);
   // The widget carries the group in the gutter, not in the `‹n›` tag.
-  assert.equal(EffectString.includes(text, "‹"), false);
+  assert.equal(Str.includes(text, "‹"), false);
 });
 
 it("leaves a row outside the group out of the bar", () => {
   const lines = renderTrackerWidget(stateWith(joinedList()), identityTheme, 40);
-  const outsider = EffectArray.findFirst(lines, (line) => EffectString.includes(line, "item 1"));
+  const outsider = Arr.findFirst(lines, (line) => Str.includes(line, "item 1"));
   const row = Option.getOrThrow(outsider);
 
-  assert.equal(EffectString.includes(row, "╭"), false);
-  assert.equal(EffectString.includes(row, "╰"), false);
-  assert.equal(EffectString.includes(row, "│1"), false);
+  assert.equal(Str.includes(row, "╭"), false);
+  assert.equal(Str.includes(row, "╰"), false);
+  assert.equal(Str.includes(row, "│1"), false);
 });
 
 it("omits the gutter for a list without a group edge", () => {
   // A plain dependency-only list renders exactly as it did before groups.
-  const text = EffectArray.join(
+  const text = Arr.join(
     renderTrackerWidget(stateWith(listWithDeps([[], ["Work:1"]])), identityTheme, 40),
     "\n",
   );
 
-  assert.equal(EffectString.includes(text, "‹"), false);
+  assert.equal(Str.includes(text, "‹"), false);
   // A gutter always puts a digit right after its bar or corner; the box border does not.
   assert.equal(/[╭╰│]\d/.test(text), false);
 });
@@ -647,7 +632,7 @@ it("omits the gutter for a list without a group edge", () => {
 it("the gutter's ordinal agrees with the view's component ordinal", () => {
   const list = joinedList();
   const view = buildView(list);
-  const text = EffectArray.join(renderTrackerWidget(stateWith(list), identityTheme, 40), "\n");
+  const text = Arr.join(renderTrackerWidget(stateWith(list), identityTheme, 40), "\n");
 
   const ordinal = at(view.componentByIndex, 1);
   assert.match(text, new RegExp(`╭${ordinal} item 2`));
@@ -672,7 +657,7 @@ it("keeps the widget window centred on the marker", () => {
 it("marks the first ready item as current, not the first open item", () => {
   // Item 1 is done; item 2 waits for item 3, so item 2 is blocked and item 3
   // is the first ready item.
-  const text = EffectArray.join(
+  const text = Arr.join(
     renderTrackerWidget(stateWith(listWithDeps([[], ["Work:3"], []], [0])), identityTheme, 40),
     "\n",
   );
@@ -683,7 +668,7 @@ it("marks the first ready item as current, not the first open item", () => {
 });
 
 it("renders a blocked item with the blocked glyph", () => {
-  const text = EffectArray.join(
+  const text = Arr.join(
     renderTrackerWidget(stateWith(listWithDeps([[], ["Work:1"]])), identityTheme, 40),
     "\n",
   );
@@ -693,16 +678,14 @@ it("renders a blocked item with the blocked glyph", () => {
 
 it("starts every item text at the same column, whatever the marker", () => {
   // Item 1 is done, item 2 waits for item 4 (blocked), items 3 and 4 are ready.
-  const text = EffectArray.join(
+  const text = Arr.join(
     renderTrackerWidget(stateWith(listWithDeps([[], ["Work:4"], [], []], [0])), identityTheme, 40),
     "\n",
   );
 
-  const lines = EffectArray.filter(EffectString.split(text, "\n"), (line) => /item \d+/.test(line));
-  const columns = EffectArray.map(lines, (line) =>
-    visibleWidth(
-      EffectString.slice(line, 0, Option.getOrThrow(EffectString.indexOf(line, "item"))),
-    ),
+  const lines = Arr.filter(Str.split(text, "\n"), (line) => /item \d+/.test(line));
+  const columns = Arr.map(lines, (line) =>
+    visibleWidth(Str.slice(line, 0, Option.getOrThrow(Str.indexOf(line, "item")))),
   );
 
   // Every marker state is on screen: done, current ready, other ready, blocked.
@@ -718,22 +701,19 @@ it("starts every item text at the same column, whatever the marker", () => {
 
 it("renders items in dependency order, not stored order", () => {
   // Item 1 waits for item 2, so item 2 renders first.
-  const text = EffectArray.join(
+  const text = Arr.join(
     renderTrackerWidget(stateWith(listWithDeps([["Work:2"], []])), identityTheme, 40),
     "\n",
   );
 
   assert.isBelow(
-    Option.getOrThrow(EffectString.indexOf(text, "item 2")),
-    Option.getOrThrow(EffectString.indexOf(text, "item 1")),
+    Option.getOrThrow(Str.indexOf(text, "item 2")),
+    Option.getOrThrow(Str.indexOf(text, "item 1")),
   );
 });
 
 it("a dependency-free list renders exactly as before", () => {
-  const text = EffectArray.join(
-    renderTrackerWidget(stateWith(listOfCount(3, 1)), identityTheme, 40),
-    "\n",
-  );
+  const text = Arr.join(renderTrackerWidget(stateWith(listOfCount(3, 1)), identityTheme, 40), "\n");
 
   assert.match(text, /✓ item 1/);
   assert.match(text, /● item 2/);
@@ -768,7 +748,7 @@ it("planner anchors on the first ready item, not the first open item", () => {
 it("annotates a blocked item in the overlay items pane", () => {
   const h = makeOverlay(stateWith(listWithDeps([[], ["Work:1"]])));
 
-  const text = EffectArray.join(h.overlay.render(80), "\n");
+  const text = Arr.join(h.overlay.render(80), "\n");
 
   assert.match(text, /item 2/);
   assert.match(text, /\(blocked by #1\)/);
@@ -780,7 +760,7 @@ it("annotates a done item whose dependency is open again in the overlay", () => 
   // says what it waits on.
   const h = makeOverlay(stateWith(listWithDeps([[], ["Work:1"]], [1])));
 
-  const text = EffectArray.join(h.overlay.render(80), "\n");
+  const text = Arr.join(h.overlay.render(80), "\n");
 
   assert.match(text, /item 2/);
   assert.match(text, /\(waiting on #1\)/);
@@ -807,10 +787,7 @@ it("paints the selected overlay row with the selection background", () => {
   // The lists pane opens with the first list selected, so its row carries the
   // background and unselected rows do not.
   const lines = overlay.render(80);
-  assert.strictEqual(
-    EffectArray.filter(lines, (line) => EffectString.includes(line, "[selectedBg]")).length,
-    1,
-  );
+  assert.strictEqual(Arr.filter(lines, (line) => Str.includes(line, "[selectedBg]")).length, 1);
 });
 
 /** Overlay with a recording clipboard, so copy tests never touch the OS. */
@@ -835,7 +812,7 @@ it("copies the selected list and reports it (c in the lists pane)", async () => 
   await vi.waitFor(() => {
     assert.deepStrictEqual(copied, ["Work"]);
   });
-  assert.ok(EffectArray.some(overlay.render(80), (line) => EffectString.includes(line, "Copied")));
+  assert.ok(Arr.some(overlay.render(80), (line) => Str.includes(line, "Copied")));
 });
 
 it("copies the selected item reference and text (c in the items pane)", async () => {
@@ -850,12 +827,12 @@ it("copies the selected item reference and text (c in the items pane)", async ()
 
 it("moves the selection on wheel events", () => {
   const h = makeOverlay(twoListState());
-  assert.ok(EffectString.includes(EffectArray.join(h.overlay.render(80), "\n"), "→ ● Work"));
+  assert.ok(Str.includes(Arr.join(h.overlay.render(80), "\n"), "→ ● Work"));
   h.overlay.handleMouse({
     type: "wheel",
     wheelDelta: 1,
   } as Parameters<TrackerOverlayHandle["handleMouse"]>[0]);
-  assert.ok(EffectString.includes(EffectArray.join(h.overlay.render(80), "\n"), "→ Home"));
+  assert.ok(Str.includes(Arr.join(h.overlay.render(80), "\n"), "→ Home"));
 });
 
 // --------------------------------------------------------------------------
@@ -888,7 +865,7 @@ const gutterState = (): TrackerState =>
 
 it("widget collects a group's members in a rounded gutter", () => {
   const lines = renderTrackerWidget(gutterState(), identityTheme, 60);
-  const text = EffectArray.join(lines, "\n");
+  const text = Arr.join(lines, "\n");
 
   assert.match(text, /╭1 design/);
   assert.match(text, /╰1 plan/);
@@ -898,19 +875,17 @@ it("widget collects a group's members in a rounded gutter", () => {
 
 it("widget leaves a row that is not a group member outside the bar", () => {
   const lines = renderTrackerWidget(gutterState(), identityTheme, 60);
-  const spare = Option.getOrThrow(
-    EffectArray.findFirst(lines, (line) => EffectString.includes(line, "spare")),
-  );
+  const spare = Option.getOrThrow(Arr.findFirst(lines, (line) => Str.includes(line, "spare")));
 
-  assert.equal(EffectString.includes(spare, "╭"), false);
-  assert.equal(EffectString.includes(spare, "╰"), false);
-  assert.equal(EffectString.includes(spare, "│1"), false);
+  assert.equal(Str.includes(spare, "╭"), false);
+  assert.equal(Str.includes(spare, "╰"), false);
+  assert.equal(Str.includes(spare, "│1"), false);
 });
 
 it("widget indents a grouped row's description past the gutter", () => {
   const lines = renderTrackerWidget(gutterState(), identityTheme, 60);
   const detail = Option.getOrThrow(
-    EffectArray.findFirst(lines, (line) => EffectString.includes(line, "the longer detail")),
+    Arr.findFirst(lines, (line) => Str.includes(line, "the longer detail")),
   );
 
   // The box border, one pad column, then the row indent and the gutter.
@@ -919,7 +894,7 @@ it("widget indents a grouped row's description past the gutter", () => {
 
 it("overlay collects a group's members in the same gutter", () => {
   const harness = makeOverlay(gutterState());
-  const text = EffectArray.join(harness.overlay.render(80), "\n");
+  const text = Arr.join(harness.overlay.render(80), "\n");
 
   assert.match(text, /╭1 design/);
   assert.match(text, /╰1 plan/);
@@ -929,7 +904,7 @@ it("overlay indents a grouped row's description past the gutter", () => {
   const harness = makeOverlay(gutterState());
   const lines = harness.overlay.render(80);
   const detail = Option.getOrThrow(
-    EffectArray.findFirst(lines, (line) => EffectString.includes(line, "the longer detail")),
+    Arr.findFirst(lines, (line) => Str.includes(line, "the longer detail")),
   );
 
   assert.match(detail, /^ {7}the longer detail/);

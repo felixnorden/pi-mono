@@ -1,4 +1,4 @@
-import { Array as EffectArray, Context, Effect, Layer, Option, Ref } from "effect";
+import { Array as Arr, Context, Effect, Layer, Option, Ref } from "effect";
 import { displayRef } from "../core/deps.ts";
 
 /** Custom-entry type of the agent-directed nudge message. */
@@ -27,7 +27,7 @@ export interface NudgeInput {
 
 /** The agent-directed message: what the context is, what is left, what happened. */
 export const nudgeMessage = (input: NudgeInput): string => {
-  const refs = EffectArray.join(EffectArray.map(input.openRefs, displayRef), ", ");
+  const refs = Arr.join(Arr.map(input.openRefs, displayRef), ", ");
   return `The context is at ${input.percent}% and group ‹${input.groupOrdinal}› still has ${input.openRefs.length} open items: ${refs}; nothing was compacted. Finish them, or clear the group edges with groups: [], before the window fills.`;
 };
 
@@ -48,25 +48,24 @@ export class Nudger extends Context.Service<
     /** One nudge for a fresh key, `None` when this key already warned. */
     readonly plan: (input: NudgeInput) => Effect.Effect<Option.Option<Nudge>>;
   }
->()("@ftrdotdev/pi-tracker/compaction/nudge/Nudger") {
-  static readonly layer: Layer.Layer<Nudger> = Layer.effect(
-    Nudger,
-    Effect.gen(function* () {
-      const delivered = yield* Ref.make<Option.Option<string>>(Option.none());
-      const plan = Effect.fn("Nudger.plan")(function* (
-        input: NudgeInput,
-      ): Effect.fn.Return<Option.Option<Nudge>> {
-        const key = `${input.markerRef}|${input.band}`;
-        const fresh = yield* Ref.modify(delivered, (current) =>
-          Option.contains(current, key) ? [false, current] : [true, Option.some(key)],
-        );
-        if (!fresh) return Option.none();
-        return Option.some({
-          message: nudgeMessage(input),
-          notice: nudgeNotice(input),
-        } satisfies Nudge);
-      });
-      return Nudger.of({ plan });
-    }),
-  );
-}
+>()("@ftrdotdev/pi-tracker/compaction/nudge/Nudger") {}
+export const NudgerLayer: Layer.Layer<Nudger> = Layer.effect(
+  Nudger,
+  Effect.gen(function* () {
+    const delivered = yield* Ref.make<Option.Option<string>>(Option.none());
+    const plan = Effect.fn("Nudger.plan")(function* (
+      input: NudgeInput,
+    ): Effect.fn.Return<Option.Option<Nudge>> {
+      const key = `${input.markerRef}|${input.band}`;
+      const fresh = yield* Ref.modify(delivered, (current) =>
+        Option.contains(current, key) ? [false, current] : [true, Option.some(key)],
+      );
+      if (!fresh) return Option.none();
+      return Option.some({
+        message: nudgeMessage(input),
+        notice: nudgeNotice(input),
+      } satisfies Nudge);
+    });
+    return Nudger.of({ plan });
+  }),
+);

@@ -3,7 +3,7 @@
 /* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it } from "@effect/vitest";
 import { Effect, Option } from "effect";
-import { Nudger, type Nudge, type NudgeInput } from "./nudge.ts";
+import { Nudger, NudgerLayer, type Nudge, type NudgeInput } from "./nudge.ts";
 
 /** Build a fresh nudger and run one plan, or two with `twice`. */
 const plan = (
@@ -15,7 +15,7 @@ const plan = (
     const first = yield* nudger.plan(input);
     if (!twice) return [first];
     return [first, yield* nudger.plan(input)];
-  }).pipe(Effect.provide(Nudger.layer));
+  }).pipe(Effect.provide(NudgerLayer));
 
 it.effect("a fresh key returns one nudge with message and notice text", () =>
   Effect.gen(function* () {
@@ -87,7 +87,7 @@ it.effect("a changed marker re-arms the nudge", () =>
         percent: 78,
       });
       return [first, second];
-    }).pipe(Effect.provide(Nudger.layer));
+    }).pipe(Effect.provide(NudgerLayer));
     assert.isTrue(Option.isSome(results[0]!));
     assert.isTrue(Option.isSome(results[1]!));
   }),
@@ -112,7 +112,7 @@ it.effect("the same marker and band stay suppressed even as the count and percen
         percent: 91,
       });
       return [first, second];
-    }).pipe(Effect.provide(Nudger.layer));
+    }).pipe(Effect.provide(NudgerLayer));
     assert.isTrue(Option.isSome(results[0]!));
     assert.isTrue(Option.isNone(results[1]!));
   }),

@@ -1,4 +1,4 @@
-import { Array as EffectArray, Graph, Option, String as EffectString } from "effect";
+import { Array as Arr, Graph, Option, String as Str } from "effect";
 import { at } from "./at.ts";
 
 /**
@@ -42,7 +42,7 @@ export const isGroupMember = (item: { readonly groups?: readonly string[] | unde
 
 /** True when any item declares a group partner, so the list shows group marks. */
 export const hasGroupEdge = (items: readonly DependencyItem[]): boolean =>
-  EffectArray.some(items, isGroupMember);
+  Arr.some(items, isGroupMember);
 
 /** A parsed `listName:id` reference. */
 export interface ItemRef {
@@ -69,11 +69,11 @@ export const parseItemRef = (ref: string, listName?: string): ItemRef | null => 
   if (bare !== null) {
     return listName === undefined ? null : { name: listName, id: Number(bare[1]) };
   }
-  const colon = Option.getOrElse(EffectString.lastIndexOf(ref, ":"), () => -1);
+  const colon = Option.getOrElse(Str.lastIndexOf(ref, ":"), () => -1);
   if (colon <= 0 || colon === ref.length - 1) return null;
-  const idText = EffectString.slice(ref, colon + 1);
+  const idText = Str.slice(ref, colon + 1);
   if (!/^[1-9]\d*$/.test(idText)) return null;
-  return { name: EffectString.slice(ref, 0, colon), id: Number(idText) };
+  return { name: Str.slice(ref, 0, colon), id: Number(idText) };
 };
 
 /** Format a reference the way storage keeps it: `listName:id`. */
@@ -90,7 +90,7 @@ export const formatItemId = (id: number): string => `#${id}`;
 export const displayRef = (ref: string): string => {
   const parsed = parseItemRef(ref);
   if (parsed !== null) return formatItemId(parsed.id);
-  return isBareItemId(ref) ? formatItemId(Number(EffectString.replace(ref, "#", ""))) : ref;
+  return isBareItemId(ref) ? formatItemId(Number(Str.replace(ref, "#", ""))) : ref;
 };
 
 /**
@@ -98,7 +98,7 @@ export const displayRef = (ref: string): string => {
  * against `listName`; anything unparseable is kept, so the validator names it.
  */
 export const canonicalRefs = (refs: readonly string[], listName: string): readonly string[] =>
-  EffectArray.map(refs, (ref) => {
+  Arr.map(refs, (ref) => {
     const parsed = parseItemRef(ref, listName);
     return parsed === null ? ref : formatItemRef(parsed.name, parsed.id);
   });
@@ -108,7 +108,7 @@ export const resolveRef = (list: DependencyList, ref: string): number | undefine
   const parsed = parseItemRef(ref, list.name);
   if (parsed === null || parsed.name !== list.name) return undefined;
   const index = Option.getOrElse(
-    EffectArray.findFirstIndex(list.items, (item) => item.id === parsed.id),
+    Arr.findFirstIndex(list.items, (item) => item.id === parsed.id),
     () => -1,
   );
   return index === -1 ? undefined : index;
@@ -126,7 +126,7 @@ const candidateEdges = (
   deps: readonly string[],
 ): Array<readonly [number, number]> => {
   const edges: Array<readonly [number, number]> = [];
-  EffectArray.forEach(list.items, (item, dependent) => {
+  Arr.forEach(list.items, (item, dependent) => {
     for (const ref of dependent === targetIndex ? deps : (item.deps ?? [])) {
       const dependency = resolveRef(list, ref);
       if (dependency !== undefined) edges.push([dependency, dependent]);
@@ -191,7 +191,7 @@ export const cyclePath = (
 ): readonly string[] | null => {
   const edges = candidateEdges(list, targetIndex, deps);
   const graph = Graph.directed<number, string>((mutable) => {
-    const nodes = EffectArray.map(list.items, (_, index) => Graph.addNode(mutable, index));
+    const nodes = Arr.map(list.items, (_, index) => Graph.addNode(mutable, index));
     for (const [dependency, dependent] of edges) {
       const from = nodes[dependency];
       const to = nodes[dependent];
@@ -200,7 +200,7 @@ export const cyclePath = (
     }
   });
   if (Graph.isAcyclic(graph)) return null;
-  return EffectArray.map(findCyclePath(edges, targetIndex), (index) => refAt(list, index));
+  return Arr.map(findCyclePath(edges, targetIndex), (index) => refAt(list, index));
 };
 
 /** The display ref of the item at a stored index; a missing id reads as 0, as before. */
@@ -255,7 +255,7 @@ export interface ItemReadiness {
  * it cannot go stale next to the items it describes.
  */
 export const readiness = (list: DependencyList): readonly ItemReadiness[] =>
-  EffectArray.map(list.items, (item, index) => {
+  Arr.map(list.items, (item, index) => {
     const blockers = unsatisfiedDeps(list, index);
     return { index, id: item.id, ready: !item.done && blockers.length === 0, blockers };
   });
@@ -266,7 +266,7 @@ export const readiness = (list: DependencyList): readonly ItemReadiness[] =>
  */
 export const firstReadyIndex = (list: DependencyList): number | undefined => {
   const index = Option.getOrUndefined(
-    EffectArray.findFirstIndex(
+    Arr.findFirstIndex(
       list.items,
       (item, candidate) => !item.done && blockersOf(list, candidate).length === 0,
     ),
@@ -276,8 +276,8 @@ export const firstReadyIndex = (list: DependencyList): number | undefined => {
 
 /** Indexes of the items that depend on the item at `index`. */
 export const dependentsOf = (list: DependencyList, index: number): readonly number[] =>
-  EffectArray.flatMap(list.items, (item, dependent) =>
-    EffectArray.some(item.deps ?? [], (ref) => resolveRef(list, ref) === index) ? [dependent] : [],
+  Arr.flatMap(list.items, (item, dependent) =>
+    Arr.some(item.deps ?? [], (ref) => resolveRef(list, ref) === index) ? [dependent] : [],
   );
 
 /**
@@ -292,11 +292,11 @@ export const dependentsOf = (list: DependencyList, index: number): readonly numb
 export const orderedIndexes = <T extends DependencyItem>(
   list: DependencyListView<T>,
 ): readonly number[] => {
-  const stored = EffectArray.map(list.items, (_, index) => index);
-  if (!EffectArray.some(list.items, (item) => (item.deps ?? []).length > 0)) return stored;
+  const stored = Arr.map(list.items, (_, index) => index);
+  if (!Arr.some(list.items, (item) => (item.deps ?? []).length > 0)) return stored;
   const graph = Graph.directed<number, string>((mutable) => {
-    const nodes = EffectArray.map(list.items, (_, index) => Graph.addNode(mutable, index));
-    EffectArray.forEach(list.items, (item, dependent) => {
+    const nodes = Arr.map(list.items, (_, index) => Graph.addNode(mutable, index));
+    Arr.forEach(list.items, (item, dependent) => {
       for (const ref of item.deps ?? []) {
         const dependency = resolveRef(list, ref);
         // A self-reference orders nothing; the store rejects it separately.
@@ -326,7 +326,7 @@ export const orderedIndexes = <T extends DependencyItem>(
 
 /** The items in derived display order, as the ordering helper's indexes. */
 export const orderedItems = <T extends DependencyItem>(list: DependencyListView<T>): readonly T[] =>
-  EffectArray.flatMap(orderedIndexes(list), (index) => {
+  Arr.flatMap(orderedIndexes(list), (index) => {
     const item = list.items[index];
     return item === undefined ? [] : [item];
   });
@@ -356,10 +356,10 @@ export interface ComponentInfo {
 export const componentsOf = (list: DependencyList): ComponentInfo => {
   const ordered = orderedIndexes(list);
   const rank = new Map<number, number>();
-  EffectArray.forEach(ordered, (index, position) => rank.set(index, position));
+  Arr.forEach(ordered, (index, position) => rank.set(index, position));
 
   const graph = Graph.directed<number, string>((mutable) => {
-    const nodes = EffectArray.map(list.items, (_, index) => Graph.addNode(mutable, index));
+    const nodes = Arr.map(list.items, (_, index) => Graph.addNode(mutable, index));
     const link = (a: number, b: number, label: string): void => {
       const first = nodes[a];
       const second = nodes[b];
@@ -367,7 +367,7 @@ export const componentsOf = (list: DependencyList): ComponentInfo => {
       Graph.addEdge(mutable, first, second, label);
       Graph.addEdge(mutable, second, first, label);
     };
-    EffectArray.forEach(list.items, (item, dependent) => {
+    Arr.forEach(list.items, (item, dependent) => {
       for (const ref of item.deps ?? []) {
         const dependency = resolveRef(list, ref);
         if (dependency !== undefined) link(dependency, dependent, "dep");
@@ -381,17 +381,19 @@ export const componentsOf = (list: DependencyList): ComponentInfo => {
 
   const rankOf = (index: number): number => rank.get(index) ?? 0;
   const firstOf = (component: readonly number[]): number => component[0] ?? 0;
-  const components = EffectArray.map(
-    Graph.weaklyConnectedComponents(graph),
+  const components = graph
+    .pipe(
+      Graph.weaklyConnectedComponents,
+      Arr.map((component) =>
+        // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the comparator is a domain ranking, not an `Order`
+        Arr.map(component, Number).toSorted((a, b) => rankOf(a) - rankOf(b) || a - b),
+      ),
+    )
     // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the comparator is a domain ranking, not an `Order`
-    (component) =>
-      // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the comparator is a domain ranking, not an `Order`
-      EffectArray.map(component, Number).toSorted((a, b) => rankOf(a) - rankOf(b) || a - b),
-    // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the comparator is a domain ranking, not an `Order`
-  ).toSorted((a, b) => rankOf(firstOf(a)) - rankOf(firstOf(b)) || firstOf(a) - firstOf(b));
+    .toSorted((a, b) => rankOf(firstOf(a)) - rankOf(firstOf(b)) || firstOf(a) - firstOf(b));
 
   const byIndex = Array.from({ length: list.items.length }, () => 0);
-  EffectArray.forEach(components, (component, position) => {
+  Arr.forEach(components, (component, position) => {
     for (const index of component) byIndex[index] = position + 1;
   });
 

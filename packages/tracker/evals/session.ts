@@ -1,4 +1,4 @@
-import { Array as EffectArray, Effect, String as EffectString } from "effect";
+import { Array as Arr, Effect, String as Str } from "effect";
 import { jsonText, jsonValue } from "@ftrdotdev/pi-test-kit";
 import {
   DECISION_CUSTOM_TYPE,
@@ -33,10 +33,10 @@ const DECLARED_ITEM_KEYS = ["description", "refs", "produces"] as const;
 const rawItems = (raw: unknown): readonly unknown[] => {
   const state = asRecord(raw);
   const lists = state.lists;
-  if (!EffectArray.isArray(lists)) return [];
-  return EffectArray.flatMap(lists, (list) => {
+  if (!Arr.isArray(lists)) return [];
+  return Arr.flatMap(lists, (list) => {
     const items = asRecord(list).items;
-    return EffectArray.isArray(items) ? items : [];
+    return Arr.isArray(items) ? items : [];
   });
 };
 
@@ -46,9 +46,9 @@ export const FORMAT_RULE =
 
 /** The format of one raw snapshot, under the snapshot rule. */
 export const snapshotFormat = (raw: unknown): SnapshotFormat =>
-  EffectArray.some(rawItems(raw), (entry) => {
+  Arr.some(rawItems(raw), (entry) => {
     const record = asRecord(entry);
-    return EffectArray.some(DECLARED_ITEM_KEYS, (key) => key in record);
+    return Arr.some(DECLARED_ITEM_KEYS, (key) => key in record);
   })
     ? "declared"
     : "legacy";
@@ -61,9 +61,9 @@ export const snapshotFormat = (raw: unknown): SnapshotFormat =>
 export const declaredItemIds = (raw: unknown): ReadonlySet<number> => {
   const ids = new Set<number>();
   const all = rawItems(raw);
-  EffectArray.forEach(all, (entry, index) => {
+  Arr.forEach(all, (entry, index) => {
     const record = asRecord(entry);
-    if (!EffectArray.some(DECLARED_ITEM_KEYS, (key) => key in record)) return;
+    if (!Arr.some(DECLARED_ITEM_KEYS, (key) => key in record)) return;
     ids.add(typeof record.id === "number" ? record.id : index + 1);
   });
   return ids;
@@ -79,7 +79,7 @@ export interface RawEntry {
 }
 
 export const asRecord = (value: unknown): Record<string, unknown> =>
-  typeof value === "object" && value !== null && !EffectArray.isArray(value)
+  typeof value === "object" && value !== null && !Arr.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
 
@@ -108,7 +108,7 @@ export interface ParsedSession {
  * record needs the assistant and tool entries, not only the tracker snapshots.
  */
 export const parseSession = (text: string, onSkipped: () => void): ParsedSession => {
-  const lines = EffectString.split(text, "\n");
+  const lines = Str.split(text, "\n");
   const entries: unknown[] = Array.from({ length: lines.length });
   const snapshots: TimedSnapshot[] = [];
   const snapshotLines: number[] = [];

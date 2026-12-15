@@ -1,11 +1,4 @@
-import {
-  Array as EffectArray,
-  Effect,
-  Option,
-  Result,
-  Schema,
-  String as EffectString,
-} from "effect";
+import { Array as Arr, Effect, Option, Result, Schema, String as Str } from "effect";
 
 /**
  * Domain model for the tracker extension.
@@ -195,13 +188,13 @@ const migrateList = (list: TodoList): TodoList => {
       name: list.name,
       markerId: list.markerId,
       strict: list.strict,
-      items: EffectArray.map(list.items, (item, index) => withId(item, index + 1)),
+      items: Arr.map(list.items, (item, index) => withId(item, index + 1)),
       nextItemId: list.items.length + 1,
     });
   }
-  const highest = EffectArray.reduce(list.items, 0, (max, item) => Math.max(max, item.id));
+  const highest = Arr.reduce(list.items, 0, (max, item) => Math.max(max, item.id));
   let counter = Math.max(list.nextItemId, highest + 1);
-  const items = EffectArray.map(list.items, (item) => {
+  const items = Arr.map(list.items, (item) => {
     if (item.id !== LEGACY_ITEM_COUNTER) return item;
     // A stray unassigned id (hand-edited snapshot): hand out a fresh one
     // rather than leave an item no reference can reach.
@@ -225,7 +218,7 @@ const migrateList = (list: TodoList): TodoList => {
  */
 export const migrateState = (state: TrackerState): TrackerState =>
   TrackerState.make({
-    lists: EffectArray.map(state.lists, migrateList),
+    lists: Arr.map(state.lists, migrateList),
     activeListId: state.activeListId,
     nextListId: state.nextListId,
   });
@@ -239,7 +232,7 @@ export const migrateState = (state: TrackerState): TrackerState =>
  * session.
  */
 const normalizeItem = (item: unknown): unknown => {
-  if (typeof item !== "object" || item === null || EffectArray.isArray(item)) return item;
+  if (typeof item !== "object" || item === null || Arr.isArray(item)) return item;
   const record = item as Record<string, unknown>;
   const next: Record<string, unknown> = { ...record };
   let changed = false;
@@ -248,9 +241,9 @@ const normalizeItem = (item: unknown): unknown => {
     changed = true;
   }
   if (record.title === undefined && typeof record.text === "string") {
-    const newline = Option.getOrElse(EffectString.indexOf(record.text, "\n"), () => -1);
-    next.title = newline === -1 ? record.text : EffectString.slice(record.text, 0, newline);
-    next.description = newline === -1 ? "" : EffectString.slice(record.text, newline + 1);
+    const newline = Option.getOrElse(Str.indexOf(record.text, "\n"), () => -1);
+    next.title = newline === -1 ? record.text : Str.slice(record.text, 0, newline);
+    next.description = newline === -1 ? "" : Str.slice(record.text, newline + 1);
     delete next.text;
     changed = true;
   }
@@ -265,21 +258,21 @@ const normalizeItem = (item: unknown): unknown => {
  * the schema still reports the real error for malformed input.
  */
 const normalizeSnapshot = (snapshot: unknown): unknown => {
-  if (typeof snapshot !== "object" || snapshot === null || EffectArray.isArray(snapshot)) {
+  if (typeof snapshot !== "object" || snapshot === null || Arr.isArray(snapshot)) {
     return snapshot;
   }
   const state = snapshot as Record<string, unknown>;
-  if (!EffectArray.isArray(state.lists)) return snapshot;
+  if (!Arr.isArray(state.lists)) return snapshot;
   let changed = false;
-  const lists = EffectArray.map(state.lists, (list) => {
-    if (typeof list !== "object" || list === null || EffectArray.isArray(list)) return list;
+  const lists = Arr.map(state.lists, (list) => {
+    if (typeof list !== "object" || list === null || Arr.isArray(list)) return list;
     const record = list as Record<string, unknown>;
     const next: Record<string, unknown> = { ...record };
     let listChanged = false;
     const rawItems = record.items;
-    if (EffectArray.isArray(rawItems)) {
-      const items = EffectArray.map(rawItems, normalizeItem);
-      if (EffectArray.some(items, (item, index) => item !== rawItems[index])) {
+    if (Arr.isArray(rawItems)) {
+      const items = Arr.map(rawItems, normalizeItem);
+      if (Arr.some(items, (item, index) => item !== rawItems[index])) {
         next.items = items;
         listChanged = true;
       }

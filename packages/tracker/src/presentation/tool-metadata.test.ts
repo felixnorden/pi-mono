@@ -1,10 +1,4 @@
-import {
-  Array as EffectArray,
-  Option,
-  Result,
-  Record as EffectRecord,
-  String as EffectString,
-} from "effect";
+import { Array as Arr, Option, Result, Record as Rec, String as Str } from "effect";
 import { describe, expect, it } from "vitest";
 import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { compile } from "@earendil-works/pi-schema";
@@ -310,7 +304,7 @@ describe("validateTrackerCall (error-nudging layer)", () => {
     const result = validateTrackerCall({
       action: "add_items",
       list_id: 1,
-      items: [{ title: EffectString.repeat("a", TITLE_LIMIT + 1) }],
+      items: [{ title: Str.repeat("a", TITLE_LIMIT + 1) }],
     });
     expect(accepted(result)).toBe(false);
     expect(refusal(result)).toContain(String(TITLE_LIMIT));
@@ -321,7 +315,7 @@ describe("validateTrackerCall (error-nudging layer)", () => {
         validateTrackerCall({
           action: "add_items",
           list_id: 1,
-          items: [{ title: EffectString.repeat("a", TITLE_LIMIT) }],
+          items: [{ title: Str.repeat("a", TITLE_LIMIT) }],
         }),
       ),
     ).toBe(true);
@@ -331,7 +325,7 @@ describe("validateTrackerCall (error-nudging layer)", () => {
     const result = validateTrackerCall({
       action: "create_list",
       name: "Work",
-      initial_items: [{ title: EffectString.repeat("a", TITLE_LIMIT + 1) }],
+      initial_items: [{ title: Str.repeat("a", TITLE_LIMIT + 1) }],
     });
     expect(accepted(result)).toBe(false);
     expect(refusal(result)).toContain(String(TITLE_LIMIT));
@@ -405,12 +399,12 @@ describe("validateTrackerCall (error-nudging layer)", () => {
 
   /** Every `description` string in the parameter schema, in declaration order. */
   const schemaDescriptions = (value: unknown, collected: string[] = []): string[] => {
-    if (EffectArray.isArray(value)) {
+    if (Arr.isArray(value)) {
       for (const entry of value) schemaDescriptions(entry, collected);
       return collected;
     }
     if (typeof value !== "object" || value === null) return collected;
-    for (const [key, entry] of EffectRecord.toEntries(value as Record<string, unknown>)) {
+    for (const [key, entry] of Rec.toEntries(value as Record<string, unknown>)) {
       if (key === "description" && typeof entry === "string") collected.push(entry);
       else schemaDescriptions(entry, collected);
     }
@@ -421,19 +415,15 @@ describe("validateTrackerCall (error-nudging layer)", () => {
     // The description stopped repeating the field shapes, so the guard follows
     // the title rule to its new home instead of dropping it.
     const fields = schemaDescriptions(TRACKER_TOOL_METADATA.parameters);
-    expect(
-      EffectArray.some(fields, (text) => EffectString.includes(text, "one short action line")),
-    ).toBe(true);
-    expect(
-      EffectArray.some(fields, (text) => EffectString.includes(text, "max 200 characters")),
-    ).toBe(true);
+    expect(Arr.some(fields, (text) => Str.includes(text, "one short action line"))).toBe(true);
+    expect(Arr.some(fields, (text) => Str.includes(text, "max 200 characters"))).toBe(true);
   });
 
   it("nudges on unknown actions and non-object args", () => {
     const unknown = validateTrackerCall({ action: "bogus" });
     expect(accepted(unknown)).toBe(false);
     expect(refusal(unknown)).toContain("bogus");
-    expect(refusal(unknown)).toContain(EffectArray.join(TOOL_ACTIONS, ", "));
+    expect(refusal(unknown)).toContain(Arr.join(TOOL_ACTIONS, ", "));
     expect(accepted(validateTrackerCall("nope"))).toBe(false);
     expect(accepted(validateTrackerCall(undefined))).toBe(false);
     expect(accepted(validateTrackerCall([1]))).toBe(false);
@@ -620,8 +610,8 @@ describe("the copy names what the tool has", () => {
 
   it("says change where the sense is the verb", () => {
     expect(TRACKER_TOOL_METADATA.promptSnippet).toContain("then add, change, remove");
-    const batch = EffectArray.findFirst(TRACKER_TOOL_METADATA.promptGuidelines, (text) =>
-      EffectString.includes(text, "add_items with items"),
+    const batch = Arr.findFirst(TRACKER_TOOL_METADATA.promptGuidelines, (text) =>
+      Str.includes(text, "add_items with items"),
     );
     expect(Option.getOrUndefined(batch)).toContain("Add and change related tracker items");
     const refusals = [
@@ -631,9 +621,7 @@ describe("the copy names what the tool has", () => {
       refusal(validateTrackerCall({ action: "update_items", item_id: "Work:1", title: 42 })),
     ];
     for (const error of refusals) {
-      expect(
-        EffectString.replaceAll(EffectString.toLowerCase(error), "update_items", ""),
-      ).not.toContain("update");
+      expect(Str.replaceAll(Str.toLowerCase(error), "update_items", "")).not.toContain("update");
     }
   });
 });
@@ -768,7 +756,7 @@ describe("blockedDoneNote (advisory done-blocked guard)", () => {
           id: 1,
           name: "Work",
           nextItemId: deps.length + 1,
-          items: EffectArray.map(deps, (itemDeps, index) =>
+          items: Arr.map(deps, (itemDeps, index) =>
             TodoItem.make({
               id: index + 1,
               title: `item ${index + 1}`,
@@ -853,7 +841,7 @@ describe("blockedDoneNote (advisory done-blocked guard)", () => {
 describe("tracker tool prompt metadata", () => {
   it("closes the description with the instruction to load the skill", () => {
     expect(
-      EffectString.endsWith(
+      Str.endsWith(
         TRACKER_TOOL_METADATA.description,
         "Before you plan a body of work, load the tracker-workflow skill.",
       ),
@@ -865,8 +853,8 @@ describe("tracker tool prompt metadata", () => {
       "Plan work with the tracker by loading the tracker-workflow skill.",
     );
     expect(
-      EffectArray.filter(TRACKER_TOOL_METADATA.promptGuidelines, (text) =>
-        EffectString.includes(text, "tracker-workflow"),
+      Arr.filter(TRACKER_TOOL_METADATA.promptGuidelines, (text) =>
+        Str.includes(text, "tracker-workflow"),
       ),
     ).toHaveLength(1);
   });

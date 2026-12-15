@@ -12,14 +12,7 @@ import type {
   ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
-import {
-  Array as EffectArray,
-  Effect,
-  Option,
-  Result,
-  Record as EffectRecord,
-  String as EffectString,
-} from "effect";
+import { Array as Arr, Effect, Option, Result, Record as Rec, String as Str } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import { readFileSync } from "node:fs";
@@ -62,12 +55,12 @@ const INTERNAL_WORDS = [
 
 /** Every `description` string in a JSON schema, in declaration order. */
 const descriptions = (value: unknown, collected: string[] = []): string[] => {
-  if (EffectArray.isArray(value)) {
+  if (Arr.isArray(value)) {
     for (const entry of value) descriptions(entry, collected);
     return collected;
   }
   if (typeof value !== "object" || value === null) return collected;
-  for (const [key, entry] of EffectRecord.toEntries(value as Record<string, unknown>)) {
+  for (const [key, entry] of Rec.toEntries(value as Record<string, unknown>)) {
     if (key === "description" && typeof entry === "string") collected.push(entry);
     else descriptions(entry, collected);
   }
@@ -77,7 +70,7 @@ const descriptions = (value: unknown, collected: string[] = []): string[] => {
 /** The property names of a JSON schema object. */
 const propertiesOf = (value: unknown): string[] => {
   const properties = (value as { readonly properties?: Record<string, unknown> }).properties;
-  return properties === undefined ? [] : EffectRecord.keys(properties);
+  return properties === undefined ? [] : Rec.keys(properties);
 };
 
 /** The vocabulary words the tool's own text must name. */
@@ -156,12 +149,12 @@ const makeHarness = async (): Promise<Harness> => {
 
 /** Split a message into sentences, keeping `e.g.` inside its sentence. */
 const sentences = (text: string): readonly string[] =>
-  EffectArray.filter(
-    EffectString.split(
-      EffectString.replace(EffectString.replace(text, /\be\.g\./g, "eg"), /\bi\.e\./g, "ie"),
+  Arr.filter(
+    Str.split(
+      Str.replace(Str.replace(text, /\be\.g\./g, "eg"), /\bi\.e\./g, "ie"),
       /(?<=[.!?])\s+/,
     ),
-    (sentence) => EffectString.trim(sentence) !== "",
+    (sentence) => Str.trim(sentence) !== "",
   );
 
 /** What a rendered string does: instructs the agent, or reports an outcome. */
@@ -232,12 +225,12 @@ const renderedStrings = async (harness: Harness): Promise<readonly Rendered[]> =
   const theme = themeDouble();
   const instruction = (text: string): Rendered => ({ kind: "instruction", text });
   const result = (text: string): Rendered => ({ kind: "result", text });
-  return EffectArray.filter(
+  return Arr.filter(
     [
       instruction(TRACKER_TOOL_METADATA.description),
       instruction(TRACKER_TOOL_METADATA.promptSnippet),
-      ...EffectArray.map(TRACKER_TOOL_METADATA.promptGuidelines, instruction),
-      ...EffectArray.map(descriptions(TRACKER_TOOL_METADATA.parameters), instruction),
+      ...Arr.map(TRACKER_TOOL_METADATA.promptGuidelines, instruction),
+      ...Arr.map(descriptions(TRACKER_TOOL_METADATA.parameters), instruction),
       instruction(doneMarkReminder([{ done: true }, { done: true }], 0) ?? ""),
       instruction(
         blockedDoneNote(
@@ -298,8 +291,8 @@ const renderedStrings = async (harness: Harness): Promise<readonly Rendered[]> =
       result(await harness.call({ action: "list" })),
       result(await harness.call({ action: "update_items", item_id: "Work:2", done: true })),
       // The widget rows and the overlay's header, prompt and help line.
-      ...EffectArray.map(renderTrackerWidget(state, theme, 80), instruction),
-      ...EffectArray.map(
+      ...Arr.map(renderTrackerWidget(state, theme, 80), instruction),
+      ...Arr.map(
         makeTrackerOverlay({
           getState: () => state,
           theme,
@@ -322,10 +315,10 @@ describe("the user-facing vocabulary", () => {
     const strings = await renderedStrings(harness);
 
     const offenders: Array<{ readonly word: string; readonly text: string }> = [];
-    for (const text of EffectArray.map(strings, (entry) => entry.text)) {
-      const lower = EffectString.toLowerCase(text);
+    for (const text of Arr.map(strings, (entry) => entry.text)) {
+      const lower = Str.toLowerCase(text);
       for (const word of INTERNAL_WORDS) {
-        if (EffectString.includes(lower, word)) offenders.push({ word, text });
+        if (Str.includes(lower, word)) offenders.push({ word, text });
       }
     }
     expect(offenders).toEqual([]);
@@ -334,20 +327,17 @@ describe("the user-facing vocabulary", () => {
   it("instructional copy writes update only inside update_items", async () => {
     const harness = await makeHarness();
     const strings = await renderedStrings(harness);
-    const offenders = EffectArray.filter(
-      EffectArray.filter(strings, (entry) => entry.kind === "instruction"),
+    const offenders = Arr.filter(
+      Arr.filter(strings, (entry) => entry.kind === "instruction"),
       (entry) =>
-        EffectString.includes(
-          EffectString.replaceAll(EffectString.toLowerCase(entry.text), "update_items", ""),
-          "update",
-        ),
+        Str.includes(Str.replaceAll(Str.toLowerCase(entry.text), "update_items", ""), "update"),
     );
     expect(offenders).toEqual([]);
   });
 
   it("the tool description keeps every action and parameter and names the glossary words", () => {
     const description = TRACKER_TOOL_METADATA.description;
-    for (const word of GLOSSARY) expect(EffectString.toLowerCase(description)).toContain(word);
+    for (const word of GLOSSARY) expect(Str.toLowerCase(description)).toContain(word);
     for (const action of [
       "list",
       "create_list",
@@ -366,8 +356,8 @@ describe("the user-facing vocabulary", () => {
 
   it("every error is one fact sentence and at most one action sentence", async () => {
     const harness = await makeHarness();
-    for (const error of EffectArray.map(
-      EffectArray.filter(await refusals(harness), (entry) => entry.kind === "instruction"),
+    for (const error of Arr.map(
+      Arr.filter(await refusals(harness), (entry) => entry.kind === "instruction"),
       (entry) => entry.text,
     )) {
       expect(error, error).not.toBe("");
@@ -378,7 +368,7 @@ describe("the user-facing vocabulary", () => {
   it("the README opens with the vocabulary table", () => {
     const here = new URL(".", import.meta.url).pathname;
     const readme = readFileSync(join(here, "..", "..", "README.md"), "utf8");
-    const head = EffectString.toLowerCase(EffectString.slice(readme, 0, 2500));
+    const head = Str.toLowerCase(Str.slice(readme, 0, 2500));
     expect(head).toContain("| word");
     for (const word of GLOSSARY) expect(head).toContain(`| ${word}`);
   });

@@ -30,30 +30,30 @@ export class VimSettingsService extends Context.Service<
     /** Never fails: every read, parse, or shape problem yields `false` (off). */
     readonly load: Effect.Effect<boolean>;
   }
->()("@ftrdotdev/pi-tracker/presentation/vim-settings/VimSettingsService") {
-  static layer(path: string): Layer.Layer<VimSettingsService, never, FileSystem.FileSystem> {
-    return Layer.effect(
-      VimSettingsService,
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const load = Effect.gen(function* () {
-          const raw = yield* fs.readFileString(path);
-          // `Schema.Unknown` accepts any JSON value; `readVimEnabled` narrows it.
-          const parsed = yield* Schema.decodeEffect(FileSchema)(raw);
-          return readVimEnabled(parsed);
-        }).pipe(
-          Effect.catchCause(() =>
-            Effect.logWarning("tracker: vim setting unreadable, using off").pipe(Effect.as(false)),
-          ),
-        );
-        return VimSettingsService.of({ path, load });
-      }),
-    );
-  }
+>()("@ftrdotdev/pi-tracker/presentation/vim-settings/VimSettingsService") {}
+export const VimSettingsServiceLayer = (
+  path: string,
+): Layer.Layer<VimSettingsService, never, FileSystem.FileSystem> =>
+  Layer.effect(
+    VimSettingsService,
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const load = Effect.gen(function* () {
+        const raw = yield* fs.readFileString(path);
+        // `Schema.Unknown` accepts any JSON value; `readVimEnabled` narrows it.
+        const parsed = yield* Schema.decodeEffect(FileSchema)(raw);
+        return readVimEnabled(parsed);
+      }).pipe(
+        Effect.catchCause(() =>
+          Effect.logWarning("tracker: vim setting unreadable, using off").pipe(Effect.as(false)),
+        ),
+      );
+      return VimSettingsService.of({ path, load });
+    }),
+  );
 
-  static readonly layerTest = (
-    path: string,
-    fileSystem: Partial<FileSystem.FileSystem>,
-  ): Layer.Layer<VimSettingsService> =>
-    VimSettingsService.layer(path).pipe(Layer.provide(FileSystem.layerNoop(fileSystem)));
-}
+export const VimSettingsServiceTestLayer = (
+  path: string,
+  fileSystem: Partial<FileSystem.FileSystem>,
+): Layer.Layer<VimSettingsService> =>
+  VimSettingsServiceLayer(path).pipe(Layer.provide(FileSystem.layerNoop(fileSystem)));

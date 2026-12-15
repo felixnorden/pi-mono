@@ -1,12 +1,4 @@
-import {
-  Array as EffectArray,
-  Context,
-  Effect,
-  Layer,
-  Option,
-  Schema,
-  Record as EffectRecord,
-} from "effect";
+import { Array as Arr, Context, Effect, Layer, Option, Schema, Record as Rec } from "effect";
 import type {
   ClassifierApi,
   ClassifierModel,
@@ -108,7 +100,7 @@ export const resolveClassifier = (
 ): Option.Option<ClassifierModel<ClassifierApi>> => {
   const matches = (identity: ClassifierIdentity) =>
     Option.getOrUndefined(
-      EffectArray.findFirst(
+      Arr.findFirst(
         available,
         (model) => model.provider === identity.provider && model.id === identity.modelId,
       ),
@@ -167,8 +159,10 @@ export class ClassifierGateway extends Context.Service<
       readonly signal?: AbortSignal | undefined;
     }) => Effect.Effect<ClassificationVerdict>;
   }
->()("@ftrdotdev/pi-tracker/compaction/classifier/ClassifierGateway") {
-  static readonly layer: Layer.Layer<ClassifierGateway> = Layer.sync(ClassifierGateway, () => {
+>()("@ftrdotdev/pi-tracker/compaction/classifier/ClassifierGateway") {}
+export const ClassifierGatewayLayer: Layer.Layer<ClassifierGateway> = Layer.sync(
+  ClassifierGateway,
+  () => {
     const verdict = Effect.fn("ClassifierGateway.verdict")(function* (input: {
       readonly registry: ClassifierRegistry;
       readonly enabled: boolean;
@@ -194,8 +188,8 @@ export class ClassifierGateway extends Context.Service<
             model.value,
             {
               state: input.digest,
-              questions: EffectRecord.fromEntries(
-                EffectArray.map(input.questions, (question) => [question.key, question.question]),
+              questions: Rec.fromEntries(
+                Arr.map(input.questions, (question) => [question.key, question.question]),
               ),
             },
             {
@@ -212,11 +206,11 @@ export class ClassifierGateway extends Context.Service<
         ? CLASSIFICATION_VERDICT.disabled
         : classifyVerdict(
             result.value,
-            EffectArray.map(input.questions, (question) => question.key),
+            Arr.map(input.questions, (question) => question.key),
             input.needsContextProbabilityThreshold,
             input.minAnswerConfidence,
           );
     });
     return ClassifierGateway.of({ verdict });
-  });
-}
+  },
+);

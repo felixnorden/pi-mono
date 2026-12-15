@@ -1,7 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import type { StoredCase } from "./case-file.ts";
 import { parseOptions, renderCase } from "./review.ts";
-import { Array as EffectArray, String as EffectString, Option } from "effect";
+import { Array as Arr, String as Str, Option } from "effect";
 
 /** One case with every new field the review pack must show. */
 const caseOf = (): StoredCase => ({
@@ -72,9 +72,9 @@ it("renders descriptions, declarations, and the decision in a case file", () => 
 it("shows item declarations in the list table", () => {
   const markdown = renderCase(1, caseOf(), undefined, 1);
   const itemRow = Option.getOrUndefined(
-    EffectArray.findFirst(
-      EffectString.split(markdown, "\n"),
-      (line) => EffectString.startsWith(line, "| 2 |") && EffectString.includes(line, "src/a.ts"),
+    Arr.findFirst(
+      Str.split(markdown, "\n"),
+      (line) => Str.startsWith(line, "| 2 |") && Str.includes(line, "src/a.ts"),
     ),
   );
   assert.isTrue(itemRow !== undefined);

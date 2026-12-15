@@ -716,35 +716,46 @@ export type LabelAction =
   | { readonly kind: "quit" }
   | { readonly kind: "unknown" };
 
+const LABEL_ACTION = {
+  answer: (label: LabelValue): LabelAction => ({ kind: "answer", label }),
+  answerAll: (label: LabelValue): LabelAction => ({ kind: "answer-all", label }),
+  accept: (): LabelAction => ({ kind: "accept" }),
+  reprint: (): LabelAction => ({ kind: "reprint" }),
+  undo: (): LabelAction => ({ kind: "undo" }),
+  skipCase: (): LabelAction => ({ kind: "skip-case" }),
+  quit: (): LabelAction => ({ kind: "quit" }),
+  unknown: (): LabelAction => ({ kind: "unknown" }),
+};
+
 export const keyToAction = (key: string): LabelAction => {
   switch (key) {
     case "n":
     case "1":
-      return { kind: "answer", label: LABELS.needsContext };
+      return LABEL_ACTION.answer(LABELS.needsContext);
     case "s":
     case "2":
-      return { kind: "answer", label: LABELS.standsAlone };
+      return LABEL_ACTION.answer(LABELS.standsAlone);
     case "A":
-      return { kind: "answer-all", label: LABELS.needsContext };
+      return LABEL_ACTION.answerAll(LABELS.needsContext);
     case "a":
-      return { kind: "answer-all", label: LABELS.standsAlone };
+      return LABEL_ACTION.answerAll(LABELS.standsAlone);
     case "\r":
     case "\n":
     case "return":
     case "enter":
-      return { kind: "accept" };
+      return LABEL_ACTION.accept();
     case "p":
     case "r":
     case "?":
-      return { kind: "reprint" };
+      return LABEL_ACTION.reprint();
     case "u":
-      return { kind: "undo" };
+      return LABEL_ACTION.undo();
     case "k":
-      return { kind: "skip-case" };
+      return LABEL_ACTION.skipCase();
     case "q":
-      return { kind: "quit" };
+      return LABEL_ACTION.quit();
     default:
-      return { kind: "unknown" };
+      return LABEL_ACTION.unknown();
   }
 };
 

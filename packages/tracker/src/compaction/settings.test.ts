@@ -2,7 +2,7 @@
 // runs its effects inside it, so providing there is the pattern the rule allows.
 /* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it } from "@effect/vitest";
-import { Effect, Option, PlatformError, Result, Schema, Record as EffectRecord } from "effect";
+import { Effect, Option, PlatformError, Result, Schema, Record as Rec } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import { fileURLToPath } from "node:url";
@@ -24,6 +24,7 @@ import {
   NUDGE_CONTEXT_TOKENS_KEY,
   SMART_COMPACTION_KEY,
   SmartCompactionSettingsService,
+  SmartCompactionSettingsServiceTestLayer,
   parseClassifierIdentity,
   type SmartCompactionSettings,
 } from "./settings.ts";
@@ -58,7 +59,7 @@ interface MemFs {
 }
 
 function makeMemFs(init: Record<string, string> = {}): MemFs {
-  const files = new Map<string, string>(EffectRecord.toEntries(init));
+  const files = new Map<string, string>(Rec.toEntries(init));
   const writes: string[] = [];
 
   const fs: Partial<FileSystem.FileSystem> = {
@@ -94,7 +95,7 @@ const runWithMem = <A, E>(
   mem: MemFs,
   program: Effect.Effect<A, E, SmartCompactionSettingsService>,
 ): Effect.Effect<A, E> =>
-  program.pipe(Effect.provide(SmartCompactionSettingsService.layerTest(TEST_PATH, mem.fs)));
+  program.pipe(Effect.provide(SmartCompactionSettingsServiceTestLayer(TEST_PATH, mem.fs)));
 
 it.effect("load returns the fail-open defaults when the file is missing", () =>
   Effect.gen(function* () {

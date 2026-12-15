@@ -2,9 +2,9 @@
 // runs its effects inside it, so providing there is the pattern the rule allows.
 /* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it } from "@effect/vitest";
-import { Effect, PlatformError, Result, Schema, Record as EffectRecord } from "effect";
+import { Effect, PlatformError, Result, Schema, Record as Rec } from "effect";
 import * as FileSystem from "effect/FileSystem";
-import { readVimEnabled, VimSettingsService } from "./vim-settings.ts";
+import { VimSettingsService, VimSettingsServiceTestLayer, readVimEnabled } from "./vim-settings.ts";
 
 const TEST_PATH = "/tmp/tracker-vim-test/tui.json";
 
@@ -18,7 +18,7 @@ interface MemFs {
 }
 
 function makeMemFs(init: Record<string, string> = {}): MemFs {
-  const files = new Map<string, string>(EffectRecord.toEntries(init));
+  const files = new Map<string, string>(Rec.toEntries(init));
   const fs: Partial<FileSystem.FileSystem> = {
     readFileString: (path) =>
       files.has(path)
@@ -46,7 +46,7 @@ const runWithMem = (
   mem: MemFs,
   program: Effect.Effect<boolean, never, VimSettingsService>,
 ): Effect.Effect<boolean, never> =>
-  program.pipe(Effect.provide(VimSettingsService.layerTest(TEST_PATH, mem.fs)));
+  program.pipe(Effect.provide(VimSettingsServiceTestLayer(TEST_PATH, mem.fs)));
 
 it.effect("load returns off when the file is missing", () =>
   Effect.gen(function* () {

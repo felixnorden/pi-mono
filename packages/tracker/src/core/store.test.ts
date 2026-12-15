@@ -1,24 +1,17 @@
 import { assert, layer } from "@effect/vitest";
-import {
-  Array as EffectArray,
-  Effect,
-  Option,
-  Result,
-  Schema,
-  String as EffectString,
-} from "effect";
+import { Array as Arr, Effect, Option, Result, Schema, String as Str } from "effect";
 import { parseItemRef, componentsOf } from "./deps.ts";
 import { TodoList, TrackerState, decodeStateEffect, encodeState, migrateState } from "./domain.ts";
-import { TrackerStore, type TrackerError } from "./store.ts";
+import { TrackerStore, TrackerStoreLayer, type TrackerError } from "./store.ts";
 
 /** A JSON string as `unknown`: the text an assertion message carries. */
 const JsonText = Schema.fromJsonString(Schema.Unknown);
 
 /**
- * `buildPerTest` gives every case its own store (`TrackerStore.layer` builds one
+ * `buildPerTest` gives every case its own store (`TrackerStoreLayer` builds one
  * `Ref` per build), so no case can leak state into the next (D14).
  */
-layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
+layer(TrackerStoreLayer, { buildPerTest: true })("TrackerStore", (it) => {
   // Fresh-store law (D14): the harness must build one store per test, so an
   // earlier case cannot leak a list into this one.
   it.effect("each test starts from an empty store (seed)", () =>
@@ -139,7 +132,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       const list = yield* store.createList("Work", { initialItems: ["a", "b"] });
       assert.strictEqual(list.id, 1);
       assert.deepStrictEqual(
-        EffectArray.map(list.items, (i) => [i.title, i.done]),
+        Arr.map(list.items, (i) => [i.title, i.done]),
         [
           ["a", false],
           ["b", false],
@@ -158,7 +151,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
 
       const list = yield* store.createList("Work", { initialItems: ["  a  ", "b"] });
       assert.deepStrictEqual(
-        EffectArray.map(list.items, (i) => i.title),
+        Arr.map(list.items, (i) => i.title),
         ["a", "b"],
       );
     }),
@@ -326,7 +319,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       const list = yield* store.createList("Work");
       const items = yield* store.addItems(list.id, ["a", "b", "c"]);
       assert.deepStrictEqual(
-        EffectArray.map(items, (i) => [i.title, i.done]),
+        Arr.map(items, (i) => [i.title, i.done]),
         [
           ["a", false],
           ["b", false],
@@ -350,7 +343,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       const list = yield* store.createList("Work");
       const items = yield* store.addItems(list.id, ["  a  ", "b"]);
       assert.deepStrictEqual(
-        EffectArray.map(items, (i) => i.title),
+        Arr.map(items, (i) => i.title),
         ["a", "b"],
       );
     }),
@@ -557,7 +550,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       ]);
       // Returned in patch order, with the final state of each item.
       assert.deepStrictEqual(
-        EffectArray.map(updated, (i) => [i.title, i.done]),
+        Arr.map(updated, (i) => [i.title, i.done]),
         [
           ["a", true],
           ["bee", false],
@@ -643,7 +636,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
         { itemId: "Work:1", title: "second", done: true },
       ]);
       assert.deepStrictEqual(
-        EffectArray.map(updated, (i) => [i.title, i.done]),
+        Arr.map(updated, (i) => [i.title, i.done]),
         [
           ["second", true],
           ["second", true],
@@ -710,7 +703,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       const state = yield* store.state;
       const items = state.lists[0]?.items ?? [];
       assert.deepStrictEqual(
-        EffectArray.map(items, (i) => i.title),
+        Arr.map(items, (i) => i.title),
         ["a", "c"],
       );
     }),
@@ -818,7 +811,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       const list = yield* store.createList("Work", { initialItems: ["a", "b", "c"] });
 
       assert.deepStrictEqual(
-        EffectArray.map(list.items, (i) => i.id),
+        Arr.map(list.items, (i) => i.id),
         [1, 2, 3],
       );
       assert.strictEqual((yield* store.state).lists[0]?.nextItemId, 4);
@@ -915,7 +908,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       ]);
 
       assert.deepStrictEqual(
-        EffectArray.map(updated, (i) => i.id),
+        Arr.map(updated, (i) => i.id),
         [1, 3],
       );
       assert.deepStrictEqual(
@@ -940,7 +933,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       assert.strictEqual(failure.reason, "ItemNotFound");
       assert.match(failure.message, /#1/);
       assert.match(failure.message, /#3/);
-      assert.equal(EffectString.includes(failure.message, "#2"), false);
+      assert.equal(Str.includes(failure.message, "#2"), false);
       // A stale reference changes nothing.
       const after = yield* store.state;
       assert.deepStrictEqual(after, before);
@@ -969,7 +962,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       });
 
       assert.deepStrictEqual(
-        EffectArray.map(list.items, (i) => i.deps),
+        Arr.map(list.items, (i) => i.deps),
         [[], ["Work:1"]],
       );
     }),
@@ -984,7 +977,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       const items = yield* store.addItems(list.id, ["b", { title: "c", deps: ["Work:2"] }]);
 
       assert.deepStrictEqual(
-        EffectArray.map(items, (i) => i.id),
+        Arr.map(items, (i) => i.id),
         [2, 3],
       );
       assert.deepStrictEqual(items[1]?.deps, ["Work:2"]);
@@ -1283,7 +1276,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       ]);
 
       assert.deepStrictEqual(
-        EffectArray.map(updated, (item) => item.done),
+        Arr.map(updated, (item) => item.done),
         [true, true, true],
       );
     }),
@@ -1540,11 +1533,10 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
       const reasons: string[] = [];
       for (const bad of [["Home:1"], ["Work:9"], ["Work:1"], ["nonsense"]]) {
         const result = yield* Effect.result(store.updateItems(1, [{ itemId: "#1", groups: bad }]));
-        if (!Result.isFailure(result))
-          assert.fail(`expected ${EffectArray.join(bad, ", ")} to be refused`);
+        if (!Result.isFailure(result)) assert.fail(`expected ${Arr.join(bad, ", ")} to be refused`);
         const failure = Result.getFailure(result).pipe(Option.getOrThrow);
         reasons.push(failure.reason);
-        assert.match(failure.message, /#1|nonsense/, EffectArray.join(bad, ","));
+        assert.match(failure.message, /#1|nonsense/, Arr.join(bad, ","));
       }
       assert.deepStrictEqual(reasons, [
         "CrossListDependency",
@@ -1748,7 +1740,7 @@ layer(TrackerStore.layer, { buildPerTest: true })("TrackerStore", (it) => {
         yield* store.updateItems(list.id, [], { next: "#1", strict: true });
         yield* Effect.ignore(mutate(list.id));
         const strict = Option.getOrUndefined(
-          EffectArray.findFirst((yield* store.state).lists, (entry) => entry.id === list.id),
+          Arr.findFirst((yield* store.state).lists, (entry) => entry.id === list.id),
         )?.strict;
         assert.strictEqual(strict, true, `${name} cleared strict`);
       }

@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Array as EffectArray, Option } from "effect";
+import { Array as Arr, Option } from "effect";
 import { selectSubject } from "./candidate.ts";
 import type { PendingCompletion } from "./completion.ts";
 import { TodoItem, TodoList } from "../core/domain.ts";
@@ -18,7 +18,7 @@ const completion = (
   const list = TodoList.make({
     id: 1,
     name: "Work",
-    items: EffectArray.map(items, (item) =>
+    items: Arr.map(items, (item) =>
       TodoItem.make({
         id: item.id,
         title: item.title ?? `item ${item.id}`,
@@ -26,7 +26,7 @@ const completion = (
         deps: [...(item.deps ?? [])],
       }),
     ),
-    nextItemId: EffectArray.reduce(items, 0, (max, item) => Math.max(max, item.id)) + 1,
+    nextItemId: Arr.reduce(items, 0, (max, item) => Math.max(max, item.id)) + 1,
   });
   return { list, completedItemIds };
 };
@@ -56,7 +56,7 @@ it("the judged unit is the next chunk's remaining members, in derived order, mar
   );
 
   assert.deepStrictEqual(
-    EffectArray.map(subject.candidates, (candidate) => candidate.id),
+    Arr.map(subject.candidates, (candidate) => candidate.id),
     [3, 2, 4],
   );
   assert.deepStrictEqual(subject.chunk.members, ["Work:3", "Work:2", "Work:4"]);
@@ -128,7 +128,7 @@ it("a judged member is dependent only when reachable from the batch inside the c
   );
 
   const classes = new Map(
-    EffectArray.map(subject.candidates, (candidate) => [candidate.id, candidate.class]),
+    Arr.map(subject.candidates, (candidate) => [candidate.id, candidate.class]),
   );
   // Two hops from the completed item, both inside the chunk.
   assert.strictEqual(classes.get(2), "dependent-successor");

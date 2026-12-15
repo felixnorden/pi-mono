@@ -27,14 +27,14 @@ import {
   type RuleEntry,
   type StoredVerdict,
 } from "./rules.ts";
-import { Array as EffectArray, String as EffectString, Option } from "effect";
+import { Array as Arr, String as Str, Option } from "effect";
 
 const DATA = fileURLToPath(new URL("data", import.meta.url));
 
 /** The labelled corpus. `data/` is gitignored, so a clean clone has none. */
 const corpus = readCorpus(DATA);
 /** A clean clone has no artifact at all; a partial artifact is a broken local state. */
-const corpusSize = EffectArray.join(
+const corpusSize = Arr.join(
   [
     `cases=${corpus.cases.length}`,
     `evidence=${corpus.evidence.size}`,
@@ -155,7 +155,7 @@ it.skipIf(!hasCorpus)("the production gate accepts exactly the measured rule set
   const measured = gateAccepted(gateOf(productionEntries(cases, evidence, labels).entries));
   assert.isTrue(
     sameRuleSet(measured, ACCEPTED_RULES),
-    `measured: ${EffectArray.join([...measured].sort(), ", ") || "(none)"}`,
+    `measured: ${Arr.join([...measured].sort(), ", ") || "(none)"}`,
   );
   assert.isFalse(sameRuleSet(new Set([...measured, "injected-row"]), measured));
   assert.isTrue(sameRuleSet(new Set(), new Set()));
@@ -218,7 +218,7 @@ it("the report counts a declared-row firing once and never as a real session", (
   assert.strictEqual(entry.verdict, "compact");
   assert.strictEqual(entry.truth, "stands");
   assert.strictEqual(entry.synthetic, true);
-  const rows = EffectArray.filter(
+  const rows = Arr.filter(
     summarizeRules(production.entries),
     (row) => row.rule === "reference-is-readable",
   );
@@ -281,7 +281,7 @@ it("takes the base rate from the controls", () => {
   ];
   const gate = gateOf(entries, [...CORPUS_PASSES]);
   const row = Option.getOrUndefined(
-    EffectArray.findFirst(gate, (rule) => rule.rule === "reference-is-readable"),
+    Arr.findFirst(gate, (rule) => rule.rule === "reference-is-readable"),
   )!;
   assert.strictEqual(row.passes[0]!.base, 0.5);
   assert.strictEqual(gateBase(entries), "controls");
@@ -326,9 +326,8 @@ it("accepts a rule that clears both passes", () => {
   ];
   const gate = gateOf(entries, [...CORPUS_PASSES]);
   assert.strictEqual(
-    Option.getOrUndefined(
-      EffectArray.findFirst(gate, (rule) => rule.rule === "reference-is-readable"),
-    )!.accepted,
+    Option.getOrUndefined(Arr.findFirst(gate, (rule) => rule.rule === "reference-is-readable"))!
+      .accepted,
     true,
   );
 });
@@ -366,7 +365,7 @@ it("prints every declared row unmeasured with zero labeled passes", () => {
   ]);
   assert.match(text, /reference-is-readable/);
   assert.match(text, /unmeasured/);
-  assert.strictEqual(EffectString.includes(text, "ACCEPTED_RULES"), false);
+  assert.strictEqual(Str.includes(text, "ACCEPTED_RULES"), false);
 });
 
 it("skips a diagnostic entry in the gate but keeps its case", () => {

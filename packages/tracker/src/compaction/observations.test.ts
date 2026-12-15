@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Array as EffectArray, Record as EffectRecord } from "effect";
+import { Array as Arr, Record as Rec } from "effect";
 import {
   containsSymbol,
   documentPathsOf,
@@ -18,8 +18,8 @@ import {
 const probeOf = (files: Readonly<Record<string, string>>): FileProbe => ({
   read: (path) => files[path],
   findSymbol: (symbol) =>
-    EffectArray.map(
-      EffectArray.filter(EffectRecord.toEntries(files), ([, text]) => containsSymbol(text, symbol)),
+    Arr.map(
+      Arr.filter(Rec.toEntries(files), ([, text]) => containsSymbol(text, symbol)),
       ([path]) => path,
     ),
 });
@@ -69,7 +69,7 @@ it("fingerprintOf is stable and separates different text", () => {
 });
 
 it("spanTextOf reads one range and several, and rejects a short file", () => {
-  const text = EffectArray.join(["one", "two", "three", "four"], "\n");
+  const text = Arr.join(["one", "two", "three", "four"], "\n");
   assert.strictEqual(spanTextOf(text, "2"), "two");
   assert.strictEqual(spanTextOf(text, "2-3"), "two\nthree");
   assert.strictEqual(spanTextOf(text, "1,4"), "one\nfour");

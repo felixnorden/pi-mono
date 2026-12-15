@@ -8,7 +8,7 @@ import {
   markerMoveRefusal,
 } from "./marker.ts";
 import { buildView } from "./view.ts";
-import { Array as EffectArray } from "effect";
+import { Array as Arr } from "effect";
 
 /**
  * A list whose items have ids 1..n in order, the given dependency sets, the
@@ -29,7 +29,7 @@ const listWith = (
     name: "Work",
     nextItemId: deps.length + 1,
     markerId: options.markerId ?? null,
-    items: EffectArray.map(deps, (itemDeps, index) =>
+    items: Arr.map(deps, (itemDeps, index) =>
       TodoItem.make({
         id: index + 1,
         title: `item ${index + 1}`,

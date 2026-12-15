@@ -1,4 +1,13 @@
-import { Context, Effect, Layer, Option, Predicate, Schema, String as EffectString } from "effect";
+import {
+  Context,
+  Effect,
+  Layer,
+  Number as Num,
+  Option,
+  Predicate,
+  Schema,
+  String as Str,
+} from "effect";
 import * as FileSystem from "effect/FileSystem";
 import {
   DEFAULT_MIN_ANSWER_CONFIDENCE,
@@ -86,11 +95,11 @@ export const defaultSmartCompactionSettings = (): SmartCompactionSettings => ({
  * stays whole. A value without both parts is not an identity.
  */
 export const parseClassifierIdentity = (value: string): Option.Option<ClassifierIdentity> => {
-  const slash = Option.getOrElse(EffectString.indexOf(value, "/"), () => -1);
+  const slash = Option.getOrElse(Str.indexOf(value, "/"), () => -1);
   if (slash <= 0 || slash === value.length - 1) return Option.none();
   return Option.some({
-    provider: EffectString.slice(value, 0, slash),
-    modelId: EffectString.slice(value, slash + 1),
+    provider: Str.slice(value, 0, slash),
+    modelId: Str.slice(value, slash + 1),
   });
 };
 
@@ -116,12 +125,9 @@ const readUnitInterval = (
 ): number => {
   const legacy = legacyKey === undefined || section === undefined ? undefined : section[legacyKey];
   const raw = section === undefined ? undefined : (section[key] ?? legacy);
-  return Option.getOrElse(
-    Option.filter(
-      Schema.decodeUnknownOption(UnitIntervalSchema)(raw),
-      (value) => value > 0 && value < 1,
-    ),
-    () => fallback,
+  return Schema.decodeUnknownOption(UnitIntervalSchema)(raw).pipe(
+    Option.filter((value) => value > 0 && value < 1),
+    Option.getOrElse(() => fallback),
   );
 };
 
@@ -134,14 +140,11 @@ const readContextTokens = (
   key: string,
   fallback: number,
 ): number =>
-  Option.getOrElse(
-    Option.filter(
-      Schema.decodeUnknownOption(ContextTokensSchema)(
-        section === undefined ? undefined : section[key],
-      ),
-      (value) => value >= 1,
-    ),
-    () => fallback,
+  Schema.decodeUnknownOption(ContextTokensSchema)(
+    section === undefined ? undefined : section[key],
+  ).pipe(
+    Option.filter((value) => value >= 1),
+    Option.getOrElse(() => fallback),
   );
 
 export class SmartCompactionSettingsService extends Context.Service<
@@ -151,108 +154,103 @@ export class SmartCompactionSettingsService extends Context.Service<
     /** Never fails: every read, parse, or shape problem yields the defaults. */
     readonly load: Effect.Effect<SmartCompactionSettings>;
   }
->()("@ftrdotdev/pi-tracker/compaction/settings/SmartCompactionSettingsService") {
-  static layer(
-    path: string,
-  ): Layer.Layer<SmartCompactionSettingsService, never, FileSystem.FileSystem> {
-    return Layer.effect(
-      SmartCompactionSettingsService,
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const load = Effect.gen(function* () {
-          const raw = yield* fs.readFileString(path);
-          // `Schema.Unknown` accepts any JSON value; the guards below narrow it.
-          const parsed = yield* Schema.decodeEffect(FileSchema)(raw);
-          const section = smartSection(parsed);
-          // Each key decodes independently, so an unrecognized value falls back
-          // alone instead of discarding the rest of the section.
-          const enabled = Option.getOrElse(
-            Schema.decodeUnknownOption(EnabledSchema)(
-              section === undefined ? undefined : section[ENABLED_KEY],
-            ),
-            () => true,
-          );
-          const chosen = Option.flatMap(
-            Schema.decodeUnknownOption(ClassifierSchema)(
-              section === undefined ? undefined : section[CLASSIFIER_KEY],
-            ),
-            (value) => (value === null ? Option.none() : parseClassifierIdentity(value)),
-          );
-          // Each probability knob resolves independently: the current key, then
-          // the legacy alias, then the default.
-          const needsContextProbabilityThreshold = readUnitInterval(
-            section,
-            NEEDS_CONTEXT_PROBABILITY_THRESHOLD_KEY,
-            DEFAULT_NEEDS_CONTEXT_PROBABILITY_THRESHOLD,
-            LEGACY_KEEP_CONTEXT_THRESHOLD_KEY,
-          );
-          const minAnswerConfidence = readUnitInterval(
-            section,
-            MIN_ANSWER_CONFIDENCE_KEY,
-            DEFAULT_MIN_ANSWER_CONFIDENCE,
-            LEGACY_KEEP_CONTEXT_MIN_CONFIDENCE_KEY,
-          );
-          // The cap must be an integer in [1, MAX_CANDIDATES_LIMIT]; anything
-          // else falls back alone.
-          const maxCandidates = Option.getOrElse(
-            Option.filter(
-              Schema.decodeUnknownOption(MaxCandidatesSchema)(
-                section === undefined ? undefined : section[MAX_CANDIDATES_KEY],
-              ),
-              (value) => value >= 1 && value <= MAX_CANDIDATES_LIMIT,
-            ),
-            () => DEFAULT_MAX_CANDIDATES,
-          );
-          // The four threshold keys fall back one at a time: a token cap must
-          // be a positive integer, a fraction must sit strictly inside (0, 1).
-          const minContextTokens = readContextTokens(
-            section,
-            MIN_CONTEXT_TOKENS_KEY,
-            DEFAULT_MIN_CONTEXT_TOKENS,
-          );
-          const minContextFraction = readUnitInterval(
-            section,
-            MIN_CONTEXT_FRACTION_KEY,
-            DEFAULT_MIN_CONTEXT_FRACTION,
-          );
-          const nudgeContextTokens = readContextTokens(
-            section,
-            NUDGE_CONTEXT_TOKENS_KEY,
-            DEFAULT_NUDGE_CONTEXT_TOKENS,
-          );
-          const nudgeContextFraction = readUnitInterval(
-            section,
-            NUDGE_CONTEXT_FRACTION_KEY,
-            DEFAULT_NUDGE_CONTEXT_FRACTION,
-          );
-          return {
-            enabled,
-            chosen,
-            needsContextProbabilityThreshold,
-            minAnswerConfidence,
-            maxCandidates,
-            minContextTokens,
-            minContextFraction,
-            nudgeContextTokens,
-            nudgeContextFraction,
-          } satisfies SmartCompactionSettings;
-        }).pipe(
-          Effect.catchCause(() =>
-            Effect.logWarning("tracker: smart-compaction settings unreadable, using defaults").pipe(
-              Effect.as(defaultSmartCompactionSettings()),
-            ),
+>()("@ftrdotdev/pi-tracker/compaction/settings/SmartCompactionSettingsService") {}
+export const SmartCompactionSettingsServiceLayer = (
+  path: string,
+): Layer.Layer<SmartCompactionSettingsService, never, FileSystem.FileSystem> =>
+  Layer.effect(
+    SmartCompactionSettingsService,
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const load = Effect.gen(function* () {
+        const raw = yield* fs.readFileString(path);
+        // `Schema.Unknown` accepts any JSON value; the guards below narrow it.
+        const parsed = yield* Schema.decodeEffect(FileSchema)(raw);
+        const section = smartSection(parsed);
+        // Each key decodes independently, so an unrecognized value falls back
+        // alone instead of discarding the rest of the section.
+        const enabled = Option.getOrElse(
+          Schema.decodeUnknownOption(EnabledSchema)(
+            section === undefined ? undefined : section[ENABLED_KEY],
           ),
+          () => true,
         );
-        return SmartCompactionSettingsService.of({ path, load });
-      }),
-    );
-  }
+        const chosen = Option.flatMap(
+          Schema.decodeUnknownOption(ClassifierSchema)(
+            section === undefined ? undefined : section[CLASSIFIER_KEY],
+          ),
+          (value) => (value === null ? Option.none() : parseClassifierIdentity(value)),
+        );
+        // Each probability knob resolves independently: the current key, then
+        // the legacy alias, then the default.
+        const needsContextProbabilityThreshold = readUnitInterval(
+          section,
+          NEEDS_CONTEXT_PROBABILITY_THRESHOLD_KEY,
+          DEFAULT_NEEDS_CONTEXT_PROBABILITY_THRESHOLD,
+          LEGACY_KEEP_CONTEXT_THRESHOLD_KEY,
+        );
+        const minAnswerConfidence = readUnitInterval(
+          section,
+          MIN_ANSWER_CONFIDENCE_KEY,
+          DEFAULT_MIN_ANSWER_CONFIDENCE,
+          LEGACY_KEEP_CONTEXT_MIN_CONFIDENCE_KEY,
+        );
+        // The cap must be an integer in [1, MAX_CANDIDATES_LIMIT]; anything
+        // else falls back alone.
+        const maxCandidates = Schema.decodeUnknownOption(MaxCandidatesSchema)(
+          section === undefined ? undefined : section[MAX_CANDIDATES_KEY],
+        ).pipe(
+          Option.filter((value) =>
+            Num.between(value, { minimum: 1, maximum: MAX_CANDIDATES_LIMIT }),
+          ),
+          Option.getOrElse(() => DEFAULT_MAX_CANDIDATES),
+        );
+        // The four threshold keys fall back one at a time: a token cap must
+        // be a positive integer, a fraction must sit strictly inside (0, 1).
+        const minContextTokens = readContextTokens(
+          section,
+          MIN_CONTEXT_TOKENS_KEY,
+          DEFAULT_MIN_CONTEXT_TOKENS,
+        );
+        const minContextFraction = readUnitInterval(
+          section,
+          MIN_CONTEXT_FRACTION_KEY,
+          DEFAULT_MIN_CONTEXT_FRACTION,
+        );
+        const nudgeContextTokens = readContextTokens(
+          section,
+          NUDGE_CONTEXT_TOKENS_KEY,
+          DEFAULT_NUDGE_CONTEXT_TOKENS,
+        );
+        const nudgeContextFraction = readUnitInterval(
+          section,
+          NUDGE_CONTEXT_FRACTION_KEY,
+          DEFAULT_NUDGE_CONTEXT_FRACTION,
+        );
+        return {
+          enabled,
+          chosen,
+          needsContextProbabilityThreshold,
+          minAnswerConfidence,
+          maxCandidates,
+          minContextTokens,
+          minContextFraction,
+          nudgeContextTokens,
+          nudgeContextFraction,
+        } satisfies SmartCompactionSettings;
+      }).pipe(
+        Effect.catchCause(() =>
+          Effect.logWarning("tracker: smart-compaction settings unreadable, using defaults").pipe(
+            Effect.as(defaultSmartCompactionSettings()),
+          ),
+        ),
+      );
+      return SmartCompactionSettingsService.of({ path, load });
+    }),
+  );
 
-  static readonly layerTest = (
-    path: string,
-    fileSystem: Partial<FileSystem.FileSystem>,
-  ): Layer.Layer<SmartCompactionSettingsService> =>
-    SmartCompactionSettingsService.layer(path).pipe(
-      Layer.provide(FileSystem.layerNoop(fileSystem)),
-    );
-}
+export const SmartCompactionSettingsServiceTestLayer = (
+  path: string,
+  fileSystem: Partial<FileSystem.FileSystem>,
+): Layer.Layer<SmartCompactionSettingsService> =>
+  SmartCompactionSettingsServiceLayer(path).pipe(Layer.provide(FileSystem.layerNoop(fileSystem)));

@@ -2,8 +2,12 @@
 // runs its effects inside it, so providing there is the pattern the rule allows.
 /* oxlint-disable effecttsgo/strict-effect-provide */
 import { assert, it } from "@effect/vitest";
-import { Array as EffectArray, Effect, Option } from "effect";
-import { CompletionObserver, completedInActiveList } from "./completion.ts";
+import { Array as Arr, Effect, Option } from "effect";
+import {
+  CompletionObserver,
+  CompletionObserverLayer,
+  completedInActiveList,
+} from "./completion.ts";
 import { TodoItem, TodoList, TrackerState } from "../core/domain.ts";
 
 interface ItemSpec {
@@ -16,7 +20,7 @@ const list = (id: number, name: string, items: readonly ItemSpec[]): TodoList =>
   TodoList.make({
     id,
     name,
-    items: EffectArray.map(items, (item) =>
+    items: Arr.map(items, (item) =>
       TodoItem.make({
         id: item.id,
         title: `item ${item.id}`,
@@ -24,7 +28,7 @@ const list = (id: number, name: string, items: readonly ItemSpec[]): TodoList =>
         deps: [...(item.deps ?? [])],
       }),
     ),
-    nextItemId: EffectArray.reduce(items, 0, (max, item) => Math.max(max, item.id)) + 1,
+    nextItemId: Arr.reduce(items, 0, (max, item) => Math.max(max, item.id)) + 1,
   });
 
 const state = (
@@ -89,7 +93,7 @@ it("completedInActiveList ignores a completion in a list that is not active", ()
 
 const withObserver = <A, E>(
   program: Effect.Effect<A, E, CompletionObserver>,
-): Effect.Effect<A, E> => program.pipe(Effect.provide(CompletionObserver.layer));
+): Effect.Effect<A, E> => program.pipe(Effect.provide(CompletionObserverLayer));
 
 it.effect("CompletionObserver record folds successive mutations into one batch", () =>
   withObserver(
@@ -128,7 +132,7 @@ it.effect("CompletionObserver record folds successive mutations into one batch",
       const batch = Option.getOrThrow(pending);
       assert.deepStrictEqual(batch.completedItemIds, [1, 3]);
       assert.deepStrictEqual(
-        EffectArray.map(batch.list.items, (item) => item.done),
+        Arr.map(batch.list.items, (item) => item.done),
         [true, true],
       );
     }),
@@ -158,7 +162,7 @@ it.effect(
         const batch = Option.getOrThrow(pending);
         assert.deepStrictEqual(batch.completedItemIds, [1]);
         assert.deepStrictEqual(
-          EffectArray.map(batch.list.items, (item) => item.id),
+          Arr.map(batch.list.items, (item) => item.id),
           [1, 2],
         );
       }),

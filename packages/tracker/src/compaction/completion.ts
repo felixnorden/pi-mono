@@ -1,4 +1,4 @@
-import { Array as EffectArray, Context, Effect, Layer, Option, Ref } from "effect";
+import { Array as Arr, Context, Effect, Layer, Option, Ref } from "effect";
 import type { TodoList, TrackerState } from "../core/domain.ts";
 
 /**
@@ -29,20 +29,20 @@ export const completedInActiveList = (
 ): readonly number[] => {
   if (after.activeListId === null) return [];
   const activeAfter = Option.getOrUndefined(
-    EffectArray.findFirst(after.lists, (list) => list.id === after.activeListId),
+    Arr.findFirst(after.lists, (list) => list.id === after.activeListId),
   );
   if (activeAfter === undefined) return [];
   const activeBefore = Option.getOrUndefined(
-    EffectArray.findFirst(before.lists, (list) => list.id === after.activeListId),
+    Arr.findFirst(before.lists, (list) => list.id === after.activeListId),
   );
   const doneBefore = new Set(
-    EffectArray.map(
-      EffectArray.filter(activeBefore?.items ?? [], (item) => item.done),
+    Arr.map(
+      Arr.filter(activeBefore?.items ?? [], (item) => item.done),
       (item) => item.id,
     ),
   );
-  return EffectArray.map(
-    EffectArray.filter(activeAfter.items, (item) => item.done && !doneBefore.has(item.id)),
+  return Arr.map(
+    Arr.filter(activeAfter.items, (item) => item.done && !doneBefore.has(item.id)),
     (item) => item.id,
   );
 };
@@ -61,7 +61,7 @@ const mergeLiveBatch = (
 ): Option.Option<PendingCompletion> => {
   if (after.activeListId === null) return Option.none();
   const list = Option.getOrUndefined(
-    EffectArray.findFirst(after.lists, (candidate) => candidate.id === after.activeListId),
+    Arr.findFirst(after.lists, (candidate) => candidate.id === after.activeListId),
   );
   if (list === undefined) return Option.none();
 
@@ -70,8 +70,8 @@ const mergeLiveBatch = (
       ? current.value.completedItemIds
       : [];
   const tracked = new Set<number>([...previousIds, ...newlyCompleted]);
-  const completedItemIds = EffectArray.map(
-    EffectArray.filter(list.items, (item) => item.done && tracked.has(item.id)),
+  const completedItemIds = Arr.map(
+    Arr.filter(list.items, (item) => item.done && tracked.has(item.id)),
     (item) => item.id,
   );
   return completedItemIds.length === 0 ? Option.none() : Option.some({ list, completedItemIds });
@@ -86,26 +86,25 @@ export class CompletionObserver extends Context.Service<
     /** Read and clear in one step, so one completion set yields one decision. */
     readonly consume: Effect.Effect<Option.Option<PendingCompletion>>;
   }
->()("@ftrdotdev/pi-tracker/compaction/completion/CompletionObserver") {
-  static readonly layer: Layer.Layer<CompletionObserver> = Layer.effect(
-    CompletionObserver,
-    Effect.gen(function* () {
-      const pending = yield* Ref.make(Option.none<PendingCompletion>());
-      const record = Effect.fn("CompletionObserver.record")(function* (
-        before: TrackerState,
-        after: TrackerState,
-      ) {
-        const newlyCompleted = completedInActiveList(before, after);
-        // A mutation in a different active list (or a deselect/delete) clears
-        // the record. Otherwise the snapshot follows the current list, and ids
-        // that were reopened or removed drop out; an empty result clears it.
-        yield* Ref.update(pending, (current) => mergeLiveBatch(current, after, newlyCompleted));
-      });
-      return CompletionObserver.of({
-        record,
-        peek: Ref.get(pending),
-        consume: Ref.modify(pending, (current) => [current, Option.none<PendingCompletion>()]),
-      });
-    }),
-  );
-}
+>()("@ftrdotdev/pi-tracker/compaction/completion/CompletionObserver") {}
+export const CompletionObserverLayer: Layer.Layer<CompletionObserver> = Layer.effect(
+  CompletionObserver,
+  Effect.gen(function* () {
+    const pending = yield* Ref.make(Option.none<PendingCompletion>());
+    const record = Effect.fn("CompletionObserver.record")(function* (
+      before: TrackerState,
+      after: TrackerState,
+    ) {
+      const newlyCompleted = completedInActiveList(before, after);
+      // A mutation in a different active list (or a deselect/delete) clears
+      // the record. Otherwise the snapshot follows the current list, and ids
+      // that were reopened or removed drop out; an empty result clears it.
+      yield* Ref.update(pending, (current) => mergeLiveBatch(current, after, newlyCompleted));
+    });
+    return CompletionObserver.of({
+      record,
+      peek: Ref.get(pending),
+      consume: Ref.modify(pending, (current) => [current, Option.none<PendingCompletion>()]),
+    });
+  }),
+);

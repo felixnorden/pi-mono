@@ -1,4 +1,4 @@
-import { Array as EffectArray, Effect, Option, Result, Schema } from "effect";
+import { Array as Arr, Effect, Option, Result, Schema } from "effect";
 import { REFERENCE_CAP, PRODUCT_CAP } from "./digest.ts";
 import type { BoundaryKind } from "./boundary.ts";
 import type { ResolvedProduct, ResolvedReference } from "./observations.ts";
@@ -100,8 +100,8 @@ export const buildDecisionRecord = (input: {
     ...(input.rule === undefined ? {} : { rule: input.rule }),
     ...(input.verdict === undefined ? {} : { verdict: input.verdict }),
     ...(input.candidateRef === undefined ? {} : { candidateRef: input.candidateRef }),
-    references: EffectArray.map(references.slice(0, REFERENCE_CAP), referenceOf),
-    products: EffectArray.map(products.slice(0, PRODUCT_CAP), (entry) => ({
+    references: Arr.map(references.slice(0, REFERENCE_CAP), referenceOf),
+    products: Arr.map(products.slice(0, PRODUCT_CAP), (entry) => ({
       path: entry.product.path,
       state: entry.state,
     })),

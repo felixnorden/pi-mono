@@ -27,24 +27,23 @@ export class TrackerPersistence extends Context.Service<
     readonly save: (state: TrackerState) => Effect.Effect<void, Schema.SchemaError>;
     readonly restore: (snapshot: unknown) => Effect.Effect<TrackerState, Schema.SchemaError>;
   }
->()("@ftrdotdev/pi-tracker/core/persistence/TrackerPersistence") {
-  static readonly layer = (
-    append: (encoded: EncodedState) => void,
-  ): Layer.Layer<TrackerPersistence> =>
-    Layer.sync(TrackerPersistence, () => {
-      const save = Effect.fn("TrackerPersistence.save")(function* (state: TrackerState) {
-        // encodeState throws only on invalid input; state comes from the
-        // store, so a throw here is a defect (fail loudly, never persist
-        // garbage).
-        const encoded = yield* encodeStateEffect(state);
-        yield* Effect.sync(() => append(encoded));
-      });
-
-      const restore = Effect.fn("TrackerPersistence.restore")(function* (snapshot: unknown) {
-        const decoded = yield* decodeStateEffect(snapshot);
-        return migrateState(decoded);
-      });
-
-      return TrackerPersistence.of({ save, restore });
+>()("@ftrdotdev/pi-tracker/core/persistence/TrackerPersistence") {}
+export const TrackerPersistenceLayer = (
+  append: (encoded: EncodedState) => void,
+): Layer.Layer<TrackerPersistence> =>
+  Layer.sync(TrackerPersistence, () => {
+    const save = Effect.fn("TrackerPersistence.save")(function* (state: TrackerState) {
+      // encodeState throws only on invalid input; state comes from the
+      // store, so a throw here is a defect (fail loudly, never persist
+      // garbage).
+      const encoded = yield* encodeStateEffect(state);
+      yield* Effect.sync(() => append(encoded));
     });
-}
+
+    const restore = Effect.fn("TrackerPersistence.restore")(function* (snapshot: unknown) {
+      const decoded = yield* decodeStateEffect(snapshot);
+      return migrateState(decoded);
+    });
+
+    return TrackerPersistence.of({ save, restore });
+  });

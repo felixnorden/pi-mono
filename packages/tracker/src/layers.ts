@@ -1,15 +1,15 @@
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import { Layer, ManagedRuntime } from "effect";
-import { ClassifierGateway } from "./compaction/classifier.ts";
-import { CompletionObserver } from "./compaction/completion.ts";
-import { FootprintRecorder } from "./compaction/footprint.ts";
-import { Nudger } from "./compaction/nudge.ts";
+import { ClassifierGatewayLayer } from "./compaction/classifier.ts";
+import { CompletionObserverLayer } from "./compaction/completion.ts";
+import { FootprintRecorderLayer } from "./compaction/footprint.ts";
+import { NudgerLayer } from "./compaction/nudge.ts";
 import type { FileProbe } from "./compaction/observations.ts";
-import { SmartCompactionSettingsService } from "./compaction/settings.ts";
-import { SettleDecider } from "./compaction/settle.ts";
-import { TrackerPersistence } from "./core/persistence.ts";
-import { TrackerStore } from "./core/store.ts";
-import { VimSettingsService } from "./presentation/vim-settings.ts";
+import { SmartCompactionSettingsServiceLayer } from "./compaction/settings.ts";
+import { SettleDecider, SettleDeciderLayer } from "./compaction/settle.ts";
+import { TrackerPersistenceLayer } from "./core/persistence.ts";
+import { TrackerStoreLayer } from "./core/store.ts";
+import { VimSettingsServiceLayer } from "./presentation/vim-settings.ts";
 
 /** Custom-entry type used to persist the tracker state in the session. */
 export const CUSTOM_TYPE = "tracker/state";
@@ -27,14 +27,14 @@ export interface TrackerRuntimeDeps {
 }
 
 /** Every decision service, composed once from the bridge's boundary inputs. */
-const decisionServices = (deps: TrackerRuntimeDeps) =>
+const DecisionServicesLayer = (deps: TrackerRuntimeDeps) =>
   Layer.mergeAll(
-    CompletionObserver.layer,
-    ClassifierGateway.layer,
-    FootprintRecorder.layer(deps.probe),
-    Nudger.layer,
-    SmartCompactionSettingsService.layer(deps.configPath),
-    VimSettingsService.layer(deps.configPath),
+    CompletionObserverLayer,
+    ClassifierGatewayLayer,
+    FootprintRecorderLayer(deps.probe),
+    NudgerLayer,
+    SmartCompactionSettingsServiceLayer(deps.configPath),
+    VimSettingsServiceLayer(deps.configPath),
   );
 
 /**
@@ -43,10 +43,10 @@ const decisionServices = (deps: TrackerRuntimeDeps) =>
  */
 export const makeTrackerRuntime = (deps: TrackerRuntimeDeps) =>
   ManagedRuntime.make(
-    (deps.decider ?? SettleDecider.layer(deps.probe)).pipe(
-      Layer.provideMerge(Layer.mergeAll(TrackerStore.layer, decisionServices(deps))),
+    (deps.decider ?? SettleDeciderLayer(deps.probe)).pipe(
+      Layer.provideMerge(Layer.mergeAll(TrackerStoreLayer, DecisionServicesLayer(deps))),
       Layer.provideMerge(
-        TrackerPersistence.layer((encoded) => deps.appendEntry(CUSTOM_TYPE, encoded)),
+        TrackerPersistenceLayer((encoded) => deps.appendEntry(CUSTOM_TYPE, encoded)),
       ),
       Layer.provide(NodeFileSystem.layer),
     ),

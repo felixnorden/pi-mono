@@ -1,4 +1,4 @@
-import { Array as EffectArray, Arbitrary, Order, Schema } from "effect";
+import { Array as Arr, Arbitrary, Order, Schema } from "effect";
 import type { PendingCompletion } from "../src/compaction/completion.ts";
 import type { DeclaredReference } from "../src/core/domain.ts";
 import { TodoItem, TodoList, TrackerState } from "../src/core/domain.ts";
@@ -43,7 +43,7 @@ const canonicalItem = (item: TodoItem): TodoItem =>
     id: canonical(item.id),
     title: item.title,
     description: item.description,
-    refs: EffectArray.map(item.refs, canonicalReference),
+    refs: Arr.map(item.refs, canonicalReference),
     produces: item.produces,
     done: item.done,
     deps: item.deps,
@@ -55,18 +55,19 @@ const canonicalList = (list: TodoList): TodoList =>
     id: canonical(list.id),
     name: list.name,
     nextItemId: canonical(list.nextItemId),
-    items: EffectArray.map(list.items, canonicalItem),
+    items: Arr.map(list.items, canonicalItem),
   });
 
 /** Any `TrackerState` the domain schema admits, made JSON-faithful. */
-export const trackerStateArbitrary: Arbitrary.Arbitrary<TrackerState> = Arbitrary.map(
-  Arbitrary.schema(TrackerState),
-  (state) =>
+export const trackerStateArbitrary: Arbitrary.Arbitrary<TrackerState> = TrackerState.pipe(
+  Arbitrary.schema,
+  Arbitrary.map((state) =>
     TrackerState.make({
-      lists: EffectArray.map(state.lists, canonicalList),
+      lists: Arr.map(state.lists, canonicalList),
       activeListId: state.activeListId === null ? null : canonical(state.activeListId),
       nextListId: canonical(state.nextListId),
     }),
+  ),
 );
 
 /** A copy of `item` with a replaced id. */
@@ -91,7 +92,7 @@ const withItemId = (item: TodoItem, id: number): TodoItem =>
  */
 const constrainList = (list: TodoList): TodoList => {
   let sentinelUsed = false;
-  const items = EffectArray.map(list.items, (item, index) => {
+  const items = Arr.map(list.items, (item, index) => {
     if (item.id < 0) return withItemId(item, index + 1);
     if (item.id > 0) return item;
     if (sentinelUsed) return withItemId(item, index + 1);
@@ -111,7 +112,7 @@ export const migrationStateArbitrary: Arbitrary.Arbitrary<TrackerState> = Arbitr
   trackerStateArbitrary,
   (state) =>
     TrackerState.make({
-      lists: EffectArray.map(state.lists, constrainList),
+      lists: Arr.map(state.lists, constrainList),
       activeListId: state.activeListId === null ? null : Math.max(0, state.activeListId),
       nextListId: Math.max(0, state.nextListId),
     }),
@@ -134,8 +135,8 @@ const textOver = (alphabet: readonly string[], minLength: number, maxLength: num
       { minLength, maxLength },
     ),
     (indexes) =>
-      EffectArray.join(
-        EffectArray.map(indexes, (index) => alphabet[index] ?? ""),
+      Arr.join(
+        Arr.map(indexes, (index) => alphabet[index] ?? ""),
         "",
       ),
   );
@@ -175,7 +176,7 @@ const makeList = (name: string, specs: readonly ItemSpec[]): TodoList =>
     id: 1,
     name,
     nextItemId: specs.length + 1,
-    items: EffectArray.map(specs, (spec, index) =>
+    items: Arr.map(specs, (spec, index) =>
       TodoItem.make({
         id: index + 1,
         title: `item ${index + 1}`,
@@ -205,8 +206,8 @@ const acyclicShapeArbitrary = Arbitrary.all({
 
 /** The required order, as item indexes: the items sorted by their drawn key. */
 const requiredOrder = (keys: readonly number[], count: number): number[] =>
-  EffectArray.map(
-    EffectArray.map(keys.slice(0, count), (key, index) => ({ key, index })).sort(
+  Arr.map(
+    Arr.map(keys.slice(0, count), (key, index) => ({ key, index })).sort(
       (left, right) => left.key - right.key || left.index - right.index,
     ),
     (entry) => entry.index,
@@ -218,13 +219,13 @@ const acyclicSpecs = (
   masks: readonly (readonly boolean[])[],
   withDeps: boolean,
 ): ItemSpec[] => {
-  const position = new Map(EffectArray.map(order, (item, at) => [item, at]));
+  const position = new Map(Arr.map(order, (item, at) => [item, at]));
   const specs = Array.from({ length: count }, (_, index) => {
     const mask = masks[index];
     const at = position.get(index);
     const deps =
       withDeps && mask !== undefined && at !== undefined
-        ? EffectArray.flatMap(mask, (wanted, other) => {
+        ? Arr.flatMap(mask, (wanted, other) => {
             const otherAt = position.get(other);
             return wanted && other !== index && otherAt !== undefined && otherAt < at
               ? [formatItemRef("Work", other + 1)]
@@ -233,7 +234,7 @@ const acyclicSpecs = (
         : [];
     return { deps, done: false };
   });
-  if (withDeps && EffectArray.every(specs, (spec) => spec.deps.length === 0)) {
+  if (withDeps && Arr.every(specs, (spec) => spec.deps.length === 0)) {
     // Keep the law non-vacuous: the last item in the required order depends on
     // the first, which cannot close a cycle.
     const dependent = order.at(-1);
@@ -257,7 +258,7 @@ export const unlinkedListArbitrary: Arbitrary.Arbitrary<TodoList> = Arbitrary.ma
   (list) =>
     makeList(
       list.name,
-      EffectArray.map(list.items, (item) => ({ deps: [], done: item.done })),
+      Arr.map(list.items, (item) => ({ deps: [], done: item.done })),
     ),
 );
 
@@ -296,7 +297,7 @@ interface GraphShape {
 
 const graphSpecs = ({ count, masks, done }: GraphShape): ItemSpec[] =>
   Array.from({ length: count }, (_, index) => ({
-    deps: EffectArray.flatMap(masks[index] ?? [], (wanted, other) =>
+    deps: Arr.flatMap(masks[index] ?? [], (wanted, other) =>
       wanted && other !== index && other < count ? [formatItemRef("Work", other + 1)] : [],
     ),
     done: done[index] ?? false,
@@ -318,19 +319,19 @@ const groupPartners = (
   groupMasks: readonly (readonly boolean[])[],
 ): readonly (readonly number[])[] => {
   const partners = Array.from({ length: count }, () => new Set<number>());
-  EffectArray.forEach(groupMasks, (mask, index) => {
+  Arr.forEach(groupMasks, (mask, index) => {
     if (index >= count) return;
-    EffectArray.forEach(mask, (wanted, other) => {
+    Arr.forEach(mask, (wanted, other) => {
       if (!wanted || other === index || other >= count) return;
       partners[index]?.add(other);
       partners[other]?.add(index);
     });
   });
-  if (count >= 2 && EffectArray.every(partners, (set) => set.size === 0)) {
+  if (count >= 2 && Arr.every(partners, (set) => set.size === 0)) {
     partners[0]?.add(1);
     partners[1]?.add(0);
   }
-  return EffectArray.map(partners, (set) => EffectArray.sort(Array.from(set), Order.Number));
+  return Arr.map(partners, (set) => Arr.sort(Array.from(set), Order.Number));
 };
 
 /** A list whose dependencies and group edges may point at any other item. */
@@ -348,9 +349,9 @@ export const groupedListArbitrary: Arbitrary.Arbitrary<TodoList> = Arbitrary.map
     const partners = groupPartners(count, groupMasks);
     return makeList(
       "Work",
-      EffectArray.map(graphSpecs({ ...shape, count }), (spec, index) => ({
+      Arr.map(graphSpecs({ ...shape, count }), (spec, index) => ({
         ...spec,
-        groups: EffectArray.map(partners[index] ?? [], (other) => formatItemRef("Work", other + 1)),
+        groups: Arr.map(partners[index] ?? [], (other) => formatItemRef("Work", other + 1)),
       })),
     );
   },
@@ -373,15 +374,15 @@ export const pendingCompletionArbitrary: Arbitrary.Arbitrary<PendingCompletion> 
   }),
   ({ shape, picks }) => {
     const specs = graphSpecs(shape);
-    if (!EffectArray.some(specs, (spec) => spec.done)) {
+    if (!Arr.some(specs, (spec) => spec.done)) {
       specs[0] = { deps: specs[0]?.deps ?? [], done: true };
     }
     const list = makeList("Work", specs);
-    const doneIds = EffectArray.map(
-      EffectArray.filter(list.items, (item) => item.done),
+    const doneIds = Arr.map(
+      Arr.filter(list.items, (item) => item.done),
       (item) => item.id,
     );
-    const picked = EffectArray.filter(doneIds, (_, at) => picks.at(at) ?? false);
+    const picked = Arr.filter(doneIds, (_, at) => picks.at(at) ?? false);
     const [firstDone] = doneIds;
     return {
       list,

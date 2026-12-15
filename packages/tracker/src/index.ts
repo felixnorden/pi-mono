@@ -7,15 +7,7 @@ import type {
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { makeBorderedBox, VimRouter } from "@ftrdotdev/pi-tui";
-import {
-  Array as EffectArray,
-  Effect,
-  Layer,
-  Match,
-  Option,
-  Result,
-  String as EffectString,
-} from "effect";
+import { Array as Arr, Effect, Layer, Match, Option, Result, String as Str } from "effect";
 /* oxlint-disable-next-line effecttsgo/node-builtin-import -- the tracker tool entry joins a path on a sync path */
 import { join } from "node:path";
 import { CompletionObserver } from "./compaction/completion.ts";
@@ -137,7 +129,7 @@ const looseTitle = (entry: unknown): string => {
 
 /** Project the tool's item objects onto the store's item specs. */
 const toItemSpecs = (items: readonly TrackerItemSpec[]): ItemSpec[] =>
-  EffectArray.map(items, (item) => ({
+  Arr.map(items, (item) => ({
     title: item.title,
     ...(item.description === undefined ? {} : { description: item.description }),
     ...(item.refs === undefined ? {} : { refs: item.refs }),
@@ -212,7 +204,7 @@ export default function (pi: ExtensionAPI, options: TrackerExtensionOptions = {}
       // Batch form: list_id + item-id patches within one list (mirrors
       // add_items' list_id + items). The store resolves each id against that
       // single list, so the reference's list name must match it.
-      const batch = EffectArray.map(
+      const batch = Arr.map(
         params.items as readonly TrackerUpdatePatch[],
         (patch): UpdateItemInListPatch => ({ itemId: patch.item_id, ...toUpdatePatch(patch) }),
       );
@@ -605,20 +597,20 @@ export default function (pi: ExtensionAPI, options: TrackerExtensionOptions = {}
     const view = buildView(list);
     return {
       items: view.ordered,
-      suffixByIndex: EffectArray.map(view.ordered, (item, index) =>
+      suffixByIndex: Arr.map(view.ordered, (item, index) =>
         readinessSuffix(item.done, at(view.readinessByIndex, index).blockers),
       ),
       tagByIndex: view.tagByIndex,
-      readyRefs: EffectArray.flatMap(view.readinessByIndex, (entry) =>
+      readyRefs: Arr.flatMap(view.readinessByIndex, (entry) =>
         entry.ready && entry.id !== undefined ? [formatItemId(entry.id)] : [],
       ),
-      hasDependencies: EffectArray.some(view.ordered, (item) => (item.deps ?? []).length > 0),
+      hasDependencies: Arr.some(view.ordered, (item) => (item.deps ?? []).length > 0),
       marker: view.marker,
     };
   };
 
   const readyLine = (refs: readonly string[]): string =>
-    `  Ready now: ${refs.length === 0 ? "(none)" : EffectArray.join(refs, ", ")}`;
+    `  Ready now: ${refs.length === 0 ? "(none)" : Arr.join(refs, ", ")}`;
 
   /** The `list` marker line: `Next: #2 (set)` or `(auto)`. */
   const markerLine = (marker: EffectiveMarker | null): string =>
@@ -628,16 +620,16 @@ export default function (pi: ExtensionAPI, options: TrackerExtensionOptions = {}
 
   const listSummary = (current: TrackerState): string => {
     if (current.lists.length === 0) return "No lists";
-    return EffectArray.join(
-      EffectArray.map(current.lists, (list) => {
-        const done = EffectArray.filter(list.items, (item) => item.done).length;
+    return Arr.join(
+      Arr.map(current.lists, (list) => {
+        const done = Arr.filter(list.items, (item) => item.done).length;
         const active = list.id === current.activeListId ? " (active)" : "";
         const annotations = listAnnotations(list);
         const body =
           annotations.items.length === 0
             ? "  (no items)"
-            : EffectArray.join(
-                EffectArray.map(
+            : Arr.join(
+                Arr.map(
                   annotations.items,
                   (item, index) =>
                     `  [${item.done ? "x" : " "}] ${at(annotations.tagByIndex, index)}` +
@@ -663,7 +655,7 @@ export default function (pi: ExtensionAPI, options: TrackerExtensionOptions = {}
     const parsed = parseItemRef(ref);
     if (parsed === null) return null;
     const list = Option.getOrUndefined(
-      EffectArray.findFirst(current.lists, (candidate) => candidate.name === parsed.name),
+      Arr.findFirst(current.lists, (candidate) => candidate.name === parsed.name),
     );
     // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
     const item = list?.items.find((candidate) => candidate.id === parsed.id);
@@ -677,14 +669,11 @@ export default function (pi: ExtensionAPI, options: TrackerExtensionOptions = {}
   const depsChange = (ref: string, next: readonly string[], before: TrackerState): string => {
     const previous = depsOf(before, ref);
     const after =
-      next.length === 0
-        ? "deps cleared"
-        : `deps: ${EffectArray.join(EffectArray.map(next, displayRef), ", ")}`;
-    if (previous === null || EffectArray.join(previous, ",") === EffectArray.join(next, ","))
-      return after;
+      next.length === 0 ? "deps cleared" : `deps: ${Arr.join(Arr.map(next, displayRef), ", ")}`;
+    if (previous === null || Arr.join(previous, ",") === Arr.join(next, ",")) return after;
     return next.length === 0
-      ? `deps cleared (was ${EffectArray.join(EffectArray.map(previous, displayRef), ", ")})`
-      : `deps: ${EffectArray.join(EffectArray.map(previous, displayRef), ", ")} → ${EffectArray.join(EffectArray.map(next, displayRef), ", ")}`;
+      ? `deps cleared (was ${Arr.join(Arr.map(previous, displayRef), ", ")})`
+      : `deps: ${Arr.join(Arr.map(previous, displayRef), ", ")} → ${Arr.join(Arr.map(next, displayRef), ", ")}`;
   };
 
   const toolSuccess = (
@@ -720,7 +709,7 @@ export default function (pi: ExtensionAPI, options: TrackerExtensionOptions = {}
           text = "Active list cleared (widget hidden)";
         } else {
           const list = Option.getOrUndefined(
-            EffectArray.findFirst(current.lists, (l) => l.id === params.list_id),
+            Arr.findFirst(current.lists, (l) => l.id === params.list_id),
           );
           text = `Active list: ${list !== undefined ? list.name : `#${params.list_id}`}`;
         }
@@ -729,18 +718,18 @@ export default function (pi: ExtensionAPI, options: TrackerExtensionOptions = {}
       case "add_items": {
         const items = value as TodoItem[];
         const list = Option.getOrUndefined(
-          EffectArray.findFirst(current.lists, (l) => l.id === params.list_id),
+          Arr.findFirst(current.lists, (l) => l.id === params.list_id),
         );
         details.list = list;
         details.items = items;
         const listName = list !== undefined ? list.name : `#${params.list_id}`;
         // The store assigned each new item its id; report those.
-        const ids = EffectArray.map(items, (item) => formatItemId(item.id));
+        const ids = Arr.map(items, (item) => formatItemId(item.id));
         text =
           items.length === 1
             ? `Added item ${ids[0]} to ${listName}: ${items[0]?.title ?? ""}`
-            : `Added ${items.length} items to ${listName}: ${EffectArray.join(
-                EffectArray.map(ids, (id, i) => `${id}: ${items[i]?.title ?? ""}`),
+            : `Added ${items.length} items to ${listName}: ${Arr.join(
+                Arr.map(ids, (id, i) => `${id}: ${items[i]?.title ?? ""}`),
                 ", ",
               )}`;
         break;
@@ -751,17 +740,14 @@ export default function (pi: ExtensionAPI, options: TrackerExtensionOptions = {}
         if (items.length === 0) {
           // List-scoped-only call: report the list's derived next marker.
           const list = Option.getOrUndefined(
-            EffectArray.findFirst(current.lists, (l) => l.id === params.list_id),
+            Arr.findFirst(current.lists, (l) => l.id === params.list_id),
           );
           details.list = list;
           const name = list !== undefined ? list.name : `#${params.list_id}`;
           const marker = list === undefined ? null : buildView(list).marker;
           const strict = `Strict: ${list?.strict === true ? "on" : "off"}`;
-          text = `Updated list ${name} — ${EffectArray.join(
-            EffectArray.filter(
-              [EffectString.trim(markerLine(marker)), strict],
-              (part) => part !== "",
-            ),
+          text = `Updated list ${name} — ${Arr.join(
+            Arr.filter([Str.trim(markerLine(marker)), strict], (part) => part !== ""),
             " · ",
           )}`;
           break;
@@ -771,7 +757,7 @@ export default function (pi: ExtensionAPI, options: TrackerExtensionOptions = {}
         // The advisory helpers resolve an id against the state, so a bare `#2`
         // is stored-form first.
         const batchList = Option.getOrUndefined(
-          EffectArray.findFirst(current.lists, (l) => l.id === params.list_id),
+          Arr.findFirst(current.lists, (l) => l.id === params.list_id),
         );
         const asStoredRef = (ref: string): string => {
           const parsed = parseItemRef(ref, batchList?.name);
@@ -786,7 +772,7 @@ export default function (pi: ExtensionAPI, options: TrackerExtensionOptions = {}
           deps?: readonly string[];
         }> =
           batch !== undefined
-            ? EffectArray.map(batch, (p) => ({
+            ? Arr.map(batch, (p) => ({
                 id: asStoredRef(p.item_id),
                 ...(p.title === undefined ? {} : { title: p.title }),
                 ...(p.description === undefined ? {} : { description: p.description }),
@@ -802,7 +788,7 @@ export default function (pi: ExtensionAPI, options: TrackerExtensionOptions = {}
                   ...(params.deps === undefined ? {} : { deps: params.deps }),
                 },
               ];
-        const parts = EffectArray.flatMap(items, (item, i) => {
+        const parts = Arr.flatMap(items, (item, i) => {
           // The patches and the items come from one walk, so they stay aligned.
           const patch = patches[i];
           if (patch === undefined) return [];
@@ -814,19 +800,19 @@ export default function (pi: ExtensionAPI, options: TrackerExtensionOptions = {}
             changes.push(depsChange(patch.id, patch.deps, before));
           }
           return [
-            `${displayRef(patch.id)}${changes.length === 0 ? " (no change)" : ` (${EffectArray.join(changes, ", ")})`}`,
+            `${displayRef(patch.id)}${changes.length === 0 ? " (no change)" : ` (${Arr.join(changes, ", ")})`}`,
           ];
         });
-        text = `Updated ${items.length} item${items.length === 1 ? "" : "s"}: ${EffectArray.join(parts, ", ")}`;
+        text = `Updated ${items.length} item${items.length === 1 ? "" : "s"}: ${Arr.join(parts, ", ")}`;
         // Anti-pattern guard: batch-marking the *last* open items at once is
         // the terminal-batch signature; the reminder lands in the result so
         // the caller sees it exactly where the behavior happens. `current` is
         // the post-call state, so remaining open items tell us whether this
         // batch cleared the tracker (terminal) or just caught up mid-work.
-        const openRemaining = EffectArray.reduce(
+        const openRemaining = Arr.reduce(
           current.lists,
           0,
-          (n, l) => n + EffectArray.filter(l.items, (i) => !i.done).length,
+          (n, l) => n + Arr.filter(l.items, (i) => !i.done).length,
         );
         const reminder = doneMarkReminder(patches, openRemaining);
         if (reminder !== null) text += `\n${reminder}`;
@@ -842,9 +828,7 @@ export default function (pi: ExtensionAPI, options: TrackerExtensionOptions = {}
         const removed =
           params.list_id === undefined
             ? undefined
-            : Option.getOrUndefined(
-                EffectArray.findFirst(before.lists, (l) => l.id === params.list_id),
-              );
+            : Option.getOrUndefined(Arr.findFirst(before.lists, (l) => l.id === params.list_id));
         const ref = parseItemRef(params.item_id ?? "", removed?.name);
         text = `Removed item ${ref === null ? (params.item_id ?? "?") : formatItemId(ref.id)}`;
         break;
@@ -909,26 +893,25 @@ export default function (pi: ExtensionAPI, options: TrackerExtensionOptions = {}
       if (typeof raw.name === "string") text += ` ${theme.fg("dim", `"${raw.name}"`)}`;
       if (typeof raw.title === "string") {
         text += ` ${theme.fg("dim", `"${raw.title}"`)}`;
-      } else if (EffectArray.isArray(raw.title)) {
+      } else if (Arr.isArray(raw.title)) {
         text += ` ${theme.fg(
           "dim",
-          EffectArray.join(
-            EffectArray.map(raw.title, (entry) => `"${looseTitle(entry)}"`),
+          Arr.join(
+            Arr.map(raw.title, (entry) => `"${looseTitle(entry)}"`),
             " ",
           ),
         )}`;
       }
-      if (EffectArray.isArray(raw.initial_items)) {
+      if (Arr.isArray(raw.initial_items)) {
         text += ` ${theme.fg(
           "dim",
-          EffectArray.join(
-            EffectArray.map(raw.initial_items, (entry) => `"${looseTitle(entry)}"`),
+          Arr.join(
+            Arr.map(raw.initial_items, (entry) => `"${looseTitle(entry)}"`),
             " ",
           ),
         )}`;
       }
-      if (EffectArray.isArray(raw.items))
-        text += ` ${theme.fg("accent", `${raw.items.length} items`)}`;
+      if (Arr.isArray(raw.items)) text += ` ${theme.fg("accent", `${raw.items.length} items`)}`;
       if (raw.activate === false) text += ` ${theme.fg("muted", "(no auto-switch)")}`;
       if (typeof raw.list_id === "number") text += ` ${theme.fg("accent", `#${raw.list_id}`)}`;
       if (typeof raw.item_id === "string") {
@@ -953,7 +936,7 @@ export default function (pi: ExtensionAPI, options: TrackerExtensionOptions = {}
         }
         const parts: string[] = [];
         for (const list of snapshot.lists) {
-          const done = EffectArray.filter(list.items, (item) => item.done).length;
+          const done = Arr.filter(list.items, (item) => item.done).length;
           const active = list.id === snapshot.activeListId ? " ●" : "";
           parts.push(
             theme.fg("accent", `[${list.id}] ${list.name}`) +
@@ -980,7 +963,7 @@ export default function (pi: ExtensionAPI, options: TrackerExtensionOptions = {}
             parts.push(theme.fg("muted", readyLine(annotations.readyRefs)));
           }
         }
-        return new Text(EffectArray.join(parts, "\n"), 0, 0);
+        return new Text(Arr.join(parts, "\n"), 0, 0);
       }
       const text = result.content[0];
       const msg = text?.type === "text" ? text.text : "";
@@ -1014,10 +997,7 @@ export default function (pi: ExtensionAPI, options: TrackerExtensionOptions = {}
       // overlay's help line reports which keys are live.
       const vimEnabled = await runtime.runPromise(withVimSettings((settings) => settings.load));
       const vim = {
-        router: Effect.service(VimRouter).pipe(
-          Effect.provide(VimRouter.layer(() => vimEnabled)),
-          Effect.runSync,
-        ),
+        router: VimRouter.make(() => vimEnabled),
         enabled: vimEnabled,
       };
       await ctx.ui.custom<void>((tui, theme, _kb, done) => {

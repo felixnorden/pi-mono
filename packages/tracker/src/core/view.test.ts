@@ -1,7 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { visibleWidth } from "@earendil-works/pi-tui";
-import { Array as EffectArray, Option, String as EffectString } from "effect";
+import { Array as Arr, Option, String as Str } from "effect";
 import { groupedListArbitrary } from "../../test-support/generators.ts";
 import { at } from "./at.ts";
 import { isGroupMember } from "./deps.ts";
@@ -26,7 +26,7 @@ const listWith = (
     name: "Work",
     nextItemId: deps.length + 1,
     markerId: options.markerId ?? null,
-    items: EffectArray.map(deps, (itemDeps, index) =>
+    items: Arr.map(deps, (itemDeps, index) =>
       TodoItem.make({
         id: index + 1,
         title: `item ${index + 1}`,
@@ -39,7 +39,7 @@ const listWith = (
 };
 
 /** The ids of a view's ordered items, so an order is easy to assert. */
-const idsOf = (items: readonly TodoItem[]): number[] => EffectArray.map(items, (item) => item.id);
+const idsOf = (items: readonly TodoItem[]): number[] => Arr.map(items, (item) => item.id);
 
 it("the view orders items by the declared total tie-break: topological rank, then stored index", () => {
   // Item 2 waits for item 1; item 3 is independent and stays at rank 0.
@@ -62,7 +62,7 @@ it("the view's readiness runs parallel to its ordered items", () => {
 
   // Item 3 is ordered second and is ready; item 2 is ordered last and blocked.
   assert.deepStrictEqual(
-    EffectArray.map(view.readinessByIndex, (entry) => [entry.index, entry.ready]),
+    Arr.map(view.readinessByIndex, (entry) => [entry.index, entry.ready]),
     [
       [0, true],
       [2, true],
@@ -70,8 +70,8 @@ it("the view's readiness runs parallel to its ordered items", () => {
     ],
   );
   assert.deepStrictEqual(
-    EffectArray.map(view.ordered, (item) => item.id),
-    EffectArray.map(view.readinessByIndex, (entry) => entry.index + 1),
+    Arr.map(view.ordered, (item) => item.id),
+    Arr.map(view.readinessByIndex, (entry) => entry.index + 1),
   );
 });
 
@@ -122,7 +122,7 @@ it("a component fused by a group edge reports the merge", () => {
   const list = listWith([[], [], []], { groups: [[], ["Work:3"], ["Work:2"]] });
 
   const component = Option.getOrUndefined(
-    EffectArray.findFirst(buildView(list).components, (entry) => entry.members.length > 1),
+    Arr.findFirst(buildView(list).components, (entry) => entry.members.length > 1),
   );
 
   assert.strictEqual(component?.mergedByGroup, true);
@@ -216,15 +216,15 @@ it.prop(
     assert.lengthOf(view.gutter.byIndex, view.ordered.length);
 
     const corners = new Map<number, { open: number; close: number; openedAt: number }>();
-    EffectArray.forEach(view.gutter.byIndex, (bar, position) => {
+    Arr.forEach(view.gutter.byIndex, (bar, position) => {
       assert.strictEqual(visibleWidth(bar), width, `row ${position} ${bar}`);
       const item = view.ordered[position];
       const member = item !== undefined && isGroupMember(item);
       // A row outside every group is blank; a member row carries a bar.
-      assert.strictEqual(EffectString.trim(bar) === "", !member, `row ${position} ${bar}`);
+      assert.strictEqual(Str.trim(bar) === "", !member, `row ${position} ${bar}`);
       if (!member) return;
-      const corner = EffectString.slice(bar, 0, 1);
-      const ordinal = Number(EffectString.slice(EffectString.trim(bar), 1));
+      const corner = Str.slice(bar, 0, 1);
+      const ordinal = Number(Str.slice(Str.trim(bar), 1));
       // The bar names the component the view assigned, not a numbering of its
       // own; the stored index is what `componentByIndex` is keyed by.
       const storedIndex = at(view.readinessByIndex, position).index;

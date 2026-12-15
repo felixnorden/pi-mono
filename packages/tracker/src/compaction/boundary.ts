@@ -1,4 +1,4 @@
-import { Array as EffectArray, Option } from "effect";
+import { Array as Arr, Option } from "effect";
 import { at } from "../core/at.ts";
 import { formatItemRef, parseItemRef } from "../core/deps.ts";
 import type { DependencyItem } from "../core/deps.ts";
@@ -109,7 +109,7 @@ export interface BoundaryInput<T extends GateItem = GateItem> {
  */
 const currentWriteFingerprint = (text: string, spans: readonly string[]): string | undefined => {
   if (spans.length === 0) return fingerprintOf(text);
-  const region = spanTextOf(text, EffectArray.join(spans, ","));
+  const region = spanTextOf(text, Arr.join(spans, ","));
   return region === undefined ? undefined : fingerprintOf(region);
 };
 
@@ -120,7 +120,7 @@ const currentWriteFingerprint = (text: string, spans: readonly string[]): string
  */
 export const writesSurvive = (footprint: BatchFootprint, probe: FileProbe): boolean => {
   if (footprint.wrote.length === 0) return false;
-  return EffectArray.every(footprint.wrote, (entry) => {
+  return Arr.every(footprint.wrote, (entry) => {
     const text = probe.read(entry.path);
     if (text === undefined) return false;
     if (entry.fingerprint === undefined) return true;
@@ -138,8 +138,8 @@ export const nextDeclaresUnreadable = (
   footprint: BatchFootprint,
   probe: FileProbe,
 ): boolean =>
-  EffectArray.some(members, (member) =>
-    EffectArray.some(
+  Arr.some(members, (member) =>
+    Arr.some(
       resolveReferences(member.refs ?? [], footprint, probe),
       (resolved) => resolved.state !== "readable",
     ),
@@ -160,7 +160,7 @@ interface Chunk<T extends GateItem> {
 /** The stored index of the first item with `id`, or -1. */
 const positionOfId = <T extends GateItem>(view: TrackerView<T>, id: number): number =>
   Option.getOrElse(
-    EffectArray.findFirstIndex(view.ordered, (item) => item.id === id),
+    Arr.findFirstIndex(view.ordered, (item) => item.id === id),
     () => -1,
   );
 
@@ -182,12 +182,12 @@ const chunksOf = <T extends GateItem>(
 ): readonly Chunk<T>[] => {
   // Only an item with an id can be a chunk member: an unassigned id cannot be
   // referenced, so it is never part of a summarisable piece.
-  const members = EffectArray.filter(
+  const members = Arr.filter(
     component.members,
     (item): item is Identified<T> => item.id !== undefined,
   );
-  const byId = new Map<number, T>(EffectArray.map(members, (item) => [item.id, item]));
-  const parent = new Map<number, number>(EffectArray.map(members, (item) => [item.id, item.id]));
+  const byId = new Map<number, T>(Arr.map(members, (item) => [item.id, item]));
+  const parent = new Map<number, number>(Arr.map(members, (item) => [item.id, item.id]));
   const find = (id: number): number => {
     const up = parent.get(id);
     if (up === undefined || up === id) return id;
@@ -220,9 +220,9 @@ const chunksOf = <T extends GateItem>(
     if (bucket === undefined) groups.set(root, [item]);
     else bucket.push(item);
   }
-  return EffectArray.map([...groups.values()], (chunkMembers) => ({
+  return Arr.map([...groups.values()], (chunkMembers) => ({
     members: chunkMembers,
-    remaining: EffectArray.filter(chunkMembers, (item) => !item.done),
+    remaining: Arr.filter(chunkMembers, (item) => !item.done),
     ordinal: component.ordinal,
   }));
 };
@@ -235,7 +235,7 @@ const partnerId = (ref: string, listName: string): number | undefined => {
 
 /** The refs of a set of items, in the order given. */
 const refsOf = (listName: string, items: readonly { readonly id: number }[]): readonly string[] =>
-  EffectArray.map(items, (item) => formatItemRef(listName, item.id));
+  Arr.map(items, (item) => formatItemRef(listName, item.id));
 
 /**
  * Judge one list's settle. Floor veto first, then the closed chunk, then the
@@ -246,8 +246,8 @@ export const boundaryOutcome = <T extends GateItem>(input: BoundaryInput<T>): Bo
   if (input.band === "below-floor" || input.band === "unknown") return BOUNDARY_OUTCOME.floorVeto();
 
   const { view } = input;
-  const completedPositions = EffectArray.filter(
-    EffectArray.map(input.completedIds, (id) => positionOfId(view, id)),
+  const completedPositions = Arr.filter(
+    Arr.map(input.completedIds, (id) => positionOfId(view, id)),
     (position) => position >= 0,
   );
   if (completedPositions.length === 0) return BOUNDARY_OUTCOME.midComponent();
@@ -256,16 +256,14 @@ export const boundaryOutcome = <T extends GateItem>(input: BoundaryInput<T>): Bo
   if (firstCompleted === undefined) return BOUNDARY_OUTCOME.midComponent();
   const componentOrdinal = at(view.componentByIndex, storedIndexOf(view, firstCompleted));
   const component = Option.getOrUndefined(
-    EffectArray.findFirst(view.components, (entry) => entry.ordinal === componentOrdinal),
+    Arr.findFirst(view.components, (entry) => entry.ordinal === componentOrdinal),
   );
   if (component === undefined) return BOUNDARY_OUTCOME.midComponent();
 
   const chunks = chunksOf(component, input.listName);
   const completedSet = new Set(input.completedIds);
   const closed = Option.getOrUndefined(
-    EffectArray.findFirst(chunks, (chunk) =>
-      EffectArray.some(chunk.members, (item) => completedSet.has(item.id)),
-    ),
+    Arr.findFirst(chunks, (chunk) => Arr.some(chunk.members, (item) => completedSet.has(item.id))),
   );
   // A chunk that still has open members has not closed: the work continues
   // inside it, so nothing may be summarised.
@@ -315,12 +313,12 @@ export const judgedChunkOf = <T extends GateItem>(input: {
   if (position < 0) return Option.none();
   const ordinal = at(input.view.componentByIndex, storedIndexOf(input.view, position));
   const component = Option.getOrUndefined(
-    EffectArray.findFirst(input.view.components, (entry) => entry.ordinal === ordinal),
+    Arr.findFirst(input.view.components, (entry) => entry.ordinal === ordinal),
   );
   if (component === undefined) return Option.none();
   const chunk = Option.getOrUndefined(
-    EffectArray.findFirst(chunksOf(component, input.listName), (entry) =>
-      EffectArray.some(entry.members, (item) => item.id === marker.id),
+    Arr.findFirst(chunksOf(component, input.listName), (entry) =>
+      Arr.some(entry.members, (item) => item.id === marker.id),
     ),
   );
   if (chunk === undefined) return Option.none();
@@ -343,14 +341,10 @@ export const firstBoundaryOutcome = <T extends GateItem>(
 ): BoundaryOutcome => {
   const [first, ...rest] = inputs;
   const firstOutcome = boundaryOutcome(first);
-  const outcomes = [firstOutcome, ...EffectArray.map(rest, (input) => boundaryOutcome(input))];
+  const outcomes = [firstOutcome, ...Arr.map(rest, (input) => boundaryOutcome(input))];
   return (
-    Option.getOrUndefined(
-      EffectArray.findFirst(outcomes, (outcome) => outcome.kind === "proven"),
-    ) ??
-    Option.getOrUndefined(
-      EffectArray.findFirst(outcomes, (outcome) => outcome.kind === "unproven"),
-    ) ??
+    Option.getOrUndefined(Arr.findFirst(outcomes, (outcome) => outcome.kind === "proven")) ??
+    Option.getOrUndefined(Arr.findFirst(outcomes, (outcome) => outcome.kind === "unproven")) ??
     firstOutcome
   );
 };

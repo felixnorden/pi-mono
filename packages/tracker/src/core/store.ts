@@ -1,5 +1,5 @@
 import {
-  Array as EffectArray,
+  Array as Arr,
   Context,
   Effect,
   Layer,
@@ -7,7 +7,7 @@ import {
   Ref,
   Result,
   Schema,
-  String as EffectString,
+  String as Str,
   Option,
   Order,
 } from "effect";
@@ -75,8 +75,8 @@ export class TrackerError extends Schema.TaggedError<
  * items" hint instead. Ids are bare (`#2`); the list name is named once.
  */
 const listNotFoundMessage = (s: TrackerState, listId: number): string => {
-  const available = EffectArray.join(
-    EffectArray.map(s.lists, (list) => formatItemId(list.id)),
+  const available = Arr.join(
+    Arr.map(s.lists, (list) => formatItemId(list.id)),
     ", ",
   );
   return available === ""
@@ -114,11 +114,11 @@ const resolveItem = (
 ): Result.Result<ResolvedItem, ResolveFailure> => {
   if (isBareItemId(itemId)) {
     if (listId === undefined) return Result.fail({ kind: "needsList", ref: itemId });
-    const list = Option.getOrUndefined(EffectArray.findFirst(s.lists, (l) => l.id === listId));
+    const list = Option.getOrUndefined(Arr.findFirst(s.lists, (l) => l.id === listId));
     if (list === undefined) return Result.fail({ kind: "noListById", listId });
-    const id = Number(EffectString.replace(itemId, "#", ""));
+    const id = Number(Str.replace(itemId, "#", ""));
     const index = Option.getOrElse(
-      EffectArray.findFirstIndex(list.items, (item) => item.id === id),
+      Arr.findFirstIndex(list.items, (item) => item.id === id),
       () => -1,
     );
     const item = index === -1 ? undefined : list.items[index];
@@ -127,10 +127,10 @@ const resolveItem = (
   }
   const parsed = parseItemRef(itemId);
   if (parsed === null) return Result.fail({ kind: "malformed" });
-  const list = Option.getOrUndefined(EffectArray.findFirst(s.lists, (l) => l.name === parsed.name));
+  const list = Option.getOrUndefined(Arr.findFirst(s.lists, (l) => l.name === parsed.name));
   if (list === undefined) return Result.fail({ kind: "noList", listName: parsed.name });
   const index = Option.getOrElse(
-    EffectArray.findFirstIndex(list.items, (item) => item.id === parsed.id),
+    Arr.findFirstIndex(list.items, (item) => item.id === parsed.id),
     () => -1,
   );
   const item = index === -1 ? undefined : list.items[index];
@@ -177,8 +177,8 @@ const resolveItemOrError = (
           }),
         ),
       noList: (failure) => {
-        const available = EffectArray.join(
-          EffectArray.map(s.lists, (list) => `[${list.id}] ${list.name}`),
+        const available = Arr.join(
+          Arr.map(s.lists, (list) => `[${list.id}] ${list.name}`),
           ", ",
         );
         return Result.fail(
@@ -208,8 +208,8 @@ const resolveItemOrError = (
 
 /** Ids the caller can use instead, formatted as bare `#2`. */
 const availableItemIds = (list: TodoList): string =>
-  EffectArray.join(
-    EffectArray.map(list.items, (item) => formatItemId(item.id)),
+  Arr.join(
+    Arr.map(list.items, (item) => formatItemId(item.id)),
     ", ",
   );
 
@@ -234,7 +234,7 @@ const notFoundMessage = (itemId: string, list: TodoList): string => {
  * a usable id, and a removed id is never reused.
  */
 const nextItemIdFor = (items: readonly TodoItem[], counter: number): number =>
-  EffectArray.reduce(items, Math.max(counter, 1), (max, item) => Math.max(max, item.id + 1));
+  Arr.reduce(items, Math.max(counter, 1), (max, item) => Math.max(max, item.id + 1));
 
 /** The id of a stored group partner, or undefined when the ref does not resolve. */
 const groupPartnerId = (list: TodoList, ref: string): number | undefined => {
@@ -267,19 +267,19 @@ const withGroups = (
   list: TodoList,
   updates: ReadonlyMap<number, readonly string[]>,
 ): readonly TodoItem[] => {
-  const indexOfId = new Map(EffectArray.map(list.items, (item, index) => [item.id, index]));
+  const indexOfId = new Map(Arr.map(list.items, (item, index) => [item.id, index]));
   /** Resolve refs to stored indexes, skipping anything that does not resolve. */
   const indexesOf = (refs: readonly string[]): Set<number> =>
     new Set(
-      EffectArray.filter(
-        EffectArray.map(
-          EffectArray.map(refs, (ref) => groupPartnerId(list, ref)),
+      Arr.filter(
+        Arr.map(
+          Arr.map(refs, (ref) => groupPartnerId(list, ref)),
           (id) => (id === undefined ? undefined : indexOfId.get(id)),
         ),
         (at): at is number => at !== undefined,
       ),
     );
-  const partners = EffectArray.map(list.items, (item) => indexesOf(item.groups ?? []));
+  const partners = Arr.map(list.items, (item) => indexesOf(item.groups ?? []));
 
   for (const [index, groups] of updates) {
     const nextIndexes = indexesOf(groups);
@@ -290,18 +290,18 @@ const withGroups = (
   }
 
   // Close the relation both ways: every surviving edge appears on both items.
-  EffectArray.forEach(partners, (set, index) => {
+  Arr.forEach(partners, (set, index) => {
     for (const partner of set) partners[partner]?.add(index);
   });
 
-  return EffectArray.map(list.items, (item, index) => {
-    const ids = EffectArray.sort(
-      EffectArray.map([...at(partners, index)], (partner) => at(list.items, partner).id),
+  return Arr.map(list.items, (item, index) => {
+    const ids = Arr.sort(
+      Arr.map([...at(partners, index)], (partner) => at(list.items, partner).id),
       Order.Number,
     );
     return withItemGroups(
       item,
-      EffectArray.map(ids, (id) => formatItemRef(list.name, id)),
+      Arr.map(ids, (id) => formatItemRef(list.name, id)),
     );
   });
 };
@@ -332,11 +332,11 @@ const withMarker = (list: TodoList, markerId: number | null, strict = list.stric
 const groupClause = (facts: RefusalFacts): string =>
   facts.unfinished.length === 0
     ? `‹${facts.ordinal}›`
-    : `‹${facts.ordinal}›: ${EffectArray.join(facts.unfinished, ", ")}`;
+    : `‹${facts.ordinal}›: ${Arr.join(facts.unfinished, ", ")}`;
 
 /** `; joined with #1` when a group edge fuses the active group. */
 const mergedClause = (facts: RefusalFacts): string =>
-  facts.merged.length === 0 ? "" : `; joined with ${EffectArray.join(facts.merged, ", ")}`;
+  facts.merged.length === 0 ? "" : `; joined with ${Arr.join(facts.merged, ", ")}`;
 
 /**
  * The strict refusal for completing the item at `index`, or null when the list
@@ -436,7 +436,7 @@ const normalizeSpec = (
 } => {
   if (typeof spec === "string") {
     return {
-      title: EffectString.trim(spec),
+      title: Str.trim(spec),
       description: "",
       refs: [],
       produces: [],
@@ -445,7 +445,7 @@ const normalizeSpec = (
     };
   }
   return {
-    title: EffectString.trim(spec.title),
+    title: Str.trim(spec.title),
     description: spec.description ?? "",
     refs: spec.refs ?? [],
     produces: spec.produces ?? [],
@@ -484,7 +484,7 @@ const firstDependencyError = (
           `Dependencies must be in ${list.name}.`,
       });
     }
-    if (!EffectArray.some(list.items, (item) => item.id === parsed.id)) {
+    if (!Arr.some(list.items, (item) => item.id === parsed.id)) {
       return TrackerError.make({
         reason: "DependencyNotFound",
         message: notFoundMessage(ref, list),
@@ -502,7 +502,7 @@ const firstDependencyError = (
   const where =
     cycle.length === 0
       ? ` involving ${formatItemId(target?.id ?? targetIndex + 1)}`
-      : `: ${EffectArray.join(EffectArray.map(cycle, displayRef), " → ")}`;
+      : `: ${Arr.join(Arr.map(cycle, displayRef), " → ")}`;
   return TrackerError.make({
     reason: "DependencyCycle",
     message: `Dependency cycle${where}. Change or clear one of these dependencies.`,
@@ -538,7 +538,7 @@ const firstGroupError = (
           `Group partners must be in ${list.name}.`,
       });
     }
-    if (!EffectArray.some(list.items, (item) => item.id === parsed.id)) {
+    if (!Arr.some(list.items, (item) => item.id === parsed.id)) {
       return TrackerError.make({
         reason: "DependencyNotFound",
         message: notFoundMessage(ref, list),
@@ -562,7 +562,7 @@ const blockedError = (list: TodoList, index: number): TrackerError | null => {
   const blockers = blockersOf(list, index);
   if (blockers.length === 0) return null;
   const id = at(list.items, index).id;
-  const names = EffectArray.join(EffectArray.map(blockers, displayRef), ", ");
+  const names = Arr.join(Arr.map(blockers, displayRef), ", ");
   return TrackerError.make({
     reason: "ItemBlocked",
     message:
@@ -577,8 +577,8 @@ const dependedOnError = (list: TodoList, index: number): TrackerError | null => 
   const dependents = dependentsOf(list, index);
   if (dependents.length === 0) return null;
   const id = at(list.items, index).id;
-  const names = EffectArray.join(
-    EffectArray.map(dependents, (dependent) => formatItemId(at(list.items, dependent).id)),
+  const names = Arr.join(
+    Arr.map(dependents, (dependent) => formatItemId(at(list.items, dependent).id)),
     ", ",
   );
   return TrackerError.make({
@@ -629,7 +629,7 @@ const markerIdOrError = (
       }),
     );
   }
-  if (!EffectArray.some(list.items, (item) => item.id === parsed.id)) {
+  if (!Arr.some(list.items, (item) => item.id === parsed.id)) {
     return Result.fail(
       TrackerError.make({
         reason: "ItemNotFound",
@@ -709,571 +709,545 @@ export class TrackerStore extends Context.Service<
       itemId: string,
     ) => Effect.Effect<void, TrackerError>;
   }
->()("@ftrdotdev/pi-tracker/core/store/TrackerStore") {
-  static readonly layer: Layer.Layer<TrackerStore> = Layer.effect(
-    TrackerStore,
-    Effect.gen(function* () {
-      const ref = yield* Ref.make(emptyState());
+>()("@ftrdotdev/pi-tracker/core/store/TrackerStore") {}
+export const TrackerStoreLayer: Layer.Layer<TrackerStore> = Layer.effect(
+  TrackerStore,
+  Effect.gen(function* () {
+    const ref = yield* Ref.make(emptyState());
 
-      /**
-       * Atomic read-modify-write. The callback validates against the current
-       * state and either fails with `Result.fail` (state untouched) or
-       * succeeds with `Result.succeed(result)` plus the next state.
-       */
-      const mutate = <A>(
-        f: (s: TrackerState) => readonly [Result.Result<A, TrackerError>, TrackerState],
-      ): Effect.Effect<A, TrackerError> =>
-        Ref.modify(ref, f).pipe(Effect.flatMap(Effect.fromResult));
+    /**
+     * Atomic read-modify-write. The callback validates against the current
+     * state and either fails with `Result.fail` (state untouched) or
+     * succeeds with `Result.succeed(result)` plus the next state.
+     */
+    const mutate = <A>(
+      f: (s: TrackerState) => readonly [Result.Result<A, TrackerError>, TrackerState],
+    ): Effect.Effect<A, TrackerError> => Ref.modify(ref, f).pipe(Effect.flatMap(Effect.fromResult));
 
-      const state: Effect.Effect<TrackerState> = Ref.get(ref);
+    const state: Effect.Effect<TrackerState> = Ref.get(ref);
 
-      const reset = Effect.fn("TrackerStore.reset")(function* (state: TrackerState) {
-        yield* Ref.set(ref, state);
-      });
+    const reset = Effect.fn("TrackerStore.reset")(function* (state: TrackerState) {
+      yield* Ref.set(ref, state);
+    });
 
-      const createList = Effect.fn("TrackerStore.createList")(function* (
-        name: string,
-        options: CreateListOptions = {},
-      ) {
-        const trimmed = EffectString.trim(name);
-        if (trimmed === "") {
-          return yield* TrackerError.make({
-            reason: "EmptyText",
-            message: "List name must not be empty.",
-          });
-        }
-        const initialSpecs = EffectArray.map(options.initialItems ?? [], normalizeSpec);
-        if (EffectArray.some(initialSpecs, (spec) => spec.title === "")) {
-          return yield* TrackerError.make({
-            reason: "EmptyText",
-            message: "Item title must not be empty.",
-          });
-        }
-        const activate = options.activate ?? true;
-        return yield* mutate(
-          (s): readonly [Result.Result<TodoList, TrackerError>, TrackerState] => {
-            if (EffectArray.some(s.lists, (list) => list.name === trimmed)) {
-              return [
-                Result.fail(
-                  TrackerError.make({
-                    reason: "DuplicateListName",
-                    message: `List "${trimmed}" already exists. Pick another name.`,
-                  }),
-                ),
-                s,
-              ];
-            }
-            const items = EffectArray.map(initialSpecs, (spec, index) =>
-              TodoItem.make({
-                id: index + 1,
-                title: spec.title,
-                description: spec.description,
-                refs: [...spec.refs],
-                produces: [...spec.produces],
-                done: false,
-                deps: canonicalRefs(spec.deps, trimmed),
-                groups: [],
+    const createList = Effect.fn("TrackerStore.createList")(function* (
+      name: string,
+      options: CreateListOptions = {},
+    ) {
+      const trimmed = Str.trim(name);
+      if (trimmed === "") {
+        return yield* TrackerError.make({
+          reason: "EmptyText",
+          message: "List name must not be empty.",
+        });
+      }
+      const initialSpecs = Arr.map(options.initialItems ?? [], normalizeSpec);
+      if (Arr.some(initialSpecs, (spec) => spec.title === "")) {
+        return yield* TrackerError.make({
+          reason: "EmptyText",
+          message: "Item title must not be empty.",
+        });
+      }
+      const activate = options.activate ?? true;
+      return yield* mutate((s): readonly [Result.Result<TodoList, TrackerError>, TrackerState] => {
+        if (Arr.some(s.lists, (list) => list.name === trimmed)) {
+          return [
+            Result.fail(
+              TrackerError.make({
+                reason: "DuplicateListName",
+                message: `List "${trimmed}" already exists. Pick another name.`,
               }),
-            );
-            const list = TodoList.make({
-              id: s.nextListId,
-              name: trimmed,
-              items,
-              nextItemId: items.length + 1,
-            });
-            // Validate dependencies and group partners against the new list
-            // itself, so an initial item may name a sibling from the same call.
-            for (const [index, item] of items.entries()) {
-              const dependency = firstDependencyError(list, index, item.deps);
-              if (dependency !== null) return [Result.fail(dependency), s];
-              const group = firstGroupError(list, index, at(initialSpecs, index).groups);
-              if (group !== null) return [Result.fail(group), s];
-            }
-            const grouped = withItems(
-              list,
-              withGroups(
-                list,
-                new Map(EffectArray.map(initialSpecs, (spec, index) => [index, spec.groups])),
-              ),
-            );
-            return [
-              Result.succeed(grouped),
-              withState(s, {
-                lists: [...s.lists, grouped],
-                // The new list becomes the active list by default (the widget
-                // switches to it); pass activate: false to keep the current
-                // active list (or stay without one).
-                activeListId: activate ? grouped.id : s.activeListId,
-                nextListId: s.nextListId + 1,
-              }),
-            ];
-          },
+            ),
+            s,
+          ];
+        }
+        const items = Arr.map(initialSpecs, (spec, index) =>
+          TodoItem.make({
+            id: index + 1,
+            title: spec.title,
+            description: spec.description,
+            refs: [...spec.refs],
+            produces: [...spec.produces],
+            done: false,
+            deps: canonicalRefs(spec.deps, trimmed),
+            groups: [],
+          }),
         );
-      });
-
-      const deleteList = Effect.fn("TrackerStore.deleteList")(function* (listId: number) {
-        return yield* mutate((s): readonly [Result.Result<void, TrackerError>, TrackerState] => {
-          if (!EffectArray.some(s.lists, (list) => list.id === listId)) {
-            return [
-              Result.fail(
-                TrackerError.make({
-                  reason: "ListNotFound",
-                  message: listNotFoundMessage(s, listId),
-                  listId,
-                }),
-              ),
-              s,
-            ];
-          }
-          const lists = EffectArray.filter(s.lists, (list) => list.id !== listId);
-          const activeListId = s.activeListId === listId ? null : s.activeListId;
-          return [Result.succeed(undefined), withState(s, { lists, activeListId })];
+        const list = TodoList.make({
+          id: s.nextListId,
+          name: trimmed,
+          items,
+          nextItemId: items.length + 1,
         });
-      });
-
-      const setActiveList = Effect.fn("TrackerStore.setActiveList")(function* (
-        listId: number | null,
-      ) {
-        return yield* mutate((s): readonly [Result.Result<void, TrackerError>, TrackerState] => {
-          if (listId === null) {
-            return [Result.succeed(undefined), withState(s, { activeListId: null })];
-          }
-          if (!EffectArray.some(s.lists, (list) => list.id === listId)) {
-            return [
-              Result.fail(
-                TrackerError.make({
-                  reason: "ListNotFound",
-                  message: listNotFoundMessage(s, listId),
-                  listId,
-                }),
-              ),
-              s,
-            ];
-          }
-          return [Result.succeed(undefined), withState(s, { activeListId: listId })];
-        });
-      });
-
-      /**
-       * Append items to a list, assigning ids from the list counter. Accepts a
-       * bare title or item objects `{title, description?, refs?, produces?,
-       * deps?}`; a dependency may name an item created by this same call.
-       */
-      const addItems = Effect.fn("TrackerStore.addItems")(function* (
-        listId: number,
-        items: readonly ItemSpec[],
-      ) {
-        const specs = EffectArray.map(items, normalizeSpec);
-        if (EffectArray.some(specs, (spec) => spec.title === "")) {
-          return yield* TrackerError.make({
-            reason: "EmptyText",
-            message: "Item title must not be empty.",
-          });
+        // Validate dependencies and group partners against the new list
+        // itself, so an initial item may name a sibling from the same call.
+        for (const [index, item] of items.entries()) {
+          const dependency = firstDependencyError(list, index, item.deps);
+          if (dependency !== null) return [Result.fail(dependency), s];
+          const group = firstGroupError(list, index, at(initialSpecs, index).groups);
+          if (group !== null) return [Result.fail(group), s];
         }
-        return yield* mutate(
-          (s): readonly [Result.Result<TodoItem[], TrackerError>, TrackerState] => {
-            const list = Option.getOrUndefined(
-              EffectArray.findFirst(s.lists, (l) => l.id === listId),
-            );
-            if (list === undefined) {
-              return [
-                Result.fail(
-                  TrackerError.make({
-                    reason: "ListNotFound",
-                    message: listNotFoundMessage(s, listId),
-                    listId,
-                  }),
-                ),
-                s,
-              ];
-            }
-            let nextId = nextItemIdFor(list.items, list.nextItemId);
-            const added = EffectArray.map(specs, (spec) => {
-              const item = TodoItem.make({
-                id: nextId,
-                title: spec.title,
-                description: spec.description,
-                refs: [...spec.refs],
-                produces: [...spec.produces],
-                done: false,
-                deps: canonicalRefs(spec.deps, list.name),
-                groups: [],
-              });
-              nextId += 1;
-              return item;
+        const grouped = withItems(
+          list,
+          withGroups(list, new Map(Arr.map(initialSpecs, (spec, index) => [index, spec.groups]))),
+        );
+        return [
+          Result.succeed(grouped),
+          withState(s, {
+            lists: [...s.lists, grouped],
+            // The new list becomes the active list by default (the widget
+            // switches to it); pass activate: false to keep the current
+            // active list (or stay without one).
+            activeListId: activate ? grouped.id : s.activeListId,
+            nextListId: s.nextListId + 1,
+          }),
+        ];
+      });
+    });
+
+    const deleteList = Effect.fn("TrackerStore.deleteList")(function* (listId: number) {
+      return yield* mutate((s): readonly [Result.Result<void, TrackerError>, TrackerState] => {
+        if (!Arr.some(s.lists, (list) => list.id === listId)) {
+          return [
+            Result.fail(
+              TrackerError.make({
+                reason: "ListNotFound",
+                message: listNotFoundMessage(s, listId),
+                listId,
+              }),
+            ),
+            s,
+          ];
+        }
+        const lists = Arr.filter(s.lists, (list) => list.id !== listId);
+        const activeListId = s.activeListId === listId ? null : s.activeListId;
+        return [Result.succeed(undefined), withState(s, { lists, activeListId })];
+      });
+    });
+
+    const setActiveList = Effect.fn("TrackerStore.setActiveList")(function* (
+      listId: number | null,
+    ) {
+      return yield* mutate((s): readonly [Result.Result<void, TrackerError>, TrackerState] => {
+        if (listId === null) {
+          return [Result.succeed(undefined), withState(s, { activeListId: null })];
+        }
+        if (!Arr.some(s.lists, (list) => list.id === listId)) {
+          return [
+            Result.fail(
+              TrackerError.make({
+                reason: "ListNotFound",
+                message: listNotFoundMessage(s, listId),
+                listId,
+              }),
+            ),
+            s,
+          ];
+        }
+        return [Result.succeed(undefined), withState(s, { activeListId: listId })];
+      });
+    });
+
+    /**
+     * Append items to a list, assigning ids from the list counter. Accepts a
+     * bare title or item objects `{title, description?, refs?, produces?,
+     * deps?}`; a dependency may name an item created by this same call.
+     */
+    const addItems = Effect.fn("TrackerStore.addItems")(function* (
+      listId: number,
+      items: readonly ItemSpec[],
+    ) {
+      const specs = Arr.map(items, normalizeSpec);
+      if (Arr.some(specs, (spec) => spec.title === "")) {
+        return yield* TrackerError.make({
+          reason: "EmptyText",
+          message: "Item title must not be empty.",
+        });
+      }
+      return yield* mutate(
+        (s): readonly [Result.Result<TodoItem[], TrackerError>, TrackerState] => {
+          const list = Option.getOrUndefined(Arr.findFirst(s.lists, (l) => l.id === listId));
+          if (list === undefined) {
+            return [
+              Result.fail(
+                TrackerError.make({
+                  reason: "ListNotFound",
+                  message: listNotFoundMessage(s, listId),
+                  listId,
+                }),
+              ),
+              s,
+            ];
+          }
+          let nextId = nextItemIdFor(list.items, list.nextItemId);
+          const added = Arr.map(specs, (spec) => {
+            const item = TodoItem.make({
+              id: nextId,
+              title: spec.title,
+              description: spec.description,
+              refs: [...spec.refs],
+              produces: [...spec.produces],
+              done: false,
+              deps: canonicalRefs(spec.deps, list.name),
+              groups: [],
             });
-            const nextList = withItems(list, [...list.items, ...added]);
-            // Validate against the post-insertion list, so a dependency or a
-            // group partner may name a sibling created by this same call.
-            for (const [offset, item] of added.entries()) {
-              const position = list.items.length + offset;
-              const dependency = firstDependencyError(nextList, position, item.deps);
-              if (dependency !== null) return [Result.fail(dependency), s];
-              const group = firstGroupError(nextList, position, at(specs, offset).groups);
-              if (group !== null) return [Result.fail(group), s];
-            }
-            const grouped = withItems(
+            nextId += 1;
+            return item;
+          });
+          const nextList = withItems(list, [...list.items, ...added]);
+          // Validate against the post-insertion list, so a dependency or a
+          // group partner may name a sibling created by this same call.
+          for (const [offset, item] of added.entries()) {
+            const position = list.items.length + offset;
+            const dependency = firstDependencyError(nextList, position, item.deps);
+            if (dependency !== null) return [Result.fail(dependency), s];
+            const group = firstGroupError(nextList, position, at(specs, offset).groups);
+            if (group !== null) return [Result.fail(group), s];
+          }
+          const grouped = withItems(
+            nextList,
+            withGroups(
               nextList,
-              withGroups(
-                nextList,
-                new Map(
-                  EffectArray.map(specs, (spec, offset) => [
-                    list.items.length + offset,
-                    spec.groups,
-                  ]),
-                ),
-              ),
-            );
-            const addedAfterGroups = grouped.items.slice(list.items.length);
-            const lists = EffectArray.map(s.lists, (l) => (l.id === listId ? grouped : l));
-            return [Result.succeed(addedAfterGroups), withState(s, { lists })];
-          },
+              new Map(Arr.map(specs, (spec, offset) => [list.items.length + offset, spec.groups])),
+            ),
+          );
+          const addedAfterGroups = grouped.items.slice(list.items.length);
+          const lists = Arr.map(s.lists, (l) => (l.id === listId ? grouped : l));
+          return [Result.succeed(addedAfterGroups), withState(s, { lists })];
+        },
+      );
+    });
+
+    const addItem = Effect.fn("TrackerStore.addItem")(function* (
+      listId: number,
+      spec: ItemSpec,
+      deps: readonly string[] = [],
+    ) {
+      const resolved: ItemSpec = typeof spec === "string" ? { title: spec, deps } : spec;
+      const added = yield* addItems(listId, [resolved]);
+      // One spec in, one item out: the pair comes from one walk.
+      return at(added, 0);
+    });
+
+    const updateItem = Effect.fn("TrackerStore.updateItem")(function* (
+      listId: number | undefined,
+      itemId: string,
+      patch: UpdateItemPatch,
+    ) {
+      const trimmed = patch.title === undefined ? undefined : Str.trim(patch.title);
+      if (patch.title !== undefined && trimmed === "") {
+        return yield* TrackerError.make({
+          reason: "EmptyText",
+          message: "Item title must not be empty.",
+        });
+      }
+      return yield* mutate((s): readonly [Result.Result<TodoItem, TrackerError>, TrackerState] => {
+        const resolved = resolveItemOrError(s, listId, itemId);
+        if (Result.isFailure(resolved)) {
+          return [Result.fail(resolved.failure), s];
+        }
+        const { list, item, index } = resolved.success;
+        // Completion is gated on the list as it stands: an item may only be
+        // completed once its dependencies are done. Reopening and text or
+        // dependency edits stay open, so a blocked item can be repaired.
+        if (patch.done ?? false) {
+          const blocked = blockedError(list, index);
+          if (blocked !== null) return [Result.fail(blocked), s];
+          // Strict is judged on the view as it stands before the change,
+          // so a completion cannot legalise itself.
+          const strict = strictCompletionError(list, index);
+          if (strict !== null) return [Result.fail(strict), s];
+        }
+        if (
+          patch.title === undefined &&
+          patch.description === undefined &&
+          patch.refs === undefined &&
+          patch.produces === undefined &&
+          patch.done === undefined &&
+          patch.deps === undefined &&
+          patch.groups === undefined
+        ) {
+          // No-op patch: return the current item, leave state untouched.
+          return [Result.succeed(item), s];
+        }
+        const next = TodoItem.make({
+          id: item.id,
+          title: trimmed ?? item.title,
+          description: patch.description ?? item.description,
+          refs: patch.refs === undefined ? item.refs : [...patch.refs],
+          produces: patch.produces === undefined ? item.produces : [...patch.produces],
+          done: patch.done ?? item.done,
+          deps: patch.deps === undefined ? item.deps : canonicalRefs(patch.deps, list.name),
+          groups: item.groups,
+        });
+        const nextList = withItems(
+          list,
+          Arr.map(list.items, (i) => (i.id === item.id ? next : i)),
         );
+        // The replacement set is validated against the list the change
+        // produces, so dependencies are checked exactly as they will be
+        // stored. The item keeps its position, so the index still holds.
+        const error = firstDependencyError(nextList, index, next.deps);
+        if (error !== null) return [Result.fail(error), s];
+        let finalList = nextList;
+        if (patch.groups !== undefined) {
+          const groupError = firstGroupError(nextList, index, patch.groups);
+          if (groupError !== null) return [Result.fail(groupError), s];
+          finalList = withItems(nextList, withGroups(nextList, new Map([[index, patch.groups]])));
+        }
+        const result = at(finalList.items, index);
+        const lists = Arr.map(s.lists, (l) => (l.id === list.id ? finalList : l));
+        return [Result.succeed(result), withState(s, { lists })];
       });
+    });
 
-      const addItem = Effect.fn("TrackerStore.addItem")(function* (
-        listId: number,
-        spec: ItemSpec,
-        deps: readonly string[] = [],
-      ) {
-        const resolved: ItemSpec = typeof spec === "string" ? { title: spec, deps } : spec;
-        const added = yield* addItems(listId, [resolved]);
-        // One spec in, one item out: the pair comes from one walk.
-        return at(added, 0);
-      });
-
-      const updateItem = Effect.fn("TrackerStore.updateItem")(function* (
-        listId: number | undefined,
-        itemId: string,
-        patch: UpdateItemPatch,
-      ) {
-        const trimmed = patch.title === undefined ? undefined : EffectString.trim(patch.title);
-        if (patch.title !== undefined && trimmed === "") {
+    /**
+     * Per-list batched updates, mirroring `addItems(listId, texts)`: the
+     * list is named once and each patch targets an item by id within that
+     * list. The whole batch fails atomically if the list is missing or any
+     * id does not resolve.
+     */
+    const updateItems = Effect.fn("TrackerStore.updateItems")(function* (
+      listId: number,
+      patches: readonly UpdateItemInListPatch[],
+      listPatch: UpdateListPatch = {},
+    ) {
+      // Reject empty replacement titles up front so the whole batch fails
+      // before touching the state (atomicity).
+      for (const patch of patches) {
+        if (patch.title !== undefined && Str.trim(patch.title) === "") {
           return yield* TrackerError.make({
             reason: "EmptyText",
             message: "Item title must not be empty.",
           });
         }
-        return yield* mutate(
-          (s): readonly [Result.Result<TodoItem, TrackerError>, TrackerState] => {
-            const resolved = resolveItemOrError(s, listId, itemId);
-            if (Result.isFailure(resolved)) {
-              return [Result.fail(resolved.failure), s];
+      }
+      return yield* mutate(
+        (s): readonly [Result.Result<TodoItem[], TrackerError>, TrackerState] => {
+          const list = Option.getOrUndefined(Arr.findFirst(s.lists, (l) => l.id === listId));
+          if (list === undefined) {
+            return [
+              Result.fail(
+                TrackerError.make({
+                  reason: "ListNotFound",
+                  message: listNotFoundMessage(s, listId),
+                  listId,
+                }),
+              ),
+              s,
+            ];
+          }
+          // Resolve every target id within this single list; the batch fails
+          // atomically if any of them does not resolve. A bare id resolves
+          // against the named list; a reference naming another list does not.
+          const targets: number[] = [];
+          for (const patch of patches) {
+            const parsed = parseItemRef(patch.itemId, list.name);
+            if (parsed === null) {
+              return [
+                Result.fail(
+                  TrackerError.make({
+                    reason: "ItemNotFound",
+                    message: `Item id "${patch.itemId}" is not valid. Use #2, or listName:id like Work:2.`,
+                    listId,
+                    itemId: patch.itemId,
+                  }),
+                ),
+                s,
+              ];
             }
-            const { list, item, index } = resolved.success;
-            // Completion is gated on the list as it stands: an item may only be
-            // completed once its dependencies are done. Reopening and text or
-            // dependency edits stay open, so a blocked item can be repaired.
+            if (parsed.name !== list.name) {
+              return [
+                Result.fail(
+                  TrackerError.make({
+                    reason: "ItemNotFound",
+                    message:
+                      `${formatItemId(parsed.id)} is in list ${parsed.name}, not ${list.name}. ` +
+                      `Use an item from ${list.name}.`,
+                    listId,
+                    itemId: patch.itemId,
+                  }),
+                ),
+                s,
+              ];
+            }
+            const index = Option.getOrElse(
+              Arr.findFirstIndex(list.items, (item) => item.id === parsed.id),
+              () => -1,
+            );
+            if (index === -1) {
+              return [
+                Result.fail(
+                  TrackerError.make({
+                    reason: "ItemNotFound",
+                    message: notFoundMessage(formatItemRef(list.name, parsed.id), list),
+                    listId,
+                    itemId: patch.itemId,
+                  }),
+                ),
+                s,
+              ];
+            }
+            targets.push(index);
+          }
+          // A list-scoped change is validated against the list as it stands,
+          // exactly like an item reference, and applied in the same
+          // read-modify-write as the item patches, so one call cannot leave
+          // half of its change behind.
+          let markerId = list.markerId;
+          if (listPatch.next !== undefined) {
+            const marker = markerIdOrError(list, listPatch.next);
+            if (Result.isFailure(marker)) return [Result.fail(marker.failure), s];
+            markerId = marker.success;
+          }
+          // Later patches win for duplicate ids, which falls out of
+          // applying them in order below.
+          //
+          // The patches are applied in order, each validated against the list
+          // the earlier patches produced. A batch therefore behaves like the
+          // same calls in sequence: one call can complete a chain, and a
+          // completion that is out of order is still refused.
+          let items = [...list.items];
+          const groupUpdates = new Map<number, readonly string[]>();
+          for (const [index, patch] of patches.entries()) {
+            const target = at(targets, index);
             if (patch.done ?? false) {
-              const blocked = blockedError(list, index);
+              const blocked = blockedError(withItems(list, items), target);
               if (blocked !== null) return [Result.fail(blocked), s];
-              // Strict is judged on the view as it stands before the change,
-              // so a completion cannot legalise itself.
-              const strict = strictCompletionError(list, index);
+            }
+            const current = at(items, target);
+            items = Arr.map(items, (item, at) =>
+              at === target
+                ? TodoItem.make({
+                    id: current.id,
+                    title: patch.title === undefined ? current.title : Str.trim(patch.title),
+                    description: patch.description ?? current.description,
+                    refs: patch.refs === undefined ? current.refs : [...patch.refs],
+                    produces: patch.produces === undefined ? current.produces : [...patch.produces],
+                    done: patch.done ?? current.done,
+                    deps:
+                      patch.deps === undefined
+                        ? current.deps
+                        : canonicalRefs(patch.deps, list.name),
+                    groups: current.groups,
+                  })
+                : item,
+            );
+            // Validate this patch's dependency set against the list it
+            // produces, so a cycle is refused at the patch that closes it.
+            if (patch.deps !== undefined) {
+              const worked = withItems(list, items);
+              const error = firstDependencyError(worked, target, at(items, target).deps);
+              if (error !== null) return [Result.fail(error), s];
+            }
+            if (patch.groups !== undefined) {
+              const worked = withItems(list, items);
+              const error = firstGroupError(worked, target, patch.groups);
+              if (error !== null) return [Result.fail(error), s];
+              groupUpdates.set(target, patch.groups);
+            }
+          }
+          // Group replacements go in together, so a call that clears one
+          // side and sets the other ends with both endpoints in step.
+          const grouped =
+            groupUpdates.size === 0 ? items : withGroups(withItems(list, items), groupUpdates);
+          // Strict runs last, on the view as it stands before the batch: a
+          // completion cannot move the marker out of the way and legalise a
+          // later patch, and the whole batch fails atomically. Dependency
+          // blocking already had its turn above and keeps priority.
+          if (list.strict) {
+            for (const [index, patch] of patches.entries()) {
+              if (!(patch.done ?? false)) continue;
+              const strict = strictCompletionError(list, at(targets, index));
               if (strict !== null) return [Result.fail(strict), s];
             }
-            if (
-              patch.title === undefined &&
-              patch.description === undefined &&
-              patch.refs === undefined &&
-              patch.produces === undefined &&
-              patch.done === undefined &&
-              patch.deps === undefined &&
-              patch.groups === undefined
-            ) {
-              // No-op patch: return the current item, leave state untouched.
-              return [Result.succeed(item), s];
-            }
-            const next = TodoItem.make({
-              id: item.id,
-              title: trimmed ?? item.title,
-              description: patch.description ?? item.description,
-              refs: patch.refs === undefined ? item.refs : [...patch.refs],
-              produces: patch.produces === undefined ? item.produces : [...patch.produces],
-              done: patch.done ?? item.done,
-              deps: patch.deps === undefined ? item.deps : canonicalRefs(patch.deps, list.name),
-              groups: item.groups,
-            });
-            const nextList = withItems(
-              list,
-              EffectArray.map(list.items, (i) => (i.id === item.id ? next : i)),
-            );
-            // The replacement set is validated against the list the change
-            // produces, so dependencies are checked exactly as they will be
-            // stored. The item keeps its position, so the index still holds.
-            const error = firstDependencyError(nextList, index, next.deps);
-            if (error !== null) return [Result.fail(error), s];
-            let finalList = nextList;
-            if (patch.groups !== undefined) {
-              const groupError = firstGroupError(nextList, index, patch.groups);
-              if (groupError !== null) return [Result.fail(groupError), s];
-              finalList = withItems(
-                nextList,
-                withGroups(nextList, new Map([[index, patch.groups]])),
-              );
-            }
-            const result = at(finalList.items, index);
-            const lists = EffectArray.map(s.lists, (l) => (l.id === list.id ? finalList : l));
-            return [Result.succeed(result), withState(s, { lists })];
-          },
-        );
-      });
-
-      /**
-       * Per-list batched updates, mirroring `addItems(listId, texts)`: the
-       * list is named once and each patch targets an item by id within that
-       * list. The whole batch fails atomically if the list is missing or any
-       * id does not resolve.
-       */
-      const updateItems = Effect.fn("TrackerStore.updateItems")(function* (
-        listId: number,
-        patches: readonly UpdateItemInListPatch[],
-        listPatch: UpdateListPatch = {},
-      ) {
-        // Reject empty replacement titles up front so the whole batch fails
-        // before touching the state (atomicity).
-        for (const patch of patches) {
-          if (patch.title !== undefined && EffectString.trim(patch.title) === "") {
-            return yield* TrackerError.make({
-              reason: "EmptyText",
-              message: "Item title must not be empty.",
-            });
-          }
-        }
-        return yield* mutate(
-          (s): readonly [Result.Result<TodoItem[], TrackerError>, TrackerState] => {
-            const list = Option.getOrUndefined(
-              EffectArray.findFirst(s.lists, (l) => l.id === listId),
-            );
-            if (list === undefined) {
-              return [
-                Result.fail(
-                  TrackerError.make({
-                    reason: "ListNotFound",
-                    message: listNotFoundMessage(s, listId),
-                    listId,
-                  }),
-                ),
-                s,
-              ];
-            }
-            // Resolve every target id within this single list; the batch fails
-            // atomically if any of them does not resolve. A bare id resolves
-            // against the named list; a reference naming another list does not.
-            const targets: number[] = [];
-            for (const patch of patches) {
-              const parsed = parseItemRef(patch.itemId, list.name);
-              if (parsed === null) {
-                return [
-                  Result.fail(
-                    TrackerError.make({
-                      reason: "ItemNotFound",
-                      message: `Item id "${patch.itemId}" is not valid. Use #2, or listName:id like Work:2.`,
-                      listId,
-                      itemId: patch.itemId,
-                    }),
-                  ),
-                  s,
-                ];
-              }
-              if (parsed.name !== list.name) {
-                return [
-                  Result.fail(
-                    TrackerError.make({
-                      reason: "ItemNotFound",
-                      message:
-                        `${formatItemId(parsed.id)} is in list ${parsed.name}, not ${list.name}. ` +
-                        `Use an item from ${list.name}.`,
-                      listId,
-                      itemId: patch.itemId,
-                    }),
-                  ),
-                  s,
-                ];
-              }
-              const index = Option.getOrElse(
-                EffectArray.findFirstIndex(list.items, (item) => item.id === parsed.id),
-                () => -1,
-              );
-              if (index === -1) {
-                return [
-                  Result.fail(
-                    TrackerError.make({
-                      reason: "ItemNotFound",
-                      message: notFoundMessage(formatItemRef(list.name, parsed.id), list),
-                      listId,
-                      itemId: patch.itemId,
-                    }),
-                  ),
-                  s,
-                ];
-              }
-              targets.push(index);
-            }
-            // A list-scoped change is validated against the list as it stands,
-            // exactly like an item reference, and applied in the same
-            // read-modify-write as the item patches, so one call cannot leave
-            // half of its change behind.
-            let markerId = list.markerId;
-            if (listPatch.next !== undefined) {
-              const marker = markerIdOrError(list, listPatch.next);
-              if (Result.isFailure(marker)) return [Result.fail(marker.failure), s];
-              markerId = marker.success;
-            }
-            // Later patches win for duplicate ids, which falls out of
-            // applying them in order below.
-            //
-            // The patches are applied in order, each validated against the list
-            // the earlier patches produced. A batch therefore behaves like the
-            // same calls in sequence: one call can complete a chain, and a
-            // completion that is out of order is still refused.
-            let items = [...list.items];
-            const groupUpdates = new Map<number, readonly string[]>();
-            for (const [index, patch] of patches.entries()) {
-              const target = at(targets, index);
-              if (patch.done ?? false) {
-                const blocked = blockedError(withItems(list, items), target);
-                if (blocked !== null) return [Result.fail(blocked), s];
-              }
-              const current = at(items, target);
-              items = EffectArray.map(items, (item, at) =>
-                at === target
-                  ? TodoItem.make({
-                      id: current.id,
-                      title:
-                        patch.title === undefined ? current.title : EffectString.trim(patch.title),
-                      description: patch.description ?? current.description,
-                      refs: patch.refs === undefined ? current.refs : [...patch.refs],
-                      produces:
-                        patch.produces === undefined ? current.produces : [...patch.produces],
-                      done: patch.done ?? current.done,
-                      deps:
-                        patch.deps === undefined
-                          ? current.deps
-                          : canonicalRefs(patch.deps, list.name),
-                      groups: current.groups,
-                    })
-                  : item,
-              );
-              // Validate this patch's dependency set against the list it
-              // produces, so a cycle is refused at the patch that closes it.
-              if (patch.deps !== undefined) {
-                const worked = withItems(list, items);
-                const error = firstDependencyError(worked, target, at(items, target).deps);
-                if (error !== null) return [Result.fail(error), s];
-              }
-              if (patch.groups !== undefined) {
-                const worked = withItems(list, items);
-                const error = firstGroupError(worked, target, patch.groups);
-                if (error !== null) return [Result.fail(error), s];
-                groupUpdates.set(target, patch.groups);
-              }
-            }
-            // Group replacements go in together, so a call that clears one
-            // side and sets the other ends with both endpoints in step.
-            const grouped =
-              groupUpdates.size === 0 ? items : withGroups(withItems(list, items), groupUpdates);
-            // Strict runs last, on the view as it stands before the batch: a
-            // completion cannot move the marker out of the way and legalise a
-            // later patch, and the whole batch fails atomically. Dependency
-            // blocking already had its turn above and keeps priority.
-            if (list.strict) {
-              for (const [index, patch] of patches.entries()) {
-                if (!(patch.done ?? false)) continue;
-                const strict = strictCompletionError(list, at(targets, index));
+            if (listPatch.next === null) {
+              const strict = strictMarkerClearError(list);
+              if (strict !== null) return [Result.fail(strict), s];
+            } else if (listPatch.next !== undefined) {
+              const parsed = parseItemRef(listPatch.next, list.name);
+              const index =
+                parsed === null
+                  ? -1
+                  : Option.getOrElse(
+                      Arr.findFirstIndex(list.items, (item) => item.id === parsed.id),
+                      () => -1,
+                    );
+              if (index !== -1) {
+                const strict = strictMarkerMoveError(list, index);
                 if (strict !== null) return [Result.fail(strict), s];
               }
-              if (listPatch.next === null) {
-                const strict = strictMarkerClearError(list);
-                if (strict !== null) return [Result.fail(strict), s];
-              } else if (listPatch.next !== undefined) {
-                const parsed = parseItemRef(listPatch.next, list.name);
-                const index =
-                  parsed === null
-                    ? -1
-                    : Option.getOrElse(
-                        EffectArray.findFirstIndex(list.items, (item) => item.id === parsed.id),
-                        () => -1,
-                      );
-                if (index !== -1) {
-                  const strict = strictMarkerMoveError(list, index);
-                  if (strict !== null) return [Result.fail(strict), s];
-                }
-              }
             }
-            const nextList = withMarker(
-              withItems(list, grouped),
-              markerId,
-              listPatch.strict ?? list.strict,
-            );
-            const lists = EffectArray.map(s.lists, (l) => (l.id === listId ? nextList : l));
-            return [
-              // Results in patch order so the caller can map them 1:1. A patch
-              // that a later one overwrote reports the later state.
-              Result.succeed(EffectArray.map(targets, (index) => at(grouped, index))),
-              withState(s, { lists }),
-            ];
-          },
-        );
-      });
-
-      /**
-       * Remove an item. Its id is never reused and the ids of the items after it
-       * do not change, so a reference the caller already holds keeps pointing at
-       * the same item. A stale reference still lists every id that does resolve.
-       * An item that other items depend on cannot be removed: the dependents
-       * would be left dangling.
-       */
-      const removeItem = Effect.fn("TrackerStore.removeItem")(function* (
-        listId: number | undefined,
-        itemId: string,
-      ) {
-        return yield* mutate((s): readonly [Result.Result<void, TrackerError>, TrackerState] => {
-          const resolved = resolveItemOrError(s, listId, itemId);
-          if (Result.isFailure(resolved)) {
-            return [Result.fail(resolved.failure), s];
           }
-          const { list, item, index } = resolved.success;
-          const dependedOn = dependedOnError(list, index);
-          if (dependedOn !== null) return [Result.fail(dependedOn), s];
-          const lists = EffectArray.map(s.lists, (l) =>
-            l.id === list.id
-              ? withItems(
-                  l,
-                  EffectArray.map(
-                    EffectArray.filter(l.items, (i) => i.id !== item.id),
-                    // A group edge cannot dangle: the departed item leaves
-                    // every partner's set.
-                    (i) =>
-                      EffectArray.some(i.groups ?? [], (ref) => parseItemRef(ref)?.id === item.id)
-                        ? withItemGroups(
-                            i,
-                            EffectArray.filter(
-                              i.groups ?? [],
-                              (ref) => parseItemRef(ref)?.id !== item.id,
-                            ),
-                          )
-                        : i,
-                  ),
-                )
-              : l,
+          const nextList = withMarker(
+            withItems(list, grouped),
+            markerId,
+            listPatch.strict ?? list.strict,
           );
-          return [Result.succeed(undefined), withState(s, { lists })];
-        });
-      });
+          const lists = Arr.map(s.lists, (l) => (l.id === listId ? nextList : l));
+          return [
+            // Results in patch order so the caller can map them 1:1. A patch
+            // that a later one overwrote reports the later state.
+            Result.succeed(Arr.map(targets, (index) => at(grouped, index))),
+            withState(s, { lists }),
+          ];
+        },
+      );
+    });
 
-      return TrackerStore.of({
-        state,
-        reset,
-        createList,
-        deleteList,
-        setActiveList,
-        addItem,
-        addItems,
-        updateItem,
-        updateItems,
-        removeItem,
+    /**
+     * Remove an item. Its id is never reused and the ids of the items after it
+     * do not change, so a reference the caller already holds keeps pointing at
+     * the same item. A stale reference still lists every id that does resolve.
+     * An item that other items depend on cannot be removed: the dependents
+     * would be left dangling.
+     */
+    const removeItem = Effect.fn("TrackerStore.removeItem")(function* (
+      listId: number | undefined,
+      itemId: string,
+    ) {
+      return yield* mutate((s): readonly [Result.Result<void, TrackerError>, TrackerState] => {
+        const resolved = resolveItemOrError(s, listId, itemId);
+        if (Result.isFailure(resolved)) {
+          return [Result.fail(resolved.failure), s];
+        }
+        const { list, item, index } = resolved.success;
+        const dependedOn = dependedOnError(list, index);
+        if (dependedOn !== null) return [Result.fail(dependedOn), s];
+        const lists = Arr.map(s.lists, (l) =>
+          l.id === list.id
+            ? withItems(
+                l,
+                Arr.map(
+                  Arr.filter(l.items, (i) => i.id !== item.id),
+                  // A group edge cannot dangle: the departed item leaves
+                  // every partner's set.
+                  (i) =>
+                    Arr.some(i.groups ?? [], (ref) => parseItemRef(ref)?.id === item.id)
+                      ? withItemGroups(
+                          i,
+                          Arr.filter(i.groups ?? [], (ref) => parseItemRef(ref)?.id !== item.id),
+                        )
+                      : i,
+                ),
+              )
+            : l,
+        );
+        return [Result.succeed(undefined), withState(s, { lists })];
       });
-    }),
-  );
-}
+    });
+
+    return TrackerStore.of({
+      state,
+      reset,
+      createList,
+      deleteList,
+      setActiveList,
+      addItem,
+      addItems,
+      updateItem,
+      updateItems,
+      removeItem,
+    });
+  }),
+);

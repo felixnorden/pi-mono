@@ -18,13 +18,7 @@
  */
 
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import {
-  Array as EffectArray,
-  DateTime,
-  Option,
-  Record as EffectRecord,
-  String as EffectString,
-} from "effect";
+import { Array as Arr, DateTime, Option, Record as Rec, String as Str } from "effect";
 import { jsonText, jsonTextPretty, jsonValue } from "@ftrdotdev/pi-test-kit";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -72,14 +66,14 @@ const parseOptions = (argv: readonly string[]): Options => {
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index];
     if (flag === undefined) continue;
-    if (!EffectString.startsWith(flag, "--")) continue;
-    const name = EffectString.slice(flag, 2);
+    if (!Str.startsWith(flag, "--")) continue;
+    const name = Str.slice(flag, 2);
     if (name === "force") {
       flags.add(name);
       continue;
     }
     const value = argv[index + 1];
-    if (value === undefined || EffectString.startsWith(value, "--")) {
+    if (value === undefined || Str.startsWith(value, "--")) {
       throw new Error(`missing value for ${flag}\n\n${usage}`);
     }
     values.set(name, value);
@@ -123,7 +117,7 @@ const jsonlFiles = (dir: string): readonly string[] => {
       const full = join(current, entry);
       const stats = statSync(full);
       if (stats.isDirectory()) walk(full);
-      else if (EffectString.endsWith(entry, ".jsonl")) found.push(full);
+      else if (Str.endsWith(entry, ".jsonl")) found.push(full);
     }
   };
   walk(dir);
@@ -168,7 +162,7 @@ export const harvestSession = (
   options: HarvestOptions,
   onSkipped: () => void,
 ): HarvestedSession | undefined => {
-  if (!EffectString.includes(text, MARKER)) return undefined;
+  if (!Str.includes(text, MARKER)) return undefined;
   const parsed = parseSession(text, onSkipped);
   if (parsed.snapshots.length === 0) return undefined;
 
@@ -228,26 +222,22 @@ export const harvestSession = (
   );
   // The format filter runs on the snapshot that produced each case, before any
   // case is redacted or stored. A mixed session contributes only its matches.
-  const storedEvents = EffectArray.filter(events, (event) => {
+  const storedEvents = Arr.filter(events, (event) => {
     if (options.format === undefined) return true;
     return parsed.snapshotFormats[event.snapshotIndex] === options.format;
   });
   const excludedLegacy =
     options.format === "declared"
-      ? EffectArray.filter(
-          events,
-          (event) => parsed.snapshotFormats[event.snapshotIndex] === "legacy",
-        ).length
+      ? Arr.filter(events, (event) => parsed.snapshotFormats[event.snapshotIndex] === "legacy")
+          .length
       : 0;
   const excludedDeclared =
     options.format === "legacy"
-      ? EffectArray.filter(
-          events,
-          (event) => parsed.snapshotFormats[event.snapshotIndex] === "declared",
-        ).length
+      ? Arr.filter(events, (event) => parsed.snapshotFormats[event.snapshotIndex] === "declared")
+          .length
       : 0;
 
-  const cases = EffectArray.flatMap(storedEvents, (event): readonly StoredCase[] => {
+  const cases = Arr.flatMap(storedEvents, (event): readonly StoredCase[] => {
     const decision = decisionFor(
       at(parsed.snapshotLines, event.snapshotIndex),
       event.candidates[0]?.ref,
@@ -270,35 +260,31 @@ export const harvestSession = (
           name: redactText(event.listName),
           markerId: event.markerId,
           strict: event.strict,
-          items: EffectArray.map(event.items, (item) => ({
+          items: Arr.map(event.items, (item) => ({
             id: item.id,
             text: redactText(item.text),
             ...(item.description === undefined
               ? {}
               : { description: redactText(item.description) }),
-            ...(item.refs === undefined
-              ? {}
-              : { refs: EffectArray.map(item.refs, redactReference) }),
+            ...(item.refs === undefined ? {} : { refs: Arr.map(item.refs, redactReference) }),
             ...(item.produces === undefined
               ? {}
               : {
-                  produces: EffectArray.map(item.produces, (product) => ({
+                  produces: Arr.map(item.produces, (product) => ({
                     path: redactText(product.path),
                   })),
                 }),
             done: item.done,
-            deps: EffectArray.map(item.deps, redactText),
-            ...(item.groups === undefined
-              ? {}
-              : { groups: EffectArray.map(item.groups, redactText) }),
+            deps: Arr.map(item.deps, redactText),
+            ...(item.groups === undefined ? {} : { groups: Arr.map(item.groups, redactText) }),
           })),
         },
-        completed: EffectArray.map(event.completed, (item) => ({
+        completed: Arr.map(event.completed, (item) => ({
           ref: redactText(item.ref),
           text: redactText(item.text),
           ...(item.description === undefined ? {} : { description: redactText(item.description) }),
         })),
-        candidates: EffectArray.map(event.candidates, (candidate) => ({
+        candidates: Arr.map(event.candidates, (candidate) => ({
           ref: redactText(candidate.ref),
           text: redactText(candidate.text),
           ...(candidate.description === undefined
@@ -308,11 +294,11 @@ export const harvestSession = (
           relationship: redactText(candidate.relationship),
           ...(candidate.refs === undefined
             ? {}
-            : { refs: EffectArray.map(candidate.refs, redactReference) }),
+            : { refs: Arr.map(candidate.refs, redactReference) }),
           ...(candidate.produces === undefined
             ? {}
             : {
-                produces: EffectArray.map(candidate.produces, (product) => ({
+                produces: Arr.map(candidate.produces, (product) => ({
                   path: redactText(product.path),
                 })),
               }),
@@ -321,17 +307,17 @@ export const harvestSession = (
             : {
                 chunk: {
                   name: redactText(candidate.chunk.name),
-                  members: EffectArray.map(candidate.chunk.members, redactText),
+                  members: Arr.map(candidate.chunk.members, redactText),
                   remaining: candidate.chunk.remaining,
                   ordinal: candidate.chunk.ordinal,
                 },
               }),
         })),
-        questions: EffectArray.map(event.questions, (question) => ({
+        questions: Arr.map(event.questions, (question) => ({
           key: redactText(question.key),
           instructions: redactText(question.instructions),
-          criteria: EffectRecord.fromEntries(
-            EffectArray.map(EffectRecord.toEntries(question.criteria), ([label, description]) => [
+          criteria: Rec.fromEntries(
+            Arr.map(Rec.toEntries(question.criteria), ([label, description]) => [
               label,
               redactText(description),
             ]),
@@ -343,7 +329,7 @@ export const harvestSession = (
         doneCount: event.doneCount,
         declaredDeps: event.declaredDeps,
         ...(event.marker === undefined ? {} : { marker: redactText(event.marker) }),
-        justCompleted: EffectArray.map(event.justCompleted, redactText),
+        justCompleted: Arr.map(event.justCompleted, redactText),
         boundary,
         ...(decision === undefined ? {} : { decision }),
         context: contextAt(parsed.entries, at(parsed.snapshotLines, event.snapshotIndex)),
@@ -367,7 +353,7 @@ export const harvestSession = (
       caseId: `${redactedDir}/${redactedFile}#${event.index}`,
       // The work record is redacted here too. `buildEvidence` renders raw
       // session text, so nothing else in the pipeline would clean it.
-      entries: EffectArray.map(record.entries, (entry) => ({
+      entries: Arr.map(record.entries, (entry) => ({
         kind: entry.kind,
         at: entry.at,
         text: redactText(entry.text),
@@ -391,16 +377,16 @@ export const harvestSession = (
     previousEventLine = endLine;
   }
 
-  const times = EffectArray.filter(
-    EffectArray.map(parsed.snapshots, (snapshot) => snapshot.at),
+  const times = Arr.filter(
+    Arr.map(parsed.snapshots, (snapshot) => snapshot.at),
     (at) => at.length > 0,
   );
-  const snapshotRuleDeclared = EffectArray.filter(
+  const snapshotRuleDeclared = Arr.filter(
     storedEvents,
     (event) => parsed.snapshotFormats[event.snapshotIndex] === "declared",
   ).length;
-  const completedItemRuleDeclared = EffectArray.filter(storedEvents, (event) =>
-    EffectArray.every(
+  const completedItemRuleDeclared = Arr.filter(storedEvents, (event) =>
+    Arr.every(
       event.completedItemIds,
       (id) => parsed.snapshotDeclaredIds[event.snapshotIndex]?.has(id) ?? false,
     ),
@@ -518,14 +504,10 @@ export const runHarvest = (options: HarvestRunOptions): { readonly manifest: Har
     } catch {
       continue;
     }
-    const relativePath = EffectString.replace(
-      EffectString.slice(file, options.root.length),
-      /^\//,
-      "",
-    );
-    const slash = Option.getOrElse(EffectString.indexOf(relativePath, "/"), () => -1);
-    const dir = slash === -1 ? "." : EffectString.slice(relativePath, 0, slash);
-    const name = slash === -1 ? relativePath : EffectString.slice(relativePath, slash + 1);
+    const relativePath = Str.replace(Str.slice(file, options.root.length), /^\//, "");
+    const slash = Option.getOrElse(Str.indexOf(relativePath, "/"), () => -1);
+    const dir = slash === -1 ? "." : Str.slice(relativePath, 0, slash);
+    const name = slash === -1 ? relativePath : Str.slice(relativePath, slash + 1);
     const harvested = harvestSession(
       text,
       dir,
@@ -564,8 +546,8 @@ export const runHarvest = (options: HarvestRunOptions): { readonly manifest: Har
     });
   }
 
-  const cases = EffectArray.flatMap(sessions, (session) => session.events);
-  const candidates = EffectArray.flatMap(cases, (entry) => entry.candidates);
+  const cases = Arr.flatMap(sessions, (session) => session.events);
+  const candidates = Arr.flatMap(cases, (entry) => entry.candidates);
   const listNames = new Map<string, number>();
   for (const entry of cases)
     listNames.set(entry.list.name, (listNames.get(entry.list.name) ?? 0) + 1);
@@ -595,25 +577,22 @@ export const runHarvest = (options: HarvestRunOptions): { readonly manifest: Har
     },
     events: {
       total: cases.length,
-      withCandidates: EffectArray.filter(cases, (entry) => entry.candidates.length > 0).length,
-      emptyFrontier: EffectArray.filter(cases, (entry) => entry.frontier === 0).length,
-      truncated: EffectArray.filter(cases, (entry) => entry.frontier > entry.candidates.length)
-        .length,
-      withDecision: EffectArray.filter(cases, (entry) => entry.decision !== undefined).length,
+      withCandidates: Arr.filter(cases, (entry) => entry.candidates.length > 0).length,
+      emptyFrontier: Arr.filter(cases, (entry) => entry.frontier === 0).length,
+      truncated: Arr.filter(cases, (entry) => entry.frontier > entry.candidates.length).length,
+      withDecision: Arr.filter(cases, (entry) => entry.decision !== undefined).length,
     },
     candidates: {
       total: candidates.length,
-      dependentSuccessor: EffectArray.filter(
-        candidates,
-        (entry) => entry.class === "dependent-successor",
-      ).length,
-      readyQueue: EffectArray.filter(candidates, (entry) => entry.class === "ready-queue").length,
+      dependentSuccessor: Arr.filter(candidates, (entry) => entry.class === "dependent-successor")
+        .length,
+      readyQueue: Arr.filter(candidates, (entry) => entry.class === "ready-queue").length,
     },
     lists: {
       distinct: listNames.size,
       top: [...listNames.entries()].sort((a, b) => b[1] - a[1]).slice(0, 20),
     },
-    sessionsTop: EffectArray.map(sessions, (session) => ({
+    sessionsTop: Arr.map(sessions, (session) => ({
       dir: redactText(session.dir),
       file: redactText(session.file),
       snapshots: session.snapshots,
@@ -624,17 +603,17 @@ export const runHarvest = (options: HarvestRunOptions): { readonly manifest: Har
     redaction: tally.totals(),
     evidence: {
       cases: evidence.length,
-      entries: EffectArray.reduce(evidence, 0, (total, record) => total + record.entries.length),
-      casesWithOmissions: EffectArray.filter(evidence, (record) => record.omitted > 0).length,
+      entries: Arr.reduce(evidence, 0, (total, record) => total + record.entries.length),
+      casesWithOmissions: Arr.filter(evidence, (record) => record.omitted > 0).length,
     },
   };
 
   mkdirSync(options.out, { recursive: true });
   writeFileSync(
     join(options.out, "cases.jsonl"),
-    EffectString.concat(
-      EffectArray.join(
-        EffectArray.map(cases, (entry) => jsonText(entry)),
+    Str.concat(
+      Arr.join(
+        Arr.map(cases, (entry) => jsonText(entry)),
         "\n",
       ),
       "\n",
@@ -642,9 +621,9 @@ export const runHarvest = (options: HarvestRunOptions): { readonly manifest: Har
   );
   writeFileSync(
     join(options.out, "evidence.jsonl"),
-    EffectString.concat(
-      EffectArray.join(
-        EffectArray.map(evidence, (record) => jsonText(record)),
+    Str.concat(
+      Arr.join(
+        Arr.map(evidence, (record) => jsonText(record)),
         "\n",
       ),
       "\n",
