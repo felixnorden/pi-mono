@@ -48,8 +48,8 @@
   "scripts": {
     "test": "vitest run",
     "test:watch": "vitest",
-    "lint": "oxlint --deny-warnings",
-    "lint:fix": "oxlint --fix --deny-warnings",
+    "lint": "effect-tsgo --tsrs-lint oxlint --type-aware --deny-warnings --ignore-pattern \"node_modules/**\" .",
+    "lint:fix": "effect-tsgo --tsrs-lint oxlint --type-aware --fix --deny-warnings --ignore-pattern \"node_modules/**\" .",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
     "typecheck": "tsc --noEmit"
@@ -68,7 +68,7 @@
     "@types/bun": "catalog:tooling",
     "oxfmt": "catalog:tooling",
     "oxlint": "catalog:tooling",
-    "oxlint-tsgolint": "catalog:tooling",
+    "tsrs": "catalog:tooling",
     "typescript": "catalog:tooling",
     "vitest": "catalog:tooling"
   },

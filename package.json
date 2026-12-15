@@ -18,16 +18,16 @@
     "publish:qrspi": "cd packages/qrspi && bun run prepack && bun publish --ignore-scripts",
     "publish:delegates": "cd packages/delegates && bun publish --ignore-scripts",
     "publish:packages": "bun run publish:tui && bun run publish:tracker && bun run publish:inquiry && bun run publish:qrspi && bun run publish:delegates",
-    "lint": "bun run --filter \"./packages/*\" lint",
-    "lint:fix": "bun run --filter \"./packages/*\" lint:fix",
-    "lint:root": "oxlint --deny-warnings oxlint.config.ts oxlint-plugins scripts",
+    "lint": "effect-tsgo --tsrs-lint oxlint --type-aware --deny-warnings --ignore-pattern \"node_modules/**\" .",
+    "lint:fix": "effect-tsgo --tsrs-lint oxlint --type-aware --fix --deny-warnings --ignore-pattern \"node_modules/**\" .",
+    "doctor": "effect-conventions doctor",
     "typecheck": "bun run --filter \"./packages/*\" typecheck",
     "typecheck:root": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
     "test:evals": "vitest run --config packages/tracker/evals/vitest.config.ts",
     "test:shuffle": "vitest run --sequence.shuffle --sequence.seed=4242 && vitest run --sequence.shuffle --sequence.seed=90210 && vitest run --sequence.shuffle --sequence.seed=7",
     "coverage": "vitest run --coverage",
-    "check": "bun run fmt:check && bun run typecheck && bun run typecheck:root && bun run lint && bun run lint:root && bun run test && bun run test:evals",
+    "check": "bun run fmt:check && bun run doctor && bun run typecheck && bun run typecheck:root && bun run lint && bun run test && bun run test:evals",
     "check:full": "bun run check && bun run --filter \"./packages/delegates\" test:node && bun run --filter \"./packages/delegates\" check:policy",
     "fmt:check": "oxfmt --check ."
   },
@@ -35,21 +35,22 @@
     "@changesets/cli": "^3.0.3",
     "@effect/tsgo": "catalog:effect",
     "@effect/vitest": "catalog:effect",
+    "@ftrdotdev/effect-conventions": "catalog:tooling",
     "@types/bun": "catalog:tooling",
     "@vitest/coverage-v8": "catalog:tooling",
     "oxfmt": "catalog:tooling",
     "oxlint": "catalog:tooling",
-    "oxlint-tsgolint": "catalog:tooling",
+    "tsrs": "catalog:tooling",
     "typescript": "catalog:tooling",
     "vitest": "catalog:tooling"
   },
   "catalogs": {
     "effect": {
-      "@effect/platform-node": "4.2.0",
-      "@effect/platform-node-shared": "4.2.0",
-      "@effect/tsgo": "0.74.2",
-      "@effect/vitest": "4.2.0",
-      "effect": "4.2.0"
+      "@effect/platform-node": "4.2.1",
+      "@effect/platform-node-shared": "4.2.1",
+      "@effect/tsgo": "0.78.0",
+      "@effect/vitest": "4.2.1",
+      "effect": "4.2.1"
     },
     "pi": {
       "@earendil-works/chord": "1.9.0",
@@ -62,11 +63,12 @@
       "@earendil-works/pi-tui": "1.9.0"
     },
     "tooling": {
+      "@ftrdotdev/effect-conventions": "0.1.2",
       "@types/bun": "latest",
       "@vitest/coverage-v8": "^5.1.2",
-      "oxfmt": "0.80.0",
-      "oxlint": "1.95.0",
-      "oxlint-tsgolint": "7.0.2009",
+      "oxfmt": "0.82.0",
+      "oxlint": "1.97.0",
+      "tsrs": "7.1.0-rc.3",
       "typescript": "7.0.2",
       "vitest": "^5.1.2"
     }
