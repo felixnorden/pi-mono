@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest";
 import type { Context } from "@earendil-works/pi-ai";
 import { getBuiltinModels, getBuiltinProviders } from "@earendil-works/pi-ai/providers/all";
-import { Array as EffectArray, Effect, Option, Redacted, Result } from "effect";
+import { Array as Arr, Effect, Option, Redacted, Result } from "effect";
 import { startModelStub } from "../../test-support/model-stub.ts";
 import { childModels } from "./models.ts";
 
@@ -72,7 +72,7 @@ it("the frame's endpoint reaches the model it names", async () => {
     Effect.promise(() => resolved.success.getAvailableOfType("chat")),
   );
   assert.ok(
-    Option.isSome(EffectArray.findFirst(available, (entry) => String(entry.id) === modelId)),
+    Option.isSome(Arr.findFirst(available, (entry) => String(entry.id) === modelId)),
     `available: ${available.length}`,
   );
 });
@@ -85,7 +85,7 @@ it("a frame with no endpoint leaves the catalogue's own baseUrl alone", () => {
   assert.ok(found !== undefined);
   const catalogue = getBuiltinModels(id as "anthropic");
   const builtin = Option.getOrUndefined(
-    EffectArray.findFirst(catalogue, (entry) => String(entry.id) === modelId),
+    Arr.findFirst(catalogue, (entry) => String(entry.id) === modelId),
   );
   assert.strictEqual(found.baseUrl, builtin?.baseUrl);
 });
@@ -112,8 +112,8 @@ it("the frame's endpoint reaches the stub and streams an openai-completions turn
     );
     assert.strictEqual(message.stopReason, "stop");
     assert.strictEqual(
-      EffectArray.join(
-        EffectArray.map(message.content, (part) => (part.type === "text" ? part.text : "")),
+      Arr.join(
+        Arr.map(message.content, (part) => (part.type === "text" ? part.text : "")),
         "",
       ),
       "hello from the stub",

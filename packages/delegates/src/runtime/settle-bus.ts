@@ -1,5 +1,5 @@
 import {
-  Array as EffectArray,
+  Array as Arr,
   Context,
   Duration,
   Effect,
@@ -90,135 +90,133 @@ export class SettleBus extends Context.Service<
     readonly pass: Effect.Effect<number>;
     readonly pending: Effect.Effect<readonly SettleRow[]>;
   }
->()("@ftrdotdev/pi-delegates/runtime/settle-bus/SettleBus") {
-  static layer: Layer.Layer<
-    SettleBus,
-    never,
-    ControlPlane | Children | ControlOutbox | RunRouter | ClockService | LogSinkService
-  > = Layer.effect(
-    SettleBus,
-    Effect.gen(function* () {
-      const plane = yield* ControlPlane;
-      const children = yield* Children;
-      const outbox = yield* ControlOutbox;
-      const router = yield* RunRouter;
-      const now = yield* ClockService;
-      const log = yield* LogSinkService;
-      const announced = yield* Ref.make(new Map<string, SettleAnnouncement>());
+>()("@ftrdotdev/pi-delegates/runtime/settle-bus/SettleBus") {}
+export const SettleBusLayer: Layer.Layer<
+  SettleBus,
+  never,
+  ControlPlane | Children | ControlOutbox | RunRouter | ClockService | LogSinkService
+> = Layer.effect(
+  SettleBus,
+  Effect.gen(function* () {
+    const plane = yield* ControlPlane;
+    const children = yield* Children;
+    const outbox = yield* ControlOutbox;
+    const router = yield* RunRouter;
+    const { now } = yield* ClockService;
+    const log = yield* LogSinkService;
+    const announced = yield* Ref.make(new Map<string, SettleAnnouncement>());
 
-      /** One read of everything a waiter can resolve from, in the order it prefers them. */
-      const settledNow = (runId: string): Effect.Effect<Option.Option<RunResult>> =>
-        Effect.gen(function* () {
-          const notice = (yield* Ref.get(announced)).get(runId);
-          if (notice !== undefined) return Option.some(notice.outcome);
-          const view = yield* router.read(runId);
-          // A live row is not a settle fact: the wait must keep polling instead of
-          // answering the `failed` outcome `outcomeOfView` names for a running run.
-          return Option.match(view, {
-            onNone: () => Option.none<RunResult>(),
-            onSome: (value) =>
-              isTerminalStatus(value.status)
-                ? Option.some(outcomeOfView(value))
-                : Option.none<RunResult>(),
-          });
+    /** One read of everything a waiter can resolve from, in the order it prefers them. */
+    const settledNow = (runId: string): Effect.Effect<Option.Option<RunResult>> =>
+      Effect.gen(function* () {
+        const notice = (yield* Ref.get(announced)).get(runId);
+        if (notice !== undefined) return Option.some(notice.outcome);
+        const view = yield* router.read(runId);
+        // A live row is not a settle fact: the wait must keep polling instead of
+        // answering the `failed` outcome `outcomeOfView` names for a running run.
+        return Option.match(view, {
+          onNone: () => Option.none<RunResult>(),
+          onSome: (value) =>
+            isTerminalStatus(value.status)
+              ? Option.some(outcomeOfView(value))
+              : Option.none<RunResult>(),
         });
-
-      return SettleBus.of({
-        announce: Effect.fn("SettleBus.announce")(function* (announcement: SettleAnnouncement) {
-          return yield* Ref.modify(announced, (current) => {
-            const previous = current.get(announcement.runId);
-            if (previous !== undefined && previous.sequence === announcement.sequence) {
-              return [false, current] as const;
-            }
-            return [true, new Map(current).set(announcement.runId, announcement)] as const;
-          });
-        }),
-
-        wait: Effect.fn("SettleBus.wait")(function* (waiter: {
-          readonly runId: string;
-          readonly waitMs: number;
-        }) {
-          const poll = Effect.gen(function* () {
-            // The poll delay is the Clock's, so TestClock proves the deadline without sleeping.
-            while (true) {
-              const settled = yield* settledNow(waiter.runId);
-              if (Option.isSome(settled)) return settled.value;
-              yield* Effect.sleep(Duration.millis(SETTLE_POLL_MS));
-            }
-          });
-          const found = yield* poll.pipe(Effect.timeoutOption(Duration.millis(waiter.waitMs)));
-          return yield* Option.match(found, {
-            onNone: () => Effect.succeed<SettleWait>({ status: "timeout" as const }),
-            onSome: (outcome) =>
-              Effect.succeed<SettleWait>({ status: "settled" as const, outcome }),
-          });
-        }),
-
-        pass: Effect.gen(function* () {
-          const rows = yield* plane.undeliveredSettles().pipe(Effect.orDie);
-          let enqueued = 0;
-          const closed = new Map<string, string[]>();
-          for (const row of rows) {
-            const recipient = yield* plane.run(row.recipientRunId).pipe(Effect.orDie);
-            if (Option.exists(recipient, (value) => isTerminalLifecycle(value.status))) {
-              yield* plane
-                .markSettleDelivered(
-                  row.settledRunId,
-                  row.finishedSequence,
-                  row.recipientRunId,
-                  "terminal_recipient",
-                  now(),
-                )
-                .pipe(Effect.orDie);
-              // The plane is the backstop, so this never loops.
-              const listed = closed.get("terminal_recipient") ?? [];
-              closed.set("terminal_recipient", [...listed, row.recipientRunId]);
-              continue;
-            }
-            const live = yield* children.live(row.recipientRunId);
-            if (!live) {
-              yield* plane
-                .markSettleDelivered(
-                  row.settledRunId,
-                  row.finishedSequence,
-                  row.recipientRunId,
-                  "projection_only",
-                  now(),
-                )
-                .pipe(Effect.orDie);
-              const listed = closed.get("projection_only") ?? [];
-              closed.set("projection_only", [...listed, row.recipientRunId]);
-              continue;
-            }
-            const queued = yield* outbox.enqueue({
-              kind: "settle",
-              runId: row.recipientRunId,
-              requestId: settleRequestId(row.settledRunId, row.finishedSequence),
-              settledRunId: row.settledRunId,
-              sequence: row.finishedSequence,
-              outcome: outcomeOf(row),
-            });
-            if (Result.isSuccess(queued)) enqueued += 1;
-          }
-          // One line per reason per pass: a workflow that settled first owes no message
-          // to anyone, and a recipient with no child left is answered by the plane.
-          for (const [reason, recipients] of closed) {
-            log.write("info", "settle.skipped", {
-              count: recipients.length,
-              recipients: EffectArray.join(recipients, ","),
-              reason,
-            });
-          }
-          return enqueued;
-        }),
-
-        pending: plane.undeliveredSettles().pipe(Effect.orDie),
       });
-    }),
-  );
 
-  /** A bus over handed-back answers, for a caller that owns neither the plane nor a child. */
-  static layerTest(handler: SettleBus["Service"]): Layer.Layer<SettleBus> {
-    return Layer.succeed(SettleBus, handler);
-  }
-}
+    return SettleBus.of({
+      announce: Effect.fn("SettleBus.announce")(function* (announcement: SettleAnnouncement) {
+        return yield* Ref.modify(announced, (current) => {
+          const previous = current.get(announcement.runId);
+          if (previous !== undefined && previous.sequence === announcement.sequence) {
+            return [false, current] as const;
+          }
+          return [true, new Map(current).set(announcement.runId, announcement)] as const;
+        });
+      }),
+
+      wait: Effect.fn("SettleBus.wait")(function* (waiter: {
+        readonly runId: string;
+        readonly waitMs: number;
+      }) {
+        const poll = Effect.gen(function* () {
+          // The poll delay is the Clock's, so TestClock proves the deadline without sleeping.
+          while (true) {
+            const settled = yield* settledNow(waiter.runId);
+            if (Option.isSome(settled)) return settled.value;
+            yield* Effect.sleep(Duration.millis(SETTLE_POLL_MS));
+          }
+        });
+        const found = yield* poll.pipe(Effect.timeoutOption(Duration.millis(waiter.waitMs)));
+        return yield* Option.match(found, {
+          onNone: () => Effect.succeed<SettleWait>({ status: "timeout" as const }),
+          onSome: (outcome) => Effect.succeed<SettleWait>({ status: "settled" as const, outcome }),
+        });
+      }),
+
+      pass: Effect.gen(function* () {
+        const rows = yield* plane.undeliveredSettles().pipe(Effect.orDie);
+        let enqueued = 0;
+        const closed = new Map<string, string[]>();
+        for (const row of rows) {
+          const recipient = yield* plane.run(row.recipientRunId).pipe(Effect.orDie);
+          if (Option.exists(recipient, (value) => isTerminalLifecycle(value.status))) {
+            yield* plane
+              .markSettleDelivered(
+                row.settledRunId,
+                row.finishedSequence,
+                row.recipientRunId,
+                "terminal_recipient",
+                now(),
+              )
+              .pipe(Effect.orDie);
+            // The plane is the backstop, so this never loops.
+            const listed = closed.get("terminal_recipient") ?? [];
+            closed.set("terminal_recipient", [...listed, row.recipientRunId]);
+            continue;
+          }
+          const live = yield* children.live(row.recipientRunId);
+          if (!live) {
+            yield* plane
+              .markSettleDelivered(
+                row.settledRunId,
+                row.finishedSequence,
+                row.recipientRunId,
+                "projection_only",
+                now(),
+              )
+              .pipe(Effect.orDie);
+            const listed = closed.get("projection_only") ?? [];
+            closed.set("projection_only", [...listed, row.recipientRunId]);
+            continue;
+          }
+          const queued = yield* outbox.enqueue({
+            kind: "settle",
+            runId: row.recipientRunId,
+            requestId: settleRequestId(row.settledRunId, row.finishedSequence),
+            settledRunId: row.settledRunId,
+            sequence: row.finishedSequence,
+            outcome: outcomeOf(row),
+          });
+          if (Result.isSuccess(queued)) enqueued += 1;
+        }
+        // One line per reason per pass: a workflow that settled first owes no message
+        // to anyone, and a recipient with no child left is answered by the plane.
+        for (const [reason, recipients] of closed) {
+          log.write("info", "settle.skipped", {
+            count: recipients.length,
+            recipients: Arr.join(recipients, ","),
+            reason,
+          });
+        }
+        return enqueued;
+      }),
+
+      pending: plane.undeliveredSettles().pipe(Effect.orDie),
+    });
+  }),
+);
+
+/** A bus over handed-back answers, for a caller that owns neither the plane nor a child. */
+
+export const SettleBusTestLayer = (handler: SettleBus["Service"]): Layer.Layer<SettleBus> =>
+  Layer.succeed(SettleBus, handler);

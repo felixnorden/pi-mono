@@ -7,7 +7,7 @@ import type {
   SessionDocToken,
   Tx,
 } from "@earendil-works/pi-durable";
-import { Array as EffectArray, Effect, Layer, Predicate } from "effect";
+import { Array as Arr, Effect, Layer, Predicate } from "effect";
 import { DurableBridge, type HarnessClosed, type HarnessFailure } from "../src/runtime/bridge.ts";
 import { DurableHarness } from "../src/runtime/harness.ts";
 import { SessionCore } from "../src/runtime/handle.ts";
@@ -70,10 +70,8 @@ const callSnapshot = (target: object, args: readonly unknown[]): Promise<unknown
 const countOf =
   (reads: readonly SnapshotRead[]) =>
   (kind: string, key?: string): number =>
-    EffectArray.filter(
-      reads,
-      (read) => read.kind === kind && (key === undefined || read.key === key),
-    ).length;
+    Arr.filter(reads, (read) => read.kind === kind && (key === undefined || read.key === key))
+      .length;
 
 export interface CountingHarness {
   /** Replaces the graph's harness binding; built after `SessionCore` and the bridge. */
@@ -225,7 +223,7 @@ export const countingCommitRuntime = <R extends SessionRuntime>(
   return {
     runtime: proxied,
     claims,
-    count: (requestId) => EffectArray.filter(claims, (claimed) => claimed === requestId).length,
+    count: (requestId) => Arr.filter(claims, (claimed) => claimed === requestId).length,
   };
 };
 
@@ -287,7 +285,7 @@ export interface CountingLayer {
 }
 
 /** Wraps a layer and counts its construction. */
-export const countingLayer = <A, E, R>(
+export const CountingRuntimeLayer = <A, E, R>(
   layer: Layer.Layer<A, E, R>,
   counter: CountingLayer,
 ): Layer.Layer<A, E, R> =>

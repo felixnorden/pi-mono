@@ -5,7 +5,7 @@ import type {
   MutableModels,
   Provider,
 } from "@earendil-works/pi-ai/models";
-import { Array as EffectArray, Redacted, Result, Schema } from "effect";
+import { Array as Arr, Redacted, Result, Schema } from "effect";
 import type { ProviderConfiguration } from "../transport/contract.ts";
 
 /**
@@ -60,7 +60,7 @@ const withFrameEndpoint = (models: MutableModels, frame: ProviderConfiguration):
     ...(headers === undefined ? {} : { headers: { ...catalogue.headers, ...headers } }),
     // Chat models carry the endpoint a request uses. Any other model type keeps the
     // catalogue's own entry: a child asks for one chat model and nothing else.
-    getModels: () => EffectArray.map(catalogue.getModels(), overlay),
+    getModels: () => Arr.map(catalogue.getModels(), overlay),
   };
   models.setProvider(overlaid);
 };

@@ -192,13 +192,11 @@ export class StoreLock extends Context.Service<
     /** Reclaim a dead writer's lock; leave a live one untouched. */
     readonly reclaimIfDead: (lockPath: string) => Effect.Effect<Reclaim>;
   }
->()("@ftrdotdev/pi-delegates/child/lock/StoreLock") {
-  static readonly layer: Layer.Layer<StoreLock, never, LogSinkService> = Layer.effect(
-    StoreLock,
-    Effect.map(LogSinkService, (log) => StoreLock.of(make(log))),
-  );
+>()("@ftrdotdev/pi-delegates/child/lock/StoreLock") {}
+export const StoreLockLayer: Layer.Layer<StoreLock, never, LogSinkService> = Layer.effect(
+  StoreLock,
+  LogSinkService.pipe(Effect.map((log) => StoreLock.of(make(log)))),
+);
 
-  static layerTest(handler: StoreLock["Service"]): Layer.Layer<StoreLock> {
-    return Layer.succeed(StoreLock, handler);
-  }
-}
+export const StoreLockTestLayer = (handler: StoreLock["Service"]): Layer.Layer<StoreLock> =>
+  Layer.succeed(StoreLock, handler);

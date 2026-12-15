@@ -20,6 +20,15 @@ export type ParkNotice =
   | { readonly kind: "gate"; readonly runId: string; readonly gate: string }
   | { readonly kind: "request"; readonly runId: string; readonly requestId: string };
 
+export const PARK_NOTICE = {
+  gate: (runId: string, gate: string): ParkNotice => ({ kind: "gate", runId, gate }),
+  request: (runId: string, requestId: string): ParkNotice => ({
+    kind: "request",
+    runId,
+    requestId,
+  }),
+};
+
 /** What a test reads after a notice is posted. */
 export interface BrokerRecorder {
   readonly notices: SettleNotice[];
@@ -59,83 +68,82 @@ export class Broker extends Context.Service<
     /** One host notice per parked gate or request; a repeat posts nothing. */
     readonly announcePark: (notice: ParkNotice) => Effect.Effect<void>;
   }
->()("@ftrdotdev/pi-delegates/runtime/broker") {
-  static layer(options: BrokerOptions = {}): Layer.Layer<Broker, never, LogSinkService> {
-    return Layer.effect(
-      Broker,
-      Effect.gen(function* () {
-        const sink = yield* LogSinkService;
-        const log = options.log ?? sink;
-        const hub = yield* PubSub.unbounded<SettleNotice>();
-        const posted = yield* Ref.make(new Set<string>());
+>()("@ftrdotdev/pi-delegates/runtime/broker") {}
+export const BrokerLayer = (
+  options: BrokerOptions = {},
+): Layer.Layer<Broker, never, LogSinkService> =>
+  Layer.effect(
+    Broker,
+    Effect.gen(function* () {
+      const sink = yield* LogSinkService;
+      const log = options.log ?? sink;
+      const hub = yield* PubSub.unbounded<SettleNotice>();
+      const posted = yield* Ref.make(new Set<string>());
 
-        return Broker.of({
-          notifySettled: Effect.fn("Broker.notifySettled")((notice: SettleNotice) =>
-            Effect.gen(function* () {
-              log.write("info", "run.settled", {
-                runId: notice.runId,
-                sequence: notice.sequence,
-                outcome: notice.outcome.status,
-              });
-              yield* PubSub.publish(hub, notice);
-            }),
-          ),
-          waitSettled: Effect.fn("Broker.waitSettled")((runId: string) =>
-            hub.pipe(
-              PubSub.subscribe,
-              Effect.map((subscription) =>
-                Stream.fromSubscription(subscription).pipe(
-                  Stream.filter((notice) => notice.runId === runId),
-                ),
+      return Broker.of({
+        notifySettled: Effect.fn("Broker.notifySettled")((notice: SettleNotice) =>
+          Effect.gen(function* () {
+            log.write("info", "run.settled", {
+              runId: notice.runId,
+              sequence: notice.sequence,
+              outcome: notice.outcome.status,
+            });
+            yield* PubSub.publish(hub, notice);
+          }),
+        ),
+        waitSettled: Effect.fn("Broker.waitSettled")((runId: string) =>
+          hub.pipe(
+            PubSub.subscribe,
+            Effect.map((subscription) =>
+              Stream.fromSubscription(subscription).pipe(
+                Stream.filter((notice) => notice.runId === runId),
               ),
-              Stream.unwrap,
-              Stream.runHead,
-              Effect.map(Option.getOrThrow),
             ),
+            Stream.unwrap,
+            Stream.runHead,
+            Effect.map(Option.getOrThrow),
           ),
-          announcePark: Effect.fn("Broker.announcePark")(function* (notice: ParkNotice) {
-            const key = parkKey(notice);
-            const fresh = yield* Ref.modify(posted, (keys) =>
-              keys.has(key) ? [false, keys] : [true, new Set(keys).add(key)],
-            );
-            if (!fresh) return;
-            if (options.notify === undefined) return;
-            yield* Effect.try({
-              try: () => options.notify?.(parkText(notice)),
-              catch: (cause) => HostCallFailed.make({ code: "notify", cause }),
-            }).pipe(
-              Effect.catch((failure) =>
-                Effect.sync(() => {
-                  log.write("warn", "host.call_failed", {
-                    code: failure.code,
-                    detail: String(failure.cause),
-                  });
-                }),
-              ),
-            );
-          }),
-        });
-      }),
-    );
-  }
+        ),
+        announcePark: Effect.fn("Broker.announcePark")(function* (notice: ParkNotice) {
+          const key = parkKey(notice);
+          const fresh = yield* Ref.modify(posted, (keys) =>
+            keys.has(key) ? [false, keys] : [true, new Set(keys).add(key)],
+          );
+          if (!fresh) return;
+          if (options.notify === undefined) return;
+          yield* Effect.try({
+            try: () => options.notify?.(parkText(notice)),
+            catch: (cause) => HostCallFailed.make({ code: "notify", cause }),
+          }).pipe(
+            Effect.catch((failure) =>
+              Effect.sync(() => {
+                log.write("warn", "host.call_failed", {
+                  code: failure.code,
+                  detail: String(failure.cause),
+                });
+              }),
+            ),
+          );
+        }),
+      });
+    }),
+  );
 
-  /** A recording broker for a router test. */
-  static layerTest(recorder: BrokerRecorder = brokerRecorder()): Layer.Layer<Broker> {
-    return Layer.succeed(
-      Broker,
-      Broker.of({
-        notifySettled: Effect.fn("Broker.notifySettledTest")((notice: SettleNotice) =>
-          Effect.sync(() => {
-            recorder.notices.push(notice);
-          }),
-        ),
-        waitSettled: Effect.fn("Broker.waitSettledTest")(() => Effect.never),
-        announcePark: Effect.fn("Broker.announceParkTest")((notice: ParkNotice) =>
-          Effect.sync(() => {
-            recorder.parks.push(notice);
-          }),
-        ),
-      }),
-    );
-  }
-}
+/** A recording broker for a router test. */
+export const BrokerTestLayer = (recorder: BrokerRecorder = brokerRecorder()): Layer.Layer<Broker> =>
+  Layer.succeed(
+    Broker,
+    Broker.of({
+      notifySettled: Effect.fn("Broker.notifySettledTest")((notice: SettleNotice) =>
+        Effect.sync(() => {
+          recorder.notices.push(notice);
+        }),
+      ),
+      waitSettled: Effect.fn("Broker.waitSettledTest")(() => Effect.never),
+      announcePark: Effect.fn("Broker.announceParkTest")((notice: ParkNotice) =>
+        Effect.sync(() => {
+          recorder.parks.push(notice);
+        }),
+      ),
+    }),
+  );

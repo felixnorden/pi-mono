@@ -1,21 +1,27 @@
 /* oxlint-disable effecttsgo/prefer-effect-array, effecttsgo/yield-in-call-argument -- a fixture asserts the yielded value in the same line it reads */
 /* oxlint-disable effecttsgo/global-json-in-effect -- a fixture seeds the persisted plan as the row stores it, a JSON string */
 import { assert, it } from "@effect/vitest";
-import { Array as EffectArray, Effect, Layer, Option, Redacted, Result, Stream } from "effect";
-import { ControlPlane } from "../control/plane.ts";
-import { Projection } from "../control/projection.ts";
+import { Array as Arr, Effect, Layer, Option, Redacted, Result, Stream } from "effect";
+import { ControlPlane, ControlPlaneTestLayer } from "../control/plane.ts";
+import { ProjectionLayer } from "../control/projection.ts";
 import type { LaunchPlan, SiblingLaunch } from "../transport/contract.ts";
-import { ClockService } from "./clock.ts";
-import { LogSinkService, type LogSink } from "./log.ts";
-import { ControlOutbox } from "./outbox.ts";
-import { LaunchCatalog, SessionServer, type LaunchEntry } from "./session-server.ts";
-import { Children, childrenRecorder } from "./children.ts";
-import { Broker } from "./broker.ts";
-import { SettleBus } from "./settle-bus.ts";
-import { RetentionSignal } from "./retention.ts";
-import { RunRouter, type ClaimOptions } from "./router.ts";
-import { GroupCoordinator } from "../domain/orchestration/group.ts";
-import { layerKit } from "../../test-support/layer-kit.ts";
+import { ClockServiceLayer } from "./clock.ts";
+import { type LogSink, LogSinkServiceLayer } from "./log.ts";
+import { ControlOutbox, ControlOutboxLayer } from "./outbox.ts";
+import {
+  LaunchCatalog,
+  SessionServer,
+  type LaunchEntry,
+  LaunchCatalogLayer,
+  SessionServerLayer,
+} from "./session-server.ts";
+import { childrenRecorder, ChildrenTestLayer } from "./children.ts";
+import { BrokerTestLayer } from "./broker.ts";
+import { SettleBusTestLayer } from "./settle-bus.ts";
+import { RetentionSignalTestLayer } from "./retention.ts";
+import { type ClaimOptions, RunRouterTestLayer } from "./router.ts";
+import { GroupCoordinatorTestLayer } from "../domain/orchestration/group.ts";
+import { MergePlatformLayer } from "../../test-support/layer-kit.ts";
 import { EMPTY_POLICY } from "../../test-support/policy-fixture.ts";
 
 const log: LogSink & { readonly lines: { code: string; fields?: unknown }[] } = {
@@ -31,7 +37,7 @@ const settles: { announcements: { runId: string; sequence: number }[]; passes: n
   passes: 0,
 };
 
-const settleBus = SettleBus.layerTest({
+const settleBus = SettleBusTestLayer({
   announce: (announcement) =>
     Effect.sync(() => {
       settles.announcements.push({ runId: announcement.runId, sequence: announcement.sequence });
@@ -49,47 +55,49 @@ const settleBus = SettleBus.layerTest({
 const terminals: string[] = [];
 
 /** The terminal reaction's signal: it records the note and never waits. */
-const retentionSignal = RetentionSignal.layerTest({
+const retentionSignal = RetentionSignalTestLayer({
   note: Effect.sync(() => {
     terminals.push("noted");
   }),
   burst: () => Effect.void,
 });
 
-/** The router double: it records each claim and answers one claimed run. */
+/** The RouterLayer double: it records each claim and answers one claimed run. */
 const claims: { request: unknown; options: ClaimOptions | undefined }[] = [];
 
 /** The reap calls the server made: a terminal fold ends the child that produced it. */
 const childRecords = childrenRecorder();
 
-const planeLayer = ControlPlane.layerTest();
+const planeLayer = ControlPlaneTestLayer();
 
-const router = Layer.unwrap(
-  Effect.map(ControlPlane, (plane) =>
-    RunRouter.layerTest({
-      claim: (request, _host, options) =>
-        Effect.sync(() => {
-          claims.push({ request, options });
-          return Result.succeed({
-            runId: "run-9",
-            storePath: "/tmp/runs/run-9.sqlite",
-            lockPath: "/tmp/runs/run-9.sqlite.lock",
-            generation: "generation-9",
-          });
-        }),
-      read: () => Effect.succeedNone,
-      // The real router reads the claim's persisted plan; this double mirrors that one read.
-      rehydrate: (runId) =>
-        plane.readPlan(runId).pipe(Effect.orDie, Effect.map(Option.map(() => entry))),
-      act: () => Effect.die("the server never acts"),
-    }),
+const RouterLayer = Layer.unwrap(
+  ControlPlane.pipe(
+    Effect.map((plane) =>
+      RunRouterTestLayer({
+        claim: (request, _host, options) =>
+          Effect.sync(() => {
+            claims.push({ request, options });
+            return Result.succeed({
+              runId: "run-9",
+              storePath: "/tmp/runs/run-9.sqlite",
+              lockPath: "/tmp/runs/run-9.sqlite.lock",
+              generation: "generation-9",
+            });
+          }),
+        read: () => Effect.succeedNone,
+        // The real RouterLayer reads the claim's persisted plan; this double mirrors that one read.
+        rehydrate: (runId) =>
+          plane.readPlan(runId).pipe(Effect.orDie, Effect.map(Option.map(() => entry))),
+        act: () => Effect.die("the server never acts"),
+      }),
+    ),
   ),
 ).pipe(Layer.provideMerge(planeLayer));
 
 /** The coordinator double: the fold's reaction is recorded, not run. */
 const reactions: { runId: string }[] = [];
 
-const groupCoordinator = GroupCoordinator.layerTest({
+const groupCoordinator = GroupCoordinatorTestLayer({
   open: () => Effect.die("the server never opens a group"),
   react: (input) =>
     Effect.sync(() => {
@@ -102,25 +110,25 @@ const groupCoordinator = GroupCoordinator.layerTest({
 /** The supervisor clock the expiry sweep reads. */
 let now = 1_000;
 
-const base = Layer.mergeAll(
+const BaseLayer = Layer.mergeAll(
   planeLayer,
-  LaunchCatalog.layer,
-  LogSinkService.layer(log),
-  ClockService.layer(() => now),
-  Children.layerTest(childRecords),
-  Broker.layerTest(),
+  LaunchCatalogLayer,
+  LogSinkServiceLayer(log),
+  ClockServiceLayer(() => now),
+  ChildrenTestLayer(childRecords),
+  BrokerTestLayer(),
   settleBus,
   retentionSignal,
-  router,
+  RouterLayer,
   groupCoordinator,
 );
-const outbox = ControlOutbox.layer({ feedDepth: 8, ackTimeoutMs: 1_000 }).pipe(
-  Layer.provideMerge(base),
+const outbox = ControlOutboxLayer({ feedDepth: 8, ackTimeoutMs: 1_000 }).pipe(
+  Layer.provideMerge(BaseLayer),
 );
-const app = SessionServer.layer.pipe(
-  Layer.provideMerge(Layer.mergeAll(Projection.layer.pipe(Layer.provideMerge(base)), outbox)),
+const app = SessionServerLayer.pipe(
+  Layer.provideMerge(Layer.mergeAll(ProjectionLayer.pipe(Layer.provideMerge(BaseLayer)), outbox)),
 );
-const perTest = it.layer(layerKit(app), { buildPerTest: true });
+const PerTestLayer = it.layer(MergePlatformLayer(app), { buildPerTest: true });
 
 const plan: LaunchPlan = {
   request: { kind: "single", agent: "scout", task: "inspect" },
@@ -165,7 +173,7 @@ const claim = (plane: ControlPlane["Service"], token = "token-1") =>
     updatedAt: 0,
   });
 
-perTest("publish", (it) => {
+PerTestLayer("publish", (it) => {
   it.effect("a terminal state record reaps the child that produced it", () =>
     Effect.gen(function* () {
       const plane = yield* ControlPlane;
@@ -287,7 +295,7 @@ perTest("publish", (it) => {
         yield* server.publish({ runId: "run-1", token: "token-1", records: [terminal] });
 
         // A note per terminal fact, so a burst is many notes and still one pass:
-        // `makeRetentionWatch` coalesces them, and `retention.test.ts` proves it.
+        // `RetentionWatchLayer` coalesces them, and `retention.test.ts` proves it.
         assert.strictEqual(terminals.length, 2);
       }),
   );
@@ -336,7 +344,7 @@ perTest("publish", (it) => {
       const request = yield* plane.requestOf("run-1", "req-1");
       assert.ok(Option.isSome(request));
       assert.strictEqual(request.value.status, "expired");
-      const swept = EffectArray.filter(log.lines, (line) => line.code === "expiry.swept");
+      const swept = Arr.filter(log.lines, (line) => line.code === "expiry.swept");
       assert.deepStrictEqual(
         swept.map((line) => line.fields),
         [{ count: 2 }],
@@ -384,7 +392,7 @@ perTest("publish", (it) => {
   );
 });
 
-perTest("bootstrap", (it) => {
+PerTestLayer("bootstrap", (it) => {
   it.effect("the answer carries the frame and both cursors", () =>
     Effect.gen(function* () {
       const plane = yield* ControlPlane;
@@ -484,7 +492,7 @@ perTest("bootstrap", (it) => {
   );
 });
 
-perTest("control", (it) => {
+PerTestLayer("control", (it) => {
   it.effect("the stream serves from the requested control id", () =>
     Effect.gen(function* () {
       const plane = yield* ControlPlane;
@@ -507,7 +515,7 @@ perTest("control", (it) => {
   );
 });
 
-perTest("launchRun", (it) => {
+PerTestLayer("launchRun", (it) => {
   it.effect("a workflow caller mints one sibling in its own lane and under its own run", () =>
     Effect.gen(function* () {
       const plane = yield* ControlPlane;

@@ -13,7 +13,7 @@ import {
   Schema,
   Scope,
   Stream,
-  String as EffectString,
+  String as Str,
 } from "effect";
 import { failingStorage } from "../../test-support/failing-storage.ts";
 import { fakeObservations } from "../../test-support/fake-observations.ts";
@@ -24,10 +24,16 @@ import type { ChildView, RunView, SessionView } from "../domain/view.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
 import type { Timers } from "../runtime/clock.ts";
 
-import { endNotice, Inspector, RUN_INDEX_ADDRESS, type InspectorReadFailed } from "./inspector.ts";
+import {
+  endNotice,
+  Inspector,
+  RUN_INDEX_ADDRESS,
+  type InspectorReadFailed,
+  InspectorLayer,
+} from "./inspector.ts";
 import type { InspectorDeps } from "./inspector.ts";
 import { openTestSession, type TestSession } from "../../test-support/seams.ts";
-import { Array as EffectArray } from "effect";
+import { Array as Arr } from "effect";
 
 /** A JSON string as `unknown`: the text an assertion message carries. */
 const JsonText = Schema.fromJsonString(Schema.Unknown);
@@ -98,10 +104,9 @@ const build = Effect.fn("buildInspector")(function* (
   deps: InspectorDeps,
 ): Effect.fn.Return<Built, InspectorReadFailed> {
   const scope = yield* Scope.make("sequential");
-  const context = yield* Effect.provideService(
-    Layer.build(Inspector.layer(deps)),
-    Scope.Scope,
-    scope,
+  const context = yield* InspectorLayer(deps).pipe(
+    Layer.build,
+    Effect.provideService(Scope.Scope, scope),
   );
   return { inspector: Context.get(context, Inspector), scope };
 });
@@ -165,7 +170,7 @@ it.effect("failing then closed still completes one end event", () =>
     assert.ok(
       collected[0]?.kind === "runtime-ended" &&
         collected[0].reason !== undefined &&
-        EffectString.includes(collected[0].reason, "storage failed"),
+        Str.includes(collected[0].reason, "storage failed"),
       shown,
     );
     yield* close(built);
@@ -192,8 +197,9 @@ it.effect("the end interrupts the repaint, then the consumer, then detaches, the
       timers,
       onConsumerInterrupted: () => events.push("consumer-interrupted"),
     });
-    const ends = yield* Effect.forkChild(
-      Stream.runForEach(built.inspector.end, () => Effect.sync(() => events.push("end"))),
+    const ends = yield* built.inspector.end.pipe(
+      Stream.runForEach(() => Effect.sync(() => events.push("end"))),
+      Effect.forkChild,
     );
     yield* Effect.promise(() => runtime.close());
     yield* until(() => events.includes("end"), "the end event arrived");
@@ -202,10 +208,10 @@ it.effect("the end interrupts the repaint, then the consumer, then detaches, the
     const consumerAt = events.indexOf("consumer-interrupted");
     const detachAt = events.indexOf("observations-detached");
     const endAt = events.indexOf("end");
-    assert.ok(repaintAt >= 0, EffectArray.join(events, ","));
-    assert.ok(consumerAt > repaintAt, EffectArray.join(events, ","));
-    assert.ok(detachAt > consumerAt, EffectArray.join(events, ","));
-    assert.ok(endAt > detachAt, EffectArray.join(events, ","));
+    assert.ok(repaintAt >= 0, Arr.join(events, ","));
+    assert.ok(consumerAt > repaintAt, Arr.join(events, ","));
+    assert.ok(detachAt > consumerAt, Arr.join(events, ","));
+    assert.ok(endAt > detachAt, Arr.join(events, ","));
     yield* Fiber.interrupt(ends);
     yield* close(built);
   }),
@@ -316,11 +322,7 @@ it.effect("an end stops the consumer before the detaches", () =>
     });
     yield* Effect.yieldNow;
 
-    assert.strictEqual(
-      fake.attaches.includes("run:run:late"),
-      false,
-      EffectArray.join(fake.attaches, ","),
-    );
+    assert.strictEqual(fake.attaches.includes("run:run:late"), false, Arr.join(fake.attaches, ","));
     assert.deepStrictEqual(fake.attached(), []);
     assert.strictEqual(new Set(fake.detaches).size, fake.detaches.length);
   }),
@@ -366,8 +368,8 @@ it.effect("a user shutdown completes the end event as stopped and writes no noti
 it("a forced close carries one notice line naming the reason", () => {
   const line = endNotice({ kind: "runtime-ended", reason: "storage failed" });
   assert.ok(line !== undefined);
-  assert.ok(EffectString.includes(line, "storage failed"));
-  assert.ok(!EffectString.includes(line, "\n"));
+  assert.ok(Str.includes(line, "storage failed"));
+  assert.ok(!Str.includes(line, "\n"));
 });
 
 it("a failed activation writes the same notice shape as a runtime ending", () => {

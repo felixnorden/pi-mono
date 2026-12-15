@@ -1,7 +1,7 @@
 /* oxlint-disable effecttsgo/node-builtin-import -- a synchronous helper or host callback, with no Effect runtime to take Path or FileSystem from */
 /* oxlint-disable effecttsgo/async-function -- `ToolRegistration.execute`, `McpClientFactory.connect`, `McpClientPort` and `McpOutputSaver` are the released promise members this periphery wraps, and its four ordinary helpers hand their values on */
 import type { Context } from "@earendil-works/chord/context";
-import { Array as EffectArray, String as EffectString } from "effect";
+import { Array as Arr, String as Str } from "effect";
 import type { McpExposure, McpServerConfig, McpServerEntry } from "@earendil-works/pi-coding-agent";
 import type { ToolExecutionResult, ToolRegistration } from "@earendil-works/pi-durable";
 import {
@@ -30,7 +30,7 @@ import {
   Predicate,
   Result,
   Schema,
-  Record as EffectRecord,
+  Record as Rec,
 } from "effect";
 import { reasonOf, LogSinkService, type LogSink } from "./log.ts";
 import { TimersService, type Timers } from "./clock.ts";
@@ -82,7 +82,7 @@ const shown = (value: unknown): string =>
       );
 
 const stripBom = (text: string): string =>
-  EffectString.startsWith(text, "\uFEFF") ? EffectString.slice(text, 1) : text;
+  Str.startsWith(text, "\uFEFF") ? Str.slice(text, 1) : text;
 
 /** One `mcp.json`, parsed far enough to read its entries; every problem is a diagnostic. */
 const readConfigFile = (
@@ -157,7 +157,7 @@ const resolvedExposures = (
       });
     } else {
       toolExposure = {};
-      for (const [tool, value] of EffectRecord.toEntries(raw.toolExposure)) {
+      for (const [tool, value] of Rec.toEntries(raw.toolExposure)) {
         const normalized = normalizeExposure(value);
         if (normalized.kind === "ok") toolExposure[tool] = normalized.exposure;
         else {
@@ -255,19 +255,19 @@ export const readMcpConfig = (sources: McpConfigSources): McpConfigResult => {
   const servers = new Map<string, McpServerEntry>();
 
   const globalPath = join(sources.agentDir, "mcp.json");
-  for (const [name, raw] of EffectRecord.toEntries(readConfigFile(globalPath, diagnostics))) {
+  for (const [name, raw] of Rec.toEntries(readConfigFile(globalPath, diagnostics))) {
     const entry = validatedEntry(name, raw, { path: globalPath, scope: "global" }, diagnostics);
     if (entry !== undefined) servers.set(name, entry);
   }
 
   if (sources.projectTrusted) {
     const projectPath = join(sources.cwd, ".pi", "mcp.json");
-    for (const [name, raw] of EffectRecord.toEntries(readConfigFile(projectPath, diagnostics))) {
+    for (const [name, raw] of Rec.toEntries(readConfigFile(projectPath, diagnostics))) {
       if (Predicate.isObject(raw) && isMcpServerOverride(raw)) {
         const base = servers.get(name);
-        const extra = EffectArray.filter(
-          EffectRecord.keys(raw),
-          (key) => !EffectArray.some(OVERRIDE_KEYS, (allowed) => allowed === key),
+        const extra = Arr.filter(
+          Rec.keys(raw),
+          (key) => !Arr.some(OVERRIDE_KEYS, (allowed) => allowed === key),
         );
         if (base === undefined) {
           diagnostics.push({
@@ -283,7 +283,7 @@ export const readMcpConfig = (sources: McpConfigSources): McpConfigResult => {
             code: "mcp.server_invalid",
             detail:
               `${projectPath}: server "${name}": an override can only set ` +
-              `${EffectArray.join(OVERRIDE_KEYS, ", ")}.`,
+              `${Arr.join(OVERRIDE_KEYS, ", ")}.`,
           });
           continue;
         }
@@ -400,54 +400,52 @@ export class McpHostService extends EffectContext.Service<McpHostService, McpHos
   "@ftrdotdev/pi-delegates/runtime/mcp/McpHostService",
 ) {
   /** The connected servers, read from the two `mcp.json` files; the seam layer owns the close. */
-  static layer(
-    options: McpHostLayerOptions,
-  ): Layer.Layer<McpHostService, never, TimersService | LogSinkService> {
-    return Layer.effect(
-      McpHostService,
-      Effect.gen(function* () {
-        const timers = yield* TimersService;
-        const log = yield* LogSinkService;
-        const config = readMcpConfig({
-          agentDir: options.agentDir,
-          cwd: options.cwd,
-          projectTrusted: options.projectTrusted,
-        });
-        const mcp: McpHost = yield* Effect.acquireRelease(
-          Effect.promise(() =>
-            connectServers(config.servers, log, {
-              referenced: referencedServers(options.catalogue.all, config.servers),
-              timers,
-              sessionDir: options.sessionDir,
-              ...(options.mcpFactory === undefined ? {} : { factory: options.mcpFactory }),
-              ...(options.notify === undefined
-                ? {}
-                : {
-                    onLost: (server: string) =>
-                      options.notify?.(
-                        `MCP server "${server}" disconnected; its tools fail until the session restarts.`,
-                      ),
-                  }),
-            }),
-          ),
-          (host) => Effect.promise(() => host.close()),
-        );
-        for (const diagnostic of [...config.diagnostics, ...mcp.diagnostics]) {
-          log.write("warn", diagnostic.code, { detail: diagnostic.detail });
-        }
-        return McpHostService.of(mcp);
-      }),
-    );
-  }
 
   /** A host a test already opened: the seam layer adopts it and closes it. */
-  static adopt(host: McpHost): Layer.Layer<McpHostService> {
-    return Layer.effect(
-      McpHostService,
-      Effect.acquireRelease(Effect.succeed(host), (value) => Effect.promise(() => value.close())),
-    );
-  }
 }
+export const McpHostServiceLayer = (
+  options: McpHostLayerOptions,
+): Layer.Layer<McpHostService, never, TimersService | LogSinkService> =>
+  Layer.effect(
+    McpHostService,
+    Effect.gen(function* () {
+      const timers = yield* TimersService;
+      const log = yield* LogSinkService;
+      const config = readMcpConfig({
+        agentDir: options.agentDir,
+        cwd: options.cwd,
+        projectTrusted: options.projectTrusted,
+      });
+      const mcp: McpHost = yield* Effect.acquireRelease(
+        Effect.promise(() =>
+          connectServers(config.servers, log, {
+            referenced: referencedServers(options.catalogue.all, config.servers),
+            timers,
+            sessionDir: options.sessionDir,
+            ...(options.mcpFactory === undefined ? {} : { factory: options.mcpFactory }),
+            ...(options.notify === undefined
+              ? {}
+              : {
+                  onLost: (server: string) =>
+                    options.notify?.(
+                      `MCP server "${server}" disconnected; its tools fail until the session restarts.`,
+                    ),
+                }),
+          }),
+        ),
+        (host) => Effect.promise(() => host.close()),
+      );
+      for (const diagnostic of [...config.diagnostics, ...mcp.diagnostics]) {
+        log.write("warn", diagnostic.code, { detail: diagnostic.detail });
+      }
+      return McpHostService.of(mcp);
+    }),
+  );
+export const McpHostServiceAdoptLayer = (host: McpHost): Layer.Layer<McpHostService> =>
+  Layer.effect(
+    McpHostService,
+    Effect.acquireRelease(Effect.succeed(host), (value) => Effect.promise(() => value.close())),
+  );
 
 /** What the seam layer hands the MCP host; the graph reads it from the session config. */
 export interface McpHostLayerOptions {
@@ -489,24 +487,21 @@ export const referencedServers = (
   for (const entry of entries) {
     const prefix = `${mcpNamespace(entry.name)}__`;
     const extension = `mcp:${entry.name}`;
-    const named = EffectArray.some(
+    const named = Arr.some(
       definitions,
       (definition) =>
         definition.extensions.includes(extension) ||
-        EffectArray.some(definition.tools, (name) => EffectString.startsWith(name, prefix)),
+        Arr.some(definition.tools, (name) => Str.startsWith(name, prefix)),
     );
     if (named) referenced.add(entry.name);
   }
   return referenced;
 };
 
-const escapePattern = (text: string): string =>
-  EffectString.replace(text, /[.*+?^${}()|[\]\\]/g, "\\$&");
+const escapePattern = (text: string): string => Str.replace(text, /[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const patternMatches = (pattern: string, name: string): boolean =>
-  new RegExp(
-    `^${EffectArray.join(EffectArray.map(EffectString.split(pattern, "*"), escapePattern), ".*")}$`,
-  ).test(name);
+  new RegExp(`^${Arr.join(Arr.map(Str.split(pattern, "*"), escapePattern), ".*")}$`).test(name);
 
 /** An exact `toolExposure` name wins, then the first matching `*` pattern, then the server exposure. */
 export const toolExposureFor = (config: McpServerConfig, serverToolName: string): McpExposure => {
@@ -514,9 +509,8 @@ export const toolExposureFor = (config: McpServerConfig, serverToolName: string)
   if (overrides !== undefined) {
     const exact = overrides[serverToolName];
     if (exact !== undefined) return exact;
-    for (const [pattern, exposure] of EffectRecord.toEntries(overrides)) {
-      if (EffectString.includes(pattern, "*") && patternMatches(pattern, serverToolName))
-        return exposure;
+    for (const [pattern, exposure] of Rec.toEntries(overrides)) {
+      if (Str.includes(pattern, "*") && patternMatches(pattern, serverToolName)) return exposure;
     }
   }
   return config.exposure ?? "codemode";
@@ -717,7 +711,7 @@ export const expandEnv = (
   readonly missing: readonly string[];
   readonly unsupported: boolean;
 } => {
-  if (EffectString.startsWith(value, "!")) return { value, missing: [], unsupported: true };
+  if (Str.startsWith(value, "!")) return { value, missing: [], unsupported: true };
   const missing: string[] = [];
   // `String.replace` takes no replacer callback, so the expansion keeps the
   // native call.
@@ -748,7 +742,7 @@ const expandEntry = (
   if (values === undefined) return entry;
   const expanded: Record<string, string> = {};
   let refused = false;
-  for (const [key, value] of EffectRecord.toEntries(values)) {
+  for (const [key, value] of Rec.toEntries(values)) {
     // A value that is not a string never reaches `expandEnv`, which would assume one.
     if (typeof value !== "string") {
       diagnostics.push({
@@ -970,9 +964,7 @@ export const connectServers = async (
     if (expanded !== undefined) attempted.push(expanded);
   }
   const outcomes = await Promise.all(
-    EffectArray.map(attempted, (entry) =>
-      connectOne(entry, factory, options.timers, log, options.onLost),
-    ),
+    Arr.map(attempted, (entry) => connectOne(entry, factory, options.timers, log, options.onLost)),
   );
 
   const failures: McpFailure[] = [];
@@ -989,7 +981,7 @@ export const connectServers = async (
     }
     const { entry, client, liveness } = outcome;
     livenessOf.set(entry.name, liveness);
-    const tools: McpTool[] = EffectArray.map(outcome.tools, (listed) => {
+    const tools: McpTool[] = Arr.map(outcome.tools, (listed) => {
       const name = createMcpToolName(entry.name, listed.serverName, (candidate) =>
         taken.has(candidate),
       );
@@ -1014,7 +1006,7 @@ export const connectServers = async (
     });
   }
 
-  const connected = new Set(EffectArray.map(connections, (connection) => connection.server));
+  const connected = new Set(Arr.map(connections, (connection) => connection.server));
   let closing: Promise<void> | undefined;
   return {
     connections,
@@ -1023,8 +1015,8 @@ export const connectServers = async (
     presence: {
       // Read at access: a server whose connection dropped is no longer live.
       get unconnected(): readonly string[] {
-        return EffectArray.map(
-          EffectArray.filter(entries, (entry) => {
+        return Arr.map(
+          Arr.filter(entries, (entry) => {
             if (!connected.has(entry.name)) return true;
             return livenessOf.get(entry.name)?.lost ?? false;
           }),
@@ -1035,7 +1027,7 @@ export const connectServers = async (
     close: () => {
       // Idempotent: a second close is a no-op, and one failing client never blocks the rest.
       closing ??= Promise.all(
-        EffectArray.map(connections, (connection) => connection.close().catch(() => undefined)),
+        Arr.map(connections, (connection) => connection.close().catch(() => undefined)),
       ).then(() => undefined);
       return closing;
     },

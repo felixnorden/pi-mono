@@ -1,7 +1,7 @@
 /* oxlint-disable effecttsgo/unsafe-effect-type-assertion -- a test builds the storage shape one commit reports */
 import { assert, describe, it } from "@effect/vitest";
 import type { CommitPublication } from "@earendil-works/pi-durable";
-import { Array as EffectArray, Effect, Schema } from "effect";
+import { Array as Arr, Effect, Schema } from "effect";
 import { parkedFacts } from "./parked.ts";
 
 /** One publication, as `Session.observeCommits` reports it; only `changes` matters here. */
@@ -90,7 +90,7 @@ describe("parkedFacts", () => {
       assert.strictEqual(questions.prompt, "Which environment?");
       assert.strictEqual(questions.allowOther, true);
       assert.deepStrictEqual(
-        EffectArray.map(questions.options, (option) => option.label),
+        Arr.map(questions.options, (option) => option.label),
         ["staging"],
       );
     }),

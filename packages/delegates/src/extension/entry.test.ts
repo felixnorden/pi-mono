@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest";
 import { jsonValue } from "@ftrdotdev/pi-test-kit";
 import { join, makeTempDir, readText } from "../../test-support/platform.ts";
-import { Array as EffectArray, Effect, Result, String as EffectString } from "effect";
+import { Array as Arr, Effect, Result, String as Str } from "effect";
 import { throws } from "../../test-support/assertions.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
 import { openSupervisorRuntime } from "../layers.ts";
@@ -266,10 +266,7 @@ it("print mode gets the message on stderr", async () => {
   // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(writes[0]?.includes("pi remove npm:pi-subagents"), writes[0] ?? "");
   // One stderr line, not the two lines the TUI notice uses.
-  assert.strictEqual(
-    EffectString.includes(EffectString.replace(writes[0] ?? "", /\n$/, ""), "\n"),
-    false,
-  );
+  assert.strictEqual(Str.includes(Str.replace(writes[0] ?? "", /\n$/, ""), "\n"), false);
 });
 
 it("a refusal writes one log line", async () => {
@@ -282,8 +279,8 @@ it("a refusal writes one log line", async () => {
   createDelegatesExtension({ agentDir: await tempAgentDir() })(stub.api);
   await stub.fire("session_start", { type: "session_start", reason: "startup" });
 
-  const entries = EffectArray.map(
-    EffectString.split(EffectString.trim(await readLog(sessionDir)), "\n"),
+  const entries = Arr.map(
+    Str.split(Str.trim(await readLog(sessionDir)), "\n"),
     (line) => jsonValue(line) as { code: string; conflict?: string; removed?: string },
   );
   assert.strictEqual(entries.length, 1);
@@ -390,7 +387,7 @@ it("the factory reads no host action while the extension loads", () => {
   throws(
     () => stub.api.getSettings(),
     (error: unknown) =>
-      error instanceof Error && EffectString.includes(error.message, "during extension loading"),
+      error instanceof Error && Str.includes(error.message, "during extension loading"),
   );
 });
 
@@ -440,8 +437,8 @@ it("the delegates command lists each agent's tools and gates", async () => {
   assert.ok(handler !== undefined);
   await handler("", stub.context);
   const notice = stub.notices.at(-1)?.message ?? "";
-  assert.ok(EffectString.includes(notice, "deployer — Deploy agent — tools: bash"), notice);
-  assert.ok(EffectString.includes(notice, "gates: deploy"), notice);
+  assert.ok(Str.includes(notice, "deployer — Deploy agent — tools: bash"), notice);
+  assert.ok(Str.includes(notice, "gates: deploy"), notice);
   await stub.fire("session_shutdown", { type: "session_shutdown" });
 });
 
@@ -531,12 +528,9 @@ it("an unverified version note is logged at session start", async () => {
   })(stub.api);
   await stub.fire("session_start", { type: "session_start", reason: "startup" });
 
-  const lines = EffectString.split(EffectString.trim(await readLog(sessionDir)), "\n");
-  const entries = EffectArray.map(
-    lines,
-    (line) => jsonValue(line) as { code: string; level: string },
-  );
-  const notes = EffectArray.filter(entries, (entry) => entry.code === "version.unverified");
+  const lines = Str.split(Str.trim(await readLog(sessionDir)), "\n");
+  const entries = Arr.map(lines, (line) => jsonValue(line) as { code: string; level: string });
+  const notes = Arr.filter(entries, (entry) => entry.code === "version.unverified");
   assert.strictEqual(notes.length, 1);
   assert.strictEqual(notes[0]?.level, "warn");
   await stub.fire("session_shutdown", { type: "session_shutdown" });
@@ -572,7 +566,7 @@ it("the delegates command logs a viewer failure and still prints the registry", 
   await handler("", stub.context);
 
   const notice = stub.notices.at(-1)?.message ?? "";
-  assert.ok(EffectString.includes(notice, "deployer — Deploy agent"), notice);
+  assert.ok(Str.includes(notice, "deployer — Deploy agent"), notice);
   assert.deepStrictEqual(entries, [{ level: "warn", code: "command.viewer_failed" }]);
 });
 
@@ -603,7 +597,7 @@ it("a late conflict withdraws the tools and closes the runtime", async () => {
   assert.deepStrictEqual(stub.activeTools, []);
   assert.strictEqual(stub.notices.length, 1);
   assert.strictEqual(
-    EffectArray.filter(stub.registrations.commands, (name) => name === "delegates").length,
+    Arr.filter(stub.registrations.commands, (name) => name === "delegates").length,
     1,
   );
   // The refusal closed the graph it opened: the session socket is free again.
@@ -724,8 +718,8 @@ it("a start reads Pi's configured skill paths", async () => {
     const notice = stub.notices.at(-1)?.message ?? "";
     // The supervisor scanned the root Pi is configured with, so its read
     // failure names that path; an unwired graph would report nothing.
-    assert.ok(EffectString.includes(notice, missing), notice);
-    assert.ok(EffectString.includes(notice, "skill."), notice);
+    assert.ok(Str.includes(notice, missing), notice);
+    assert.ok(Str.includes(notice, "skill."), notice);
   } finally {
     await stub.fire("session_shutdown", { type: "session_shutdown" });
   }

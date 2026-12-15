@@ -13,16 +13,16 @@ import {
 import { assert, it } from "@effect/vitest";
 import { Effect, Layer, Schema } from "effect";
 import { ProbeDoc } from "../../test-support/probe-doc.ts";
-import { DurableBridge, HarnessClosed, HarnessFailure, type HarnessCalls } from "./bridge.ts";
+import { HarnessClosed, HarnessFailure, type HarnessCalls, DurableBridgeLayer } from "./bridge.ts";
 import { operationContext } from "./context.ts";
-import { DurableHarness } from "./harness.ts";
+import { DurableHarness, DurableHarnessLayer } from "./harness.ts";
 
 /** The harness double a test needs; every other member is unused. */
 const harnessDouble = (overrides: Record<string, unknown>): Harness =>
   overrides as unknown as Harness;
 
 const provideHarness = (harness: Harness, calls: HarnessCalls) =>
-  DurableHarness.layer(harness).pipe(Layer.provide(DurableBridge.layer(calls)));
+  DurableHarnessLayer(harness).pipe(Layer.provide(DurableBridgeLayer(calls)));
 
 it.effect("the harness service returns the harness value inside the effect", () => {
   let recorded: Context | undefined;

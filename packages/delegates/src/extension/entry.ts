@@ -4,7 +4,7 @@ import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { createCatalogue, type AgentDefinition } from "../domain/definitions.ts";
-import { Array as EffectArray, Effect } from "effect";
+import { Array as Arr, Effect } from "effect";
 import type { SessionView } from "../domain/view.ts";
 import { fileLogSink, errorFields, nullLogSink, type LogSink } from "../runtime/log.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
@@ -292,8 +292,8 @@ export const createDelegatesExtension =
       );
       if (failures.length > 0) {
         ctx.ui.notify(
-          `MCP servers are not connected: ${EffectArray.join(
-            EffectArray.map(failures, (failure) => failure.server),
+          `MCP servers are not connected: ${Arr.join(
+            Arr.map(failures, (failure) => failure.server),
             ", ",
           )}. ` + "The log has the reason; a definition that selects their tools fails at launch.",
           "warning",

@@ -11,7 +11,7 @@ import { makeTempDir } from "../../../test-support/platform.ts";
 import { EMPTY_POLICY } from "../../../test-support/policy-fixture.ts";
 import { rejects, throws } from "../../../test-support/assertions.ts";
 import {
-  Array as EffectArray,
+  Array as Arr,
   Effect,
   Layer,
   Option,
@@ -20,7 +20,7 @@ import {
   Ref,
   Result,
   Schema,
-  String as EffectString,
+  String as Str,
 } from "effect";
 import { stubHostSource, type StubModelSource } from "../../../test-support/stub-model-source.ts";
 import { createCatalogue, defineAgent, decodeInlineDefinition } from "../definitions.ts";
@@ -49,10 +49,11 @@ import {
   WorkflowService,
   WorkflowRefused,
   type WorkflowError,
+  WorkflowServiceLayer,
 } from "./workflow.ts";
 import { openTestSession, runIn, type TestSession } from "../../../test-support/seams.ts";
 import { fakeSessionEndpoint } from "../../../test-support/fake-session-endpoint.ts";
-import { ChildLink } from "../../runtime/link.ts";
+import { ChildLinkTestLayer } from "../../runtime/link.ts";
 import type { BootstrapFrame, SpawnIdentity } from "../../transport/contract.ts";
 import { deliverSettle, SettleDoc, settleKey, type SettleRecord } from "../../child/settle.ts";
 import { failingCommitHarness } from "../../../test-support/counting-runtime.ts";
@@ -62,7 +63,7 @@ import type { HandleAccessor } from "../../runtime/handle.ts";
  * The layers the session graph provides, with this test's runtime standing in: the
  * workflow service, and the two graph tags its layer reads.
  */
-const graphTagsFor = (runtime: SessionRuntime) =>
+const GraphTagsForLayer = (runtime: SessionRuntime) =>
   Layer.mergeAll(
     Layer.succeed(SessionRuntimeTag, runtime),
     Layer.succeed(DurableHarness, DurableHarness.make(runtime.harness, runtime.bridge)),
@@ -70,7 +71,7 @@ const graphTagsFor = (runtime: SessionRuntime) =>
   );
 
 const workflowLayerFor = (runtime: SessionRuntime) =>
-  WorkflowService.layer.pipe(Layer.provide(graphTagsFor(runtime)));
+  WorkflowServiceLayer.pipe(Layer.provide(GraphTagsForLayer(runtime)));
 
 const host: HostDefaults = {
   model: { provider: "stub", modelId: "stub-1" },
@@ -126,22 +127,21 @@ const deps = (runtime: SessionRuntime, waitMs = 20_000) => ({
 /** The stored extension selection, as names: `AgentState.extensions` is an array or an edit. */
 const extensionsOf = (state: unknown): readonly string[] => {
   const value = (state as { readonly extensions?: unknown } | undefined)?.extensions;
-  return EffectArray.isArray(value) ? (value as readonly string[]) : [];
+  return Arr.isArray(value) ? (value as readonly string[]) : [];
 };
 
 /** The last user turn's text: the task a child was given. */
 const userText = (messages: readonly Message[]): string => {
   const last = Option.getOrUndefined(
-    EffectArray.findFirst([...messages].reverse(), (message) => message.role === "user"),
+    Arr.findFirst([...messages].reverse(), (message) => message.role === "user"),
   );
   if (last === undefined) return "";
   const content = last.content as unknown;
   if (typeof content === "string") return content;
-  if (!EffectArray.isArray(content)) return "";
-  return EffectArray.join(
-    EffectArray.map(
-      content as readonly { readonly type?: string; readonly text?: string }[],
-      (part) => (part.type === "text" ? (part.text ?? "") : ""),
+  if (!Arr.isArray(content)) return "";
+  return Arr.join(
+    Arr.map(content as readonly { readonly type?: string; readonly text?: string }[], (part) =>
+      part.type === "text" ? (part.text ?? "") : "",
     ),
     "",
   );
@@ -150,14 +150,14 @@ const userText = (messages: readonly Message[]): string => {
 /** The text of the newest tool result, so a scripted model can echo what a script returned. */
 const lastToolText = (messages: readonly Message[]): string => {
   const last = Option.getOrUndefined(
-    EffectArray.findFirst([...messages].reverse(), (message) => message.role === "toolResult"),
+    Arr.findFirst([...messages].reverse(), (message) => message.role === "toolResult"),
   );
   const content = (last?.content ?? []) as readonly {
     readonly type?: string;
     readonly text?: string;
   }[];
-  return EffectArray.join(
-    EffectArray.map(content, (part) => (part.type === "text" ? (part.text ?? "") : "")),
+  return Arr.join(
+    Arr.map(content, (part) => (part.type === "text" ? (part.text ?? "") : "")),
     "",
   );
 };
@@ -169,9 +169,8 @@ const lastToolText = (messages: readonly Message[]): string => {
 const scriptedSource = (script: string, answer: (task: string) => string): StubModelSource =>
   stubHostSource({
     respond: ({ systemPrompt, messages }) => {
-      if (!EffectString.includes(systemPrompt, "verbatim"))
-        return { text: answer(userText(messages)) };
-      const answered = EffectArray.some(messages, (message) => message.role === "toolResult");
+      if (!Str.includes(systemPrompt, "verbatim")) return { text: answer(userText(messages)) };
+      const answered = Arr.some(messages, (message) => message.role === "toolResult");
       return answered
         ? { text: lastToolText(messages) }
         : { toolCall: { name: "codemode", arguments: { code: script } } };
@@ -240,8 +239,8 @@ const countingSandbox = (order: string[] = []) => {
 it("a workflow launch runs the script and returns its result", async () => {
   const source = stubHostSource({
     respond: ({ systemPrompt, messages }) => {
-      if (!EffectString.includes(systemPrompt, "verbatim")) return { text: "child answer" };
-      const answered = EffectArray.some(messages, (message) => message.role === "toolResult");
+      if (!Str.includes(systemPrompt, "verbatim")) return { text: "child answer" };
+      const answered = Arr.some(messages, (message) => message.role === "toolResult");
       return answered
         ? { text: "42" }
         : { toolCall: { name: "codemode", arguments: { code: "return 6 * 7" } } };
@@ -284,8 +283,8 @@ it("a definition without code mode refuses a workflow launch", async () => {
       ),
       (error: unknown) =>
         Schema.is(WorkflowNotEnabled)(error) &&
-        EffectString.includes(error.message, "scout") &&
-        EffectString.includes(error.message, 'codemode: "runs"'),
+        Str.includes(error.message, "scout") &&
+        Str.includes(error.message, 'codemode: "runs"'),
     );
     assert.strictEqual(await runtime.snapshot(RunIndexDoc), undefined);
   } finally {
@@ -322,7 +321,7 @@ it("the model sees codemode and not the run tools", async () => {
       runtime.harness.conversation(doc!.childConversationId as never, context),
     );
     const agent = await runtime.run((context) => conversation!.agent(context));
-    const offered = EffectArray.map(agent.tools, (tool) => tool.name);
+    const offered = Arr.map(agent.tools, (tool) => tool.name);
     assert.ok(offered.includes("codemode"), jsonText(offered));
     for (const name of RUN_TOOL_NAMES) {
       assert.ok(!offered.includes(name), `${name} in ${jsonText(offered)}`);
@@ -339,8 +338,8 @@ it("a codemode definition refuses a single launch", async () => {
       runIn(runtime, launch({ kind: "single", agent: "composer", task: "hello" }, deps(runtime))),
       (error: unknown) =>
         Schema.is(WorkflowOnly)(error) &&
-        EffectString.includes(error.message, "composer") &&
-        EffectString.includes(error.message, 'kind: "workflow"'),
+        Str.includes(error.message, "composer") &&
+        Str.includes(error.message, 'kind: "workflow"'),
     );
     assert.strictEqual(await runtime.snapshot(RunIndexDoc), undefined);
   } finally {
@@ -354,12 +353,12 @@ it("a script over 64 KiB is refused", async () => {
       runIn(
         runtime,
         launch(
-          { kind: "workflow", agent: "composer", script: EffectString.repeat("x", 65_537) },
+          { kind: "workflow", agent: "composer", script: Str.repeat("x", 65_537) },
           deps(runtime),
         ),
       ),
       (error: unknown) =>
-        Schema.is(WorkflowTooLarge)(error) && EffectString.includes(error.message, "65536"),
+        Schema.is(WorkflowTooLarge)(error) && Str.includes(error.message, "65536"),
     );
     assert.strictEqual(await runtime.snapshot(RunIndexDoc), undefined);
   } finally {
@@ -386,8 +385,8 @@ it("codemode and runs are reserved extension names", async () => {
     ),
     (error: unknown) =>
       Schema.is(ToolkitUnresolved)(error) &&
-      EffectString.includes(error.message, "runs") &&
-      EffectString.includes(error.message, "codemode"),
+      Str.includes(error.message, "runs") &&
+      Str.includes(error.message, "codemode"),
   );
 });
 
@@ -400,9 +399,9 @@ it("the workflow section tells the model to pass the script", async () => {
       launch({ kind: "workflow", agent: "composer", script: "return 6 * 7" }, deps(runtime)),
     );
     const prompt = source.requests[0]?.systemPrompt ?? "";
-    assert.ok(EffectString.includes(prompt, "verbatim"), prompt);
-    assert.ok(EffectString.includes(prompt, "codemode"), prompt);
-    assert.ok(EffectString.includes(prompt, "runs"), prompt);
+    assert.ok(Str.includes(prompt, "verbatim"), prompt);
+    assert.ok(Str.includes(prompt, "codemode"), prompt);
+    assert.ok(Str.includes(prompt, "runs"), prompt);
   } finally {
     await runtime.close();
   }
@@ -448,8 +447,8 @@ it("closing a runtime closes its sandbox", async () => {
 const workflowSource = (): StubModelSource =>
   stubHostSource({
     respond: ({ systemPrompt, messages }) => {
-      if (!EffectString.includes(systemPrompt, "verbatim")) return { text: "child answer" };
-      const answered = EffectArray.some(messages, (message) => message.role === "toolResult");
+      if (!Str.includes(systemPrompt, "verbatim")) return { text: "child answer" };
+      const answered = Arr.some(messages, (message) => message.role === "toolResult");
       return answered
         ? { text: "42" }
         : { toolCall: { name: "codemode", arguments: { code: "return 6 * 7" } } };
@@ -535,9 +534,9 @@ it("a child run is owned by the workflow run and inherits its lane", async () =>
 it("the run tools are exactly eight and never offered to the model", async () => {
   const runtime = await open({ source: scriptedSource('return "done";', (task) => task) });
   try {
-    const snapshotTools = EffectArray.sort(
-      EffectArray.map(
-        EffectArray.filter(
+    const snapshotTools = Arr.sort(
+      Arr.map(
+        Arr.filter(
           runtime.registry.snapshot().tools(),
           (entry) => entry.tool.callers?.length === 1 && entry.tool.callers[0] === "tools",
         ),
@@ -545,7 +544,7 @@ it("the run tools are exactly eight and never offered to the model", async () =>
       ),
       Order.String,
     );
-    assert.deepStrictEqual(snapshotTools, EffectArray.sort(RUN_TOOL_NAMES, Order.String));
+    assert.deepStrictEqual(snapshotTools, Arr.sort(RUN_TOOL_NAMES, Order.String));
   } finally {
     await runtime.close();
   }
@@ -663,9 +662,8 @@ it("stopping the workflow stops its running children", async () => {
     hold: () => new Promise<void>(() => {}),
     holdAt: [3],
     respond: ({ systemPrompt, messages }) => {
-      if (!EffectString.includes(systemPrompt, "verbatim"))
-        return { text: `answer ${userText(messages)}` };
-      const answered = EffectArray.some(messages, (message) => message.role === "toolResult");
+      if (!Str.includes(systemPrompt, "verbatim")) return { text: `answer ${userText(messages)}` };
+      const answered = Arr.some(messages, (message) => message.role === "toolResult");
       return answered
         ? { text: lastToolText(messages) }
         : { toolCall: { name: "codemode", arguments: { code: script } } };
@@ -720,19 +718,16 @@ it("the session view nests scripted children", async () => {
     const parent = await workflowRun(runtime);
     const view = await runIn(runtime, viewSession(runtime));
     const workflow = Option.getOrUndefined(
-      EffectArray.findFirst(view.runs, (run) => run.runId === parent.runId),
+      Arr.findFirst(view.runs, (run) => run.runId === parent.runId),
     );
     assert.ok(workflow !== undefined, "workflow not in the view");
     assert.strictEqual(workflow.mode, "workflow");
     assert.deepStrictEqual(
-      EffectArray.map(workflow.children, (child) => child.runId),
+      Arr.map(workflow.children, (child) => child.runId),
       [...parent.childRunIds],
     );
     for (const runId of parent.childRunIds) {
-      assert.ok(
-        !EffectArray.some(view.runs, (run) => run.runId === runId),
-        `${runId} is top level`,
-      );
+      assert.ok(!Arr.some(view.runs, (run) => run.runId === runId), `${runId} is top level`);
     }
   } finally {
     await runtime.close();
@@ -761,7 +756,7 @@ it("a service method refuses an unknown run", async () => {
       }).pipe(Effect.provide(workflowLayerFor(runtime))),
     );
     assert.ok(Schema.is(RunNotFound)(error), String(error));
-    assert.ok(EffectString.includes(error.message, "run:missing#1"), error.message);
+    assert.ok(Str.includes(error.message, "run:missing#1"), error.message);
   } finally {
     await runtime.close();
   }
@@ -796,8 +791,8 @@ const twoChildSource = (
     hold: () => hold.promise,
     holdAt: [3],
     respond: ({ systemPrompt, messages }) => {
-      if (EffectString.includes(systemPrompt, "verbatim")) {
-        const answered = EffectArray.some(messages, (message) => message.role === "toolResult");
+      if (Str.includes(systemPrompt, "verbatim")) {
+        const answered = Arr.some(messages, (message) => message.role === "toolResult");
         return answered
           ? { text: lastToolText(messages) }
           : { toolCall: { name: "codemode", arguments: { code: script } } };
@@ -919,17 +914,17 @@ it("a sandbox that cannot start fails the script call with a diagnostic", async 
       runtime.harness.conversation(parent.conversationId as never, context),
     );
     const transcript = await runtime.run((context) => conversation!.context(context));
-    const texts = EffectArray.flatMap(transcript.messages, (message) =>
+    const texts = Arr.flatMap(transcript.messages, (message) =>
       message.role === "toolResult"
-        ? EffectArray.map(
+        ? Arr.map(
             message.content as readonly { readonly type?: string; readonly text?: string }[],
             (part) => (part.type === "text" ? (part.text ?? "") : ""),
           )
         : [],
     );
     assert.ok(
-      EffectArray.some(texts, (text) => EffectString.includes(text, "workflow sandbox: boom")),
-      EffectArray.join(texts, "\n"),
+      Arr.some(texts, (text) => Str.includes(text, "workflow sandbox: boom")),
+      Arr.join(texts, "\n"),
     );
     const index = await runtime.snapshot(RunIndexDoc);
     assert.strictEqual(index?.runIds.length, 1);
@@ -964,8 +959,8 @@ it("resuming a workflow is refused", async () => {
       (error: unknown) =>
         error instanceof Error &&
         error.name === "RunNotResumable" &&
-        EffectString.includes(error.message, result.view.runId) &&
-        EffectString.includes(error.message, "workflow"),
+        Str.includes(error.message, result.view.runId) &&
+        Str.includes(error.message, "workflow"),
     );
   } finally {
     await runtime.close();
@@ -1242,8 +1237,8 @@ it("a script's gate commit failure settles the script, not the session", async (
     // The script's own call failed where it stood: the run settled with that failure text.
     const answer = result.view.answer ?? "";
     assert.strictEqual(result.view.status, "answered", result.view.diagnostic ?? "");
-    assert.ok(EffectString.includes(answer, "Tool gate failed"), answer);
-    assert.ok(EffectString.includes(answer, "gate (error)"), answer);
+    assert.ok(Str.includes(answer, "Tool gate failed"), answer);
+    assert.ok(Str.includes(answer, "gate (error)"), answer);
     // One call failed; the session itself never did.
     assert.strictEqual(runtime.state.kind, "ready");
     const parent = await workflowRun(runtime);
@@ -1324,10 +1319,7 @@ it("a script steers and stops a child", async () => {
       runtime.harness.conversation(doc!.childConversationId as never, context),
     );
     const transcript = await runtime.run((context) => conversation!.context(context));
-    assert.ok(
-      EffectString.includes(userText(transcript.messages), "hurry"),
-      userText(transcript.messages),
-    );
+    assert.ok(Str.includes(userText(transcript.messages), "hurry"), userText(transcript.messages));
 
     const second = await runIn(
       runtime,
@@ -1366,8 +1358,8 @@ it("a failed child comes back as a value the script branches on", async () => {
     // The workflow's generation passes the script; the child's generation fails.
     failAt: [2],
     respond: ({ systemPrompt, messages }) => {
-      if (!EffectString.includes(systemPrompt, "verbatim")) return { text: "never" };
-      const answered = EffectArray.some(messages, (message) => message.role === "toolResult");
+      if (!Str.includes(systemPrompt, "verbatim")) return { text: "never" };
+      const answered = Arr.some(messages, (message) => message.role === "toolResult");
       return answered
         ? { text: lastToolText(messages) }
         : { toolCall: { name: "codemode", arguments: { code: script } } };
@@ -1419,8 +1411,8 @@ it("stopping an already stopped run answers success", async () => {
     hold: () => new Promise<void>(() => {}),
     holdAt: [1],
     respond: ({ systemPrompt, messages }) => {
-      if (!EffectString.includes(systemPrompt, "verbatim")) return { text: "done" };
-      const answered = EffectArray.some(messages, (message) => message.role === "toolResult");
+      if (!Str.includes(systemPrompt, "verbatim")) return { text: "done" };
+      const answered = Arr.some(messages, (message) => message.role === "toolResult");
       return answered
         ? { text: lastToolText(messages) }
         : { toolCall: { name: "codemode", arguments: { code: script } } };
@@ -1495,10 +1487,10 @@ const heldChildrenSource = (script: string) => {
   const source = stubHostSource({
     hold: () => gate,
     respond: ({ systemPrompt, messages }) => {
-      const workflow = EffectString.includes(systemPrompt, "verbatim");
+      const workflow = Str.includes(systemPrompt, "verbatim");
       gate = workflow ? Promise.resolve() : held;
       if (!workflow) return { text: "child" };
-      const answered = EffectArray.some(messages, (message) => message.role === "toolResult");
+      const answered = Arr.some(messages, (message) => message.role === "toolResult");
       return answered
         ? { text: lastToolText(messages) }
         : { toolCall: { name: "codemode", arguments: { code: script } } };
@@ -1543,12 +1535,15 @@ it("a detached script launch returns the run id, status and an empty answer", as
 it("the script tool descriptions state the detached answer", () => {
   const current = Ref.makeUnsafe<HandleAccessor | undefined>(undefined);
   const descriptions = new Map(
-    EffectArray.map(runTools(current), (tool) => [tool.name, tool.description]),
+    current.pipe(
+      runTools,
+      Arr.map((tool) => [tool.name, tool.description]),
+    ),
   );
   for (const name of ["launch", "launch_many"]) {
     const description = descriptions.get(name) ?? "";
-    assert.ok(EffectString.includes(description, 'execution: "detached"'), description);
-    assert.ok(EffectString.includes(description, "empty"), description);
+    assert.ok(Str.includes(description, 'execution: "detached"'), description);
+    assert.ok(Str.includes(description, "empty"), description);
   }
 });
 
@@ -1604,8 +1599,8 @@ const linkOverlay = (runIds: readonly string[]): GraphOverlay => {
     },
   });
   return {
-    workflow: WorkflowService.layer.pipe(
-      Layer.provide(ChildLink.layerTest(endpoint, { identity: linkIdentity })),
+    workflow: WorkflowServiceLayer.pipe(
+      Layer.provide(ChildLinkTestLayer(endpoint, { identity: linkIdentity })),
     ),
   };
 };

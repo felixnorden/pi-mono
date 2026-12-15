@@ -4,16 +4,7 @@ import { assert, it } from "@effect/vitest";
 import { runResultOf, RunDoc } from "../../src/domain/run-records.ts";
 import { taskId as toTaskId } from "../../src/domain/ids.ts";
 import { CODING_EXTENSION } from "../../src/domain/names.ts";
-import {
-  Deferred,
-  Duration,
-  Effect,
-  Exit,
-  Option,
-  Redacted,
-  Scope,
-  String as EffectString,
-} from "effect";
+import { Deferred, Duration, Effect, Exit, Option, Redacted, Scope, String as Str } from "effect";
 import { join, existsPath, makeTempDir, readText, writeText } from "../../test-support/platform.ts";
 import { startModelStub, type StubRequest, type StubTurn } from "../../test-support/model-stub.ts";
 import { EMPTY_POLICY } from "../../test-support/policy-fixture.ts";
@@ -207,7 +198,7 @@ const bootAndReap = async (sessionId: string, config?: Record<string, unknown>):
     );
     assert.strictEqual(settled.status, "failed");
     assert.ok(
-      EffectString.includes(settled.diagnostic ?? "", "not-a-tool"),
+      Str.includes(settled.diagnostic ?? "", "not-a-tool"),
       `the fault text did not name the tool: ${settled.diagnostic}`,
     );
     const lockHeld = await existsPath(lockPath);
@@ -360,7 +351,7 @@ interface LogLine {
 }
 
 const logEntries = (log: string): readonly LogLine[] =>
-  EffectString.split(EffectString.trim(log), "\n")
+  Str.split(Str.trim(log), "\n")
     .filter((line) => line !== "")
     .map((line) => JSON.parse(line) as LogLine);
 
@@ -413,21 +404,18 @@ it.skipIf(skipped)(
     // The second turn carries the refused read as a tool result: the refusal sentence
     // and the matched root, never the file's contents. The third adds the ordinary file.
     const afterRefusal = JSON.stringify(result.requests[1]?.body);
-    assert.ok(EffectString.includes(afterRefusal, "The path policy refuses"), afterRefusal);
-    assert.ok(EffectString.includes(afterRefusal, "*.json"), afterRefusal);
-    assert.ok(!EffectString.includes(afterRefusal, POLICY_SECRET), afterRefusal);
+    assert.ok(Str.includes(afterRefusal, "The path policy refuses"), afterRefusal);
+    assert.ok(Str.includes(afterRefusal, "*.json"), afterRefusal);
+    assert.ok(!Str.includes(afterRefusal, POLICY_SECRET), afterRefusal);
     const afterOrdinary = JSON.stringify(result.requests[2]?.body);
-    assert.ok(EffectString.includes(afterOrdinary, ORDINARY_CONTENT), afterOrdinary);
-    assert.ok(!EffectString.includes(afterOrdinary, POLICY_SECRET), afterOrdinary);
+    assert.ok(Str.includes(afterOrdinary, ORDINARY_CONTENT), afterOrdinary);
+    assert.ok(!Str.includes(afterOrdinary, POLICY_SECRET), afterOrdinary);
     const refusals = policyRefusals(result.log);
     assert.strictEqual(refusals.length, 1, `policy.refused lines: ${result.log}`);
     assert.strictEqual(refusals[0]?.tool, "read");
     assert.strictEqual(refusals[0]?.reason, "path");
-    assert.ok(EffectString.includes(refusals[0]?.rule ?? "", "*.json"));
-    assert.ok(
-      !EffectString.includes(result.log, POLICY_SECRET),
-      "the log carries the file's contents",
-    );
+    assert.ok(Str.includes(refusals[0]?.rule ?? "", "*.json"));
+    assert.ok(!Str.includes(result.log, POLICY_SECRET), "the log carries the file's contents");
   },
   60_000,
 );
@@ -443,17 +431,14 @@ it.skipIf(skipped)(
     assert.strictEqual(result.answer, "done");
     assert.strictEqual(result.requests.length, 2, "the child took two model turns");
     const afterRefusal = JSON.stringify(result.requests[1]?.body);
-    assert.ok(EffectString.includes(afterRefusal, "The path policy refuses"), afterRefusal);
-    assert.ok(EffectString.includes(afterRefusal, "*.json"), afterRefusal);
-    assert.ok(!EffectString.includes(afterRefusal, POLICY_SECRET), afterRefusal);
+    assert.ok(Str.includes(afterRefusal, "The path policy refuses"), afterRefusal);
+    assert.ok(Str.includes(afterRefusal, "*.json"), afterRefusal);
+    assert.ok(!Str.includes(afterRefusal, POLICY_SECRET), afterRefusal);
     const refusals = policyRefusals(result.log);
     assert.strictEqual(refusals.length, 1, `policy.refused lines: ${result.log}`);
     assert.strictEqual(refusals[0]?.tool, "read");
     assert.strictEqual(refusals[0]?.reason, "path");
-    assert.ok(
-      !EffectString.includes(result.log, POLICY_SECRET),
-      "the log carries the file's contents",
-    );
+    assert.ok(!Str.includes(result.log, POLICY_SECRET), "the log carries the file's contents");
   },
   60_000,
 );
@@ -824,7 +809,7 @@ it.skipIf(skipped)(
       // The stub credential cannot answer, so the task may park in a provider retry;
       // what must never appear is the accessor fault that stopped it before any task.
       assert.ok(
-        !EffectString.includes(ready.diagnostic ?? "", "not ready"),
+        !Str.includes(ready.diagnostic ?? "", "not ready"),
         `the child's task never started: ${ready.diagnostic}`,
       );
       await runOf(

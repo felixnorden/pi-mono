@@ -1,10 +1,10 @@
 import { Effect, Layer, ManagedRuntime } from "effect";
-import { ControlPlane } from "../src/control/plane.ts";
-import { Broker } from "../src/runtime/broker.ts";
-import { ClockService } from "../src/runtime/clock.ts";
-import { LogSinkService, nullLogSink } from "../src/runtime/log.ts";
-import { RunRouter } from "../src/runtime/router.ts";
-import { GroupCoordinator } from "../src/domain/orchestration/group.ts";
+import { ControlPlaneTestLayer } from "../src/control/plane.ts";
+import { BrokerLayer } from "../src/runtime/broker.ts";
+import { ClockServiceLayer } from "../src/runtime/clock.ts";
+import { nullLogSink, LogSinkServiceLayer } from "../src/runtime/log.ts";
+import { RunRouter, RunRouterTestLayer } from "../src/runtime/router.ts";
+import { GroupCoordinator, GroupCoordinatorTestLayer } from "../src/domain/orchestration/group.ts";
 import type { SupervisorGraph, SupervisorHandle } from "../src/runtime/supervisor.ts";
 import { DEFAULTS } from "../src/runtime/config.ts";
 
@@ -20,20 +20,20 @@ export const supervisorHandleFor = (options: {
   readonly groups?: GroupCoordinator["Service"];
   readonly now?: () => number;
 }): SupervisorHandle => {
-  const sinks = LogSinkService.layer(nullLogSink);
+  const sinks = LogSinkServiceLayer(nullLogSink);
   const managed = ManagedRuntime.make(
     Layer.mergeAll(
-      RunRouter.layerTest(options.router),
-      GroupCoordinator.layerTest(
+      RunRouterTestLayer(options.router),
+      GroupCoordinatorTestLayer(
         options.groups ?? {
           open: () => Effect.die("this handle opens no group"),
           react: () => Effect.succeedNone,
           resume: () => Effect.succeedNone,
         },
       ),
-      ControlPlane.layerTest(),
-      Broker.layer().pipe(Layer.provideMerge(sinks)),
-      ClockService.layer(options.now ?? Date.now),
+      ControlPlaneTestLayer(),
+      BrokerLayer().pipe(Layer.provideMerge(sinks)),
+      ClockServiceLayer(options.now ?? Date.now),
       sinks,
     ),
   );
@@ -49,8 +49,9 @@ export const supervisorHandleFor = (options: {
     },
     run: <A, E>(effect: Effect.Effect<A, E, SupervisorGraph>): Effect.Effect<A, E> =>
       // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the managed runtime provides exactly the supervisor graph, which Effect cannot narrow through a context value
-      Effect.flatMap(Effect.orDie(managed.contextEffect), (context) =>
-        Effect.provide(effect, context),
+      managed.contextEffect.pipe(
+        Effect.orDie,
+        Effect.flatMap((context) => Effect.provide(effect, context)),
       ) as Effect.Effect<A, E>,
     close: () => managed.dispose(),
   };

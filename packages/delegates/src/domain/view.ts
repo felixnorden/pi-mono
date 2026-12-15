@@ -1,6 +1,6 @@
 import type { Registry } from "@earendil-works/pi-durable";
 import { AgentDoc, type TaskRecord } from "@earendil-works/pi-durable";
-import { Array as EffectArray, Effect, Match, Option, Schema } from "effect";
+import { Array as Arr, Effect, Match, Option, Schema } from "effect";
 import {
   answerText,
   resolverFor,
@@ -137,7 +137,7 @@ type TerminalOutcome = Extract<TaskState, { readonly status: "terminal" }>["outc
 /** A sleeping task's signals decide between queued, waiting and running. */
 const sleepingStatus = (signals: readonly { readonly signal: string }[]): RunStatus => {
   if (signals.length === 0) return "queued";
-  return EffectArray.some(
+  return Arr.some(
     signals,
     (signal) => signal.signal === GateDecision.name || signal.signal === RequestDecided.name,
   )
@@ -234,8 +234,8 @@ export const viewOfRow = (row: RunRow, members: readonly GroupMemberRow[] = []):
   status: statusOfRow(row.status),
   answer: row.answer ?? null,
   durationMs: row.terminalAt === undefined ? null : Math.max(0, row.terminalAt - row.createdAt),
-  children: EffectArray.map(
-    EffectArray.filter(members, (member) => member.childRunId !== undefined),
+  children: Arr.map(
+    Arr.filter(members, (member) => member.childRunId !== undefined),
     childViewOf,
   ),
   missing: [],
@@ -255,7 +255,7 @@ export const reviewOfMembers = (
   if (members.length === 0) return undefined;
   return reviewRecord(
     runId,
-    EffectArray.map(members, (member) =>
+    Arr.map(members, (member) =>
       reviewRow({
         child: member.position - 1,
         runId: member.childRunId ?? `child-${member.position}`,
@@ -277,8 +277,8 @@ export const sessionViewOf = (
   limit: number = STATUS_RUN_LIMIT,
 ): SessionView => {
   const childRunIds = new Set(
-    EffectArray.getSomes(
-      EffectArray.map(members, (member) =>
+    Arr.getSomes(
+      Arr.map(members, (member) =>
         member.childRunId === undefined ? Option.none<string>() : Option.some(member.childRunId),
       ),
     ),
@@ -287,20 +287,20 @@ export const sessionViewOf = (
   const withMembers = (row: RunRow): RunView =>
     viewOfRow(
       row,
-      EffectArray.filter(members, (member) => member.groupRunId === row.runId),
+      Arr.filter(members, (member) => member.groupRunId === row.runId),
     );
-  const runs = EffectArray.map(
-    EffectArray.filter(selected, (row) => !childRunIds.has(row.runId)),
+  const runs = Arr.map(
+    Arr.filter(selected, (row) => !childRunIds.has(row.runId)),
     withMembers,
   );
-  const reviews = EffectArray.getSomes(
-    EffectArray.map(
-      EffectArray.filter(runs, (run) => run.mode === "review"),
+  const reviews = Arr.getSomes(
+    Arr.map(
+      Arr.filter(runs, (run) => run.mode === "review"),
       (run) =>
         Option.fromUndefinedOr(
           reviewOfMembers(
             run.runId,
-            EffectArray.filter(members, (member) => member.groupRunId === run.runId),
+            Arr.filter(members, (member) => member.groupRunId === run.runId),
           ),
         ),
     ),
@@ -501,7 +501,7 @@ export const viewRun = Effect.fn("viewRun")(function* (
   const gates = sharedData.gateNamesByRun.get(gateRunId) ?? [];
   const now = (runtime.now ?? Date.now)();
   const pending = yield* pendingRequests(now, gateRunId);
-  const requests = EffectArray.map(pending, (record) => record.requestId);
+  const requests = Arr.map(pending, (record) => record.requestId);
 
   if (doc.childRunIds.length > 0) {
     const children: ChildView[] = [];
@@ -573,7 +573,7 @@ export const laneViews = (runs: readonly RunView[]): readonly LaneView[] => {
     }
     lanes.set(run.lane, lane);
   }
-  return EffectArray.map([...lanes], ([name, counts]) => ({ name, ...counts }));
+  return Arr.map([...lanes], ([name, counts]) => ({ name, ...counts }));
 };
 
 /** A session view lists the newest runs; the count of the rest is `omitted`. */

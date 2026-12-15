@@ -1,5 +1,5 @@
 import type { Context } from "@earendil-works/chord/context";
-import { Array as EffectArray, String as EffectString } from "effect";
+import { Array as Arr, String as Str } from "effect";
 import { ReadOnlySession, SessionFailed } from "@earendil-works/pi-durable";
 /* oxlint-disable-next-line effecttsgo/node-builtin-import -- the run-id hash is computed on a sync path with no Effect runtime */
 import { createHash } from "node:crypto";
@@ -11,7 +11,7 @@ import {
   Ref,
   Result,
   Schema,
-  Record as EffectRecord,
+  Record as Rec,
 } from "effect";
 
 export type HarnessCalls = {
@@ -69,9 +69,6 @@ export class DurableBridge extends EffectContext.Service<
     readonly closed: Effect.Effect<HarnessClosed | undefined>;
   }
 >()("@ftrdotdev/pi-delegates/runtime/bridge/DurableBridge") {
-  static readonly layer = (calls: HarnessCalls): Layer.Layer<DurableBridge> =>
-    Layer.effect(DurableBridge, DurableBridge.make(calls));
-
   /**
    * The service value itself, for the read-only reader: it opens one store for
    * one read and has no layer to build, so it takes the same bridge program the
@@ -81,7 +78,10 @@ export class DurableBridge extends EffectContext.Service<
     makeBridge(calls);
 }
 
-/** The bridge's program; `layer` is the only public way to build it. */
+export const DurableBridgeLayer = (calls: HarnessCalls): Layer.Layer<DurableBridge> =>
+  Layer.effect(DurableBridge, DurableBridge.make(calls));
+
+/** The bridge's program; `DurableBridgeLayer` is the only public way to build it. */
 const makeBridge = (calls: HarnessCalls): Effect.Effect<DurableBridge["Service"]> =>
   Effect.gen(function* () {
     const closedRef = yield* Ref.make<HarnessClosed | undefined>(undefined);
@@ -125,10 +125,10 @@ const makeBridge = (calls: HarnessCalls): Effect.Effect<DurableBridge["Service"]
 /** Canonical JSON: object keys sorted, arrays in order. */
 export const stableJson = (value: unknown): string => {
   const canonical = (input: unknown): unknown => {
-    if (EffectArray.isArray(input)) return EffectArray.map(input, canonical);
+    if (Arr.isArray(input)) return Arr.map(input, canonical);
     if (Predicate.isObject(input)) {
-      return EffectRecord.fromEntries(
-        EffectArray.map(EffectRecord.keys(input).sort(), (key) => [key, canonical(input[key])]),
+      return Rec.fromEntries(
+        Arr.map(Rec.keys(input).sort(), (key) => [key, canonical(input[key])]),
       );
     }
     return input;
@@ -144,4 +144,4 @@ export const stableJson = (value: unknown): string => {
  * unfinished run and starts a new attempt once the run is terminal.
  */
 export const requestId = (sessionId: string, request: object): string =>
-  `run:${sessionId}:${EffectString.slice(createHash("sha256").update(stableJson(request)).digest("hex"), 0, 16)}`;
+  `run:${sessionId}:${Str.slice(createHash("sha256").update(stableJson(request)).digest("hex"), 0, 16)}`;

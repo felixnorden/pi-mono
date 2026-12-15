@@ -7,6 +7,7 @@ import {
   Exit,
   Fiber,
   Layer,
+  Number as Num,
   Queue,
   Ref,
   Schema,
@@ -118,14 +119,19 @@ const realSeam = (runtime: SessionRuntime): ObservationSeam => ({
     attachActivity(runtime, conversationId, onActivity, onEnd),
 });
 
+const INSPECTOR_END = {
+  runtimeEnded: (reason?: string): InspectorEnd => ({
+    kind: "runtime-ended",
+    ...(reason === undefined ? {} : { reason }),
+  }),
+  stopped: (): InspectorEnd => ({ kind: "stopped" }),
+};
+
 /** A lifecycle state as an end event; only `failing` and `closed` are ends. */
 const endFor = (state: RuntimeState): InspectorEnd =>
   state.kind === "failing" || state.kind === "closed"
-    ? {
-        kind: "runtime-ended",
-        ...(state.reason === undefined ? {} : { reason: state.reason }),
-      }
-    : { kind: "stopped" };
+    ? INSPECTOR_END.runtimeEnded(state.reason)
+    : INSPECTOR_END.stopped();
 
 /** One interval through the package's single timer source; interrupting it clears the timer. */
 const sleepFor = (timers: Timers, ms: number): Effect.Effect<void> =>
@@ -155,301 +161,296 @@ export class Inspector extends Context.Service<
     /** The single end event: a runtime end, or the owner's scope closing. */
     readonly end: Stream.Stream<InspectorEnd>;
   }
->()("@ftrdotdev/pi-delegates/presentation/inspector") {
-  static readonly layer = (deps: InspectorDeps): Layer.Layer<Inspector, InspectorReadFailed> => {
-    // The committed read crosses once, outside the layer's effect: a build has no
-    // Effect context of its own to run it in.
-    const defaultView = (): Promise<SessionView> =>
-      Effect.runPromise(
-        viewSession(deps.runtime).pipe(
-          Effect.provideService(
-            DurableHarness,
-            DurableHarness.make(deps.runtime.harness, deps.runtime.bridge),
-          ),
+>()("@ftrdotdev/pi-delegates/presentation/inspector") {}
+export const InspectorLayer = (
+  deps: InspectorDeps,
+): Layer.Layer<Inspector, InspectorReadFailed> => {
+  // The committed read crosses once, outside the layer's effect: a build has no
+  // Effect context of its own to run it in.
+  const defaultView = (): Promise<SessionView> =>
+    Effect.runPromise(
+      viewSession(deps.runtime).pipe(
+        Effect.provideService(
+          DurableHarness,
+          DurableHarness.make(deps.runtime.harness, deps.runtime.bridge),
         ),
-      );
-    return Layer.effect(
-      Inspector,
-      Effect.gen(function* () {
-        const pending = yield* Queue.sliding<Signal>(1);
-        const current = yield* SubscriptionRef.make(emptySnapshot());
-        const revision = yield* Ref.make(0);
-        const viewRef = yield* Ref.make<SessionView | undefined>(undefined);
-        const activity = yield* Ref.make<ReadonlyMap<string, RunActivity>>(new Map());
-        const closed = yield* Ref.make(false);
+      ),
+    );
+  return Layer.effect(
+    Inspector,
+    Effect.gen(function* () {
+      const pending = yield* Queue.sliding<Signal>(1);
+      const current = yield* SubscriptionRef.make(emptySnapshot());
+      const revision = yield* Ref.make(0);
+      const viewRef = yield* Ref.make<SessionView | undefined>(undefined);
+      const activity = yield* Ref.make<ReadonlyMap<string, RunActivity>>(new Map());
+      const closed = yield* Ref.make(false);
 
-        const observe = deps.observe ?? realSeam(deps.runtime);
-        const readView = deps.view ?? defaultView;
-        const now = deps.now ?? deps.runtime.now;
-        const timers = deps.timers ?? deps.runtime.timers;
-        const attached = new Map<string, Detach>();
+      const observe = deps.observe ?? realSeam(deps.runtime);
+      const readView = deps.view ?? defaultView;
+      const now = deps.now ?? deps.runtime.now;
+      const timers = deps.timers ?? deps.runtime.timers;
+      const attached = new Map<string, Detach>();
 
-        const offer = (signal: Signal): void => {
-          Queue.offerUnsafe(pending, signal);
-        };
+      const offer = (signal: Signal): void => {
+        Queue.offerUnsafe(pending, signal);
+      };
 
-        const logEnd = (address: string, kind: DocEndKind, reason?: string): void => {
-          if (kind === "failed") {
-            deps.runtime.log.write("warn", "inspector.observe_failed", {
-              address,
-              ...errorFields(reason ?? "the observation failed"),
-            });
-            return;
-          }
-          deps.runtime.log.write("info", "inspector.observe_ended", { address });
-        };
-
-        /** An end detaches the address and becomes one more document push. */
-        const endAddress = (address: string, kind: DocEndKind, reason?: string): void => {
-          const detach = attached.get(address);
-          attached.delete(address);
-          detach?.();
-          logEnd(address, kind, reason);
-          offer({ kind: "doc" });
-        };
-
-        const docSinkFor = <T>(address: string): DocSink<T> => ({
-          advance: () => {
-            offer({ kind: "doc" });
-          },
-          end: (kind, reason) => endAddress(address, kind, reason),
-        });
-
-        const targetsOf = (
-          snapshot: InspectorSnapshot,
-        ): Map<string, () => Promise<Detach | undefined>> => {
-          const targets = new Map<string, () => Promise<Detach | undefined>>();
-          targets.set(RUN_INDEX_ADDRESS, () =>
-            observe.observeSessionDoc(
-              RUN_INDEX_ADDRESS,
-              RunIndexDoc,
-              docSinkFor(RUN_INDEX_ADDRESS),
-            ),
-          );
-          targets.set(GATE_INDEX_ADDRESS, () =>
-            observe.observeSessionDoc(
-              GATE_INDEX_ADDRESS,
-              GateIndexDoc,
-              docSinkFor(GATE_INDEX_ADDRESS),
-            ),
-          );
-          // A pending request commits only its request doc and this index, so
-          // nothing else would repaint the row that names it.
-          targets.set(REQUEST_INDEX_ADDRESS, () =>
-            observe.observeSessionDoc(
-              REQUEST_INDEX_ADDRESS,
-              RequestIndexDoc,
-              docSinkFor(REQUEST_INDEX_ADDRESS),
-            ),
-          );
-          targets.set(TASK_GRAPH_ADDRESS, () =>
-            observe.observeTaskGraph(TASK_GRAPH_ADDRESS, docSinkFor<TaskGraph>(TASK_GRAPH_ADDRESS)),
-          );
-          for (const row of snapshot.rows) {
-            if (!isLiveStatus(row.status)) continue;
-            const address = runAddress(row.runId);
-            targets.set(address, () =>
-              observe.observeFamilyDoc(address, RunDoc, row.runId, docSinkFor<JsonObject>(address)),
-            );
-          }
-          for (const gate of snapshot.gates) {
-            targets.set(gate.id, () =>
-              observe.observeFamilyDoc(
-                gate.id,
-                GateDoc,
-                gateKey(gate.runId, gate.gate),
-                docSinkFor<JsonObject>(gate.id),
-              ),
-            );
-          }
-          for (const row of snapshot.rows) {
-            if (!isLiveStatus(row.status) || row.conversationId === null) continue;
-            const address = liveAddress(row.conversationId);
-            const runId = row.runId;
-            targets.set(address, () =>
-              observe.watchActivity(
-                address,
-                row.conversationId as number,
-                (next) => offer({ kind: "activity", runId, activity: next }),
-                (kind, reason) => endAddress(address, kind, reason),
-              ),
-            );
-          }
-          return targets;
-        };
-
-        /** Attach what is new and present; detach what left the projection. */
-        const reconcile = Effect.fn("Inspector.reconcile")(function* (snapshot: InspectorSnapshot) {
-          const targets = targetsOf(snapshot);
-          for (const [address, detach] of attached) {
-            if (targets.has(address)) continue;
-            attached.delete(address);
-            detach();
-          }
-          for (const [address, attach] of targets) {
-            if (attached.has(address)) continue;
-            const exit = yield* Effect.exit(
-              Effect.tryPromise({
-                try: () => attach(),
-                catch: (cause) => InspectorAttachFailed.make({ address, cause }),
-              }),
-            );
-            if (Exit.isSuccess(exit)) {
-              if (exit.value !== undefined) attached.set(address, exit.value);
-              continue;
-            }
-            deps.runtime.log.write("warn", "inspector.observe_failed", {
-              address,
-              ...describeFailure(exit.cause),
-            });
-          }
-        });
-
-        /** One replacement per content change: the revision counts publications, not reads. */
-        const publishIfChanged = Effect.fn("Inspector.publish")(function* (
-          next: InspectorSnapshot,
-        ) {
-          const previous = yield* SubscriptionRef.get(current);
-          if (InspectorSnapshotEquivalence(previous, next)) return;
-          const number = yield* Ref.updateAndGet(revision, (value) => value + 1);
-          yield* SubscriptionRef.set(current, { ...next, revision: number });
-        });
-
-        /** One committed read, one projection, one publication, one reconciliation. */
-        const readAndPublish: Effect.Effect<void, InspectorReadFailed> = Effect.gen(function* () {
-          if (yield* Ref.get(closed)) return;
-          const view = yield* Effect.tryPromise({
-            try: () => readView(),
-            catch: (cause) => InspectorReadFailed.make({ cause }),
+      const logEnd = (address: string, kind: DocEndKind, reason?: string): void => {
+        if (kind === "failed") {
+          deps.runtime.log.write("warn", "inspector.observe_failed", {
+            address,
+            ...errorFields(reason ?? "the observation failed"),
           });
-          yield* Ref.set(viewRef, view);
-          const activityByRun = yield* Ref.get(activity);
-          const previous = yield* SubscriptionRef.get(current);
-          const next = projectSnapshot({
+          return;
+        }
+        deps.runtime.log.write("info", "inspector.observe_ended", { address });
+      };
+
+      /** An end detaches the address and becomes one more document push. */
+      const endAddress = (address: string, kind: DocEndKind, reason?: string): void => {
+        const detach = attached.get(address);
+        attached.delete(address);
+        detach?.();
+        logEnd(address, kind, reason);
+        offer({ kind: "doc" });
+      };
+
+      const docSinkFor = <T>(address: string): DocSink<T> => ({
+        advance: () => {
+          offer({ kind: "doc" });
+        },
+        end: (kind, reason) => endAddress(address, kind, reason),
+      });
+
+      const targetsOf = (
+        snapshot: InspectorSnapshot,
+      ): Map<string, () => Promise<Detach | undefined>> => {
+        const targets = new Map<string, () => Promise<Detach | undefined>>();
+        targets.set(RUN_INDEX_ADDRESS, () =>
+          observe.observeSessionDoc(RUN_INDEX_ADDRESS, RunIndexDoc, docSinkFor(RUN_INDEX_ADDRESS)),
+        );
+        targets.set(GATE_INDEX_ADDRESS, () =>
+          observe.observeSessionDoc(
+            GATE_INDEX_ADDRESS,
+            GateIndexDoc,
+            docSinkFor(GATE_INDEX_ADDRESS),
+          ),
+        );
+        // A pending request commits only its request doc and this index, so
+        // nothing else would repaint the row that names it.
+        targets.set(REQUEST_INDEX_ADDRESS, () =>
+          observe.observeSessionDoc(
+            REQUEST_INDEX_ADDRESS,
+            RequestIndexDoc,
+            docSinkFor(REQUEST_INDEX_ADDRESS),
+          ),
+        );
+        targets.set(TASK_GRAPH_ADDRESS, () =>
+          observe.observeTaskGraph(TASK_GRAPH_ADDRESS, docSinkFor<TaskGraph>(TASK_GRAPH_ADDRESS)),
+        );
+        for (const row of snapshot.rows) {
+          if (!isLiveStatus(row.status)) continue;
+          const address = runAddress(row.runId);
+          targets.set(address, () =>
+            observe.observeFamilyDoc(address, RunDoc, row.runId, docSinkFor<JsonObject>(address)),
+          );
+        }
+        for (const gate of snapshot.gates) {
+          targets.set(gate.id, () =>
+            observe.observeFamilyDoc(
+              gate.id,
+              GateDoc,
+              gateKey(gate.runId, gate.gate),
+              docSinkFor<JsonObject>(gate.id),
+            ),
+          );
+        }
+        for (const row of snapshot.rows) {
+          if (!isLiveStatus(row.status) || row.conversationId === null) continue;
+          const address = liveAddress(row.conversationId);
+          const runId = row.runId;
+          targets.set(address, () =>
+            observe.watchActivity(
+              address,
+              row.conversationId as number,
+              (next) => offer({ kind: "activity", runId, activity: next }),
+              (kind, reason) => endAddress(address, kind, reason),
+            ),
+          );
+        }
+        return targets;
+      };
+
+      /** Attach what is new and present; detach what left the projection. */
+      const reconcile = Effect.fn("Inspector.reconcile")(function* (snapshot: InspectorSnapshot) {
+        const targets = targetsOf(snapshot);
+        for (const [address, detach] of attached) {
+          if (targets.has(address)) continue;
+          attached.delete(address);
+          detach();
+        }
+        for (const [address, attach] of targets) {
+          if (attached.has(address)) continue;
+          const exit = yield* Effect.exit(
+            Effect.tryPromise({
+              try: () => attach(),
+              catch: (cause) => InspectorAttachFailed.make({ address, cause }),
+            }),
+          );
+          if (Exit.isSuccess(exit)) {
+            if (exit.value !== undefined) attached.set(address, exit.value);
+            continue;
+          }
+          deps.runtime.log.write("warn", "inspector.observe_failed", {
+            address,
+            ...describeFailure(exit.cause),
+          });
+        }
+      });
+
+      /** One replacement per content change: the revision counts publications, not reads. */
+      const publishIfChanged = Effect.fn("Inspector.publish")(function* (next: InspectorSnapshot) {
+        const previous = yield* SubscriptionRef.get(current);
+        if (InspectorSnapshotEquivalence(previous, next)) return;
+        const number = yield* Ref.updateAndGet(revision, Num.increment);
+        yield* SubscriptionRef.set(current, { ...next, revision: number });
+      });
+
+      /** One committed read, one projection, one publication, one reconciliation. */
+      const readAndPublish: Effect.Effect<void, InspectorReadFailed> = Effect.gen(function* () {
+        if (yield* Ref.get(closed)) return;
+        const view = yield* Effect.tryPromise({
+          try: () => readView(),
+          catch: (cause) => InspectorReadFailed.make({ cause }),
+        });
+        yield* Ref.set(viewRef, view);
+        const activityByRun = yield* Ref.get(activity);
+        const previous = yield* SubscriptionRef.get(current);
+        const next = projectSnapshot({
+          view,
+          activity: activityByRun,
+          now: now(),
+          revision: previous.revision,
+        });
+        yield* publishIfChanged(next);
+        yield* reconcile(next);
+      });
+
+      /** An activity arrival: no store read, one projection over the cached view. */
+      const foldActivity = Effect.fn("Inspector.foldActivity")(function* (signal: {
+        readonly runId: string;
+        readonly activity: RunActivity;
+      }) {
+        const view = yield* Ref.get(viewRef);
+        if (view === undefined) return;
+        const previous = yield* SubscriptionRef.get(current);
+        yield* Ref.update(activity, (map) => new Map(map).set(signal.runId, signal.activity));
+        const activityByRun = yield* Ref.get(activity);
+        yield* publishIfChanged(
+          projectSnapshot({
             view,
             activity: activityByRun,
             now: now(),
             revision: previous.revision,
-          });
-          yield* publishIfChanged(next);
-          yield* reconcile(next);
+          }),
+        );
+      });
+
+      const logRefreshFailure = (cause: Cause.Cause<unknown>): void => {
+        deps.runtime.log.write("warn", "inspector.refresh_failed", describeFailure(cause));
+      };
+
+      /** The member call never fails: a failed refresh is one log entry. */
+      const refresh: Effect.Effect<void> = readAndPublish.pipe(
+        Effect.catchCause((cause) => {
+          logRefreshFailure(cause);
+          return Effect.void;
+        }),
+      );
+
+      /** Recompose from the cached view: no read, and an unchanged age publishes nothing. */
+      const repaint: Effect.Effect<void> = Effect.gen(function* () {
+        if (yield* Ref.get(closed)) return;
+        const view = yield* Ref.get(viewRef);
+        if (view === undefined) return;
+        const activityByRun = yield* Ref.get(activity);
+        const previous = yield* SubscriptionRef.get(current);
+        const next = projectSnapshot({
+          view,
+          activity: activityByRun,
+          now: now(),
+          revision: previous.revision,
         });
+        yield* publishIfChanged(next);
+        // An address that did not exist at attach returns no detach; retry it here so a
+        // document created after the inspector started is still observed.
+        yield* reconcile(next);
+      });
 
-        /** An activity arrival: no store read, one projection over the cached view. */
-        const foldActivity = Effect.fn("Inspector.foldActivity")(function* (signal: {
-          readonly runId: string;
-          readonly activity: RunActivity;
-        }) {
-          const view = yield* Ref.get(viewRef);
-          if (view === undefined) return;
-          const previous = yield* SubscriptionRef.get(current);
-          yield* Ref.update(activity, (map) => new Map(map).set(signal.runId, signal.activity));
-          const activityByRun = yield* Ref.get(activity);
-          yield* publishIfChanged(
-            projectSnapshot({
-              view,
-              activity: activityByRun,
-              now: now(),
-              revision: previous.revision,
-            }),
-          );
-        });
-
-        const logRefreshFailure = (cause: Cause.Cause<unknown>): void => {
-          deps.runtime.log.write("warn", "inspector.refresh_failed", describeFailure(cause));
-        };
-
-        /** The member call never fails: a failed refresh is one log entry. */
-        const refresh: Effect.Effect<void> = readAndPublish.pipe(
-          Effect.catchCause((cause) => {
+      const repaintFiber = yield* Effect.andThen(
+        sleepFor(timers, REPAINT_INTERVAL_MS),
+        repaint,
+      ).pipe(Effect.forever, Effect.forkScoped);
+      // The clock arms its first interval before the build returns, so a
+      // caller that reads the snapshot can rely on the cadence existing.
+      yield* Effect.yieldNow;
+      const consumerFiber = yield* Queue.take(pending).pipe(
+        Effect.flatMap((signal) =>
+          Effect.catchCause(signal.kind === "doc" ? refresh : foldActivity(signal), (cause) => {
             logRefreshFailure(cause);
             return Effect.void;
           }),
-        );
+        ),
+        Effect.forever,
+        Effect.forkScoped,
+      );
 
-        /** Recompose from the cached view: no read, and an unchanged age publishes nothing. */
-        const repaint: Effect.Effect<void> = Effect.gen(function* () {
-          if (yield* Ref.get(closed)) return;
-          const view = yield* Ref.get(viewRef);
-          if (view === undefined) return;
-          const activityByRun = yield* Ref.get(activity);
-          const previous = yield* SubscriptionRef.get(current);
-          const next = projectSnapshot({
-            view,
-            activity: activityByRun,
-            now: now(),
-            revision: previous.revision,
-          });
-          yield* publishIfChanged(next);
-          // An address that did not exist at attach returns no detach; retry it here so a
-          // document created after the inspector started is still observed.
-          yield* reconcile(next);
-        });
+      const endSignal = yield* Deferred.make<InspectorEnd>();
 
-        const repaintFiber = yield* Effect.andThen(
-          sleepFor(timers, REPAINT_INTERVAL_MS),
-          repaint,
-        ).pipe(Effect.forever, Effect.forkScoped);
-        // The clock arms its first interval before the build returns, so a
-        // caller that reads the snapshot can rely on the cadence existing.
-        yield* Effect.yieldNow;
-        const consumerFiber = yield* Queue.take(pending).pipe(
-          Effect.flatMap((signal) =>
-            Effect.catchCause(signal.kind === "doc" ? refresh : foldActivity(signal), (cause) => {
-              logRefreshFailure(cause);
-              return Effect.void;
-            }),
-          ),
-          Effect.forever,
-          Effect.forkScoped,
-        );
+      /**
+       * Stop the age clock, the consumer, the queue and every observation —
+       * once. Uninterruptible: an interrupt queued after `closed` is set must
+       * not skip a detach.
+       */
+      const finishSteps = Effect.fn("Inspector.finish")(function* (end: InspectorEnd) {
+        if (yield* Ref.getAndSet(closed, true)) return;
+        yield* Fiber.interrupt(repaintFiber);
+        yield* Fiber.interrupt(consumerFiber);
+        deps.onConsumerInterrupted?.();
+        yield* Queue.shutdown(pending);
+        const open = [...attached.values()];
+        attached.clear();
+        for (const detach of open) yield* Effect.sync(detach);
+        yield* Deferred.succeed(endSignal, end);
+      });
+      const finish = (end: InspectorEnd): Effect.Effect<void> =>
+        Effect.uninterruptible(finishSteps(end));
 
-        const endSignal = yield* Deferred.make<InspectorEnd>();
+      const unsubscribe = deps.runtime.onState((state) => {
+        if (state.kind === "closed" || state.kind === "failing") {
+          Deferred.doneUnsafe(endSignal, Exit.succeed(endFor(state)));
+        }
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+      yield* Effect.addFinalizer(() => finish(INSPECTOR_END.stopped()));
+      const endFiber = yield* Deferred.await(endSignal).pipe(
+        Effect.flatMap((end) => finish(end)),
+        Effect.forkScoped,
+      );
+      deps.onEndFiber?.(endFiber);
 
-        /**
-         * Stop the age clock, the consumer, the queue and every observation —
-         * once. Uninterruptible: an interrupt queued after `closed` is set must
-         * not skip a detach.
-         */
-        const finishSteps = Effect.fn("Inspector.finish")(function* (end: InspectorEnd) {
-          if (yield* Ref.getAndSet(closed, true)) return;
-          yield* Fiber.interrupt(repaintFiber);
-          yield* Fiber.interrupt(consumerFiber);
-          deps.onConsumerInterrupted?.();
-          yield* Queue.shutdown(pending);
-          const open = [...attached.values()];
-          attached.clear();
-          for (const detach of open) yield* Effect.sync(detach);
-          yield* Deferred.succeed(endSignal, end);
-        });
-        const finish = (end: InspectorEnd): Effect.Effect<void> =>
-          Effect.uninterruptible(finishSteps(end));
+      // The first committed read is part of the build: if it fails, no
+      // inspector exists to observe with.
+      yield* readAndPublish;
 
-        const unsubscribe = deps.runtime.onState((state) => {
-          if (state.kind === "closed" || state.kind === "failing") {
-            Deferred.doneUnsafe(endSignal, Exit.succeed(endFor(state)));
-          }
-        });
-        yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
-        yield* Effect.addFinalizer(() => finish({ kind: "stopped" }));
-        const endFiber = yield* Deferred.await(endSignal).pipe(
-          Effect.flatMap((end) => finish(end)),
-          Effect.forkScoped,
-        );
-        deps.onEndFiber?.(endFiber);
-
-        // The first committed read is part of the build: if it fails, no
-        // inspector exists to observe with.
-        yield* readAndPublish;
-
-        return Inspector.of({
-          snapshot: SubscriptionRef.get(current),
-          changes: SubscriptionRef.changes(current),
-          refresh,
-          repaint,
-          end: Deferred.await(endSignal).pipe(Stream.fromEffect),
-        });
-      }),
-    );
-  };
-}
+      return Inspector.of({
+        snapshot: SubscriptionRef.get(current),
+        changes: SubscriptionRef.changes(current),
+        refresh,
+        repaint,
+        end: Deferred.await(endSignal).pipe(Stream.fromEffect),
+      });
+    }),
+  );
+};

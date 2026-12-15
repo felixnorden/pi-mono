@@ -13,20 +13,23 @@ export const systemTimers: Timers = {
 };
 
 /** The session's clock: the host's `now`, shared by the domain and the harness. */
-export class ClockService extends Context.Service<ClockService, () => number>()(
-  "@ftrdotdev/pi-delegates/runtime/clock/ClockService",
-) {
-  /** The host's `now`, as the one clock every seam reads. */
-  static layer(now: () => number): Layer.Layer<ClockService> {
-    return Layer.succeed(ClockService, now);
+export class ClockService extends Context.Service<
+  ClockService,
+  {
+    /** The host's `now`, as the one clock every seam reads. */
+    readonly now: () => number;
   }
-}
+>()("@ftrdotdev/pi-delegates/runtime/clock/ClockService") {}
+export const ClockServiceLayer = (now: () => number): Layer.Layer<ClockService> =>
+  Layer.succeed(ClockService, { now });
 
 /** The session's one timer source, shared by the harness and every wait. */
-export class TimersService extends Context.Service<TimersService, Timers>()(
-  "@ftrdotdev/pi-delegates/runtime/clock/TimersService",
-) {
-  static layer(timers: Timers): Layer.Layer<TimersService> {
-    return Layer.succeed(TimersService, timers);
+export class TimersService extends Context.Service<
+  TimersService,
+  {
+    readonly setTimeout: (callback: () => void, ms: number) => unknown;
+    readonly clearTimeout: (handle: unknown) => void;
   }
-}
+>()("@ftrdotdev/pi-delegates/runtime/clock/TimersService") {}
+export const TimersServiceLayer = (timers: Timers): Layer.Layer<TimersService> =>
+  Layer.succeed(TimersService, timers);

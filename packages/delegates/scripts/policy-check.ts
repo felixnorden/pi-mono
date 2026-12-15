@@ -16,11 +16,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ChildGraphBuilder } from "../src/child/main.ts";
 import { resolveRoots } from "../src/domain/policy.ts";
-import { childGraphBuilder } from "../src/layers.ts";
+import { ChildGraphBuilderFromInvocationLayer } from "../src/layers.ts";
 import { DEFAULTS } from "../src/runtime/config.ts";
-import { ClockService } from "../src/runtime/clock.ts";
-import { fileLogSink, LogSinkService, sessionLogPath } from "../src/runtime/log.ts";
-import { ChildLink } from "../src/runtime/link.ts";
+import { ClockServiceLayer } from "../src/runtime/clock.ts";
+import { fileLogSink, sessionLogPath, LogSinkServiceLayer } from "../src/runtime/log.ts";
+import { ChildLinkTestLayer } from "../src/runtime/link.ts";
 import type { SpawnInvocation } from "../src/runtime/spawner.ts";
 import type { BootstrapFrame } from "../src/transport/contract.ts";
 import { callingApi, guardedToolOf, resultText } from "../test-support/child-tools.ts";
@@ -133,13 +133,13 @@ const frame: BootstrapFrame = {
   lastAppliedControl: 0,
 };
 
-const layers = childGraphBuilder(invocation).pipe(
+const layers = ChildGraphBuilderFromInvocationLayer(invocation).pipe(
   Layer.provideMerge(
     Layer.mergeAll(
-      ChildLink.layerTest(fakeSessionEndpoint({ frame, messages: [] })),
-      ClockService.layer(() => 1_000),
+      ChildLinkTestLayer(fakeSessionEndpoint({ frame, messages: [] })),
+      ClockServiceLayer(() => 1_000),
       // The child's own sink, writing the file a person reads after a run (D5).
-      LogSinkService.layer(fileLogSink(sessionLogPath(storePath))),
+      LogSinkServiceLayer(fileLogSink(sessionLogPath(storePath))),
     ),
   ),
 );

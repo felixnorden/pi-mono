@@ -1,6 +1,6 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { assert, it } from "@effect/vitest";
-import { Array as EffectArray, Record as EffectRecord, String as EffectString } from "effect";
+import { Array as Arr, Record as Rec, String as Str } from "effect";
 import { jsonValue } from "@ftrdotdev/pi-test-kit";
 import { join, makeTempDir, readText, writeText } from "../../test-support/platform.ts";
 import type { Report } from "@earendil-works/pi-durable";
@@ -24,7 +24,7 @@ it("the file sink appends one JSON object per line", async () => {
   sink.write("info", "a.one", { taskId: 7 });
   sink.write("warn", "b.two");
 
-  const lines = EffectString.split(EffectString.trim(await readText(path)), "\n");
+  const lines = Str.split(Str.trim(await readText(path)), "\n");
   assert.strictEqual(lines.length, 2);
   const first = jsonValue(lines[0] ?? "") as Record<string, unknown>;
   assert.strictEqual(first.level, "info");
@@ -42,14 +42,14 @@ it("the file sink never throws when its path cannot be written", async () => {
 });
 
 it("truncate keeps at most its maximum and reasonOf reads a message", () => {
-  assert.strictEqual(truncate(EffectString.repeat("x", 5000), 200).length, 200);
+  assert.strictEqual(truncate(Str.repeat("x", 5000), 200).length, 200);
   assert.strictEqual(truncate("short", 200), "short");
   assert.strictEqual(reasonOf(new Error("boom")), "boom");
   assert.strictEqual(reasonOf("text"), "text");
 });
 
 it("the failure detail elides the middle and keeps both ends", () => {
-  const long = `429: rate limit exceeded ${EffectString.repeat("x", 300)} request_id=abc123`;
+  const long = `429: rate limit exceeded ${Str.repeat("x", 300)} request_id=abc123`;
   const text = failureDetailText(long);
   assert.strictEqual(text?.length, 200);
   // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
@@ -61,10 +61,7 @@ it("the failure detail elides the middle and keeps both ends", () => {
   assert.strictEqual(failureDetailText(undefined), null);
   assert.strictEqual(failureDetailText(""), null);
   assert.strictEqual(failureDetailText("120 turns"), "120 turns");
-  assert.strictEqual(
-    String(errorFields(new Error(EffectString.repeat("y", 500))).detail).length,
-    200,
-  );
+  assert.strictEqual(String(errorFields(new Error(Str.repeat("y", 500))).detail).length, 200);
 });
 
 const reportTask = { id: 7 as never, kind: "delegates.run", conversationId: 3 as never };
@@ -113,8 +110,8 @@ it("the report mapper logs every kind without task content", () => {
   for (const report of reportFixtures) logReport(sink, report);
 
   assert.deepStrictEqual(
-    EffectArray.map(entries, (entry) => entry.code),
-    EffectArray.map(reportFixtures, (report) => `report.${report.kind}`),
+    Arr.map(entries, (entry) => entry.code),
+    Arr.map(reportFixtures, (report) => `report.${report.kind}`),
   );
   for (const [index, entry] of entries.entries()) {
     const kind = reportFixtures[index]!.kind;
@@ -142,12 +139,12 @@ it("an error message is truncated, not dropped", () => {
   logReport(sink, {
     kind: "task_error",
     task: reportTask,
-    error: new Error(EffectString.repeat("x", 5000)),
+    error: new Error(Str.repeat("x", 5000)),
   });
 
   const entry = entries[0];
   assert.ok(entry !== undefined);
   assert.strictEqual(typeof entry.fields.detail, "string");
   assert.strictEqual((entry.fields.detail as string).length, 200);
-  assert.deepStrictEqual(EffectRecord.keys(entry.fields).sort(), ["detail", "error", "taskId"]);
+  assert.deepStrictEqual(Rec.keys(entry.fields).sort(), ["detail", "error", "taskId"]);
 });

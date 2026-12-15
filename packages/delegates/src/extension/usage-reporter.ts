@@ -1,12 +1,7 @@
 import type { Usage } from "@earendil-works/pi-ai";
 import type { UsageRecord } from "@earendil-works/pi-coding-agent";
 import { UsageDoc } from "@earendil-works/pi-durable";
-import {
-  Array as EffectArray,
-  Effect,
-  Record as EffectRecord,
-  String as EffectString,
-} from "effect";
+import { Array as Arr, Effect, Record as Rec, String as Str } from "effect";
 import { errorFields, type LogSink } from "../runtime/log.ts";
 import { DurableHarness } from "../runtime/harness.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
@@ -90,7 +85,7 @@ export const usageDeltaFor = (
   previous: Readonly<Record<string, UsageTotals>>,
 ): Record<string, UsageTotals> => {
   const deltas: Record<string, UsageTotals> = {};
-  for (const [key, usage] of EffectRecord.toEntries(current)) {
+  for (const [key, usage] of Rec.toEntries(current)) {
     const total = usageTotalsOf(usage);
     const prior = previous[key];
     const delta = prior === undefined ? total : subtractTotals(total, prior);
@@ -101,7 +96,7 @@ export const usageDeltaFor = (
 
 const reportedTotals = (current: Readonly<Record<string, Usage>>): Record<string, UsageTotals> => {
   const totals: Record<string, UsageTotals> = {};
-  for (const [key, usage] of EffectRecord.toEntries(current)) totals[key] = usageTotalsOf(usage);
+  for (const [key, usage] of Rec.toEntries(current)) totals[key] = usageTotalsOf(usage);
   return totals;
 };
 
@@ -114,9 +109,9 @@ export const usageRecordsFor = (
   totals: Readonly<Record<string, UsageTotals>>,
 ): UsageRecord[] => {
   const records: UsageRecord[] = [];
-  for (const [key, total] of EffectRecord.toEntries(totals)) {
-    const [provider, ...modelParts] = EffectString.split(key, "/");
-    const model = EffectArray.join(modelParts, "/");
+  for (const [key, total] of Rec.toEntries(totals)) {
+    const [provider, ...modelParts] = Str.split(key, "/");
+    const model = Arr.join(modelParts, "/");
     if (provider === undefined || provider.length === 0 || model.length === 0) continue;
     const usage: Usage = {
       input: total.input,

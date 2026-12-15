@@ -1,6 +1,6 @@
 /* oxlint-disable effecttsgo/node-builtin-import -- a synchronous helper or host callback, with no Effect runtime to take Path or FileSystem from */
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { Array as EffectArray, Option, Predicate, Schema, String as EffectString } from "effect";
+import { Array as Arr, Option, Predicate, Schema, String as Str } from "effect";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_INSPECT_SHORTCUT } from "../presentation/shortcut.ts";
@@ -47,8 +47,8 @@ const SYMBOLS = [
 
 const NAMED_KEYS = new Set([
   // ASCII ranges only: splitting into code units is exact here.
-  ...EffectString.split("abcdefghijklmnopqrstuvwxyz", ""),
-  ...EffectString.split("0123456789", ""),
+  ...Str.split("abcdefghijklmnopqrstuvwxyz", ""),
+  ...Str.split("0123456789", ""),
   ...SYMBOLS,
   "escape",
   "esc",
@@ -74,16 +74,16 @@ const MODIFIERS = new Set(["ctrl", "shift", "alt", "super"]);
 
 /** `ctrl+space`, `ctrl+alt+i`, `f2`, or any key Pi's `KeyId` accepts. */
 export const isValidInspectShortcut = (value: string): boolean => {
-  const parts = EffectString.split(EffectString.toLowerCase(EffectString.trim(value)), "+");
+  const parts = Str.split(Str.toLowerCase(Str.trim(value)), "+");
   const key = parts.pop();
   if (key === undefined || key.length === 0) return false;
   if (new Set(parts).size !== parts.length) return false;
-  if (EffectArray.some(parts, (modifier) => !MODIFIERS.has(modifier))) return false;
+  if (Arr.some(parts, (modifier) => !MODIFIERS.has(modifier))) return false;
   return NAMED_KEYS.has(key) || /^f(?:[1-9]|1[0-2])$/.test(key);
 };
 
 const accepted = (value: unknown): string | undefined =>
-  typeof value === "string" && isValidInspectShortcut(value) ? EffectString.trim(value) : undefined;
+  typeof value === "string" && isValidInspectShortcut(value) ? Str.trim(value) : undefined;
 
 const fromFile = (agentDir: string): string | undefined => {
   try {

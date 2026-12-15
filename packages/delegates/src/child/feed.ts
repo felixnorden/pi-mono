@@ -1,4 +1,4 @@
-import { Array as EffectArray, Duration, Effect, PubSub, Ref, Schema, Stream } from "effect";
+import { Array as Arr, Duration, Effect, Number as Num, PubSub, Ref, Schema, Stream } from "effect";
 import { isTerminalLifecycle, type RunLifecycle } from "../control/schema.ts";
 import type { RunResult } from "../domain/run-records.ts";
 import type { ChildLink, LinkClosed } from "../runtime/link.ts";
@@ -82,7 +82,7 @@ export const makeFeed = (options: {
       publish(record).pipe(Effect.mapError((error) => error));
 
     const publishState = Effect.fn("ChildFeed.publishState")(function* (status: RunLifecycle) {
-      const next = yield* Ref.updateAndGet(sequence, (current) => current + 1);
+      const next = yield* Ref.updateAndGet(sequence, Num.increment);
       yield* publishRecord({
         kind: "state",
         runId: options.runId,
@@ -96,7 +96,7 @@ export const makeFeed = (options: {
       status: RunLifecycle,
       fact: { readonly outcome?: RunResult; readonly diagnostic?: string },
     ) {
-      const next = yield* Ref.updateAndGet(sequence, (current) => current + 1);
+      const next = yield* Ref.updateAndGet(sequence, Num.increment);
       yield* publishRecord({
         kind: "state",
         runId: options.runId,
@@ -112,7 +112,7 @@ export const makeFeed = (options: {
       controlId: number,
       requestId: string,
     ) {
-      const next = yield* Ref.updateAndGet(sequence, (current) => current + 1);
+      const next = yield* Ref.updateAndGet(sequence, Num.increment);
       yield* publishRecord({
         kind: "controlApplied",
         runId: options.runId,
@@ -125,7 +125,7 @@ export const makeFeed = (options: {
 
     const beat = Effect.gen(function* () {
       if (!(yield* Ref.get(alive))) return;
-      const next = yield* Ref.updateAndGet(sequence, (current) => current + 1);
+      const next = yield* Ref.updateAndGet(sequence, Num.increment);
       yield* publishRecord({
         kind: "heartbeat",
         runId: options.runId,
@@ -146,7 +146,7 @@ export const makeFeed = (options: {
         Effect.gen(function* () {
           const subscription = yield* PubSub.subscribe(live);
           const rows = yield* Ref.get(buffer);
-          const replayed = EffectArray.filter(rows, (row) => row.sequence > from);
+          const replayed = Arr.filter(rows, (row) => row.sequence > from);
           const last = replayed.at(-1)?.sequence ?? from;
           return Stream.concat(
             Stream.fromIterable(replayed),

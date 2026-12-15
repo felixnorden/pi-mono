@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { String as EffectString } from "effect";
+import { String as Str } from "effect";
 import { BootFailed, crashDetailOf, describeFailure } from "./main.ts";
 import { DETAIL_LIMIT } from "../runtime/log.ts";
 
@@ -30,18 +30,12 @@ describe("the child's crash line", () => {
   });
 
   it("bounds the logged detail the way every other detail field is bounded", () => {
-    const long = new Error(`${EffectString.repeat("h", 300)}tail-marker`);
+    const long = new Error(`${Str.repeat("h", 300)}tail-marker`);
     const detail = crashDetailOf(long);
 
     assert.isAtMost(detail.length, DETAIL_LIMIT, "the line stays inside the documented bound");
-    assert.ok(
-      EffectString.startsWith(detail, "Error: hhh"),
-      "the head survives, which names the status",
-    );
-    assert.ok(
-      EffectString.endsWith(detail, "tail-marker"),
-      "the tail survives, which names the cause",
-    );
-    assert.ok(EffectString.includes(detail, "..."), "the elision marks what was dropped");
+    assert.ok(Str.startsWith(detail, "Error: hhh"), "the head survives, which names the status");
+    assert.ok(Str.endsWith(detail, "tail-marker"), "the tail survives, which names the cause");
+    assert.ok(Str.includes(detail, "..."), "the elision marks what was dropped");
   });
 });

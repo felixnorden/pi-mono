@@ -1,5 +1,5 @@
 import {
-  Array as EffectArray,
+  Array as Arr,
   Context,
   Deferred,
   Duration,
@@ -11,7 +11,7 @@ import {
   Result,
   Schema,
   Scope,
-  String as EffectString,
+  String as Str,
 } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -183,445 +183,443 @@ export class Children extends Context.Service<
     /** Reap a running child past three missed beats; a parked row is never a candidate. */
     readonly evaluateIdle: (runId: string) => Effect.Effect<IdleEvaluation>;
   }
->()("@ftrdotdev/pi-delegates/runtime/children") {
-  /** The production table; its scope owns every forked exit watcher. */
-  static layer(
-    options: ChildrenOptions,
-  ): Layer.Layer<
+>()("@ftrdotdev/pi-delegates/runtime/children") {}
+
+/** A recording table for a router test; it starts no process. */
+export const ChildrenTestLayer = (
+  recorder: ChildrenRecorder = childrenRecorder(),
+  /** Overrides the idle guard's answer, so a watcher test can record its calls. */
+  evaluateIdle: (runId: string) => IdleEvaluation = () => "kept",
+): Layer.Layer<Children> =>
+  Layer.effect(
     Children,
-    never,
-    | Spawner
-    | ControlPlane
-    | ClockService
-    | TimersService
-    | LogSinkService
-    | FileSystem.FileSystem
-    | Path.Path
-  > {
-    return Layer.effect(
-      Children,
-      Effect.gen(function* () {
-        const spawner = yield* Spawner;
-        const plane = yield* ControlPlane;
-        const now = yield* ClockService;
-        const timers = yield* TimersService;
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const processes = options.processes ?? hostProcesses;
-        const log = options.log ?? nullLogSink;
-        const scope = yield* Scope.make("sequential");
-        const table = yield* Ref.make(new Map<string, ChildRecord>());
-        /** The claims this process already re-spawned: the second look is the failure. */
-        const respawned = yield* Ref.make(new Set<string>());
-        /** The spawns in flight, keyed by run: a second caller awaits the first's answer. */
-        const inflight = yield* Ref.make(
-          new Map<string, Deferred.Deferred<SpawnedChild, ChildSpawnFailed>>(),
-        );
-
-        /** The text a lock file holds, or nothing when the file is gone. */
-        const lockText = (lockPath: string): Effect.Effect<string | undefined> =>
-          fs.readFileString(lockPath).pipe(Effect.orElseSucceed(() => undefined));
-
-        /** A dead writer's lock is removed and logged once; a live writer's is left alone. */
-        const reclaimLock = (lockPath: string, record: LockRecord): Effect.Effect<boolean> =>
-          Effect.gen(function* () {
-            if (processes.alive(record.pid)) return false;
-            yield* fs.remove(lockPath).pipe(Effect.ignore);
-            log.write("warn", "lock.reclaimed", { path: lockPath, pid: record.pid });
-            return true;
-          });
-
-        /** The same reclaim by path, for a spawn that would otherwise be refused. */
-        const reclaimStaleLock = (lockPath: string): Effect.Effect<boolean> =>
-          Effect.gen(function* () {
-            const text = yield* lockText(lockPath);
-            const record = text === undefined ? undefined : lockRecordOf(text);
-            if (record === undefined) return false;
-            return yield* reclaimLock(lockPath, record);
-          });
-
-        /** `SIGTERM`, one grace, then `SIGKILL`: the wait is the host's, not the test clock's. */
-        const terminate = (pid: number): Effect.Effect<void> =>
-          Effect.gen(function* () {
-            // A pid that names this process or init is never a child: a reused or a
-            // hand-planted record would otherwise take the supervisor down with it.
-            if (pid === process.pid || pid <= 1) return;
-            const gone = Effect.sync(() => !processes.alive(pid));
-            if (yield* gone) return;
-            processes.kill(pid, "SIGTERM");
-            if (yield* gone) return;
-            yield* afterMs(timers, ORPHAN_GRACE_MS);
-            if (yield* gone) return;
-            processes.kill(pid, "SIGKILL");
-            yield* afterMs(timers, ORPHAN_GRACE_MS);
-          });
-
-        /** One process for one run, from the spawn call to the row the table holds. */
-        const spawnOnce = Effect.fnUntraced(function* (
+    Effect.gen(function* () {
+      // The identity travels with the handle, so `list` answers the table the
+      // double holds instead of an empty one a retention test cannot populate.
+      const table = yield* Ref.make(new Map<string, ChildRecord>());
+      const fake = (rows: number): Effect.Effect<SpawnedChild> =>
+        Effect.gen(function* () {
+          const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+          return {
+            pid: 1_000 + rows,
+            command: "node",
+            exited,
+            kill: Effect.void,
+            isRunning: Effect.succeed(true),
+          } satisfies SpawnedChild;
+        });
+      return Children.of({
+        ensure: Effect.fn("Children.ensureTest")(function* (
           identity: SpawnIdentity,
           envMode?: PolicyEnvMode,
-        ): Effect.fn.Return<SpawnedChild, ChildSpawnFailed> {
-          // Before every attempt, not only at start: a dead writer's lock would
-          // refuse the child's own exclusive create.
-          yield* reclaimStaleLock(identity.lockPath);
-          const spawned = yield* spawner
-            .spawn(
-              {
-                entry: options.entry,
-                socketPath: options.socketPath,
-                token: identity.token,
-                runId: identity.runId,
-                sessionId: identity.sessionId,
-                cwd: identity.cwd,
-                agentDir: options.agentDir,
-                storePath: identity.storePath,
-                lockPath: identity.lockPath,
-              },
-              envMode,
-            )
-            .pipe(
-              Effect.provideService(Scope.Scope, scope),
-              Effect.mapError((cause) => ChildSpawnFailed.make({ runId: identity.runId, cause })),
-              // The spawn call hands back a handle, not a ready child: a host that
-              // cannot start one in the budget fails the claim instead of hanging it.
-              Effect.timeoutOption(Duration.millis(options.spawnTimeoutMs)),
-            );
-          if (Option.isNone(spawned)) {
-            // The clock cut the call, not the process: a child that did start wrote its
-            // lock, and nothing else holds a handle to it. Kill it before forgetting it.
-            const text = yield* lockText(identity.lockPath);
-            const record = text === undefined ? undefined : lockRecordOf(text);
-            if (record !== undefined && processes.alive(record.pid)) {
-              yield* terminate(record.pid);
-            }
-            return yield* ChildSpawnFailed.make({
+        ) {
+          recorder.ensured.push(identity.runId);
+          recorder.policyEnvs.push(envMode);
+          const current = yield* Ref.get(table);
+          const existing = current.get(identity.runId);
+          if (existing !== undefined) return existing.handle;
+          recorder.spawned.push(identity);
+          const handle = yield* fake(current.size);
+          yield* Ref.update(table, (rows) =>
+            new Map(rows).set(identity.runId, { identity, handle }),
+          );
+          return handle;
+        }),
+        live: Effect.fn("Children.liveTest")(function* (runId: string) {
+          const rows = yield* Ref.get(table);
+          return rows.has(runId);
+        }),
+        reap: Effect.fn("Children.reapTest")(function* (runId: string, reason: ReapReason) {
+          recorder.reaped.push(runId);
+          recorder.reapReasons.push({ runId, reason });
+          yield* Ref.update(table, (rows) => {
+            const next = new Map(rows);
+            next.delete(runId);
+            return next;
+          });
+        }),
+        list: table.pipe(
+          Ref.get,
+          Effect.map((rows) => Arr.map([...rows.values()], (row) => row.identity)),
+        ),
+        sweepOrphans: Effect.succeed({ reclaimed: 0, killed: 0 } satisfies OrphanSweep),
+        reconcile: Effect.fn("Children.reconcileTest")(function* (runId: string) {
+          yield* Effect.sync(() => {
+            recorder.reconciled.push(runId);
+          });
+          return "unchanged" as const;
+        }),
+        evaluateIdle: Effect.fn("Children.evaluateIdleTest")((runId: string) =>
+          Effect.sync(() => evaluateIdle(runId)),
+        ),
+      });
+    }),
+  );
+/** The production table; its scope owns every forked exit watcher. */
+export const ChildrenLayer = (
+  options: ChildrenOptions,
+): Layer.Layer<
+  Children,
+  never,
+  | Spawner
+  | ControlPlane
+  | ClockService
+  | TimersService
+  | LogSinkService
+  | FileSystem.FileSystem
+  | Path.Path
+> =>
+  Layer.effect(
+    Children,
+    Effect.gen(function* () {
+      const spawner = yield* Spawner;
+      const plane = yield* ControlPlane;
+      const { now } = yield* ClockService;
+      const timers = yield* TimersService;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const processes = options.processes ?? hostProcesses;
+      const log = options.log ?? nullLogSink;
+      const scope = yield* Scope.make("sequential");
+      const table = yield* Ref.make(new Map<string, ChildRecord>());
+      /** The claims this process already re-spawned: the second look is the failure. */
+      const respawned = yield* Ref.make(new Set<string>());
+      /** The spawns in flight, keyed by run: a second caller awaits the first's answer. */
+      const inflight = yield* Ref.make(
+        new Map<string, Deferred.Deferred<SpawnedChild, ChildSpawnFailed>>(),
+      );
+
+      /** The text a lock file holds, or nothing when the file is gone. */
+      const lockText = (lockPath: string): Effect.Effect<string | undefined> =>
+        fs.readFileString(lockPath).pipe(Effect.orElseSucceed(() => undefined));
+
+      /** A dead writer's lock is removed and logged once; a live writer's is left alone. */
+      const reclaimLock = (lockPath: string, record: LockRecord): Effect.Effect<boolean> =>
+        Effect.gen(function* () {
+          if (processes.alive(record.pid)) return false;
+          yield* fs.remove(lockPath).pipe(Effect.ignore);
+          log.write("warn", "lock.reclaimed", { path: lockPath, pid: record.pid });
+          return true;
+        });
+
+      /** The same reclaim by path, for a spawn that would otherwise be refused. */
+      const reclaimStaleLock = (lockPath: string): Effect.Effect<boolean> =>
+        Effect.gen(function* () {
+          const text = yield* lockText(lockPath);
+          const record = text === undefined ? undefined : lockRecordOf(text);
+          if (record === undefined) return false;
+          return yield* reclaimLock(lockPath, record);
+        });
+
+      /** `SIGTERM`, one grace, then `SIGKILL`: the wait is the host's, not the test clock's. */
+      const terminate = (pid: number): Effect.Effect<void> =>
+        Effect.gen(function* () {
+          // A pid that names this process or init is never a child: a reused or a
+          // hand-planted record would otherwise take the supervisor down with it.
+          if (pid === process.pid || pid <= 1) return;
+          const gone = Effect.sync(() => !processes.alive(pid));
+          if (yield* gone) return;
+          processes.kill(pid, "SIGTERM");
+          if (yield* gone) return;
+          yield* afterMs(timers, ORPHAN_GRACE_MS);
+          if (yield* gone) return;
+          processes.kill(pid, "SIGKILL");
+          yield* afterMs(timers, ORPHAN_GRACE_MS);
+        });
+
+      /** One process for one run, from the spawn call to the row the table holds. */
+      const spawnOnce = Effect.fnUntraced(function* (
+        identity: SpawnIdentity,
+        envMode?: PolicyEnvMode,
+      ): Effect.fn.Return<SpawnedChild, ChildSpawnFailed> {
+        // Before every attempt, not only at start: a dead writer's lock would
+        // refuse the child's own exclusive create.
+        yield* reclaimStaleLock(identity.lockPath);
+        const spawned = yield* spawner
+          .spawn(
+            {
+              entry: options.entry,
+              socketPath: options.socketPath,
+              token: identity.token,
               runId: identity.runId,
-              cause: new Error(`the spawn did not return within ${options.spawnTimeoutMs} ms`),
-            });
-          }
-          const handle = spawned.value;
-          // An interrupt from here on would leave a live child that nothing holds: kill
-          // it, so the lock it wrote is stale and the next attempt reclaims it.
-          return yield* Effect.onInterrupt(
-            Effect.gen(function* () {
-              yield* Ref.update(table, (rows) =>
-                new Map(rows).set(identity.runId, { identity, handle }),
-              );
-              // The row leaves with the process, so the common case costs no check. A
-              // watcher an interrupt never started costs one stale row, which the
-              // liveness check in `ensure` replaces and `live` never trusts.
-              yield* Deferred.await(handle.exited).pipe(
-                Effect.flatMap((code) =>
-                  Effect.gen(function* () {
-                    const forgotten = yield* Ref.modify(table, (rows) => {
-                      const next = forgetRecord(rows, identity.runId, handle);
-                      return [next !== rows, next] as const;
-                    });
-                    // A row a resume already replaced is that child's, not this one's.
-                    if (!forgotten) return;
-                    log.write("info", "child.exited", {
-                      runId: identity.runId,
-                      exitCode: Number(code),
-                    });
-                  }),
-                ),
-                Effect.ignore,
-                Effect.forkIn(scope),
-              );
-              log.write("info", "child.spawned", {
-                runId: identity.runId,
-                pid: handle.pid,
-                command: handle.command,
-              });
-              return handle;
-            }),
-            () => terminate(handle.pid),
+              sessionId: identity.sessionId,
+              cwd: identity.cwd,
+              agentDir: options.agentDir,
+              storePath: identity.storePath,
+              lockPath: identity.lockPath,
+            },
+            envMode,
+          )
+          .pipe(
+            Effect.provideService(Scope.Scope, scope),
+            Effect.mapError((cause) => ChildSpawnFailed.make({ runId: identity.runId, cause })),
+            // The spawn call hands back a handle, not a ready child: a host that
+            // cannot start one in the budget fails the claim instead of hanging it.
+            Effect.timeoutOption(Duration.millis(options.spawnTimeoutMs)),
           );
-        });
-
-        /**
-         * One process per run, even when two callers ask at once: the first caller
-         * spawns and the others await its answer. The entry leaves with the answer,
-         * so a later ensure after an exit starts the run's next child.
-         */
-        const ensure = Effect.fn("Children.ensure")(function* (
-          identity: SpawnIdentity,
-          envMode?: PolicyEnvMode,
-        ) {
-          while (true) {
-            // A row is a child only while its process runs. A row whose process ended
-            // — its watcher was missed, or the handle was killed — is not a child, so
-            // the spawn below replaces it rather than answering with a dead handle.
-            const existing = (yield* Ref.get(table)).get(identity.runId);
-            if (existing !== undefined && (yield* existing.handle.isRunning)) {
-              return existing.handle;
-            }
-            const mine = yield* Deferred.make<SpawnedChild, ChildSpawnFailed>();
-            const claimed = yield* Ref.modify(inflight, (rows) =>
-              rows.has(identity.runId)
-                ? ([false, rows] as const)
-                : ([true, new Map(rows).set(identity.runId, mine)] as const),
-            );
-            if (!claimed) {
-              const waiting = (yield* Ref.get(inflight)).get(identity.runId);
-              // The owner finished and cleared the entry between the two reads: look again.
-              if (waiting === undefined) continue;
-              return yield* Deferred.await(waiting);
-            }
-            // The slot is freed and the waiters answered on every exit, interruption
-            // included: an interrupted spawn that left the entry behind would hang
-            // every later ensure for this run for the supervisor's lifetime.
-            return yield* spawnOnce(identity, envMode).pipe(
-              Effect.onExit((exit) =>
-                Deferred.done(mine, exit).pipe(
-                  Effect.ignore,
-                  Effect.andThen(
-                    Ref.update(inflight, (rows) => {
-                      const next = new Map(rows);
-                      next.delete(identity.runId);
-                      return next;
-                    }),
-                  ),
-                ),
-              ),
-            );
-          }
-        });
-
-        const live = (runId: string): Effect.Effect<boolean> =>
-          Effect.gen(function* () {
-            const current = yield* Ref.get(table);
-            const record = current.get(runId);
-            if (record === undefined) return false;
-            return yield* record.handle.isRunning;
-          });
-
-        const reap = Effect.fn("Children.reap")(function* (runId: string, reason: ReapReason) {
-          const current = yield* Ref.get(table);
-          const record = current.get(runId);
-          if (record === undefined) return;
-          // The row goes before the kill, so the exit watcher cannot report a death this
-          // reap caused: a process the supervisor kills writes `child.reaped` alone.
-          yield* Ref.update(table, (rows) => forgetRecord(rows, runId, record.handle));
-          // Killing the child closes the connection whose handler runs this reap, and
-          // that teardown interrupted the tail: the line never landed and the child
-          // could be signalled twice. Making the tail uninterruptible delays a shutdown
-          // by at most its own bound: two seconds for the handle's kill, two grace
-          // waits of 500 ms in `terminate`, and two seconds for the exit.
-          yield* Effect.uninterruptible(
-            Effect.gen(function* () {
-              // The handle's own kill waits for the exit, so a stopped or wedged child
-              // would strand it. Bound it, then escalate by pid: one stuck child must
-              // not stall the watch that found it.
-              yield* record.handle.kill.pipe(
-                Effect.timeoutOption(Duration.millis(REAP_EXIT_MS)),
-                Effect.ignoreCause,
-              );
-              yield* terminate(record.handle.pid);
-              yield* Deferred.await(record.handle.exited).pipe(
-                Effect.timeoutOption(Duration.millis(REAP_EXIT_MS)),
-                Effect.ignore,
-              );
-              log.write("info", "child.reaped", { runId, reason });
-            }),
-          );
-        });
-
-        // The same liveness rule `ensure` uses: a row whose process ended is not a
-        // child, and a caller that plans around this list must not see one.
-        const list: Effect.Effect<readonly SpawnIdentity[]> = Effect.gen(function* () {
-          const rows = [...(yield* Ref.get(table)).values()];
-          const held = yield* Effect.filter(rows, (row) => row.handle.isRunning);
-          return EffectArray.map(held, (row) => row.identity);
-        });
-
-        const sweep = Effect.fn("Children.sweepOrphans")(function* () {
-          const names = yield* fs
-            .readDirectory(options.runStoreDir)
-            .pipe(Effect.orElseSucceed(() => []));
-          const held = yield* Ref.get(table);
-          const heldPids = new Set(EffectArray.map([...held.values()], (row) => row.handle.pid));
-          let reclaimed = 0;
-          let killed = 0;
-          for (const name of names) {
-            if (!EffectString.endsWith(name, LOCK_SUFFIX)) continue;
-            const lockPath = path.join(options.runStoreDir, name);
-            const text = yield* lockText(lockPath);
-            if (text === undefined) continue;
-            const record = lockRecordOf(text);
-            if (record === undefined) continue;
-            if (!processes.alive(record.pid)) {
-              reclaimed += (yield* reclaimLock(lockPath, record)) ? 1 : 0;
-              continue;
-            }
-            // A live pid this table holds is a child this supervisor started; any
-            // other live pid is an orphan that a restart left holding the store.
-            if (heldPids.has(record.pid)) continue;
-            // A lock must never name this process or init: a hand-planted or reused
-            // pid would otherwise take the supervisor down with it.
-            if (record.pid === process.pid || record.pid <= 1) continue;
+        if (Option.isNone(spawned)) {
+          // The clock cut the call, not the process: a child that did start wrote its
+          // lock, and nothing else holds a handle to it. Kill it before forgetting it.
+          const text = yield* lockText(identity.lockPath);
+          const record = text === undefined ? undefined : lockRecordOf(text);
+          if (record !== undefined && processes.alive(record.pid)) {
             yield* terminate(record.pid);
-            log.write("warn", "orphan.reaped", {
-              path: lockPath,
-              runId: record.runId,
-              pid: record.pid,
-            });
-            killed += 1;
           }
-          return { reclaimed, killed } satisfies OrphanSweep;
-        });
-
-        const reconcile = Effect.fn("Children.reconcile")(function* (
-          runId: string,
-          envMode?: PolicyEnvMode,
-        ) {
-          const row = yield* plane.run(runId).pipe(Effect.orDie);
-          if (Option.isNone(row)) return "unchanged" as const;
-          const claim = row.value;
-          // Only a claim with nothing folded can be stale: any folded state is
-          // the child speaking, and the handshake it owes is paid.
-          if (claim.status !== "claimed" || claim.feedCursor > 0) return "unchanged" as const;
-          if (now() < claim.createdAt + options.handshakeTimeoutMs) return "unchanged" as const;
-          const already = yield* Ref.get(respawned);
-          if (!already.has(runId)) {
-            const store = yield* plane.store(runId).pipe(Effect.orDie);
-            if (Option.isNone(store)) return "unchanged" as const;
-            const identity: SpawnIdentity = {
-              version: 1,
-              runId,
-              sessionId: claim.sessionId ?? options.sessionId,
-              token: store.value.generation,
-              cwd: options.cwd,
-              storePath: store.value.storePath,
-              lockPath: store.value.lockPath,
-            };
-            yield* Ref.update(respawned, (claims) => new Set(claims).add(runId));
-            const started = yield* ensure(identity, envMode).pipe(Effect.result);
-            if (Result.isFailure(started)) return "unchanged" as const;
-            log.write("warn", "child.respawned", { runId });
-            return "respawned" as const;
-          }
-          // The second look is the failure: the re-spawned child never reported.
-          yield* reap(runId, "stop");
-          const at = now();
-          yield* plane
-            .upsertRun({
-              ...claim,
-              status: "failed",
-              diagnostic: HANDSHAKE_TIMEOUT,
-              updatedAt: at,
-              terminalAt: at,
-            })
-            .pipe(Effect.orDie);
-          log.write("error", "child.handshake_timeout", { runId, detail: HANDSHAKE_TIMEOUT });
-          return "failed" as const;
-        });
-
-        const evaluateIdle = Effect.fn("Children.evaluateIdle")(function* (runId: string) {
-          const row = yield* plane.run(runId).pipe(Effect.orDie);
-          if (Option.isNone(row)) return "kept" as const;
-          // Parking already exited the child, and a terminal row has nothing to reap.
-          if (row.value.status !== "running") return "kept" as const;
-          const current = yield* Ref.get(table);
-          if (!current.has(runId)) return "kept" as const;
-          if (!isUnresponsive(row.value.lastSeenAt, now(), options.heartbeatMs, options.idleMs)) {
-            return "kept" as const;
-          }
-          yield* reap(runId, "idle");
-          // The row stays running: a later ensure or action resumes from its store.
-          yield* plane
-            .upsertRun({
-              ...row.value,
-              status: "running",
-              reapReason: "idle",
-              updatedAt: now(),
-            })
-            .pipe(Effect.orDie);
-          return "reaped" as const;
-        });
-
-        yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void).pipe(Effect.ignore));
-        return {
-          ensure,
-          live,
-          reap,
-          list,
-          sweepOrphans: sweep(),
-          reconcile,
-          evaluateIdle,
-        };
-      }),
-    );
-  }
-
-  /** A recording table for a router test; it starts no process. */
-  static layerTest(
-    recorder: ChildrenRecorder = childrenRecorder(),
-    /** Overrides the idle guard's answer, so a watcher test can record its calls. */
-    evaluateIdle: (runId: string) => IdleEvaluation = () => "kept",
-  ): Layer.Layer<Children> {
-    return Layer.effect(
-      Children,
-      Effect.gen(function* () {
-        // The identity travels with the handle, so `list` answers the table the
-        // double holds instead of an empty one a retention test cannot populate.
-        const table = yield* Ref.make(new Map<string, ChildRecord>());
-        const fake = (rows: number): Effect.Effect<SpawnedChild> =>
-          Effect.gen(function* () {
-            const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
-            return {
-              pid: 1_000 + rows,
-              command: "node",
-              exited,
-              kill: Effect.void,
-              isRunning: Effect.succeed(true),
-            } satisfies SpawnedChild;
+          return yield* ChildSpawnFailed.make({
+            runId: identity.runId,
+            cause: new Error(`the spawn did not return within ${options.spawnTimeoutMs} ms`),
           });
-        return Children.of({
-          ensure: Effect.fn("Children.ensureTest")(function* (
-            identity: SpawnIdentity,
-            envMode?: PolicyEnvMode,
-          ) {
-            recorder.ensured.push(identity.runId);
-            recorder.policyEnvs.push(envMode);
-            const current = yield* Ref.get(table);
-            const existing = current.get(identity.runId);
-            if (existing !== undefined) return existing.handle;
-            recorder.spawned.push(identity);
-            const handle = yield* fake(current.size);
+        }
+        const handle = spawned.value;
+        // An interrupt from here on would leave a live child that nothing holds: kill
+        // it, so the lock it wrote is stale and the next attempt reclaims it.
+        return yield* Effect.onInterrupt(
+          Effect.gen(function* () {
             yield* Ref.update(table, (rows) =>
               new Map(rows).set(identity.runId, { identity, handle }),
             );
+            // The row leaves with the process, so the common case costs no check. A
+            // watcher an interrupt never started costs one stale row, which the
+            // liveness check in `ensure` replaces and `live` never trusts.
+            yield* Deferred.await(handle.exited).pipe(
+              Effect.flatMap((code) =>
+                Effect.gen(function* () {
+                  const forgotten = yield* Ref.modify(table, (rows) => {
+                    const next = forgetRecord(rows, identity.runId, handle);
+                    return [next !== rows, next] as const;
+                  });
+                  // A row a resume already replaced is that child's, not this one's.
+                  if (!forgotten) return;
+                  log.write("info", "child.exited", {
+                    runId: identity.runId,
+                    exitCode: Number(code),
+                  });
+                }),
+              ),
+              Effect.ignore,
+              Effect.forkIn(scope),
+            );
+            log.write("info", "child.spawned", {
+              runId: identity.runId,
+              pid: handle.pid,
+              command: handle.command,
+            });
             return handle;
           }),
-          live: Effect.fn("Children.liveTest")(function* (runId: string) {
-            const rows = yield* Ref.get(table);
-            return rows.has(runId);
-          }),
-          reap: Effect.fn("Children.reapTest")(function* (runId: string, reason: ReapReason) {
-            recorder.reaped.push(runId);
-            recorder.reapReasons.push({ runId, reason });
-            yield* Ref.update(table, (rows) => {
-              const next = new Map(rows);
-              next.delete(runId);
-              return next;
-            });
-          }),
-          list: Effect.map(Ref.get(table), (rows) =>
-            EffectArray.map([...rows.values()], (row) => row.identity),
-          ),
-          sweepOrphans: Effect.succeed({ reclaimed: 0, killed: 0 } satisfies OrphanSweep),
-          reconcile: Effect.fn("Children.reconcileTest")(function* (runId: string) {
-            yield* Effect.sync(() => {
-              recorder.reconciled.push(runId);
-            });
-            return "unchanged" as const;
-          }),
-          evaluateIdle: Effect.fn("Children.evaluateIdleTest")((runId: string) =>
-            Effect.sync(() => evaluateIdle(runId)),
-          ),
+          () => terminate(handle.pid),
+        );
+      });
+
+      /**
+       * One process per run, even when two callers ask at once: the first caller
+       * spawns and the others await its answer. The entry leaves with the answer,
+       * so a later ensure after an exit starts the run's next child.
+       */
+      const ensure = Effect.fn("Children.ensure")(function* (
+        identity: SpawnIdentity,
+        envMode?: PolicyEnvMode,
+      ) {
+        while (true) {
+          // A row is a child only while its process runs. A row whose process ended
+          // — its watcher was missed, or the handle was killed — is not a child, so
+          // the spawn below replaces it rather than answering with a dead handle.
+          const existing = (yield* Ref.get(table)).get(identity.runId);
+          if (existing !== undefined && (yield* existing.handle.isRunning)) {
+            return existing.handle;
+          }
+          const mine = yield* Deferred.make<SpawnedChild, ChildSpawnFailed>();
+          const claimed = yield* Ref.modify(inflight, (rows) =>
+            rows.has(identity.runId)
+              ? ([false, rows] as const)
+              : ([true, new Map(rows).set(identity.runId, mine)] as const),
+          );
+          if (!claimed) {
+            const waiting = (yield* Ref.get(inflight)).get(identity.runId);
+            // The owner finished and cleared the entry between the two reads: look again.
+            if (waiting === undefined) continue;
+            return yield* Deferred.await(waiting);
+          }
+          // The slot is freed and the waiters answered on every exit, interruption
+          // included: an interrupted spawn that left the entry behind would hang
+          // every later ensure for this run for the supervisor's lifetime.
+          return yield* spawnOnce(identity, envMode).pipe(
+            Effect.onExit((exit) =>
+              Deferred.done(mine, exit).pipe(
+                Effect.ignore,
+                Effect.andThen(
+                  Ref.update(inflight, (rows) => {
+                    const next = new Map(rows);
+                    next.delete(identity.runId);
+                    return next;
+                  }),
+                ),
+              ),
+            ),
+          );
+        }
+      });
+
+      const live = (runId: string): Effect.Effect<boolean> =>
+        Effect.gen(function* () {
+          const current = yield* Ref.get(table);
+          const record = current.get(runId);
+          if (record === undefined) return false;
+          return yield* record.handle.isRunning;
         });
-      }),
-    );
-  }
-}
+
+      const reap = Effect.fn("Children.reap")(function* (runId: string, reason: ReapReason) {
+        const current = yield* Ref.get(table);
+        const record = current.get(runId);
+        if (record === undefined) return;
+        // The row goes before the kill, so the exit watcher cannot report a death this
+        // reap caused: a process the supervisor kills writes `child.reaped` alone.
+        yield* Ref.update(table, (rows) => forgetRecord(rows, runId, record.handle));
+        // Killing the child closes the connection whose handler runs this reap, and
+        // that teardown interrupted the tail: the line never landed and the child
+        // could be signalled twice. Making the tail uninterruptible delays a shutdown
+        // by at most its own bound: two seconds for the handle's kill, two grace
+        // waits of 500 ms in `terminate`, and two seconds for the exit.
+        yield* Effect.uninterruptible(
+          Effect.gen(function* () {
+            // The handle's own kill waits for the exit, so a stopped or wedged child
+            // would strand it. Bound it, then escalate by pid: one stuck child must
+            // not stall the watch that found it.
+            yield* record.handle.kill.pipe(
+              Effect.timeoutOption(Duration.millis(REAP_EXIT_MS)),
+              Effect.ignoreCause,
+            );
+            yield* terminate(record.handle.pid);
+            yield* Deferred.await(record.handle.exited).pipe(
+              Effect.timeoutOption(Duration.millis(REAP_EXIT_MS)),
+              Effect.ignore,
+            );
+            log.write("info", "child.reaped", { runId, reason });
+          }),
+        );
+      });
+
+      // The same liveness rule `ensure` uses: a row whose process ended is not a
+      // child, and a caller that plans around this list must not see one.
+      const list: Effect.Effect<readonly SpawnIdentity[]> = Effect.gen(function* () {
+        const rows = [...(yield* Ref.get(table)).values()];
+        const held = yield* Effect.filter(rows, (row) => row.handle.isRunning);
+        return Arr.map(held, (row) => row.identity);
+      });
+
+      const sweep = Effect.fn("Children.sweepOrphans")(function* () {
+        const names = yield* fs
+          .readDirectory(options.runStoreDir)
+          .pipe(Effect.orElseSucceed(() => []));
+        const held = yield* Ref.get(table);
+        const heldPids = new Set(Arr.map([...held.values()], (row) => row.handle.pid));
+        let reclaimed = 0;
+        let killed = 0;
+        for (const name of names) {
+          if (!Str.endsWith(name, LOCK_SUFFIX)) continue;
+          const lockPath = path.join(options.runStoreDir, name);
+          const text = yield* lockText(lockPath);
+          if (text === undefined) continue;
+          const record = lockRecordOf(text);
+          if (record === undefined) continue;
+          if (!processes.alive(record.pid)) {
+            reclaimed += (yield* reclaimLock(lockPath, record)) ? 1 : 0;
+            continue;
+          }
+          // A live pid this table holds is a child this supervisor started; any
+          // other live pid is an orphan that a restart left holding the store.
+          if (heldPids.has(record.pid)) continue;
+          // A lock must never name this process or init: a hand-planted or reused
+          // pid would otherwise take the supervisor down with it.
+          if (record.pid === process.pid || record.pid <= 1) continue;
+          yield* terminate(record.pid);
+          log.write("warn", "orphan.reaped", {
+            path: lockPath,
+            runId: record.runId,
+            pid: record.pid,
+          });
+          killed += 1;
+        }
+        return { reclaimed, killed } satisfies OrphanSweep;
+      });
+
+      const reconcile = Effect.fn("Children.reconcile")(function* (
+        runId: string,
+        envMode?: PolicyEnvMode,
+      ) {
+        const row = yield* plane.run(runId).pipe(Effect.orDie);
+        if (Option.isNone(row)) return "unchanged" as const;
+        const claim = row.value;
+        // Only a claim with nothing folded can be stale: any folded state is
+        // the child speaking, and the handshake it owes is paid.
+        if (claim.status !== "claimed" || claim.feedCursor > 0) return "unchanged" as const;
+        if (now() < claim.createdAt + options.handshakeTimeoutMs) return "unchanged" as const;
+        const already = yield* Ref.get(respawned);
+        if (!already.has(runId)) {
+          const store = yield* plane.store(runId).pipe(Effect.orDie);
+          if (Option.isNone(store)) return "unchanged" as const;
+          const identity: SpawnIdentity = {
+            version: 1,
+            runId,
+            sessionId: claim.sessionId ?? options.sessionId,
+            token: store.value.generation,
+            cwd: options.cwd,
+            storePath: store.value.storePath,
+            lockPath: store.value.lockPath,
+          };
+          yield* Ref.update(respawned, (claims) => new Set(claims).add(runId));
+          const started = yield* ensure(identity, envMode).pipe(Effect.result);
+          if (Result.isFailure(started)) return "unchanged" as const;
+          log.write("warn", "child.respawned", { runId });
+          return "respawned" as const;
+        }
+        // The second look is the failure: the re-spawned child never reported.
+        yield* reap(runId, "stop");
+        const at = now();
+        yield* plane
+          .upsertRun({
+            ...claim,
+            status: "failed",
+            diagnostic: HANDSHAKE_TIMEOUT,
+            updatedAt: at,
+            terminalAt: at,
+          })
+          .pipe(Effect.orDie);
+        log.write("error", "child.handshake_timeout", { runId, detail: HANDSHAKE_TIMEOUT });
+        return "failed" as const;
+      });
+
+      const evaluateIdle = Effect.fn("Children.evaluateIdle")(function* (runId: string) {
+        const row = yield* plane.run(runId).pipe(Effect.orDie);
+        if (Option.isNone(row)) return "kept" as const;
+        // Parking already exited the child, and a terminal row has nothing to reap.
+        if (row.value.status !== "running") return "kept" as const;
+        const current = yield* Ref.get(table);
+        if (!current.has(runId)) return "kept" as const;
+        if (!isUnresponsive(row.value.lastSeenAt, now(), options.heartbeatMs, options.idleMs)) {
+          return "kept" as const;
+        }
+        yield* reap(runId, "idle");
+        // The row stays running: a later ensure or action resumes from its store.
+        yield* plane
+          .upsertRun({
+            ...row.value,
+            status: "running",
+            reapReason: "idle",
+            updatedAt: now(),
+          })
+          .pipe(Effect.orDie);
+        return "reaped" as const;
+      });
+
+      yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void).pipe(Effect.ignore));
+      return {
+        ensure,
+        live,
+        reap,
+        list,
+        sweepOrphans: sweep(),
+        reconcile,
+        evaluateIdle,
+      };
+    }),
+  );

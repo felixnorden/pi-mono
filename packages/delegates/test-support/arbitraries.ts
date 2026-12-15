@@ -1,10 +1,10 @@
 import { textFrom } from "@ftrdotdev/pi-test-kit";
-import { Array as EffectArray, Arbitrary, Schema, String as EffectString } from "effect";
+import { Array as Arr, Arbitrary, Schema, String as Str } from "effect";
 import type { AgentDefinition } from "../src/domain/definitions.ts";
 import { ApprovalRule } from "../src/domain/toolkit.ts";
 import type { SingleRequest } from "../src/domain/orchestration/launch.ts";
 
-const ALNUM = EffectString.split("abcdefghijklmnopqrstuvwxyz0123456789-_", "");
+const ALNUM = Str.split("abcdefghijklmnopqrstuvwxyz0123456789-_", "");
 
 /** A session id: enough shape to prove session scoping, never a path. */
 export const sessionIdArbitrary = textFrom(ALNUM, { minLength: 1, maxLength: 24 });
@@ -16,9 +16,12 @@ const agentSchema = Schema.String.check(Schema.isMaxLength(12));
 const taskSchema = Schema.String.check(Schema.isMaxLength(40));
 
 /** A launch request with the real `SingleRequest` type. */
-export const singleRequestArbitrary: Arbitrary.Arbitrary<SingleRequest> = Arbitrary.map(
-  Arbitrary.schema(Schema.Struct({ agent: agentSchema, task: taskSchema })),
-  ({ agent, task }) => ({ kind: "single" as const, agent, task }),
+export const singleRequestArbitrary: Arbitrary.Arbitrary<SingleRequest> = Schema.Struct({
+  agent: agentSchema,
+  task: taskSchema,
+}).pipe(
+  Arbitrary.schema,
+  Arbitrary.map(({ agent, task }) => ({ kind: "single" as const, agent, task })),
 );
 
 export const approvalRuleArbitrary: Arbitrary.Arbitrary<ApprovalRule> =
@@ -36,33 +39,34 @@ const pairSchema = Schema.Struct({
   inlineTools: Schema.Array(Schema.Literals(TOOL_NAMES)),
 });
 
-export const presetListArbitrary: Arbitrary.Arbitrary<readonly AgentDefinition[]> = Arbitrary.map(
-  Arbitrary.schema(
-    Schema.Array(
-      Schema.Struct({
-        name: Schema.String.check(Schema.isMaxLength(10)),
-        role: Schema.String.check(Schema.isMaxLength(12)),
-        tools: Schema.Array(Schema.Literals(TOOL_NAMES)),
-      }),
-    ).check(Schema.isMaxLength(8)),
-  ),
-  (entries) =>
-    EffectArray.map(entries, ({ name, role, tools }) => ({
-      name,
-      role,
-      prompt: { role },
-      tools: [...new Set(tools)],
-      extensions: [],
-      approval: { gates: [] },
-    })),
-);
+export const presetListArbitrary: Arbitrary.Arbitrary<readonly AgentDefinition[]> = Schema.Array(
+  Schema.Struct({
+    name: Schema.String.check(Schema.isMaxLength(10)),
+    role: Schema.String.check(Schema.isMaxLength(12)),
+    tools: Schema.Array(Schema.Literals(TOOL_NAMES)),
+  }),
+)
+  .check(Schema.isMaxLength(8))
+  .pipe(
+    Arbitrary.schema,
+    Arbitrary.map((entries) =>
+      Arr.map(entries, ({ name, role, tools }) => ({
+        name,
+        role,
+        prompt: { role },
+        tools: [...new Set(tools)],
+        extensions: [],
+        approval: { gates: [] },
+      })),
+    ),
+  );
 
 export const definitionPairArbitrary: Arbitrary.Arbitrary<{
   readonly registered: AgentDefinition;
   readonly inline: AgentDefinition;
-}> = Arbitrary.map(
-  Arbitrary.schema(pairSchema),
-  ({ name, role, extensions, tools, rules, inlineRole, inlineTools }) => ({
+}> = pairSchema.pipe(
+  Arbitrary.schema,
+  Arbitrary.map(({ name, role, extensions, tools, rules, inlineRole, inlineTools }) => ({
     registered: {
       name,
       role,
@@ -79,7 +83,7 @@ export const definitionPairArbitrary: Arbitrary.Arbitrary<{
       extensions: [],
       approval: { gates: [] },
     },
-  }),
+  })),
 );
 
 const taskStateSchema = Schema.Struct({

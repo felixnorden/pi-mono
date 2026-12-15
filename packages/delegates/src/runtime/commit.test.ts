@@ -8,12 +8,12 @@ import { SessionFailed, type Tx } from "@earendil-works/pi-durable";
 import { assert, it } from "@effect/vitest";
 import { Cause, Effect, Exit, Layer, Result, Schema } from "effect";
 import { ProbeDoc } from "../../test-support/probe-doc.ts";
-import { DurableBridge, HarnessClosed, HarnessFailure, type HarnessCalls } from "./bridge.ts";
-import { CommitService, type Committer, TxService } from "./commit.ts";
+import { HarnessClosed, HarnessFailure, type HarnessCalls, DurableBridgeLayer } from "./bridge.ts";
+import { CommitService, type Committer, TxService, CommitServiceLayer } from "./commit.ts";
 import { operationContext } from "./context.ts";
 
 const provideCommit = (calls: HarnessCalls) =>
-  CommitService.layer.pipe(Layer.provide(DurableBridge.layer(calls)));
+  CommitServiceLayer.pipe(Layer.provide(DurableBridgeLayer(calls)));
 
 /** The bridge double every commit crosses: it records the signal and runs the operation. */
 const recordingCalls = (state: { signal: AbortSignal | undefined }): HarnessCalls => ({

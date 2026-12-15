@@ -13,6 +13,12 @@ export type VersionVerdict =
   | { readonly kind: "clear"; readonly note?: "unverified" }
   | { readonly kind: "refused"; readonly message: string };
 
+export const VERSION_VERDICT = {
+  clear: (note?: "unverified"): VersionVerdict =>
+    note === undefined ? { kind: "clear" } : { kind: "clear", note },
+  refused: (message: string): VersionVerdict => ({ kind: "refused", message }),
+};
+
 /** The manifest fields the version check reads; a malformed field reads as absent. */
 const ManifestSchema = Schema.Struct({
   version: Schema.optional(Schema.String),
@@ -69,19 +75,17 @@ export const readVersionSignals = (
 /** The identity constraint, checked before anything registers. */
 export const versionVerdict = (signals: VersionSignals): VersionVerdict => {
   if (signals.durablePin === undefined) {
-    return { kind: "clear", note: "unverified" };
+    return VERSION_VERDICT.clear("unverified");
   }
   if (signals.hostResolved === undefined) {
-    return { kind: "clear", note: "unverified" };
+    return VERSION_VERDICT.clear("unverified");
   }
-  if (signals.durablePin === signals.hostResolved) return { kind: "clear" };
-  return {
-    kind: "refused",
-    message:
-      `@ftrdotdev/pi-delegates needs @earendil-works/pi-ai ${signals.durablePin}, the version pi-durable ` +
+  if (signals.durablePin === signals.hostResolved) return VERSION_VERDICT.clear();
+  return VERSION_VERDICT.refused(
+    `@ftrdotdev/pi-delegates needs @earendil-works/pi-ai ${signals.durablePin}, the version pi-durable ` +
       `pins, but the host resolved ${signals.hostResolved}. Run pi update, then reinstall ` +
       `@ftrdotdev/pi-delegates so both packages share one copy.`,
-  };
+  );
 };
 
 /** Resolves a package entry through the installed package graph; ESM, so `import` conditions apply. */

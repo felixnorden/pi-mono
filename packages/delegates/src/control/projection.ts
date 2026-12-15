@@ -232,67 +232,65 @@ export class Projection extends Context.Service<
     readonly apply: (record: PublishedRecord) => Effect.Effect<FoldOutcome>;
     readonly applyBatch: (records: readonly PublishedRecord[]) => Effect.Effect<FoldOutcome>;
   }
->()("@ftrdotdev/pi-delegates/control/projection") {
-  static readonly layer: Layer.Layer<Projection, never, ControlPlane | LogSinkService> =
-    Layer.effect(
-      Projection,
-      Effect.gen(function* () {
-        const plane = yield* ControlPlane;
-        const log = yield* LogSinkService;
+>()("@ftrdotdev/pi-delegates/control/projection") {}
+export const ProjectionLayer: Layer.Layer<Projection, never, ControlPlane | LogSinkService> =
+  Layer.effect(
+    Projection,
+    Effect.gen(function* () {
+      const plane = yield* ControlPlane;
+      const log = yield* LogSinkService;
 
-        const settleGap = Effect.fnUntraced(function* (record: PublishedRecord, cursor: number) {
-          log.write("warn", "projection.gap", {
-            runId: record.runId,
-            sequence: record.sequence,
-            cursor,
-            attempts: GAP_ATTEMPTS,
-          });
-          // One reconciliation read: the plane's rows are the recovery, not a silent skip.
-          yield* plane.traceCount(record.runId);
-          return "gap" as const;
+      const settleGap = Effect.fnUntraced(function* (record: PublishedRecord, cursor: number) {
+        log.write("warn", "projection.gap", {
+          runId: record.runId,
+          sequence: record.sequence,
+          cursor,
+          attempts: GAP_ATTEMPTS,
         });
+        // One reconciliation read: the plane's rows are the recovery, not a silent skip.
+        yield* plane.traceCount(record.runId);
+        return "gap" as const;
+      });
 
-        const apply = Effect.fn("Projection.apply")(function* (record: PublishedRecord) {
-          const cursorOf = plane
-            .run(record.runId)
-            .pipe(
-              Effect.map((row) =>
-                Option.match(row, { onNone: () => 0, onSome: (r) => r.feedCursor }),
-              ),
-            );
-          let cursor = yield* cursorOf;
-          let outcome = yield* attemptOnce(plane, record);
-          for (let attempt = 1; attempt < GAP_ATTEMPTS && outcome === "gap"; attempt += 1) {
-            // The delay comes from the Effect Clock, so TestClock proves it.
-            yield* Effect.sleep(Duration.millis(GAP_RETRY_MS));
-            cursor = yield* cursorOf;
-            outcome = yield* attemptOnce(plane, record);
-          }
-          return outcome === "gap" ? yield* settleGap(record, cursor) : outcome;
-        });
+      const apply = Effect.fn("Projection.apply")(function* (record: PublishedRecord) {
+        const cursorOf = plane
+          .run(record.runId)
+          .pipe(
+            Effect.map((row) =>
+              Option.match(row, { onNone: () => 0, onSome: (r) => r.feedCursor }),
+            ),
+          );
+        let cursor = yield* cursorOf;
+        let outcome = yield* attemptOnce(plane, record);
+        for (let attempt = 1; attempt < GAP_ATTEMPTS && outcome === "gap"; attempt += 1) {
+          // The delay comes from the Effect Clock, so TestClock proves it.
+          yield* Effect.sleep(Duration.millis(GAP_RETRY_MS));
+          cursor = yield* cursorOf;
+          outcome = yield* attemptOnce(plane, record);
+        }
+        return outcome === "gap" ? yield* settleGap(record, cursor) : outcome;
+      });
 
-        const applyBatch = Effect.fn("Projection.applyBatch")(function* (
-          records: readonly PublishedRecord[],
-        ) {
-          let outcome: FoldOutcome = "applied";
-          for (const record of records) {
-            const next = yield* apply(record);
-            if (next === "gap") return "gap" as const;
-            if (next !== "applied") outcome = next;
-          }
-          return outcome;
-        });
+      const applyBatch = Effect.fn("Projection.applyBatch")(function* (
+        records: readonly PublishedRecord[],
+      ) {
+        let outcome: FoldOutcome = "applied";
+        for (const record of records) {
+          const next = yield* apply(record);
+          if (next === "gap") return "gap" as const;
+          if (next !== "applied") outcome = next;
+        }
+        return outcome;
+      });
 
-        return Projection.of({
-          apply: Effect.fn("Projection.apply")((record) => apply(record).pipe(Effect.orDie)),
-          applyBatch: Effect.fn("Projection.applyBatch")((records) =>
-            applyBatch(records).pipe(Effect.orDie),
-          ),
-        });
-      }),
-    );
+      return Projection.of({
+        apply: Effect.fn("Projection.apply")((record) => apply(record).pipe(Effect.orDie)),
+        applyBatch: Effect.fn("Projection.applyBatch")((records) =>
+          applyBatch(records).pipe(Effect.orDie),
+        ),
+      });
+    }),
+  );
 
-  static layerTest(handler: Projection["Service"]): Layer.Layer<Projection> {
-    return Layer.succeed(Projection, handler);
-  }
-}
+export const ProjectionTestLayer = (handler: Projection["Service"]): Layer.Layer<Projection> =>
+  Layer.succeed(Projection, handler);

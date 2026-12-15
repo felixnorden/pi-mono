@@ -3,10 +3,10 @@ import { assert, it } from "@effect/vitest";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit/vitest";
 import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { Arbitrary, Effect, Layer, Schema } from "effect";
-import { LogSinkService, type LogSink } from "../runtime/log.ts";
+import { type LogSink, LogSinkServiceLayer } from "../runtime/log.ts";
 import { countingStorage } from "../../test-support/counting-storage.ts";
 import { existsPath, join, makeTempDir, readText, writeText } from "../../test-support/platform.ts";
-import { StoreLock, lockRecordOf, type LockRecord } from "./lock.ts";
+import { StoreLock, lockRecordOf, type LockRecord, StoreLockLayer } from "./lock.ts";
 
 const log: LogSink & { readonly lines: { code: string; fields?: unknown }[] } = {
   lines: [],
@@ -15,7 +15,7 @@ const log: LogSink & { readonly lines: { code: string; fields?: unknown }[] } = 
   },
 };
 
-const perTest = it.layer(StoreLock.layer.pipe(Layer.provideMerge(LogSinkService.layer(log))), {
+const PerTestLayer = it.layer(StoreLockLayer.pipe(Layer.provideMerge(LogSinkServiceLayer(log))), {
   buildPerTest: true,
 });
 
@@ -51,7 +51,7 @@ it.prop(
   { arbitrary: { runs: PROPERTY_RUNS } },
 );
 
-perTest("acquire", (it) => {
+PerTestLayer("acquire", (it) => {
   it.effect("a second create is refused and no store is opened", () =>
     Effect.gen(function* () {
       log.lines.length = 0;

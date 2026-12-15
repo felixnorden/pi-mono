@@ -26,7 +26,7 @@ export const waitForPlane = (
   Effect.gen(function* () {
     const plane = yield* ControlPlane;
     const broker = yield* Broker;
-    const clock = yield* ClockService;
+    const { now: clock } = yield* ClockService;
     const deadline = clock() + options.waitMs;
     const read = plane.run(options.runId).pipe(Effect.orDie);
 

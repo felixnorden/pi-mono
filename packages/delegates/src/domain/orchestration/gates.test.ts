@@ -6,14 +6,14 @@ import type { ToolExecutionApi } from "@earendil-works/pi-durable";
 import { assert, it } from "@effect/vitest";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import {
-  Array as EffectArray,
+  Array as Arr,
   DateTime,
   Effect,
   Option,
-  Record as EffectRecord,
+  Record as Rec,
   Ref,
   Schema,
-  String as EffectString,
+  String as Str,
 } from "effect";
 import { join, makeTempDir, realPath, writeText } from "../../../test-support/platform.ts";
 import { rejects } from "../../../test-support/assertions.ts";
@@ -128,19 +128,14 @@ it("a gated call parks and commits a pending gate", async () => {
     );
     const context = await conversation!.context(BACKGROUND_CONTEXT);
     const parkedResult = Option.getOrUndefined(
-      EffectArray.findFirst(context.messages, (message) => message.role === "toolResult"),
+      Arr.findFirst(context.messages, (message) => message.role === "toolResult"),
     );
-    const parkedText = EffectArray.join(
-      EffectArray.map(parkedResult?.content ?? [], (part) =>
-        part.type === "text" ? part.text : "",
-      ),
+    const parkedText = Arr.join(
+      Arr.map(parkedResult?.content ?? [], (part) => (part.type === "text" ? part.text : "")),
       "",
     );
-    assert.ok(!EffectString.includes(parkedText, "deploy\n"), parkedText);
-    assert.ok(
-      EffectString.includes(parkedText, "unavailable") || parkedText.length === 0,
-      parkedText,
-    );
+    assert.ok(!Str.includes(parkedText, "deploy\n"), parkedText);
+    assert.ok(Str.includes(parkedText, "unavailable") || parkedText.length === 0, parkedText);
   } finally {
     await runtime.close();
   }
@@ -175,8 +170,7 @@ it("an approval commits once and the call runs", async () => {
           { runtime, wait: { policy: "settle", waitMs: 1_000 } },
         ),
       ),
-      (error: unknown) =>
-        error instanceof Error && EffectString.includes(error.message, "approved"),
+      (error: unknown) => error instanceof Error && Str.includes(error.message, "approved"),
     );
   } finally {
     await runtime.close();
@@ -203,8 +197,8 @@ it("two concurrent approvals commit one decision", async () => {
         ),
       ),
     ]);
-    const fulfilled = EffectArray.filter(outcomes, (outcome) => outcome.status === "fulfilled");
-    const rejected = EffectArray.filter(outcomes, (outcome) => outcome.status === "rejected");
+    const fulfilled = Arr.filter(outcomes, (outcome) => outcome.status === "fulfilled");
+    const rejected = Arr.filter(outcomes, (outcome) => outcome.status === "rejected");
     assert.strictEqual(fulfilled.length, 1);
     assert.strictEqual(rejected.length, 1);
     const loser = rejected[0];
@@ -237,8 +231,8 @@ it("a concurrent approval and denial keep exactly one decision", async () => {
         ),
       ),
     ]);
-    const fulfilled = EffectArray.filter(outcomes, (outcome) => outcome.status === "fulfilled");
-    const rejected = EffectArray.filter(outcomes, (outcome) => outcome.status === "rejected");
+    const fulfilled = Arr.filter(outcomes, (outcome) => outcome.status === "fulfilled");
+    const rejected = Arr.filter(outcomes, (outcome) => outcome.status === "rejected");
     assert.strictEqual(fulfilled.length, 1);
     assert.strictEqual(rejected.length, 1);
     const loser = rejected[0];
@@ -280,13 +274,13 @@ it("a denial ends the call blocked and does not run the tool", async () => {
     );
     const context = await conversation!.context(BACKGROUND_CONTEXT);
     const toolResult = Option.getOrUndefined(
-      EffectArray.findFirst(context.messages, (message) => message.role === "toolResult"),
+      Arr.findFirst(context.messages, (message) => message.role === "toolResult"),
     );
-    const text = EffectArray.join(
-      EffectArray.map(toolResult?.content ?? [], (part) => (part.type === "text" ? part.text : "")),
+    const text = Arr.join(
+      Arr.map(toolResult?.content ?? [], (part) => (part.type === "text" ? part.text : "")),
       "",
     );
-    assert.ok(EffectString.includes(text, "denied"), text);
+    assert.ok(Str.includes(text, "denied"), text);
   } finally {
     await runtime.close();
   }
@@ -305,12 +299,12 @@ it.prop(
   ({ rules, call }) => {
     const matched = matchRule(rules, call.tool, { command: call.command });
     const expected = Option.getOrUndefined(
-      EffectArray.findFirst(
+      Arr.findFirst(
         rules,
         (rule) =>
           rule.tools.includes(call.tool) &&
           (rule.match === undefined ||
-            (call.tool === "bash" && EffectString.includes(call.command, rule.match))),
+            (call.tool === "bash" && Str.includes(call.command, rule.match))),
       ),
     );
     assert.deepStrictEqual(matched, expected);
@@ -484,7 +478,7 @@ it("the gate deadline reads the injected clock", async () => {
           { runtime, wait: { policy: "settle", waitMs: 1_000 } },
         ),
       ),
-      (error: unknown) => error instanceof Error && EffectString.includes(error.message, "expired"),
+      (error: unknown) => error instanceof Error && Str.includes(error.message, "expired"),
     );
     const expired = await runtime.snapshot(GateDoc, key);
     assert.strictEqual(expired?.status, "expired");
@@ -512,7 +506,7 @@ it("a decision after the gate deadline is refused", async () => {
           { runtime, wait: { policy: "settle", waitMs: 1_000 } },
         ),
       ),
-      (error: unknown) => error instanceof Error && EffectString.includes(error.message, "expired"),
+      (error: unknown) => error instanceof Error && Str.includes(error.message, "expired"),
     );
     const record = await runtime.snapshot(GateDoc, key);
     assert.strictEqual(record?.status, "expired");
@@ -571,7 +565,7 @@ it("a gate query ignores other runs' keys", async () => {
 
     const records = await runIn(runtime, gateRecords("run:a"));
     assert.deepStrictEqual(
-      EffectArray.map(records, (record) => record.gate),
+      Arr.map(records, (record) => record.gate),
       ["approve-deploy"],
     );
     assert.strictEqual(counted.count("delegates.gate", seeds[1]!.key), 0);
@@ -633,14 +627,14 @@ it("a policy-refused call does not park and writes no gate row", async () => {
     );
 
     // One line, and no line carries the file's text (D5, D20).
-    const refused = EffectArray.filter(lines, (line) => line.code === "policy.refused");
+    const refused = Arr.filter(lines, (line) => line.code === "policy.refused");
     assert.strictEqual(refused.length, 1);
     assert.strictEqual(refused[0]?.fields?.rule, denyRoot);
     assert.strictEqual(refused[0]?.fields?.tool, "read");
     assert.strictEqual(refused[0]?.fields?.reason, "path");
     for (const line of lines) {
-      for (const value of EffectRecord.values(line.fields ?? {})) {
-        assert.ok(!EffectString.includes(String(value), "sk-live-policy-secret"));
+      for (const value of Rec.values(line.fields ?? {})) {
+        assert.ok(!Str.includes(String(value), "sk-live-policy-secret"));
       }
     }
 
@@ -652,14 +646,14 @@ it("a policy-refused call does not park and writes no gate row", async () => {
     );
     const context = await conversation!.context(BACKGROUND_CONTEXT);
     const toolResult = Option.getOrUndefined(
-      EffectArray.findFirst(context.messages, (message) => message.role === "toolResult"),
+      Arr.findFirst(context.messages, (message) => message.role === "toolResult"),
     );
-    const text = EffectArray.join(
-      EffectArray.map(toolResult?.content ?? [], (part) => (part.type === "text" ? part.text : "")),
+    const text = Arr.join(
+      Arr.map(toolResult?.content ?? [], (part) => (part.type === "text" ? part.text : "")),
       "",
     );
-    assert.ok(EffectString.includes(text, "path policy"), text);
-    assert.ok(!EffectString.includes(text, "sk-live-policy-secret"), text);
+    assert.ok(Str.includes(text, "path policy"), text);
+    assert.ok(!Str.includes(text, "sk-live-policy-secret"), text);
   } finally {
     await runtime.close();
   }
@@ -718,6 +712,6 @@ it("a guarded call with no execution env is refused, never resolved elsewhere", 
   assert.strictEqual(lines.length, 2);
   assert.ok(
     !("runId" in (lines[1]?.fields ?? {})),
-    EffectArray.join(EffectRecord.keys(lines[1]?.fields ?? {}), ","),
+    Arr.join(Rec.keys(lines[1]?.fields ?? {}), ","),
   );
 });

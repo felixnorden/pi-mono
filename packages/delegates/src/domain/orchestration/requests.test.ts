@@ -9,16 +9,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { assert, it } from "@effect/vitest";
 import { makeTempDir } from "../../../test-support/platform.ts";
-import {
-  Array as EffectArray,
-  Cause,
-  Effect,
-  Exit,
-  Ref,
-  Schema,
-  String as EffectString,
-  Option,
-} from "effect";
+import { Array as Arr, Cause, Effect, Exit, Ref, Schema, String as Str, Option } from "effect";
 import { rejects } from "../../../test-support/assertions.ts";
 import { failingStorage } from "../../../test-support/failing-storage.ts";
 import { ProbeDoc } from "../../../test-support/probe-doc.ts";
@@ -352,8 +343,8 @@ it("a pending request past its deadline expires instead of parking", async () =>
 
   assert.strictEqual(result.isError, true);
   const text = result.output?.[0]?.text ?? "";
-  assert.ok(EffectString.includes(text, "12:c1"), text);
-  assert.ok(EffectString.includes(text, "999"), text);
+  assert.ok(Str.includes(text, "12:c1"), text);
+  assert.ok(Str.includes(text, "999"), text);
   assert.strictEqual(session.record()?.status, "expired");
   assert.strictEqual(session.record()?.reason, "deadline");
 });
@@ -433,11 +424,11 @@ it("a free-text request cannot forbid other answers", async () => {
 
 it("a field over its bound is refused", async () => {
   const cases: readonly { readonly args: unknown; readonly names: string }[] = [
-    { args: { prompt: EffectString.repeat("x", 4_097) }, names: "4096" },
+    { args: { prompt: Str.repeat("x", 4_097) }, names: "4096" },
     {
       args: {
         prompt: "Which environment?",
-        options: [{ label: EffectString.repeat("x", 129) }, { label: "production" }],
+        options: [{ label: Str.repeat("x", 129) }, { label: "production" }],
       },
       names: "128",
     },
@@ -445,7 +436,7 @@ it("a field over its bound is refused", async () => {
       args: {
         prompt: "Which environment?",
         options: [
-          { label: "staging", description: EffectString.repeat("x", 1_025) },
+          { label: "staging", description: Str.repeat("x", 1_025) },
           { label: "production" },
         ],
       },
@@ -510,14 +501,13 @@ it("the registry installs ask under the questions extension", async () => {
   });
   const bound = await Effect.runPromise(
     bindToolkit(definition, {
-      availableExtensions: EffectArray.map(snapshot.installed(), (entry) => entry.name),
-      availableTools: EffectArray.map(snapshot.tools(), (entry) => entry.tool.name),
+      availableExtensions: Arr.map(snapshot.installed(), (entry) => entry.name),
+      availableTools: Arr.map(snapshot.tools(), (entry) => entry.tool.name),
       availableSkills: [],
       extension: (name) => snapshot.extension(name),
       tool: (name) =>
-        Option.getOrUndefined(
-          EffectArray.findFirst(snapshot.tools(), (entry) => entry.tool.name === name),
-        )?.tool,
+        Option.getOrUndefined(Arr.findFirst(snapshot.tools(), (entry) => entry.tool.name === name))
+          ?.tool,
       skill: () => undefined,
       mcpServers: [],
       codemodeTools: [],
@@ -579,7 +569,7 @@ it("requestRecords filters by run and orders by request time", async () => {
 
     const found = await runIn(runtime, requestRecords("run:1"));
     assert.deepStrictEqual(
-      EffectArray.map(found, (record) => record.requestId),
+      Arr.map(found, (record) => record.requestId),
       ["12:c1", "12:c2"],
     );
   } finally {
@@ -735,7 +725,7 @@ const seedLifecycle = async (
 
 const rowKeys = async (runtime: SessionRuntime): Promise<readonly string[]> => {
   const index = await runtime.snapshot(RequestIndexDoc);
-  return EffectArray.map(index?.rows ?? [], (row) => row.key);
+  return Arr.map(index?.rows ?? [], (row) => row.key);
 };
 
 it("the sweep retires a decided request after 7 days", async () => {

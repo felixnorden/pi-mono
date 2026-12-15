@@ -1,4 +1,4 @@
-import { Array as EffectArray, Schema, Option } from "effect";
+import { Array as Arr, Schema, Option } from "effect";
 import type { GateRecord } from "../domain/orchestration/gates.ts";
 import { requestState, type RequestRecord } from "../domain/orchestration/requests.ts";
 import {
@@ -156,15 +156,12 @@ const rowOf = (input: {
 
 /** A group run is the only kind whose `children` are real child runs, not the single-run alias. */
 const isGroupRun = (run: SessionView["runs"][number]): boolean =>
-  EffectArray.some(run.children, (child) => child.runId !== run.runId);
+  Arr.some(run.children, (child) => child.runId !== run.runId);
 
 /** Gate names whose record names this child, directly or through `childRunIds`. */
 const gatesForChild = (gates: readonly GateRecord[], childRunId: string): string[] =>
-  EffectArray.map(
-    EffectArray.filter(
-      gates,
-      (gate) => gate.runId === childRunId || gate.childRunIds.includes(childRunId),
-    ),
+  Arr.map(
+    Arr.filter(gates, (gate) => gate.runId === childRunId || gate.childRunIds.includes(childRunId)),
     (gate) => gate.gate,
   );
 
@@ -174,8 +171,8 @@ const requestsForChild = (
   childRunId: string,
   now: number,
 ): string[] =>
-  EffectArray.map(
-    EffectArray.filter(
+  Arr.map(
+    Arr.filter(
       requests,
       (record) =>
         (record.runId === childRunId || record.childRunId === childRunId) &&
@@ -239,13 +236,11 @@ const rowsOf = (
 };
 
 const laneOf = (gate: GateRecord, rows: readonly InspectorRow[]): string => {
-  const direct = Option.getOrUndefined(
-    EffectArray.findFirst(rows, (row) => row.runId === gate.runId),
-  );
+  const direct = Option.getOrUndefined(Arr.findFirst(rows, (row) => row.runId === gate.runId));
   if (direct !== undefined) return direct.lane;
   for (const childRunId of gate.childRunIds) {
     const row = Option.getOrUndefined(
-      EffectArray.findFirst(rows, (candidate) => candidate.runId === childRunId),
+      Arr.findFirst(rows, (candidate) => candidate.runId === childRunId),
     );
     if (row !== undefined) return row.lane;
   }
@@ -254,7 +249,7 @@ const laneOf = (gate: GateRecord, rows: readonly InspectorRow[]): string => {
 
 /** Pending gates, oldest first: the oldest gate blocks the most. */
 const gatesOf = (view: SessionView, rows: readonly InspectorRow[], now: number): GateRow[] =>
-  EffectArray.map(
+  Arr.map(
     [...view.gates].sort((left, right) => left.requestedAt - right.requestedAt),
     (gate) => ({
       id: `gate:${gate.runId}:${gate.gate}`,
@@ -285,17 +280,16 @@ const countsOf = (
 
 /** Pending requests, oldest first: the oldest blocks the most. */
 const requestsOf = (view: SessionView, now: number): RequestRow[] =>
-  EffectArray.map(
-    EffectArray.filter(
-      [...view.requests],
-      (record) => requestState(record, now) === "pending",
-    ).sort((left, right) => left.requestedAt - right.requestedAt),
+  Arr.map(
+    Arr.filter([...view.requests], (record) => requestState(record, now) === "pending").sort(
+      (left, right) => left.requestedAt - right.requestedAt,
+    ),
     (record) => ({
       id: `request:${record.runId}:${record.requestId}`,
       runId: record.runId,
       requestId: record.requestId,
       prompt: record.prompt,
-      options: EffectArray.map(record.options, (option) => option.label),
+      options: Arr.map(record.options, (option) => option.label),
       deadline: record.deadline,
     }),
   );

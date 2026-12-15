@@ -1,6 +1,6 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { expect, it, vi } from "@effect/vitest";
-import { Array as EffectArray, String as EffectString } from "effect";
+import { Array as Arr, String as Str } from "effect";
 import { createVitest } from "vitest/node";
 import { dirEntries, join, readText, relativePath } from "../test-support/platform.ts";
 
@@ -13,7 +13,7 @@ const walkTests = async (dir: string, found: string[] = []): Promise<string[]> =
   for (const entry of await dirEntries(join(PACKAGE_ROOT, dir))) {
     const path = join(dir, entry.name);
     if (entry.directory) await walkTests(path, found);
-    else if (EffectString.endsWith(entry.name, ".test.ts")) found.push(path);
+    else if (Str.endsWith(entry.name, ".test.ts")) found.push(path);
   }
   return found;
 };
@@ -49,9 +49,7 @@ it("the package config states no shared key", async () => {
 
 it("the project collects the source tree, the scripts and the test support", async () => {
   const { specs } = await project();
-  const collected = EffectArray.map(specs, (spec) =>
-    relativePath(PACKAGE_ROOT, spec.moduleId),
-  ).sort();
+  const collected = Arr.map(specs, (spec) => relativePath(PACKAGE_ROOT, spec.moduleId)).sort();
 
   expect(collected).toEqual(
     [

@@ -1,5 +1,5 @@
 import { formatSkillsForPrompt, loadSkills, type Skill } from "@earendil-works/pi-coding-agent";
-import { Array as EffectArray, Context, Effect, Layer, Option } from "effect";
+import { Array as Arr, Context, Effect, Layer, Option } from "effect";
 
 /** Where Pi finds skills for one session. */
 export interface SkillRoots {
@@ -30,23 +30,22 @@ export class SkillsCatalogue extends Context.Service<
 >()("@ftrdotdev/pi-delegates/domain/skills/SkillsCatalogue") {
   /**
    * The catalogue value itself, for a caller in promise-land with no context:
-   * a test that asserts on the getters. Everywhere else, provide `layer`.
+   * a test that asserts on the getters. Everywhere else, provide `SkillsCatalogueLayer`.
    */
   static make(roots?: SkillRoots): SkillsCatalogue["Service"] {
     return serviceFor(roots);
   }
 
   /** One scan per build; a dropped skill keeps its diagnostic for the next reload. */
-  static layer(roots: SkillRoots): Layer.Layer<SkillsCatalogue> {
-    return Layer.sync(SkillsCatalogue, () => SkillsCatalogue.make(roots));
-  }
 }
+export const SkillsCatalogueLayer = (roots: SkillRoots): Layer.Layer<SkillsCatalogue> =>
+  Layer.sync(SkillsCatalogue, () => SkillsCatalogue.make(roots));
 
 const NONE = "(none)";
 
 const namesOf = (skills: readonly Skill[]): string =>
-  EffectArray.join(
-    EffectArray.map(skills, (skill) => skill.name),
+  Arr.join(
+    Arr.map(skills, (skill) => skill.name),
     ", ",
   ) || NONE;
 
@@ -66,7 +65,7 @@ const scan = (roots: SkillRoots | undefined): Scan => {
   });
   return {
     skills: result.skills,
-    diagnostics: EffectArray.map(result.diagnostics, (entry) => ({
+    diagnostics: Arr.map(result.diagnostics, (entry) => ({
       code: `skill.${entry.type}`,
       detail: `${entry.path ?? "skills"}: ${entry.message}`,
     })),
@@ -83,7 +82,7 @@ const serviceFor = (roots: SkillRoots | undefined): SkillsCatalogue["Service"] =
   let dropped: SkillDiagnostic[] = [];
   const all = (): readonly Skill[] => scanned.skills;
   const find = (name: string): Skill | undefined =>
-    Option.getOrUndefined(EffectArray.findFirst(scanned.skills, (skill) => skill.name === name));
+    Option.getOrUndefined(Arr.findFirst(scanned.skills, (skill) => skill.name === name));
   const resolve = (names: readonly string[]): readonly Skill[] => {
     const found: Skill[] = [];
     for (const name of names) {
@@ -93,7 +92,7 @@ const serviceFor = (roots: SkillRoots | undefined): SkillsCatalogue["Service"] =
         continue;
       }
       const detail = `Skill "${name}" is not in the catalogue. Available: ${namesOf(all())}.`;
-      if (!EffectArray.some(dropped, (entry) => entry.detail === detail)) {
+      if (!Arr.some(dropped, (entry) => entry.detail === detail)) {
         dropped.push({ code: "skill.missing", detail });
       }
     }

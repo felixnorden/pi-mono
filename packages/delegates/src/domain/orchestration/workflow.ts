@@ -12,7 +12,7 @@ import {
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
 import {
-  Array as EffectArray,
+  Array as Arr,
   Context as EffectContext,
   Effect,
   Layer,
@@ -65,6 +65,11 @@ export type LaunchOutcome =
   | { readonly kind: "settled"; readonly outcome: ChildOutcome }
   | { readonly kind: "pending"; readonly key: string; readonly until: number };
 
+const LAUNCH_OUTCOME = {
+  settled: (outcome: ChildOutcome): LaunchOutcome => ({ kind: "settled", outcome }),
+  pending: (key: string, until: number): LaunchOutcome => ({ kind: "pending", key, until }),
+};
+
 export const StatusEntry = Schema.Struct({
   run: Schema.String,
   definition: Schema.String,
@@ -91,6 +96,14 @@ export type GateOutcome =
       readonly kind: "decided";
       readonly decision: (typeof GateDecisionOut.Type)["decision"];
     };
+
+const GATE_OUTCOME = {
+  pending: (key: string, until: number): GateOutcome => ({ kind: "pending", key, until }),
+  decided: (decision: (typeof GateDecisionOut.Type)["decision"]): GateOutcome => ({
+    kind: "decided",
+    decision,
+  }),
+};
 
 const LaunchArgs = Schema.Struct({
   agent: Schema.String,
@@ -205,21 +218,20 @@ export class WorkflowService extends EffectContext.Service<
       context: Context,
     ): Effect.Effect<GateOutcome, WorkflowError | HarnessClosed | HarnessFailure>;
   }
->()("@ftrdotdev/pi-delegates/domain/orchestration/workflow/WorkflowService") {
-  static layer = Layer.effect(
-    WorkflowService,
-    Effect.gen(function* () {
-      const runtime = yield* SessionRuntimeTag;
-      // Both tags are graph nodes: the layer resolves them once and hands them to each
-      // call, so the service's own type stays its purpose and not its dependencies.
-      const harness = yield* DurableHarness;
-      const commit = yield* CommitService;
-      // A child process holds the one link to the supervisor; an in-process graph holds none.
-      const link = yield* Effect.serviceOption(ChildLink);
-      return WorkflowService.of(workflowMethods(runtime, { harness, commit, link }));
-    }),
-  );
-}
+>()("@ftrdotdev/pi-delegates/domain/orchestration/workflow/WorkflowService") {}
+export const WorkflowServiceLayer = Layer.effect(
+  WorkflowService,
+  Effect.gen(function* () {
+    const runtime = yield* SessionRuntimeTag;
+    // Both tags are graph nodes: the layer resolves them once and hands them to each
+    // call, so the service's own type stays its purpose and not its dependencies.
+    const harness = yield* DurableHarness;
+    const commit = yield* CommitService;
+    // A child process holds the one link to the supervisor; an in-process graph holds none.
+    const link = yield* Effect.serviceOption(ChildLink);
+    return WorkflowService.of(workflowMethods(runtime, { harness, commit, link }));
+  }),
+);
 
 /** The two graph services a script method reads, resolved once by the layer. */
 type WorkflowServices = {
@@ -417,10 +429,7 @@ const launchUpward = Effect.fnUntraced(function* (
   }
   // A detached launch answers the run id, the opening status and an empty answer.
   if (args.execution === "detached") {
-    return {
-      kind: "settled" as const,
-      outcome: { run: runId, answer: "", status: "queued" as const },
-    };
+    return LAUNCH_OUTCOME.settled({ run: runId, answer: "", status: "queued" });
   }
   const until = yield* step(() =>
     api.memo(`settle.deadline.${api.callId}`, api.now() + DAY_MS, context),
@@ -430,8 +439,8 @@ const launchUpward = Effect.fnUntraced(function* (
     taskId: api.taskId,
   }).pipe(Effect.orDie);
   return Option.match(settled, {
-    onNone: () => ({ kind: "pending" as const, key: settleKey(runId), until }),
-    onSome: (outcome) => ({ kind: "settled" as const, outcome: outcomeOfSettle(runId, outcome) }),
+    onNone: () => LAUNCH_OUTCOME.pending(settleKey(runId), until),
+    onSome: (outcome) => LAUNCH_OUTCOME.settled(outcomeOfSettle(runId, outcome)),
   });
 });
 
@@ -514,10 +523,8 @@ const launchChild = Effect.fnUntraced(function* (
   if (Option.isSome(link)) {
     return yield* launchUpward(runtime, args, api, context, toolkit, link.value);
   }
-  return {
-    kind: "settled" as const,
-    outcome: yield* launchLocal(runtime, args, api, context, toolkit),
-  };
+  const outcome = yield* launchLocal(runtime, args, api, context, toolkit);
+  return LAUNCH_OUTCOME.settled(outcome);
 });
 
 const laneView = Effect.fnUntraced(function* (
@@ -526,7 +533,7 @@ const laneView = Effect.fnUntraced(function* (
 ): Effect.fn.Return<LaneView, never, DurableHarness> {
   const view = yield* viewSession(runtime);
   return (
-    Option.getOrUndefined(EffectArray.findFirst(view.lanes, (lane) => lane.name === name)) ?? {
+    Option.getOrUndefined(Arr.findFirst(view.lanes, (lane) => lane.name === name)) ?? {
       name,
       running: 0,
       queued: 0,
@@ -609,8 +616,8 @@ const gateOfWorkflow = Effect.fnUntraced(function* (
       });
     }
     return existing.status === "pending"
-      ? { kind: "pending", key, until: existing.deadline }
-      : { kind: "decided", decision: decisionOf(existing) };
+      ? GATE_OUTCOME.pending(key, existing.deadline)
+      : GATE_OUTCOME.decided(decisionOf(existing));
   }
 
   const until = yield* Effect.promise(() =>
@@ -625,8 +632,8 @@ const gateOfWorkflow = Effect.fnUntraced(function* (
     (change, commitContext, options) => harness.commit(change, commitContext, options),
   );
   const record = yield* Effect.promise(() => api.snapshot(GateDoc, key, context));
-  if (record?.status === "pending") return { kind: "pending", key, until };
-  return { kind: "decided", decision: decisionOf(record) };
+  if (record?.status === "pending") return GATE_OUTCOME.pending(key, until);
+  return GATE_OUTCOME.decided(decisionOf(record));
 });
 
 const launchManyOf = Effect.fnUntraced(function* (

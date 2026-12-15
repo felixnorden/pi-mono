@@ -1,3 +1,4 @@
+/* oxlint-disable effecttsgo/prefer-effect-number -- imports no Effect module, so the Effect-native form is unavailable */
 /** The smallest usable budget: one round. */
 export const MIN_MAX_TURNS = 1;
 

@@ -1,25 +1,25 @@
 /* oxlint-disable effecttsgo/effect-fn-opportunity -- a fixture keeps its plain assertions inline */
 import { assert, it } from "@effect/vitest";
 import { Effect, Fiber, Layer, Option } from "effect";
-import { ControlPlane } from "../control/plane.ts";
-import { Broker } from "./broker.ts";
-import { ClockService } from "./clock.ts";
-import { LogSinkService, nullLogSink } from "./log.ts";
+import { ControlPlane, ControlPlaneTestLayer } from "../control/plane.ts";
+import { Broker, BrokerLayer } from "./broker.ts";
+import { ClockServiceLayer } from "./clock.ts";
+import { nullLogSink, LogSinkServiceLayer } from "./log.ts";
 import { waitForPlane } from "./plane-wait.ts";
-import { layerKit } from "../../test-support/layer-kit.ts";
+import { MergePlatformLayer } from "../../test-support/layer-kit.ts";
 
 const now = 1_000;
 
-const sinks = LogSinkService.layer(nullLogSink);
-const deps = Layer.mergeAll(
-  ControlPlane.layerTest(),
-  Broker.layer().pipe(Layer.provideMerge(sinks)),
-  ClockService.layer(() => now),
+const sinks = LogSinkServiceLayer(nullLogSink);
+const DepsLayer = Layer.mergeAll(
+  ControlPlaneTestLayer(),
+  BrokerLayer().pipe(Layer.provideMerge(sinks)),
+  ClockServiceLayer(() => now),
   sinks,
 );
-const perTest = it.layer(layerKit(deps), { buildPerTest: true });
+const PerTestLayer = it.layer(MergePlatformLayer(DepsLayer), { buildPerTest: true });
 
-perTest("waitForPlane", (it) => {
+PerTestLayer("waitForPlane", (it) => {
   it.effect("the terminal row is returned at once when the run already settled", () =>
     Effect.gen(function* () {
       const plane = yield* ControlPlane;

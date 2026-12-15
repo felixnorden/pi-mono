@@ -1,11 +1,15 @@
 /* oxlint-disable effecttsgo/yield-in-call-argument -- a fixture asserts the yielded value in the same line it reads */
 import { assert, it } from "@effect/vitest";
 import { Effect, Layer, Result } from "effect";
-import { ControlPlane } from "../../control/plane.ts";
+import { ControlPlane, ControlPlaneTestLayer } from "../../control/plane.ts";
 import type { RunLifecycle, RunRow } from "../../control/schema.ts";
-import { AdmissionService, type AdmissionCaps } from "../../runtime/admission-service.ts";
-import { ClockService } from "../../runtime/clock.ts";
-import { layerKit } from "../../../test-support/layer-kit.ts";
+import {
+  AdmissionService,
+  type AdmissionCaps,
+  AdmissionServiceLayer,
+} from "../../runtime/admission-service.ts";
+import { ClockServiceLayer } from "../../runtime/clock.ts";
+import { MergePlatformLayer } from "../../../test-support/layer-kit.ts";
 
 /** The re-check moment the refusal names: the clock plus the poll interval. */
 const NOW = 5_000;
@@ -26,18 +30,18 @@ const caps = { laneCap: 3, sessionCeiling: 9, pollMs: POLL_MS };
 
 const setCaps = (next: Partial<AdmissionCaps>) => Object.assign(caps, next);
 
-const app = AdmissionService.layer(caps).pipe(
+const app = AdmissionServiceLayer(caps).pipe(
   Layer.provideMerge(
     Layer.mergeAll(
-      ControlPlane.layerTest(),
-      ClockService.layer(() => NOW),
+      ControlPlaneTestLayer(),
+      ClockServiceLayer(() => NOW),
     ),
   ),
 );
 
-const perTest = it.layer(layerKit(app), { buildPerTest: true });
+const PerTestLayer = it.layer(MergePlatformLayer(app), { buildPerTest: true });
 
-perTest("counts", (it) => {
+PerTestLayer("counts", (it) => {
   it.effect("non-terminal run rows are counted when the store holds no task records", () =>
     Effect.gen(function* () {
       setCaps({ laneCap: 3, sessionCeiling: 9 });

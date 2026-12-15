@@ -1,8 +1,8 @@
 import { assert, it } from "@effect/vitest";
-import { Context, Effect, Layer, PlatformError, Scope, String as EffectString } from "effect";
+import { Context, Effect, Layer, PlatformError, Scope, String as Str } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import { layerKit } from "./layer-kit.ts";
+import { MergePlatformLayer } from "./layer-kit.ts";
 
 /** One service per construction, so a test can read which build it got. */
 class Built extends Context.Service<Built, { readonly rows: string[] }>()(
@@ -11,7 +11,7 @@ class Built extends Context.Service<Built, { readonly rows: string[] }>()(
 
 const counter = { builds: 0 };
 
-const counting: Layer.Layer<Built> = Layer.effect(
+const CountingLayer: Layer.Layer<Built> = Layer.effect(
   Built,
   Effect.sync(() => {
     counter.builds += 1;
@@ -19,7 +19,7 @@ const counting: Layer.Layer<Built> = Layer.effect(
   }),
 );
 
-/** One scenario the suite runs more than once against the same build. */
+/** One scenario the SuiteLayer runs more than once against the same build. */
 const scenario = (
   label: string,
 ): Effect.Effect<
@@ -32,33 +32,36 @@ const scenario = (
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const directory = yield* fs.makeTempDirectoryScoped({ prefix: "delegates-kit-" });
-    assert.strictEqual(EffectString.endsWith(path.join(directory, "a.txt"), "a.txt"), true);
+    assert.strictEqual(Str.endsWith(path.join(directory, "a.txt"), "a.txt"), true);
     store.rows.push(label);
   });
 
-const hoisted = it.layer(layerKit(counting));
+const HoistedLayer = it.layer(MergePlatformLayer(CountingLayer));
 
-hoisted("the kit builds one layer per suite when the layer factory is hoisted", (it) => {
-  it.effect("two scenarios share one construction and one store", () =>
-    Effect.gen(function* () {
-      // Relative counts, so a shuffled suite order cannot change the result.
-      const built = counter.builds;
-      yield* scenario("first");
-      yield* scenario("second");
-      assert.strictEqual(counter.builds, built, "one build serves the whole suite");
-      assert.deepStrictEqual((yield* Built).rows, ["first", "second"]);
-    }),
-  );
-});
+HoistedLayer(
+  "the kit builds one layer per SuiteLayer when the layer factory is HoistedLayer",
+  (it) => {
+    it.effect("two scenarios share one construction and one store", () =>
+      Effect.gen(function* () {
+        // Relative counts, so a shuffled SuiteLayer order cannot change the result.
+        const built = counter.builds;
+        yield* scenario("first");
+        yield* scenario("second");
+        assert.strictEqual(counter.builds, built, "one build serves the whole SuiteLayer");
+        assert.deepStrictEqual((yield* Built).rows, ["first", "second"]);
+      }),
+    );
+  },
+);
 
-const perTest = it.layer(layerKit(counting), { buildPerTest: true });
+const PerTestLayer = it.layer(MergePlatformLayer(CountingLayer), { buildPerTest: true });
 
-perTest(
+PerTestLayer(
   "a file that needs a fresh store gets one layer per test when buildPerTest is set",
   (it) => {
     it.effect("the build is a new instance with an empty store", () =>
       Effect.gen(function* () {
-        // Relative counts, so a shuffled suite order cannot change the result.
+        // Relative counts, so a shuffled SuiteLayer order cannot change the result.
         const built = counter.builds;
         assert.deepStrictEqual((yield* Built).rows, [], "the store did not carry a row over");
         yield* scenario("third");

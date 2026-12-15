@@ -3,7 +3,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { createRegistry, Harness, MemoryStorage } from "@earendil-works/pi-durable";
 import { assert, it } from "@effect/vitest";
-import { Array as EffectArray, Schema, String as EffectString, Option } from "effect";
+import { Array as Arr, Schema, String as Str, Option } from "effect";
 import {
   stubHostSource,
   stubModel,
@@ -21,10 +21,10 @@ const answerText = async (harness: Harness, conversationId: number): Promise<str
   assert.ok(conversation);
   const view = await conversation.context(BACKGROUND_CONTEXT);
   const last = Option.getOrUndefined(
-    EffectArray.findFirst([...view.messages].reverse(), (message) => message.role === "assistant"),
+    Arr.findFirst([...view.messages].reverse(), (message) => message.role === "assistant"),
   ) as AssistantMessage | undefined;
-  return EffectArray.join(
-    EffectArray.map(last?.content ?? [], (part) => (part.type === "text" ? part.text : "")),
+  return Arr.join(
+    Arr.map(last?.content ?? [], (part) => (part.type === "text" ? part.text : "")),
     "",
   );
 };
@@ -85,12 +85,12 @@ it("each unsupported capability names itself", async () => {
     }
     assert.ok(Schema.is(UnsupportedModelCapability)(caught), capability);
     assert.strictEqual(caught.capability, capability);
-    assert.ok(EffectString.includes(caught.message, capability), caught.message);
+    assert.ok(Str.includes(caught.message, capability), caught.message);
     const namesProvider =
       capability === "providerSignOut" ||
       capability === "deferredFetch" ||
       capability === "deferredCancel";
-    if (namesProvider) assert.ok(EffectString.includes(caught.message, "stub"), caught.message);
+    if (namesProvider) assert.ok(Str.includes(caught.message, "stub"), caught.message);
   }
   assert.deepStrictEqual(host.calls, []);
 });

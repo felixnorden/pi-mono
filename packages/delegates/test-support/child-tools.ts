@@ -1,7 +1,7 @@
 /* oxlint-disable effecttsgo/async-function -- the tool call is a promise-shaped host API, and the helpers keep it as one */
 import type { ToolExecutionApi, ToolExecutionResult, ToolPark } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import { Array as EffectArray, Option } from "effect";
+import { Array as Arr, Option } from "effect";
 import { GATE_GUARD_EXTENSION } from "../src/domain/names.ts";
 import type { SessionRuntime } from "../src/runtime/session.ts";
 
@@ -16,7 +16,7 @@ import type { SessionRuntime } from "../src/runtime/session.ts";
 /** The one wrapper the delegated tools pass through, found by tool name. */
 export const guardedToolOf = (runtime: SessionRuntime, name: string) => {
   const extension = runtime.registry.snapshot().extension(GATE_GUARD_EXTENSION);
-  const tool = EffectArray.findFirst(extension?.tools ?? [], (entry) => entry.name === name);
+  const tool = Arr.findFirst(extension?.tools ?? [], (entry) => entry.name === name);
   if (Option.isNone(tool)) throw new Error(`the child's registry carries no guarded ${name}`);
   return tool.value;
 };
@@ -31,7 +31,7 @@ export const callingApi = (cwd: string): ToolExecutionApi => {
       streamed.push(text);
     },
     // The harness keeps a retained window; a fixture keeps everything it streamed.
-    retainedOutput: () => ({ text: EffectArray.join(streamed, ""), truncated: false }),
+    retainedOutput: () => ({ text: Arr.join(streamed, ""), truncated: false }),
     diagnostic: () => {},
     snapshot: async () => ({ runId: "run-1", approval: { gates: [] } }),
   } as unknown as ToolExecutionApi;
@@ -43,8 +43,8 @@ export const resultText = (result: ToolExecutionResult | ToolPark): string => {
     .structuredOutput;
   if (typeof structured?.output === "string") return structured.output;
   return "output" in result && result.output !== undefined
-    ? EffectArray.join(
-        EffectArray.map(result.output, (part: { readonly type: string; readonly text?: string }) =>
+    ? Arr.join(
+        Arr.map(result.output, (part: { readonly type: string; readonly text?: string }) =>
           part.type === "text" ? (part.text ?? "") : "",
         ),
         "",

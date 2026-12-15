@@ -1,6 +1,6 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { assert, it } from "@effect/vitest";
-import { Array as EffectArray, Option, Result, String as EffectString } from "effect";
+import { Array as Arr, Option, Result, String as Str } from "effect";
 import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { join, makeTempDir, writeText } from "../../test-support/platform.ts";
 import { defineAgent } from "../domain/definitions.ts";
@@ -66,17 +66,14 @@ it("an unusable caps value falls back with one diagnostic", () => {
   );
   assert.strictEqual(config.maxTurnsCeiling, DEFAULTS.maxTurnsCeiling);
   assert.strictEqual(config.maxTurns, DEFAULTS.maxTurns);
-  const invalid = EffectArray.filter(
-    config.diagnostics,
-    (entry) => entry.code === "config.invalid_value",
-  );
+  const invalid = Arr.filter(config.diagnostics, (entry) => entry.code === "config.invalid_value");
   assert.strictEqual(invalid.length, 2);
-  const details = EffectArray.join(
-    EffectArray.map(invalid, (entry) => entry.detail),
+  const details = Arr.join(
+    Arr.map(invalid, (entry) => entry.detail),
     "\n",
   );
-  assert.ok(EffectString.includes(details, "caps.maxTurns"), details);
-  assert.ok(EffectString.includes(details, "defaults.maxTurns"), details);
+  assert.ok(Str.includes(details, "caps.maxTurns"), details);
+  assert.ok(Str.includes(details, "defaults.maxTurns"), details);
 });
 
 it("the heartbeat interval comes from config when config names a value", () => {
@@ -87,12 +84,12 @@ it("the heartbeat interval comes from config when config names a value", () => {
     jsonText({ process: { heartbeatMs: "fast" } }),
   );
   assert.strictEqual(malformed.process.heartbeatMs, DEFAULTS.process.heartbeatMs);
-  const invalid = EffectArray.filter(
+  const invalid = Arr.filter(
     malformed.diagnostics,
     (entry) => entry.code === "config.invalid_value",
   );
   assert.strictEqual(invalid.length, 1);
-  assert.ok(EffectString.includes(invalid[0]?.detail ?? "", "process.heartbeatMs"));
+  assert.ok(Str.includes(invalid[0]?.detail ?? "", "process.heartbeatMs"));
 });
 
 it("the idle window comes from config when config names a value", () => {
@@ -101,12 +98,12 @@ it("the idle window comes from config when config names a value", () => {
 
   const malformed = readDelegatesConfig("/agent", () => jsonText({ process: { idleMs: 0 } }));
   assert.strictEqual(malformed.process.idleMs, DEFAULTS.process.idleMs);
-  const invalid = EffectArray.filter(
+  const invalid = Arr.filter(
     malformed.diagnostics,
     (entry) => entry.code === "config.invalid_value",
   );
   assert.strictEqual(invalid.length, 1);
-  assert.ok(EffectString.includes(invalid[0]?.detail ?? "", "process.idleMs"));
+  assert.ok(Str.includes(invalid[0]?.detail ?? "", "process.idleMs"));
 });
 
 it("the child runtime names the host's executable unless config says otherwise", () => {
@@ -126,14 +123,14 @@ it("the child runtime names the host's executable unless config says otherwise",
     jsonText({ process: { childRuntime: "deno" } }),
   );
   assert.strictEqual(malformed.process.childRuntime, DEFAULTS.process.childRuntime);
-  const invalid = EffectArray.filter(
+  const invalid = Arr.filter(
     malformed.diagnostics,
     (entry) => entry.code === "config.invalid_value",
   );
   assert.strictEqual(invalid.length, 1);
   const detail = invalid[0]?.detail ?? "";
-  assert.ok(EffectString.includes(detail, "process.childRuntime"), "the diagnostic names the knob");
-  assert.ok(EffectString.includes(detail, '"inherit", "node", "bun"'), "it lists every value");
+  assert.ok(Str.includes(detail, "process.childRuntime"), "the diagnostic names the knob");
+  assert.ok(Str.includes(detail, '"inherit", "node", "bun"'), "it lists every value");
 });
 
 it("the retention window comes from config when config names a value", () => {
@@ -144,12 +141,12 @@ it("the retention window comes from config when config names a value", () => {
     jsonText({ retention: { windowMs: "a week" } }),
   );
   assert.strictEqual(malformed.retention.windowMs, DEFAULTS.retention.windowMs);
-  const invalid = EffectArray.filter(
+  const invalid = Arr.filter(
     malformed.diagnostics,
     (entry) => entry.code === "config.invalid_value",
   );
   assert.strictEqual(invalid.length, 1);
-  assert.ok(EffectString.includes(invalid[0]?.detail ?? "", "retention.windowMs"));
+  assert.ok(Str.includes(invalid[0]?.detail ?? "", "retention.windowMs"));
 });
 
 it("the policy's defaults are the shipped deny list and env inherit", () => {
@@ -203,14 +200,14 @@ it("every documented env value parses and an unknown one is a named diagnostic",
 
   const malformed = readDelegatesConfig("/agent", () => jsonText({ policy: { env: "deny-all" } }));
   assert.strictEqual(malformed.policy.env, DEFAULTS.policy.env);
-  const invalid = EffectArray.filter(
+  const invalid = Arr.filter(
     malformed.diagnostics,
     (entry) => entry.code === "config.invalid_value",
   );
   assert.strictEqual(invalid.length, 1);
   const detail = invalid[0]?.detail ?? "";
-  assert.ok(EffectString.includes(detail, "policy.env"), "the diagnostic names the knob");
-  assert.ok(EffectString.includes(detail, '"inherit", "allowlist"'), "it lists every value");
+  assert.ok(Str.includes(detail, "policy.env"), "the diagnostic names the knob");
+  assert.ok(Str.includes(detail, '"inherit", "allowlist"'), "it lists every value");
 });
 
 it("a malformed path entry fails with its own index named", () => {
@@ -221,13 +218,13 @@ it("a malformed path entry fails with its own index named", () => {
     const config = readDelegatesConfig("/agent", () =>
       jsonText({ policy: { paths: { deny: [root] } } }),
     );
-    const invalid = EffectArray.filter(
+    const invalid = Arr.filter(
       config.diagnostics,
       (diagnostic) => diagnostic.code === "config.invalid_value",
     );
     assert.strictEqual(invalid.length, 1, `${root} is refused`);
     assert.ok(
-      EffectString.includes(invalid[0]?.detail ?? "", "policy.paths.deny[0]"),
+      Str.includes(invalid[0]?.detail ?? "", "policy.paths.deny[0]"),
       `${root} names its index`,
     );
     // The shipped list is untouched: a bad entry never narrows it.
@@ -239,14 +236,11 @@ it("an unresolvable token in a root names its own index", () => {
   const config = readDelegatesConfig("/agent", () =>
     jsonText({ policy: { paths: { allow: ["<$HOME>/.ssh/**"] } } }),
   );
-  const invalid = EffectArray.filter(
-    config.diagnostics,
-    (entry) => entry.code === "config.invalid_value",
-  );
+  const invalid = Arr.filter(config.diagnostics, (entry) => entry.code === "config.invalid_value");
   assert.strictEqual(invalid.length, 1);
   const detail = invalid[0]?.detail ?? "";
-  assert.ok(EffectString.includes(detail, "policy.paths.allow[0]"), detail);
-  assert.ok(EffectString.includes(detail, "<$HOME>"), detail);
+  assert.ok(Str.includes(detail, "policy.paths.allow[0]"), detail);
+  assert.ok(Str.includes(detail, "<$HOME>"), detail);
   assert.deepStrictEqual(config.policy.paths.allow, DEFAULTS.policy.paths.allow);
 });
 
@@ -255,13 +249,13 @@ it("a root refuses a second token and Windows traversal or trailing separators",
     const config = readDelegatesConfig("/agent", () =>
       jsonText({ policy: { paths: { deny: [root] } } }),
     );
-    const invalid = EffectArray.filter(
+    const invalid = Arr.filter(
       config.diagnostics,
       (diagnostic) => diagnostic.code === "config.invalid_value",
     );
     assert.strictEqual(invalid.length, 1, `${root} is refused`);
     assert.ok(
-      EffectString.includes(invalid[0]?.detail ?? "", "policy.paths.deny[0]"),
+      Str.includes(invalid[0]?.detail ?? "", "policy.paths.deny[0]"),
       `${root} names its index`,
     );
     assert.deepStrictEqual(config.policy.paths.deny, DEFAULTS.policy.paths.deny);
@@ -284,14 +278,11 @@ it("a root that is not absolute is refused by name, with the working form shown"
   const config = readDelegatesConfig("/agent", () =>
     jsonText({ policy: { paths: { deny: ["**/.env"] } } }),
   );
-  const invalid = EffectArray.filter(
-    config.diagnostics,
-    (entry) => entry.code === "config.invalid_value",
-  );
+  const invalid = Arr.filter(config.diagnostics, (entry) => entry.code === "config.invalid_value");
   assert.strictEqual(invalid.length, 1);
   const detail = invalid[0]?.detail ?? "";
-  assert.ok(EffectString.includes(detail, "policy.paths.deny[0]"), detail);
-  assert.ok(EffectString.includes(detail, "/**/.env"), detail);
+  assert.ok(Str.includes(detail, "policy.paths.deny[0]"), detail);
+  assert.ok(Str.includes(detail, "/**/.env"), detail);
 });
 
 it("a drive-relative root is shown its drive form, never a / prefix", () => {
@@ -300,15 +291,12 @@ it("a drive-relative root is shown its drive form, never a / prefix", () => {
   const config = readDelegatesConfig("/agent", () =>
     jsonText({ policy: { paths: { deny: ["C:rel/x"] } } }),
   );
-  const invalid = EffectArray.filter(
-    config.diagnostics,
-    (entry) => entry.code === "config.invalid_value",
-  );
+  const invalid = Arr.filter(config.diagnostics, (entry) => entry.code === "config.invalid_value");
   assert.strictEqual(invalid.length, 1);
   const detail = invalid[0]?.detail ?? "";
-  assert.ok(EffectString.includes(detail, "policy.paths.deny[0]"), detail);
-  assert.ok(EffectString.includes(detail, `"C:/rel/x"`), detail);
-  assert.ok(!EffectString.includes(detail, `"/C:rel/x"`), detail);
+  assert.ok(Str.includes(detail, "policy.paths.deny[0]"), detail);
+  assert.ok(Str.includes(detail, `"C:/rel/x"`), detail);
+  assert.ok(!Str.includes(detail, `"/C:rel/x"`), detail);
 });
 
 it("a definition's policy parses through the same roots, and an inline one is refused by name", () => {
@@ -340,7 +328,7 @@ it("a definition's policy parses through the same roots, and an inline one is re
     },
   });
   assert.ok(Result.isFailure(inline));
-  assert.ok(EffectString.includes(inline.failure.message, "policy"), inline.failure.message);
+  assert.ok(Str.includes(inline.failure.message, "policy"), inline.failure.message);
 });
 
 it("a root whose token or ~ does not end at a separator is refused", () => {
@@ -357,22 +345,17 @@ it("a root whose token or ~ does not end at a separator is refused", () => {
       }),
     );
     const detail = Option.match(
-      EffectArray.findFirst(config.diagnostics, (diagnostic) =>
-        EffectString.includes(diagnostic.detail, entry),
-      ),
+      Arr.findFirst(config.diagnostics, (diagnostic) => Str.includes(diagnostic.detail, entry)),
       { onNone: () => "", onSome: (diagnostic) => diagnostic.detail },
     );
-    assert.ok(EffectString.includes(detail, index), `no ${index} diagnostic: ${detail}`);
+    assert.ok(Str.includes(detail, index), `no ${index} diagnostic: ${detail}`);
     // A `/` rewrite is offered only where it names a path someone could mean:
     // `/~home/.ssh/**` parses and then denies nothing (D35).
-    assert.ok(
-      !EffectString.includes(detail, `"/${entry}"`),
-      `a dead "/" form for ${entry}: ${detail}`,
-    );
-    if (EffectString.startsWith(entry, "~")) {
-      assert.ok(EffectString.includes(detail, `"~/${EffectString.slice(entry, 1)}"`), detail);
+    assert.ok(!Str.includes(detail, `"/${entry}"`), `a dead "/" form for ${entry}: ${detail}`);
+    if (Str.startsWith(entry, "~")) {
+      assert.ok(Str.includes(detail, `"~/${Str.slice(entry, 1)}"`), detail);
     } else {
-      assert.ok(EffectString.includes(detail, `${PATH_ROOT}/`), detail);
+      assert.ok(Str.includes(detail, `${PATH_ROOT}/`), detail);
     }
   }
 });
@@ -385,7 +368,7 @@ it("a malformed policy or paths group refuses with a policy diagnostic", () => {
     ["string paths", { policy: { paths: "~/.ssh/**" } }],
   ] as const) {
     const read = readDelegatesConfig("/agent", () => jsonText(config));
-    const invalid = EffectArray.filter(
+    const invalid = Arr.filter(
       read.diagnostics,
       (diagnostic) => diagnostic.code === "config.invalid_value",
     );
@@ -399,19 +382,10 @@ it("a path list that is not an array keeps the shipped list and names itself", (
   const config = readDelegatesConfig("/agent", () =>
     jsonText({ policy: { paths: { deny: "x", allow: [42] } } }),
   );
-  const invalid = EffectArray.filter(
-    config.diagnostics,
-    (entry) => entry.code === "config.invalid_value",
-  );
+  const invalid = Arr.filter(config.diagnostics, (entry) => entry.code === "config.invalid_value");
   assert.strictEqual(invalid.length, 2);
-  assert.ok(
-    EffectString.includes(invalid[0]?.detail ?? "", "policy.paths.deny"),
-    invalid[0]?.detail,
-  );
-  assert.ok(
-    EffectString.includes(invalid[1]?.detail ?? "", "policy.paths.allow[0]"),
-    invalid[1]?.detail,
-  );
+  assert.ok(Str.includes(invalid[0]?.detail ?? "", "policy.paths.deny"), invalid[0]?.detail);
+  assert.ok(Str.includes(invalid[1]?.detail ?? "", "policy.paths.allow[0]"), invalid[1]?.detail);
   // Neither entry can narrow or widen: the shipped lists stay whole (D13, D14).
   assert.deepStrictEqual(config.policy.paths.deny, DEFAULTS.policy.paths.deny);
   assert.deepStrictEqual(config.policy.paths.allow, DEFAULTS.policy.paths.allow);

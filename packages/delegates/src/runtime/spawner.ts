@@ -192,75 +192,75 @@ export class Spawner extends Context.Service<
       envMode?: PolicyEnvMode,
     ) => Effect.Effect<SpawnedChild, SpawnFailed, import("effect/Scope").Scope>;
   }
->()("@ftrdotdev/pi-delegates/runtime/spawner") {
-  /**
-   * The production binding: the Effect-native spawner, provided by the platform package.
-   * `childRuntime` picks the executable the child starts under; `envMode` is the default
-   * environment mode for a spawn that names none, while a run spawn passes its recorded
-   * policy's mode so a restart cannot change a parked run's environment.
-   */
-  static readonly layer = (
-    childRuntime: ChildRuntime = "inherit",
-    envMode: PolicyEnvMode = "inherit",
-  ): Layer.Layer<Spawner, never, FileSystem.FileSystem | Path.Path> =>
-    Layer.effect(
-      Spawner,
-      Effect.map(ChildProcessSpawner.ChildProcessSpawner, (spawner) =>
-        Spawner.of(make(spawner, childRuntime, envMode)),
-      ),
-    ).pipe(Layer.provide(NodeChildProcessSpawner.layer));
+>()("@ftrdotdev/pi-delegates/runtime/spawner") {}
+/**
+ * The production binding: the Effect-native spawner, provided by the platform package.
+ * `childRuntime` picks the executable the child starts under; `envMode` is the default
+ * environment mode for a spawn that names none, while a run spawn passes its recorded
+ * policy's mode so a restart cannot change a parked run's environment.
+ */
+export const SpawnerLayer = (
+  childRuntime: ChildRuntime = "inherit",
+  envMode: PolicyEnvMode = "inherit",
+): Layer.Layer<Spawner, never, FileSystem.FileSystem | Path.Path> =>
+  Layer.effect(
+    Spawner,
+    ChildProcessSpawner.ChildProcessSpawner.pipe(
+      Effect.map((spawner) => Spawner.of(make(spawner, childRuntime, envMode))),
+    ),
+  ).pipe(Layer.provide(NodeChildProcessSpawner.layer));
 
-  /** A fake that answers from an in-memory registry, because the table above it is the subject. */
-  static layerTest(registry: FakeSpawnRegistry = fakeSpawnRegistry()): Layer.Layer<Spawner> {
-    return Layer.succeed(
-      Spawner,
-      Spawner.of({
-        spawn: Effect.fn("Spawner.spawnTest")(function* (invocation: SpawnInvocation) {
-          // A test may hold the spawn open or observe that it started, so a table
-          // whose subject is concurrency does not have to sleep to find the moment.
-          if (registry.started !== undefined) yield* Deferred.succeed(registry.started, undefined);
-          if (registry.gate !== undefined) yield* Deferred.await(registry.gate);
-          if (registry.handles.has(invocation.runId)) {
-            return yield* SpawnFailed.make({
-              runId: invocation.runId,
-              cause: new Error(`a child already runs for ${invocation.runId}`),
-            });
-          }
-          registry.invocations.push(invocation);
-          const exited = yield* Deferred.make<ExitCode>();
-          const handle: SpawnedChild = {
-            pid: 1_000 + registry.invocations.length,
-            command: registry.command ?? "node",
-            exited,
-            // A killed process is gone at once, so a test that kills a handle needs no
-            // second scheduler turn before the run may spawn again.
-            kill: Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0)).pipe(
-              Effect.andThen(
-                Effect.sync(() => {
-                  registry.handles.delete(invocation.runId);
-                }),
-              ),
-              Effect.orDie,
-            ),
-            isRunning: Deferred.isDone(exited).pipe(Effect.map((done) => !done)),
-          };
-          registry.handles.set(invocation.runId, handle);
-          // The fake forgets a finished process, as the real one's pid stops existing.
-          yield* Deferred.await(exited).pipe(
-            Effect.flatMap(() =>
+/** A fake that answers from an in-memory registry, because the table above it is the subject. */
+export const SpawnerTestLayer = (
+  registry: FakeSpawnRegistry = fakeSpawnRegistry(),
+): Layer.Layer<Spawner> =>
+  Layer.succeed(
+    Spawner,
+    Spawner.of({
+      spawn: Effect.fn("Spawner.spawnTest")(function* (invocation: SpawnInvocation) {
+        // A test may hold the spawn open or observe that it started, so a table
+        // whose subject is concurrency does not have to sleep to find the moment.
+        if (registry.started !== undefined) yield* Deferred.succeed(registry.started, undefined);
+        if (registry.gate !== undefined) yield* Deferred.await(registry.gate);
+        if (registry.handles.has(invocation.runId)) {
+          return yield* SpawnFailed.make({
+            runId: invocation.runId,
+            cause: new Error(`a child already runs for ${invocation.runId}`),
+          });
+        }
+        registry.invocations.push(invocation);
+        const exited = yield* Deferred.make<ExitCode>();
+        const handle: SpawnedChild = {
+          pid: 1_000 + registry.invocations.length,
+          command: registry.command ?? "node",
+          exited,
+          // A killed process is gone at once, so a test that kills a handle needs no
+          // second scheduler turn before the run may spawn again.
+          kill: Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0)).pipe(
+            Effect.andThen(
               Effect.sync(() => {
                 registry.handles.delete(invocation.runId);
               }),
             ),
-            Effect.ignore,
-            Effect.forkScoped,
-          );
-          return handle;
-        }),
+            Effect.orDie,
+          ),
+          isRunning: Deferred.isDone(exited).pipe(Effect.map((done) => !done)),
+        };
+        registry.handles.set(invocation.runId, handle);
+        // The fake forgets a finished process, as the real one's pid stops existing.
+        yield* Deferred.await(exited).pipe(
+          Effect.flatMap(() =>
+            Effect.sync(() => {
+              registry.handles.delete(invocation.runId);
+            }),
+          ),
+          Effect.ignore,
+          Effect.forkScoped,
+        );
+        return handle;
       }),
-    );
-  }
-}
+    }),
+  );
 
 /** One fake spawn table. */
 export interface FakeSpawnRegistry {

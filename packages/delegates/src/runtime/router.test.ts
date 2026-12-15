@@ -4,7 +4,7 @@ import { createRegistry, defineExtension } from "@earendil-works/pi-durable";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { GATE_GUARD_EXTENSION } from "../domain/names.ts";
 import {
-  Array as EffectArray,
+  Array as Arr,
   Effect,
   Layer,
   Option,
@@ -12,24 +12,28 @@ import {
   Result,
   Schema,
   Stream,
-  String as EffectString,
+  String as Str,
 } from "effect";
-import { ControlPlane } from "../control/plane.ts";
+import { ControlPlane, ControlPlaneTestLayer } from "../control/plane.ts";
 import { createCatalogue, defineAgent } from "../domain/definitions.ts";
 import { SkillsCatalogue } from "../domain/skills.ts";
-import { AdmissionService, AdmissionRefused, type AdmissionRoom } from "./admission-service.ts";
-import { childrenRecorder, Children } from "./children.ts";
-import { ClockService } from "./clock.ts";
-import { LogSinkService, type LogFields, type LogSink } from "./log.ts";
-import { ControlOutbox, type ControlDraft } from "./outbox.ts";
-import { ReadOnlyReader } from "./reader.ts";
-import { RunRouter } from "./router.ts";
-import { LaunchCatalog } from "./session-server.ts";
+import {
+  AdmissionRefused,
+  type AdmissionRoom,
+  AdmissionServiceTestLayer,
+} from "./admission-service.ts";
+import { childrenRecorder, ChildrenTestLayer } from "./children.ts";
+import { ClockServiceLayer } from "./clock.ts";
+import { type LogFields, type LogSink, LogSinkServiceLayer } from "./log.ts";
+import { type ControlDraft, ControlOutboxTestLayer } from "./outbox.ts";
+import { ReadOnlyReaderLayer } from "./reader.ts";
+import { RunRouter, RunRouterLayer } from "./router.ts";
+import { LaunchCatalog, LaunchCatalogLayer } from "./session-server.ts";
 import type { HostDefaults } from "../domain/orchestration/launch.ts";
 import { MAX_SCRIPT_BYTES, type LaunchRequest } from "../domain/orchestration/launch.ts";
 import type { ProviderConfiguration, ResolvedPolicy } from "../transport/contract.ts";
 import { DEFAULTS, type ConfigDiagnostic } from "./config.ts";
-import { layerKit, platformLayer } from "../../test-support/layer-kit.ts";
+import { MergePlatformLayer, PlatformServicesLayer } from "../../test-support/layer-kit.ts";
 import { EMPTY_POLICY } from "../../test-support/policy-fixture.ts";
 import { join, makeTempDir } from "../../test-support/platform.ts";
 import { createRunStore } from "../../test-support/run-store.ts";
@@ -90,7 +94,7 @@ const outbox = { drafts: [] as ControlDraft[] };
 let admissionAnswer: (lane: string) => Result.Result<AdmissionRoom, AdmissionRefused> = () =>
   Result.succeed({ laneLive: 0, sessionLive: 0 });
 
-const router = RunRouter.layer({
+const router = RunRouterLayer({
   identity,
   host: () => host,
   catalogue,
@@ -111,11 +115,11 @@ const router = RunRouter.layer({
   providerFor: () => Effect.succeed(provider),
 });
 
-const base = Layer.mergeAll(
-  ControlPlane.layerTest(),
-  ReadOnlyReader.layer,
-  Children.layerTest(children),
-  ControlOutbox.layerTest({
+const BaseLayer = Layer.mergeAll(
+  ControlPlaneTestLayer(),
+  ReadOnlyReaderLayer,
+  ChildrenTestLayer(children),
+  ControlOutboxTestLayer({
     enqueue: (draft) => {
       outbox.drafts.push(draft);
       return Effect.succeed(Result.succeed(outbox.drafts.length));
@@ -125,14 +129,16 @@ const base = Layer.mergeAll(
     await: (id) => Effect.succeed(Result.succeed({ id, requestId: "request-1" })),
     pending: Effect.succeed([]),
   }),
-  AdmissionService.layerTest((lane) => admissionAnswer(lane)),
-  LaunchCatalog.layer,
-  ClockService.layer(() => 1_000),
-  LogSinkService.layer(log),
+  AdmissionServiceTestLayer((lane) => admissionAnswer(lane)),
+  LaunchCatalogLayer,
+  ClockServiceLayer(() => 1_000),
+  LogSinkServiceLayer(log),
 );
 
-const perTest = it.layer(
-  layerKit(router.pipe(Layer.provideMerge(Layer.mergeAll(base, platformLayer)))),
+const PerTestLayer = it.layer(
+  MergePlatformLayer(
+    router.pipe(Layer.provideMerge(Layer.mergeAll(BaseLayer, PlatformServicesLayer))),
+  ),
   { buildPerTest: true },
 );
 
@@ -190,7 +196,7 @@ const seededRows = [
 ];
 
 /** One open over a plane that already holds non-terminal rows: the rows precede the build. */
-const openedOverRows = Layer.unwrap(
+const OpenedOverRowsLayer = Layer.unwrap(
   Effect.gen(function* () {
     const plane = yield* ControlPlane;
     for (const row of seededRows) {
@@ -213,12 +219,14 @@ const openedOverRows = Layer.unwrap(
   }),
 );
 
-const openPerTest = it.layer(
-  layerKit(openedOverRows.pipe(Layer.provideMerge(Layer.mergeAll(base, platformLayer)))),
+const OpenPerTestLayer = it.layer(
+  MergePlatformLayer(
+    OpenedOverRowsLayer.pipe(Layer.provideMerge(Layer.mergeAll(BaseLayer, PlatformServicesLayer))),
+  ),
   { buildPerTest: true },
 );
 
-perTest("claim", (it) => {
+PerTestLayer("claim", (it) => {
   it.effect("one claim row and one run-to-store record are written when every check passes", () =>
     Effect.gen(function* () {
       reset();
@@ -294,7 +302,7 @@ perTest("claim", (it) => {
         {
           kind: "single",
           agent: "script-runner",
-          task: EffectString.repeat("a", MAX_SCRIPT_BYTES + 1),
+          task: Str.repeat("a", MAX_SCRIPT_BYTES + 1),
         },
         host,
         { mode: "workflow", execution: "workflow", lane: "workflow" },
@@ -319,8 +327,8 @@ perTest("claim", (it) => {
       const stored = yield* plane.readPlan(claimed.success.runId);
       assert.ok(Option.isSome(stored));
       // Only the LaunchPlan crosses into the row; the credential stays in memory.
-      assert.ok(!EffectString.includes(stored.value, "apiKey"), stored.value);
-      assert.ok(EffectString.includes(stored.value, "inspect the files"), stored.value);
+      assert.ok(!Str.includes(stored.value, "apiKey"), stored.value);
+      assert.ok(Str.includes(stored.value, "inspect the files"), stored.value);
     }),
   );
 
@@ -390,7 +398,7 @@ perTest("claim", (it) => {
   );
 });
 
-perTest("rehydrate", (it) => {
+PerTestLayer("rehydrate", (it) => {
   it.effect("the persisted plan rebuilds the entry when the catalogue is empty", () =>
     Effect.gen(function* () {
       reset();
@@ -428,7 +436,7 @@ perTest("rehydrate", (it) => {
   );
 });
 
-perTest("read", (it) => {
+PerTestLayer("read", (it) => {
   it.effect("no child is contacted when a run is read and it is parked", () =>
     Effect.gen(function* () {
       reset();
@@ -496,7 +504,7 @@ perTest("read", (it) => {
   );
 });
 
-perTest("read group", (it) => {
+PerTestLayer("read group", (it) => {
   it.effect("a group's read carries its member rows as children", () =>
     Effect.gen(function* () {
       reset();
@@ -547,7 +555,7 @@ perTest("read group", (it) => {
   );
 });
 
-perTest("act", (it) => {
+PerTestLayer("act", (it) => {
   it.effect("a control message is enqueued and offered when an action must reach a process", () =>
     Effect.gen(function* () {
       reset();
@@ -613,7 +621,7 @@ perTest("act", (it) => {
   );
 });
 
-perTest("act decisions", (it) => {
+PerTestLayer("act decisions", (it) => {
   it.effect("a gate that is already decided is refused and writes no control row", () =>
     Effect.gen(function* () {
       reset();
@@ -766,7 +774,7 @@ perTest("act decisions", (it) => {
   );
 });
 
-openPerTest("open", (it) => {
+OpenPerTestLayer("open", (it) => {
   it.effect("no child is spawned at open when the plane holds non-terminal rows", () =>
     Effect.gen(function* () {
       reset();
@@ -895,7 +903,7 @@ const routerWith = (
     readonly policyDiagnostics?: readonly ConfigDiagnostic[];
   },
 ) =>
-  RunRouter.layer({
+  RunRouterLayer({
     identity,
     host: () => host,
     catalogue: createCatalogue(definitions),
@@ -915,8 +923,8 @@ const routerWith = (
     providerFor: () => Effect.succeed(provider),
   });
 
-/** One router suite over its own catalogue and policy, sharing the file's doubles. */
-const suiteOf = (
+/** One router SuiteLayer over its own catalogue and policy, sharing the file's doubles. */
+const SuiteOfLayer = (
   definitions: readonly ReturnType<typeof defineAgent>[],
   options: {
     readonly policy: ResolvedPolicy;
@@ -924,15 +932,15 @@ const suiteOf = (
   },
 ) =>
   it.layer(
-    layerKit(
+    MergePlatformLayer(
       routerWith(definitions, options).pipe(
-        Layer.provideMerge(Layer.mergeAll(base, platformLayer)),
+        Layer.provideMerge(Layer.mergeAll(BaseLayer, PlatformServicesLayer)),
       ),
     ),
     { buildPerTest: true },
   );
 
-const policySuite = suiteOf([extender, widener, brokenPolicy, halfBroken], {
+const policySuite = SuiteOfLayer([extender, widener, brokenPolicy, halfBroken], {
   policy: { env: "allowlist", paths: { deny: [], allow: [] } },
 });
 
@@ -986,13 +994,10 @@ policySuite("the policy a claim inherits", (it) => {
       // parent's. Both entries are canonical here, so each is named by its tail.
       assert.strictEqual(policy.paths.deny.length, parentPolicy.paths.deny.length + 1);
       assert.ok(
-        EffectString.endsWith(policy.paths.deny[0] ?? "", "/parent-denied/**"),
+        Str.endsWith(policy.paths.deny[0] ?? "", "/parent-denied/**"),
         policy.paths.deny[0],
       );
-      assert.ok(
-        EffectString.endsWith(policy.paths.deny[1] ?? "", "/policy-extra"),
-        policy.paths.deny[1],
-      );
+      assert.ok(Str.endsWith(policy.paths.deny[1] ?? "", "/policy-extra"), policy.paths.deny[1]);
       assert.deepStrictEqual(policy.paths.allow, parentPolicy.paths.allow);
       assert.strictEqual(policy.env, parentPolicy.env);
     }),
@@ -1029,7 +1034,7 @@ policySuite("the policy a claim inherits", (it) => {
       assert.deepStrictEqual(yield* plane.allRuns(), []);
       assert.deepStrictEqual(children.ensured, []);
       // The entry never parsed, so the line says so and names no run (D20).
-      const refused = EffectArray.filter(logged, (line) => line.code === "policy.refused");
+      const refused = Arr.filter(logged, (line) => line.code === "policy.refused");
       assert.strictEqual(refused.length, 1);
       assert.strictEqual(refused[0]?.fields.reason, "invalid");
       assert.ok(!("runId" in (refused[0]?.fields ?? {})), "no run id exists yet");
@@ -1081,7 +1086,7 @@ policySuite("the policy a claim inherits", (it) => {
       const policy = entry.value.plan.policy;
       assert.strictEqual(policy.env, "allowlist");
       assert.strictEqual(policy.paths.deny.length, 1);
-      assert.ok(EffectString.endsWith(policy.paths.deny[0] ?? "", "/policy-extra"));
+      assert.ok(Str.endsWith(policy.paths.deny[0] ?? "", "/policy-extra"));
       assert.deepStrictEqual(children.policyEnvs, ["allowlist"]);
     }),
   );
@@ -1150,7 +1155,7 @@ policySuite("the policy a claim inherits", (it) => {
 
       assert.ok(Result.isFailure(claimed));
       assert.strictEqual(claimed.failure.code, "policy");
-      const refused = EffectArray.filter(logged, (line) => line.code === "policy.refused");
+      const refused = Arr.filter(logged, (line) => line.code === "policy.refused");
       assert.strictEqual(refused.length, 1);
       assert.strictEqual(refused[0]?.fields.reason, "invalid");
       assert.ok(!("runId" in (refused[0]?.fields ?? {})), "an invalid root names no run");
@@ -1186,7 +1191,7 @@ policySuite("the policy a claim inherits", (it) => {
   );
 });
 
-const diagnosticSuite = suiteOf([], {
+const diagnosticSuite = SuiteOfLayer([], {
   policy: EMPTY_POLICY,
   policyDiagnostics: [
     {
@@ -1212,12 +1217,12 @@ diagnosticSuite("a policy diagnostic", (it) => {
       // The supervisor still serves: no claim row, no child, no run.claimed line.
       assert.deepStrictEqual(yield* plane.allRuns(), []);
       assert.deepStrictEqual(children.ensured, []);
-      const refused = EffectArray.filter(logged, (line) => line.code === "policy.refused");
+      const refused = Arr.filter(logged, (line) => line.code === "policy.refused");
       assert.strictEqual(refused.length, 1);
       assert.strictEqual(refused[0]?.fields.tool, "launch");
       assert.strictEqual(refused[0]?.fields.reason, "invalid");
       assert.ok(
-        EffectString.includes(String(refused[0]?.fields.rule ?? ""), "policy.paths.deny[0]"),
+        Str.includes(String(refused[0]?.fields.rule ?? ""), "policy.paths.deny[0]"),
         String(refused[0]?.fields.rule),
       );
       assert.ok(!("runId" in (refused[0]?.fields ?? {})), "no run id exists yet");
@@ -1261,7 +1266,7 @@ diagnosticSuite("a policy diagnostic", (it) => {
   );
 });
 
-perTest("the recorded policy", (it) => {
+PerTestLayer("the recorded policy", (it) => {
   it.effect("the resolved policy is recorded with the run and survives a reopen", () =>
     Effect.gen(function* () {
       reset();
@@ -1275,7 +1280,7 @@ perTest("the recorded policy", (it) => {
 
       const stored = yield* plane.readPlan(runId);
       assert.ok(Option.isSome(stored));
-      assert.ok(EffectString.includes(stored.value, "policy"), "the row records the policy");
+      assert.ok(Str.includes(stored.value, "policy"), "the row records the policy");
       // A reopened supervisor holds no catalogue entry: the row is the record (D24).
       yield* catalog.remove(runId);
       const rebuilt = yield* service.rehydrate(runId);
@@ -1298,9 +1303,9 @@ perTest("the recorded policy", (it) => {
       assert.strictEqual(policy.paths.deny.length, DEFAULTS.policy.paths.deny.length);
       // Every root is absolute and free of a token: nothing unexpanded survives (D32).
       for (const root of [...policy.paths.deny, ...policy.paths.allow]) {
-        assert.ok(EffectString.startsWith(root, "/") || /^[A-Za-z]:\//.test(root), root);
-        assert.ok(!EffectString.includes(root, "~"), root);
-        assert.ok(!EffectString.includes(root, "<agentDir>"), root);
+        assert.ok(Str.startsWith(root, "/") || /^[A-Za-z]:\//.test(root), root);
+        assert.ok(!Str.includes(root, "~"), root);
+        assert.ok(!Str.includes(root, "<agentDir>"), root);
       }
     }),
   );

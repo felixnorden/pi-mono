@@ -3,12 +3,12 @@
 import { assert, it } from "@effect/vitest";
 import { Context, Effect, Layer, Option, Result } from "effect";
 import type { RunLifecycle, RunRow } from "./schema.ts";
-import { ControlPlane } from "./plane.ts";
-import { ReadOnlyReader } from "../runtime/reader.ts";
+import { ControlPlane, ControlPlaneTestLayer } from "./plane.ts";
+import { ReadOnlyReader, ReadOnlyReaderLayer } from "../runtime/reader.ts";
 import { join, makeTempDir } from "../../test-support/platform.ts";
-import { layerKit } from "../../test-support/layer-kit.ts";
+import { MergePlatformLayer } from "../../test-support/layer-kit.ts";
 
-const perTest = it.layer(layerKit(ControlPlane.layerTest()), { buildPerTest: true });
+const PerTestLayer = it.layer(MergePlatformLayer(ControlPlaneTestLayer()), { buildPerTest: true });
 
 const runOf = (
   runId: string,
@@ -38,14 +38,14 @@ it.effect("a read-only plane answers its rows and refuses a write", () =>
     );
     yield* Effect.scoped(
       Effect.gen(function* () {
-        const context = yield* Layer.build(ControlPlane.layerTest(path));
+        const context = yield* Layer.build(ControlPlaneTestLayer(path));
         yield* Context.get(context, ControlPlane).upsertRun(runOf("run-1", "claimed"));
       }),
     );
 
     // The reader owns the read-only open; a write fails at SQLite's own gate.
     const reader = yield* Effect.gen(function* () {
-      const built = yield* Layer.build(ReadOnlyReader.layer);
+      const built = yield* Layer.build(ReadOnlyReaderLayer);
       return Context.get(built, ReadOnlyReader);
     }).pipe(Effect.scoped);
     const row = yield* reader.readPlane(path, (tx) => tx.run("run-1"));
@@ -58,7 +58,7 @@ it.effect("a read-only plane answers its rows and refuses a write", () =>
   }),
 );
 
-perTest("runs", (it) => {
+PerTestLayer("runs", (it) => {
   it.effect("the stored run row is returned when the same run is recorded twice", () =>
     Effect.gen(function* () {
       const plane = yield* ControlPlane;
@@ -162,7 +162,7 @@ perTest("runs", (it) => {
   );
 });
 
-perTest("gates and requests", (it) => {
+PerTestLayer("gates and requests", (it) => {
   it.effect("a gate row round-trips and a decided gate never regresses to pending", () =>
     Effect.gen(function* () {
       const plane = yield* ControlPlane;
@@ -275,7 +275,7 @@ perTest("gates and requests", (it) => {
   );
 });
 
-perTest("expiry", (it) => {
+PerTestLayer("expiry", (it) => {
   it.effect("both tables expire at the deadline and leave zero and decided rows alone", () =>
     Effect.gen(function* () {
       const plane = yield* ControlPlane;
@@ -361,7 +361,7 @@ perTest("expiry", (it) => {
   );
 });
 
-perTest("settles", (it) => {
+PerTestLayer("settles", (it) => {
   it.effect("an undelivered settle row is listed until it is marked delivered", () =>
     Effect.gen(function* () {
       const plane = yield* ControlPlane;
@@ -408,7 +408,7 @@ perTest("settles", (it) => {
   );
 });
 
-perTest("purge", (it) => {
+PerTestLayer("purge", (it) => {
   it.effect("purging a run takes its parks and settles with its trace and store", () =>
     Effect.gen(function* () {
       const plane = yield* ControlPlane;
@@ -467,7 +467,7 @@ perTest("purge", (it) => {
   );
 });
 
-perTest("groups", (it) => {
+PerTestLayer("groups", (it) => {
   it.effect(
     "a group holds its members by position and a repeated upsert writes no second row",
     () =>

@@ -1,6 +1,6 @@
 /* oxlint-disable effecttsgo/async-function -- drives the `Models` facade's promise members through the stubbed host source */
 import type { Context, Message } from "@earendil-works/pi-ai";
-import { Array as EffectArray, String as EffectString } from "effect";
+import { Array as Arr, String as Str } from "effect";
 import { assert, it } from "@effect/vitest";
 import { stubHostSource, stubModel } from "./stub-model-source.ts";
 
@@ -21,8 +21,8 @@ const answerOf = async (
   context: Context,
 ): Promise<string> => {
   const message = await source.stream(stubModel, context).result();
-  return EffectArray.join(
-    EffectArray.map(message.content, (part) =>
+  return Arr.join(
+    Arr.map(message.content, (part) =>
       part.type === "text" ? part.text : part.type === "toolCall" ? part.name : "",
     ),
     "",
@@ -32,12 +32,9 @@ const answerOf = async (
 it("each conversation gets its own scripted step", async () => {
   const source = stubHostSource({
     respond: ({ systemPrompt, messages }) => {
-      if (EffectString.includes(systemPrompt, "alpha")) return { text: "A" };
-      const user = EffectArray.filter(
-        messages,
-        (message: Message) => message.role === "user",
-      ).length;
-      return { text: EffectString.includes(systemPrompt, "beta") ? `b${user}` : "other" };
+      if (Str.includes(systemPrompt, "alpha")) return { text: "A" };
+      const user = Arr.filter(messages, (message: Message) => message.role === "user").length;
+      return { text: Str.includes(systemPrompt, "beta") ? `b${user}` : "other" };
     },
   });
   const alpha = contextOf("alpha", "one");

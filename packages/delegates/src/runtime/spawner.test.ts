@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest";
 import { Deferred, Duration, Effect } from "effect";
 import { join, makeTempDir, readText } from "../../test-support/platform.ts";
-import { platformLayer } from "../../test-support/layer-kit.ts";
+import { PlatformServicesLayer } from "../../test-support/layer-kit.ts";
 import {
   ALLOWLIST_ENV,
   SPAWN_ENV,
@@ -12,6 +12,8 @@ import {
   renderSpawn,
   spawnEnv,
   type SpawnInvocation,
+  SpawnerTestLayer,
+  SpawnerLayer,
 } from "./spawner.ts";
 
 const invocation = (runId = "run-1"): SpawnInvocation => ({
@@ -27,9 +29,9 @@ const invocation = (runId = "run-1"): SpawnInvocation => ({
 });
 
 const registry = fakeSpawnRegistry();
-const perTest = it.layer(Spawner.layerTest(registry), { buildPerTest: true });
+const PerTestLayer = it.layer(SpawnerTestLayer(registry), { buildPerTest: true });
 
-perTest("spawn", (it) => {
+PerTestLayer("spawn", (it) => {
   it.effect("one invocation carries identity only, and the table refuses a second spawn", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -154,7 +156,7 @@ it("a spawn's env mode overrides the layer's mode", async () => {
       const child = yield* spawner.spawn({ ...invocation(), entry, cwd: root }, "allowlist");
       yield* Deferred.await(child.exited).pipe(Effect.timeoutOption(Duration.seconds(30)));
     }),
-  ).pipe(Effect.provide(Spawner.layer("inherit", "inherit")), Effect.provide(platformLayer));
+  ).pipe(Effect.provide(SpawnerLayer("inherit", "inherit")), Effect.provide(PlatformServicesLayer));
   await Effect.runPromise(program);
 
   const carried = JSON.parse(await readText(out)) as readonly string[];
@@ -184,7 +186,10 @@ it("an allowlisted child really has no inherited secret", async () => {
       const child = yield* spawner.spawn({ ...invocation(), entry, cwd: root });
       yield* Deferred.await(child.exited).pipe(Effect.timeoutOption(Duration.seconds(30)));
     }),
-  ).pipe(Effect.provide(Spawner.layer("inherit", "allowlist")), Effect.provide(platformLayer));
+  ).pipe(
+    Effect.provide(SpawnerLayer("inherit", "allowlist")),
+    Effect.provide(PlatformServicesLayer),
+  );
   await Effect.runPromise(program);
 
   const carried = JSON.parse(await readText(out)) as readonly string[];

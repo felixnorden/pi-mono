@@ -13,7 +13,7 @@ import { launch, type HostDefaults } from "./orchestration/launch.ts";
 import { RunDoc } from "./run-records.ts";
 import { FAILURE_REASONS, remedyOf } from "./settlement.ts";
 import { startRetryObserver } from "../extension/retry-observer.ts";
-import { Array as EffectArray } from "effect";
+import { Array as Arr } from "effect";
 
 const host: HostDefaults = {
   model: { provider: "stub", modelId: "stub-1" },
@@ -57,9 +57,9 @@ const launchScout = (runtime: TestSession, waitMs = 10_000) =>
 
 it("every failure reason has a remedy and the set is closed", () => {
   assert.strictEqual(FAILURE_REASONS.length, 11);
-  const remedies = EffectArray.map(FAILURE_REASONS, remedyOf);
+  const remedies = Arr.map(FAILURE_REASONS, remedyOf);
   assert.ok(
-    EffectArray.every(remedies, (remedy) => remedy !== undefined),
+    Arr.every(remedies, (remedy) => remedy !== undefined),
     jsonText(remedies),
   );
   assert.deepStrictEqual(remedies, [
@@ -107,7 +107,7 @@ it("retryable comes from the observed count, not from the text", async () => {
     const result = await launchScout(runtime, 20_000);
     const doc = await runtime.snapshot(RunDoc, result.view.runId);
     assert.ok((doc?.retryCount ?? 0) >= 1, String(doc?.retryCount));
-    const failures = EffectArray.filter(recorder.entries, (entry) => entry.code === "run.failed");
+    const failures = Arr.filter(recorder.entries, (entry) => entry.code === "run.failed");
     assert.strictEqual(failures.length, 1);
     const failure = failures[0];
     assert.strictEqual(failure?.level, "error");
@@ -132,7 +132,7 @@ it("a turn-limit run records the budget text as its detail", async () => {
     const doc = await runtime.snapshot(RunDoc, result.view.runId);
     assert.strictEqual(doc?.failure?.reason, "turn_limit");
     assert.strictEqual(doc?.failure?.detail, "1 turn");
-    const failures = EffectArray.filter(recorder.entries, (entry) => entry.code === "run.failed");
+    const failures = Arr.filter(recorder.entries, (entry) => entry.code === "run.failed");
     assert.strictEqual(failures.length, 1);
     assert.strictEqual(failures[0]?.fields.retryable, false);
     assert.strictEqual(failures[0]?.fields.remedy, "narrow");

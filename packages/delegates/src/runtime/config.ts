@@ -1,6 +1,5 @@
 /* oxlint-disable effecttsgo/node-builtin-import -- a synchronous helper or host callback, with no Effect runtime to take Path or FileSystem from */
-import { Option, Predicate, Result, Schema } from "effect";
-import * as EffectArray from "effect/Array";
+import { Array as Arr, Option, Predicate, Result, Schema } from "effect";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -30,7 +29,7 @@ export type ChildRuntime = (typeof CHILD_RUNTIMES)[number];
 
 /** The diagnostics a claim refuses on; every other one substitutes a default (D33). */
 export const policyDiagnostics = (config: DelegatesConfig): readonly ConfigDiagnostic[] =>
-  EffectArray.filter(config.diagnostics, (diagnostic) => diagnostic.scope === "policy");
+  Arr.filter(config.diagnostics, (diagnostic) => diagnostic.scope === "policy");
 
 export interface DelegatesConfig {
   readonly laneCap: number;
@@ -209,22 +208,22 @@ export const readDelegatesConfig = (
 
   const pickRuntime = (value: unknown, fallback: ChildRuntime, name: string): ChildRuntime => {
     if (value === undefined) return fallback;
-    const found = EffectArray.findFirst(CHILD_RUNTIMES, (runtime) => runtime === value);
+    const found = Arr.findFirst(CHILD_RUNTIMES, (runtime) => runtime === value);
     if (Option.isSome(found)) return found.value;
     diagnostics.push({
       code: "config.invalid_value",
-      detail: `${path}: ${name} must be "${EffectArray.join(CHILD_RUNTIMES, '", "')}"; using "${fallback}".`,
+      detail: `${path}: ${name} must be "${Arr.join(CHILD_RUNTIMES, '", "')}"; using "${fallback}".`,
     });
     return fallback;
   };
 
   const pickEnv = (value: unknown, fallback: PolicyEnvMode, name: string): PolicyEnvMode => {
     if (value === undefined) return fallback;
-    const found = EffectArray.findFirst(POLICY_ENV_MODES, (mode) => mode === value);
+    const found = Arr.findFirst(POLICY_ENV_MODES, (mode) => mode === value);
     if (Option.isSome(found)) return found.value;
     diagnostics.push({
       code: "config.invalid_value",
-      detail: `${path}: ${name} must be "${EffectArray.join(POLICY_ENV_MODES, '", "')}"; using "${fallback}".`,
+      detail: `${path}: ${name} must be "${Arr.join(POLICY_ENV_MODES, '", "')}"; using "${fallback}".`,
       scope: "policy",
     });
     return fallback;
@@ -238,7 +237,7 @@ export const readDelegatesConfig = (
     name: string,
   ): readonly string[] => {
     if (value === undefined) return shipped;
-    if (!EffectArray.isArray(value)) {
+    if (!Arr.isArray(value)) {
       diagnostics.push({
         code: "config.invalid_value",
         detail: `${path}: ${name} must be an array of root strings; using the shipped list.`,

@@ -1188,7 +1188,9 @@ const make = (db: NodeSqliteDatabase) => {
  */
 export const controlPlaneOf = (db: NodeSqliteDatabase): ControlPlane["Service"] => make(db);
 
-const layerFor = (path: string): Layer.Layer<ControlPlane, ControlPlaneOpenFailed> =>
+const ControlPlaneFromPathLayer = (
+  path: string,
+): Layer.Layer<ControlPlane, ControlPlaneOpenFailed> =>
   Layer.effect(
     ControlPlane,
     Effect.gen(function* () {
@@ -1303,14 +1305,12 @@ export class ControlPlane extends Context.Service<
     ) => Effect.Effect<boolean, ControlPlaneFailed>;
     readonly close: () => Effect.Effect<void, ControlPlaneFailed>;
   }
->()("@ftrdotdev/pi-delegates/control/plane/ControlPlane") {
-  /** The supervisor's one read-write handle, opened once per build and closed by the layer's scope. */
-  static layer(path: string): Layer.Layer<ControlPlane, ControlPlaneOpenFailed> {
-    return layerFor(path);
-  }
-
-  /** An in-memory plane for a row-behaviour test; the rows are the subject. */
-  static layerTest(path = ":memory:"): Layer.Layer<ControlPlane, ControlPlaneOpenFailed> {
-    return layerFor(path);
-  }
-}
+>()("@ftrdotdev/pi-delegates/control/plane/ControlPlane") {}
+/** The supervisor's one read-write handle, opened once per build and closed by the layer's scope. */
+export const ControlPlaneLayer = (
+  path: string,
+): Layer.Layer<ControlPlane, ControlPlaneOpenFailed> => ControlPlaneFromPathLayer(path);
+/** An in-memory plane for a row-behaviour test; the rows are the subject. */
+export const ControlPlaneTestLayer = (
+  path = ":memory:",
+): Layer.Layer<ControlPlane, ControlPlaneOpenFailed> => ControlPlaneFromPathLayer(path);

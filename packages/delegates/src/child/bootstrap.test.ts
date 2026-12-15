@@ -5,11 +5,17 @@ import { countingStorage } from "../../test-support/counting-storage.ts";
 import { EMPTY_POLICY } from "../../test-support/policy-fixture.ts";
 import { fakeSessionEndpoint } from "../../test-support/fake-session-endpoint.ts";
 import type { BootstrapFrame } from "../transport/contract.ts";
-import { ChildLink } from "../runtime/link.ts";
-import { LogSinkService, type LogSink } from "../runtime/log.ts";
+import { ChildLinkTestLayer } from "../runtime/link.ts";
+import { type LogSink, LogSinkServiceLayer } from "../runtime/log.ts";
 import type { SpawnInvocation } from "../runtime/spawner.ts";
-import { LockHeld, StoreLock } from "./lock.ts";
-import { BootFailed, ChildGraphBuilder, bootstrap, type ChildGraph } from "./main.ts";
+import { LockHeld, StoreLock, StoreLockTestLayer } from "./lock.ts";
+import {
+  BootFailed,
+  ChildGraphBuilder,
+  bootstrap,
+  type ChildGraph,
+  ChildGraphBuilderTestLayer,
+} from "./main.ts";
 
 const log: LogSink & { readonly lines: { code: string; fields?: unknown }[] } = {
   lines: [],
@@ -80,7 +86,7 @@ const graph = (frame: BootstrapFrame, onState: () => void): ChildGraph => ({
 });
 
 const recordingLock = (order: string[]) =>
-  StoreLock.layerTest(
+  StoreLockTestLayer(
     StoreLock.of({
       acquire: (path, record) =>
         Effect.sync(() => {
@@ -92,7 +98,7 @@ const recordingLock = (order: string[]) =>
   );
 
 const recordingBuilder = (order: string[], storage = countingStorage()) =>
-  ChildGraphBuilder.layerTest(
+  ChildGraphBuilderTestLayer(
     ChildGraphBuilder.of({
       build: (frame) =>
         Effect.sync(() => {
@@ -103,11 +109,11 @@ const recordingBuilder = (order: string[], storage = countingStorage()) =>
     }),
   );
 
-const provide = (
+const BootstrapTestLayer = (
   endpoint: ReturnType<typeof fakeSessionEndpoint>,
   lock: Layer.Layer<StoreLock>,
   builder: Layer.Layer<ChildGraphBuilder>,
-) => Layer.mergeAll(ChildLink.layerTest(endpoint), lock, builder, LogSinkService.layer(log));
+) => Layer.mergeAll(ChildLinkTestLayer(endpoint), lock, builder, LogSinkServiceLayer(log));
 
 it("the frame is returned, the store opens once, and the lock is taken first", async () => {
   log.lines.length = 0;
@@ -120,7 +126,7 @@ it("the frame is returned, the store opens once, and the lock is taken first", a
       }),
     ).pipe(
       Effect.provide(
-        provide(
+        BootstrapTestLayer(
           fakeSessionEndpoint({ frame: frame() }),
           recordingLock(order),
           recordingBuilder(order, storage),
@@ -147,7 +153,7 @@ it("a frame for another run is refused before any open", async () => {
       }),
     ).pipe(
       Effect.provide(
-        provide(
+        BootstrapTestLayer(
           fakeSessionEndpoint({ frame: frame("run-2") }),
           recordingLock(order),
           recordingBuilder(order, storage),
@@ -172,7 +178,7 @@ it("a refused identity never opens a store", async () => {
       }),
     ).pipe(
       Effect.provide(
-        provide(
+        BootstrapTestLayer(
           fakeSessionEndpoint({ frame: frame(), refuse: true }),
           recordingLock(order),
           recordingBuilder(order, storage),
@@ -191,7 +197,7 @@ it("a held lock refuses the boot with one redacted line and exit code 1", async 
   log.lines.length = 0;
   const order: string[] = [];
   const storage = countingStorage();
-  const held = StoreLock.layerTest(
+  const held = StoreLockTestLayer(
     StoreLock.of({
       acquire: (path) => Effect.fail(LockHeld.make({ path, pid: 1 })),
       reclaimIfDead: () => Effect.succeed("absent"),
@@ -204,7 +210,11 @@ it("a held lock refuses the boot with one redacted line and exit code 1", async 
       }),
     ).pipe(
       Effect.provide(
-        provide(fakeSessionEndpoint({ frame: frame() }), held, recordingBuilder(order, storage)),
+        BootstrapTestLayer(
+          fakeSessionEndpoint({ frame: frame() }),
+          held,
+          recordingBuilder(order, storage),
+        ),
       ),
       Effect.flip,
     ),
@@ -222,7 +232,7 @@ it("a held lock refuses the boot with one redacted line and exit code 1", async 
 it("a graph that cannot build is logged without echoing the provider configuration", async () => {
   log.lines.length = 0;
   const order: string[] = [];
-  const failing = ChildGraphBuilder.layerTest(
+  const failing = ChildGraphBuilderTestLayer(
     ChildGraphBuilder.of({
       build: () => Effect.fail(BootFailed.make({ detail: "model layer failed", exitCode: 1 })),
     }),
@@ -234,7 +244,7 @@ it("a graph that cannot build is logged without echoing the provider configurati
       }),
     ).pipe(
       Effect.provide(
-        provide(fakeSessionEndpoint({ frame: frame() }), recordingLock(order), failing),
+        BootstrapTestLayer(fakeSessionEndpoint({ frame: frame() }), recordingLock(order), failing),
       ),
     ),
   );

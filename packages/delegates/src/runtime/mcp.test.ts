@@ -5,7 +5,7 @@ import type { McpExposure, McpServerEntry } from "@earendil-works/pi-coding-agen
 import { AgentDoc, type ToolRegistration } from "@earendil-works/pi-durable";
 import type { CallToolResult, Tool } from "@earendil-works/pi-mcp";
 import { MCP_OUTPUT_MAX_BYTES } from "@earendil-works/pi-mcp";
-import { Array as EffectArray, Effect, Schema, String as EffectString, Option } from "effect";
+import { Array as Arr, Effect, Schema, String as Str, Option } from "effect";
 import { assert, it } from "@effect/vitest";
 import { jsonText } from "@ftrdotdev/pi-test-kit";
 import { rejects } from "../../test-support/assertions.ts";
@@ -73,7 +73,7 @@ const tempWorkspace = async (options: {
 const textOf = (value: unknown): string => (typeof value === "string" ? value : jsonText(value));
 
 const codes = (result: ReturnType<typeof readMcpConfig>): readonly string[] =>
-  EffectArray.map(result.diagnostics, (diagnostic) => diagnostic.code);
+  Arr.map(result.diagnostics, (diagnostic) => diagnostic.code);
 
 it("an entry is read and validated, and a trusted project entry wins or overrides", async () => {
   // A global entry is read as written.
@@ -142,7 +142,7 @@ it("a malformed file or container is a diagnostic, not a throw", async () => {
   });
   const second = mixed.read();
   assert.deepStrictEqual(
-    EffectArray.map(second.servers, (entry) => entry.name),
+    Arr.map(second.servers, (entry) => entry.name),
     ["good"],
     "one bad entry does not take the good one with it",
   );
@@ -157,7 +157,7 @@ it("a malformed file or container is a diagnostic, not a throw", async () => {
   const fourth = toggle.read();
   assert.deepStrictEqual(fourth.servers, []);
   assert.deepStrictEqual(codes(fourth), ["mcp.config_invalid"]);
-  assert.ok(EffectString.includes(fourth.diagnostics[0]!.detail, "autoEnableCodemode"));
+  assert.ok(Str.includes(fourth.diagnostics[0]!.detail, "autoEnableCodemode"));
 
   const nullToggle = await tempWorkspace({ global: { autoEnableCodemode: null } });
   assert.deepStrictEqual(codes(nullToggle.read()), ["mcp.config_invalid"]);
@@ -180,12 +180,12 @@ it("two servers that share a namespace are diagnosed", async () => {
   const result = workspace.read();
   assert.deepStrictEqual(codes(result), ["mcp.namespace_collision"]);
   assert.deepStrictEqual(
-    EffectArray.map(result.servers, (entry) => entry.name),
+    Arr.map(result.servers, (entry) => entry.name),
     ["a-b"],
   );
   const detail = result.diagnostics[0]!.detail;
-  assert.ok(EffectString.includes(detail, "a-b"), detail);
-  assert.ok(EffectString.includes(detail, "a_b"), detail);
+  assert.ok(Str.includes(detail, "a-b"), detail);
+  assert.ok(Str.includes(detail, "a_b"), detail);
 });
 
 it("a bad entry field is one server_invalid diagnostic and never a throw", async () => {
@@ -203,7 +203,7 @@ it("a bad entry field is one server_invalid diagnostic and never a throw", async
   });
   const readShapes = shapes.read();
   assert.deepStrictEqual(
-    EffectArray.map(readShapes.servers, (entry) => entry.name),
+    Arr.map(readShapes.servers, (entry) => entry.name),
     ["good"],
   );
   assert.deepStrictEqual(codes(readShapes), Array<string>(4).fill("mcp.server_invalid"));
@@ -256,10 +256,7 @@ it("auth is refused beside a url and inert beside a command", async () => {
   const refused = remote.read();
   assert.deepStrictEqual(refused.servers, []);
   assert.deepStrictEqual(codes(refused), ["mcp.server_invalid"]);
-  assert.ok(
-    EffectString.includes(refused.diagnostics[0]!.detail, "auth"),
-    refused.diagnostics[0]!.detail,
-  );
+  assert.ok(Str.includes(refused.diagnostics[0]!.detail, "auth"), refused.diagnostics[0]!.detail);
 
   // The host refuses auth only beside `url`; a stdio entry keeps the inert field.
   const local = await tempWorkspace({
@@ -269,7 +266,7 @@ it("auth is refused beside a url and inert beside a command", async () => {
   const kept = local.read();
   assert.deepStrictEqual(codes(kept), []);
   assert.deepStrictEqual(
-    EffectArray.map(kept.servers, (entry) => entry.name),
+    Arr.map(kept.servers, (entry) => entry.name),
     ["local"],
   );
 });
@@ -292,7 +289,7 @@ it("an exposure value is normalized and a bad one is refused without throwing", 
     },
   });
   const result = workspace.read();
-  const byName = new Map(EffectArray.map(result.servers, (entry) => [entry.name, entry.config]));
+  const byName = new Map(Arr.map(result.servers, (entry) => [entry.name, entry.config]));
   assert.strictEqual((byName.get("alias") as { exposure?: string }).exposure, "deferred");
   assert.strictEqual((byName.get("plain") as { exposure?: string }).exposure, "codemode");
   const tools = byName.get("tools") as { toolExposure?: Record<string, string> };
@@ -306,16 +303,16 @@ it("an exposure value is normalized and a bad one is refused without throwing", 
   // One diagnostic for the number, one for the array, one for the unknown name, and
   // one per bad tool value.
   assert.ok(
-    EffectArray.every(result.diagnostics, (diagnostic) => diagnostic.code === "mcp.server_invalid"),
+    Arr.every(result.diagnostics, (diagnostic) => diagnostic.code === "mcp.server_invalid"),
   );
   assert.strictEqual(result.diagnostics.length, 6);
-  const details = EffectArray.join(
-    EffectArray.map(result.diagnostics, (diagnostic) => diagnostic.detail),
+  const details = Arr.join(
+    Arr.map(result.diagnostics, (diagnostic) => diagnostic.detail),
     " ",
   );
-  assert.ok(EffectString.includes(details, "hiddenn"), details);
-  assert.ok(EffectString.includes(details, "toolExposure"), details);
-  assert.ok(EffectString.includes(details, "add"), details);
+  assert.ok(Str.includes(details, "hiddenn"), details);
+  assert.ok(Str.includes(details, "toolExposure"), details);
+  assert.ok(Str.includes(details, "add"), details);
 });
 
 it("a missing mcpServers key is empty", async () => {
@@ -419,7 +416,7 @@ const hostFor = async (
 ): Promise<McpHost> => {
   const sessionDir = options.sessionDir ?? (await makeTempDir("delegates-mcp-"));
   return connectServers(entries, options.log ?? nullLogSink, {
-    referenced: options.referenced ?? new Set(EffectArray.map(entries, (entry) => entry.name)),
+    referenced: options.referenced ?? new Set(Arr.map(entries, (entry) => entry.name)),
     timers: options.timers ?? systemTimers,
     sessionDir,
     ...(options.factory === undefined ? {} : { factory: options.factory }),
@@ -446,7 +443,7 @@ const toolIn = (
   options: { readonly log?: LogSink; readonly timers?: Timers } = {},
 ): ToolRegistration => {
   const found = Option.getOrUndefined(
-    EffectArray.findFirst(
+    Arr.findFirst(
       registryFor(mcp, options).registry.snapshot().tools(),
       (entry) => entry.tool.name === name,
     ),
@@ -458,8 +455,8 @@ const toolIn = (
 const outputText = (result: {
   readonly output?: readonly { readonly type: string; readonly text?: string }[];
 }): string =>
-  EffectArray.join(
-    EffectArray.map(result.output ?? [], (item) => item.text ?? ""),
+  Arr.join(
+    Arr.map(result.output ?? [], (item) => item.text ?? ""),
     "",
   );
 
@@ -529,7 +526,7 @@ it("a connected server's tools are registered under its namespace", async () => 
     assert.ok(extension !== undefined);
     assert.strictEqual(extension.namespace?.name, "mcp__demo");
     const tool = Option.getOrUndefined(
-      EffectArray.findFirst(snapshot.tools(), (entry) => entry.tool.name === "mcp__demo__echo"),
+      Arr.findFirst(snapshot.tools(), (entry) => entry.tool.name === "mcp__demo__echo"),
     )?.tool;
     assert.ok(tool !== undefined);
     // MCP servers may omit `type` and `properties`; the harness validates against both.
@@ -658,11 +655,11 @@ it("a toolExposure entry overrides the server exposure", async () => {
     const snapshot = registryFor(host).registry.snapshot();
     const tools = snapshot.tools();
     const callers = (name: string) =>
-      Option.getOrUndefined(EffectArray.findFirst(tools, (entry) => entry.tool.name === name))?.tool
+      Option.getOrUndefined(Arr.findFirst(tools, (entry) => entry.tool.name === name))?.tool
         .callers;
     assert.deepStrictEqual(callers("mcp__demo__echo"), ["model", "tools"]);
     assert.deepStrictEqual(callers("mcp__demo__add"), ["tools"]);
-    assert.ok(!EffectArray.some(tools, (entry) => entry.tool.name === "mcp__demo__secret"));
+    assert.ok(!Arr.some(tools, (entry) => entry.tool.name === "mcp__demo__secret"));
   } finally {
     await host.close();
   }
@@ -684,10 +681,10 @@ it("a pattern toolExposure applies only after an exact name misses", async () =>
   try {
     const tools = registryFor(host).registry.snapshot().tools();
     const exact = Option.getOrUndefined(
-      EffectArray.findFirst(tools, (entry) => entry.tool.name === "mcp__demo__echo"),
+      Arr.findFirst(tools, (entry) => entry.tool.name === "mcp__demo__echo"),
     )?.tool;
     const pattern = Option.getOrUndefined(
-      EffectArray.findFirst(tools, (entry) => entry.tool.name === "mcp__demo__echoes"),
+      Arr.findFirst(tools, (entry) => entry.tool.name === "mcp__demo__echoes"),
     )?.tool;
     assert.deepStrictEqual(exact?.callers, ["model", "tools"]);
     assert.strictEqual(exact?.deferred, undefined);
@@ -720,7 +717,7 @@ it("connects run concurrently", async () => {
   try {
     assert.deepStrictEqual(asked, ["a", "b"]);
     assert.deepStrictEqual(
-      EffectArray.map(host.connections, (connection) => connection.server),
+      Arr.map(host.connections, (connection) => connection.server),
       ["a", "b"],
     );
   } finally {
@@ -749,10 +746,10 @@ it("a call is bounded by the server timeout", async () => {
     timers.fire();
     const result = await pending;
     assert.strictEqual(result.isError, true);
-    assert.ok(EffectString.includes(outputText(result), "demo"), outputText(result));
+    assert.ok(Str.includes(outputText(result), "demo"), outputText(result));
     assert.deepStrictEqual(
-      EffectArray.map(
-        EffectArray.filter(entries, (entry) => EffectString.startsWith(entry.code, "mcp.")),
+      Arr.map(
+        Arr.filter(entries, (entry) => Str.startsWith(entry.code, "mcp.")),
         (entry) => entry.code,
       ),
       ["mcp.call_timeout"],
@@ -790,7 +787,7 @@ it("a call stops when the run is aborted", async () => {
     const result = await pending;
     assert.strictEqual(result.isError, true);
     assert.deepStrictEqual(
-      EffectArray.filter(entries, (entry) => entry.code === "mcp.call_timeout"),
+      Arr.filter(entries, (entry) => entry.code === "mcp.call_timeout"),
       [],
     );
     assert.strictEqual(timers.pending(), 0);
@@ -833,7 +830,7 @@ it("only a referenced server connects", async () => {
   });
   try {
     assert.deepStrictEqual(asked, ["demo"]);
-    const installed = EffectArray.map(
+    const installed = Arr.map(
       runtime.registry.snapshot().installed(),
       (extension) => extension.name,
     );
@@ -883,11 +880,11 @@ it("a runtime with no MCP reference connects nothing", async () => {
   });
   try {
     assert.deepStrictEqual(asked, []);
-    const installed = EffectArray.map(
+    const installed = Arr.map(
       runtime.registry.snapshot().installed(),
       (extension) => extension.name,
     );
-    assert.ok(!EffectArray.some(installed, (name) => EffectString.startsWith(name, "mcp:")));
+    assert.ok(!Arr.some(installed, (name) => Str.startsWith(name, "mcp:")));
   } finally {
     await runtime.close();
   }
@@ -1027,10 +1024,10 @@ it("an unknown namespace fails the launch", async () => {
       ),
       (error: unknown) =>
         Schema.is(ToolkitUnresolved)(error) &&
-        EffectString.includes(error.message, "mcp__absent__") &&
-        EffectString.includes(error.message, "mcp__demo") &&
-        EffectString.includes(error.message, "absent") &&
-        EffectString.includes(error.message, "not connected"),
+        Str.includes(error.message, "mcp__absent__") &&
+        Str.includes(error.message, "mcp__demo") &&
+        Str.includes(error.message, "absent") &&
+        Str.includes(error.message, "not connected"),
     );
     assert.strictEqual(await runtime.snapshot(RunIndexDoc), undefined);
   } finally {
@@ -1050,8 +1047,8 @@ it("a pattern that matches no tool of a known server fails", async () => {
       runIn(runtime, launch({ kind: "single", agent: "echoer", task: "go" }, validHost(runtime))),
       (error: unknown) =>
         Schema.is(ToolkitUnresolved)(error) &&
-        EffectString.includes(error.message, "mcp__demo__zzz*") &&
-        EffectString.includes(error.message, "mcp__demo__echo"),
+        Str.includes(error.message, "mcp__demo__zzz*") &&
+        Str.includes(error.message, "mcp__demo__echo"),
     );
   } finally {
     await runtime.close();
@@ -1076,8 +1073,8 @@ it("a cross-server pattern is refused", async () => {
         runIn(runtime, launch({ kind: "single", agent, task: "go" }, validHost(runtime))),
         (error: unknown) =>
           Schema.is(ToolkitUnresolved)(error) &&
-          EffectString.includes(error.message, "mcp__<server>__*") &&
-          EffectString.includes(error.message, "mcp__demo"),
+          Str.includes(error.message, "mcp__<server>__*") &&
+          Str.includes(error.message, "mcp__demo"),
       );
     }
     assert.strictEqual(await runtime.snapshot(RunIndexDoc), undefined);
@@ -1105,10 +1102,7 @@ it("a deferred tool selects the tool-search extension", async () => {
     assert.ok(bound.names.extensions.includes("tool-search"), String(bound.names.extensions));
     assert.ok(!bound.names.extensions.includes("tool_search"));
     assert.ok(
-      EffectArray.some(
-        runtime.registry.snapshot().tools(),
-        (entry) => entry.tool.name === "tool_search",
-      ),
+      Arr.some(runtime.registry.snapshot().tools(), (entry) => entry.tool.name === "tool_search"),
     );
     assert.ok(bound.names.tools.includes("mcp__demo__echo"));
   } finally {
@@ -1219,11 +1213,8 @@ it("a missing variable leaves the literal and writes a diagnostic", async () => 
   try {
     const diagnostic = host.diagnostics[0]!;
     assert.strictEqual(diagnostic.code, "mcp.env_missing");
-    assert.ok(
-      EffectString.includes(diagnostic.detail, "DEFINITELY_UNSET_TOKEN"),
-      diagnostic.detail,
-    );
-    assert.ok(EffectString.includes(diagnostic.detail, "docs"), diagnostic.detail);
+    assert.ok(Str.includes(diagnostic.detail, "DEFINITELY_UNSET_TOKEN"), diagnostic.detail);
+    assert.ok(Str.includes(diagnostic.detail, "docs"), diagnostic.detail);
     assert.strictEqual(host.connections.length, 1);
   } finally {
     await host.close();
@@ -1252,7 +1243,7 @@ it("a command substitution is refused", async () => {
 });
 
 it("a large result is bounded and saved", async () => {
-  const full = EffectString.repeat("x", MCP_OUTPUT_MAX_BYTES + 1);
+  const full = Str.repeat("x", MCP_OUTPUT_MAX_BYTES + 1);
   const fake = fakeClient({
     tools: [{ name: "long", inputSchema: {} }],
     callTool: async () => ({ content: [{ type: "text", text: full }] }),
@@ -1269,15 +1260,15 @@ it("a large result is bounded and saved", async () => {
       BACKGROUND_CONTEXT,
     );
     const text = outputText(result);
-    assert.ok(EffectString.includes(text, "truncated output"), EffectString.slice(text, 0, 120));
-    assert.ok(EffectString.includes(text, "chars truncated"), EffectString.slice(text, 0, 120));
+    assert.ok(Str.includes(text, "truncated output"), Str.slice(text, 0, 120));
+    assert.ok(Str.includes(text, "chars truncated"), Str.slice(text, 0, 120));
     // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
     const diagnostic = result.diagnostics?.find((entry) => entry.code === "mcp.output_saved");
     assert.ok(diagnostic !== undefined);
     const match = / saved at (.+)\.$/.exec(diagnostic.message);
     assert.ok(match !== null, diagnostic.message);
     const path = match[1]!;
-    assert.ok(EffectString.startsWith(path, join(sessionDir, "mcp")), path);
+    assert.ok(Str.startsWith(path, join(sessionDir, "mcp")), path);
     const saved = await readText(path);
     assert.strictEqual(saved.length, full.length);
   } finally {
@@ -1299,7 +1290,7 @@ it("a connection that drops mid-session notifies once", async () => {
     for (const listener of fake.closeListeners) listener();
     assert.deepStrictEqual(notified, ["demo"]);
     assert.deepStrictEqual(
-      EffectArray.filter(entries, (entry) => entry.code === "mcp.connection_lost").length,
+      Arr.filter(entries, (entry) => entry.code === "mcp.connection_lost").length,
       1,
     );
     const result = await toolIn(host, "mcp__demo__echo", { log: sink }).execute(
@@ -1308,7 +1299,7 @@ it("a connection that drops mid-session notifies once", async () => {
       BACKGROUND_CONTEXT,
     );
     assert.strictEqual(result.isError, true);
-    assert.ok(EffectString.includes(outputText(result), "demo"), outputText(result));
+    assert.ok(Str.includes(outputText(result), "demo"), outputText(result));
   } finally {
     await host.close();
   }
@@ -1369,10 +1360,10 @@ it("a drop notifies once through the runtime", async () => {
   try {
     for (const listener of fake.closeListeners) listener();
     for (const listener of fake.closeListeners) listener();
-    assert.strictEqual(notices.length, 1, EffectArray.join(notices, " | "));
-    assert.ok(EffectString.includes(notices[0]!, "demo"), notices[0]);
+    assert.strictEqual(notices.length, 1, Arr.join(notices, " | "));
+    assert.ok(Str.includes(notices[0]!, "demo"), notices[0]);
     assert.deepStrictEqual(
-      EffectArray.filter(entries, (entry) => entry.code === "mcp.connection_lost").length,
+      Arr.filter(entries, (entry) => entry.code === "mcp.connection_lost").length,
       1,
     );
   } finally {

@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { String as EffectString } from "effect";
+import { String as Str } from "effect";
 import {
   closeWithin,
   droppedOwn,
@@ -43,16 +43,16 @@ it("the filter is pure", () => {
 
 it("the notice states the shutdown and the readable runs", () => {
   const notice = noticeFor(refused);
-  assert.ok(EffectString.startsWith(notice, refused.message), notice);
-  assert.ok(EffectString.includes(notice, "resume"), notice);
-  assert.ok(!EffectString.includes(notice, "parked"), notice);
+  assert.ok(Str.startsWith(notice, refused.message), notice);
+  assert.ok(Str.includes(notice, "resume"), notice);
+  assert.ok(!Str.includes(notice, "parked"), notice);
 });
 
 it("the stderr form of the notice is one line", () => {
   const line = stderrLineFor(refused);
-  assert.ok(!EffectString.includes(line, "\n"), line);
-  assert.ok(EffectString.startsWith(line, refused.message), line);
-  assert.ok(EffectString.includes(line, "resume"), line);
+  assert.ok(!Str.includes(line, "\n"), line);
+  assert.ok(Str.startsWith(line, refused.message), line);
+  assert.ok(Str.includes(line, "resume"), line);
 });
 
 it("the filter reports the names it dropped", () => {

@@ -2,7 +2,7 @@
 /* oxlint-disable effecttsgo/async-function -- the bwrap mask scan reads a real directory tree asynchronously */
 import type { ToolExecutionResult, ToolRegistration } from "@earendil-works/pi-durable";
 import { createBashTool } from "@earendil-works/pi-durable/tools";
-import { Array as EffectArray, Effect, Option, String as EffectString } from "effect";
+import { Array as Arr, Effect, Option, String as Str } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -42,7 +42,7 @@ const globSyntax = /[*?]/;
 
 const pathExists = (path: string): boolean => existsSync(path);
 
-const posixPath = (value: string): string => EffectString.replaceAll(value, "\\", "/");
+const posixPath = (value: string): string => Str.replaceAll(value, "\\", "/");
 
 /** The executable on PATH, or undefined when no candidate exists. */
 const resolveOnPath = (
@@ -51,7 +51,7 @@ const resolveOnPath = (
   exists: (path: string) => boolean,
 ): string | undefined => {
   const pathValue = env.PATH ?? "";
-  for (const entry of EffectString.split(pathValue, ":")) {
+  for (const entry of Str.split(pathValue, ":")) {
     if (entry === "") continue;
     const candidate = join(entry, name);
     if (exists(candidate)) return candidate;
@@ -110,10 +110,10 @@ const segmentRegex = (segment: string): string => {
  * because the policy matches a root against the target or any ancestor.
  */
 export const globToRegex = (root: string): string => {
-  const absolute = EffectString.startsWith(root, "/");
-  const normalized = absolute ? EffectString.slice(root, 1) : root;
+  const absolute = Str.startsWith(root, "/");
+  const normalized = absolute ? Str.slice(root, 1) : root;
   const segments: string[] = [];
-  for (const segment of EffectString.split(normalized, "/")) {
+  for (const segment of Str.split(normalized, "/")) {
     if (segment === "**" && segments[segments.length - 1] === "**") continue;
     segments.push(segment);
   }
@@ -142,7 +142,7 @@ export const globToRegex = (root: string): string => {
 };
 
 const schemeString = (value: string): string =>
-  `"${EffectString.replaceAll(EffectString.replaceAll(value, "\\", "\\\\"), '"', '\\"')}"`;
+  `"${Str.replaceAll(Str.replaceAll(value, "\\", "\\\\"), '"', '\\"')}"`;
 
 /** The seatbelt profile for one resolved policy: default allow, denies, then allows. */
 export const seatbeltProfile = (policy: ResolvedPolicy): string => {
@@ -153,13 +153,12 @@ export const seatbeltProfile = (policy: ResolvedPolicy): string => {
   for (const root of policy.paths.allow) {
     lines.push(`(allow file-read* file-write* (regex ${schemeString(globToRegex(root))}))`);
   }
-  return EffectArray.join(lines, "\n");
+  return Arr.join(lines, "\n");
 };
 
-const shellQuote = (value: string): string => `'${EffectString.replaceAll(value, "'", "'\\''")}'`;
+const shellQuote = (value: string): string => `'${Str.replaceAll(value, "'", "'\\''")}'`;
 
-const quoteCommand = (args: readonly string[]): string =>
-  EffectArray.join(EffectArray.map(args, shellQuote), " ");
+const quoteCommand = (args: readonly string[]): string => Arr.join(Arr.map(args, shellQuote), " ");
 
 const seatbeltCommand = (profile: string, command: string, shell: string): string =>
   quoteCommand(["/usr/bin/sandbox-exec", "-p", profile, shell, "-c", command]);
@@ -168,32 +167,32 @@ const matchesRootForm = (root: string, target: string): boolean =>
   matchesRoot(toMatchForm(root, "linux"), toMatchForm(target, "linux"));
 
 const allowedBy = (policy: ResolvedPolicy, path: string): boolean =>
-  EffectArray.some(policy.paths.allow, (root) => matchesRootForm(root, path));
+  Arr.some(policy.paths.allow, (root) => matchesRootForm(root, path));
 
 const deniedBy = (policy: ResolvedPolicy, path: string): boolean =>
-  EffectArray.some(policy.paths.deny, (root) => matchesRootForm(root, path));
+  Arr.some(policy.paths.deny, (root) => matchesRootForm(root, path));
 
 /** The directory before a root's first wildcard segment, or the root itself when it is literal. */
 const scanBaseOf = (root: string): string => {
   if (!globSyntax.test(root)) return root;
-  const parts = EffectString.split(root, "/");
+  const parts = Str.split(root, "/");
   const beforeWildcard: string[] = [];
   for (const part of parts) {
     if (part === "**" || globSyntax.test(part)) break;
     beforeWildcard.push(part);
   }
-  const base = EffectArray.join(beforeWildcard, "/");
+  const base = Arr.join(beforeWildcard, "/");
   return base === "" ? "/" : base;
 };
 
 const depthOf = (path: string): number =>
-  EffectArray.length(EffectArray.filter(EffectString.split(path, "/"), (part) => part !== ""));
+  Arr.length(Arr.filter(Str.split(path, "/"), (part) => part !== ""));
 
 /** Directories bwrap mounts fresh inside the sandbox; host files there are not visible. */
 const SKIPPED_SCAN_DIRS = new Set(["proc", "dev"]);
 
 const segmentsOf = (path: string): readonly string[] =>
-  EffectArray.filter(EffectString.split(posixPath(path), "/"), (segment) => segment !== "");
+  Arr.filter(Str.split(posixPath(path), "/"), (segment) => segment !== "");
 
 const segmentMatches = (pattern: string, value: string): boolean =>
   new RegExp(`^${segmentRegex(pattern)}$`).test(value);
@@ -242,12 +241,7 @@ const bwrapMountPlan = (
     const uniqueBases = [...bases.values()].sort((a, b) => a.length - b.length);
     const scanBases: string[] = [];
     for (const base of uniqueBases) {
-      if (
-        EffectArray.some(
-          scanBases,
-          (kept) => base === kept || EffectString.startsWith(base, `${kept}/`),
-        )
-      ) {
+      if (Arr.some(scanBases, (kept) => base === kept || Str.startsWith(base, `${kept}/`))) {
         continue;
       }
       scanBases.push(base);
@@ -258,7 +252,7 @@ const bwrapMountPlan = (
 
     // A literal allow root can sit under an unlistable directory the scan cannot
     // enter, so seed it directly before deciding masks and restores.
-    const literalAllows = EffectArray.filter(policy.paths.allow, (root) => !globSyntax.test(root));
+    const literalAllows = Arr.filter(policy.paths.allow, (root) => !globSyntax.test(root));
     yield* Effect.forEach(
       literalAllows,
       (root) => {
@@ -288,7 +282,7 @@ const bwrapMountPlan = (
         if (Option.isNone(children)) {
           if (
             deniedBy(policy, path) ||
-            EffectArray.some(policy.paths.deny, (root) => rootCanMatchBelow(root, path))
+            Arr.some(policy.paths.deny, (root) => rootCanMatchBelow(root, path))
           ) {
             denied.set(path, "dir");
           }
@@ -326,12 +320,7 @@ const bwrapMountPlan = (
     const maskedDirs: string[] = [];
     for (const [path, kind] of sorted) {
       if (allowed.has(path)) continue;
-      if (
-        EffectArray.some(
-          maskedDirs,
-          (dir) => path === dir || EffectString.startsWith(path, `${dir}/`),
-        )
-      ) {
+      if (Arr.some(maskedDirs, (dir) => path === dir || Str.startsWith(path, `${dir}/`))) {
         continue;
       }
       masks.push({ path, kind });
@@ -344,15 +333,10 @@ const bwrapMountPlan = (
     });
     const restores: string[] = [];
     for (const path of orderedAllowed) {
-      if (!EffectArray.some(maskedDirs, (dir) => EffectString.startsWith(path, `${dir}/`))) {
+      if (!Arr.some(maskedDirs, (dir) => Str.startsWith(path, `${dir}/`))) {
         continue;
       }
-      if (
-        EffectArray.some(
-          restores,
-          (root) => path === root || EffectString.startsWith(path, `${root}/`),
-        )
-      ) {
+      if (Arr.some(restores, (root) => path === root || Str.startsWith(path, `${root}/`))) {
         continue;
       }
       restores.push(path);
@@ -421,9 +405,7 @@ export const sandboxBashTool = (
       ...base,
       execute: async () =>
         blockedBash(
-          EffectString.trim(
-            `The bash sandbox is unavailable on this host; bash did not run. ${reason}`,
-          ),
+          Str.trim(`The bash sandbox is unavailable on this host; bash did not run. ${reason}`),
         ),
     };
   };
@@ -457,7 +439,7 @@ export const sandboxBashTool = (
       const plan = await Effect.runPromise(
         bwrapMountPlan(policy).pipe(Effect.provideService(FileSystem.FileSystem, filesystem)),
       );
-      const source = EffectArray.some(plan.masks, (mask) => mask.kind === "file")
+      const source = Arr.some(plan.masks, (mask) => mask.kind === "file")
         ? (fileSource ??= maskSources())
         : "";
       const tool = createBashTool({

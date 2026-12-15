@@ -12,14 +12,7 @@ import {
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
 import { obj, str } from "@earendil-works/pi-schema";
-import {
-  Array as EffectArray,
-  Cause,
-  Effect,
-  Schema,
-  String as EffectString,
-  Option,
-} from "effect";
+import { Array as Arr, Cause, Effect, Schema, String as Str, Option } from "effect";
 import type { SessionAccess } from "../../runtime/access.ts";
 import type { HarnessClosed, HarnessFailure } from "../../runtime/bridge.ts";
 import { CommitService, type Committer } from "../../runtime/commit.ts";
@@ -166,7 +159,7 @@ const recordOf = (doc: RequestRecord & JsonObject): RequestRecord => ({
   requestId: doc.requestId,
   conversationId: doc.conversationId,
   prompt: doc.prompt,
-  options: EffectArray.map(doc.options, (option) => ({
+  options: Arr.map(doc.options, (option) => ({
     label: option.label,
     description: option.description,
     recommended: option.recommended,
@@ -196,7 +189,7 @@ const upsertRow = (
     status: record.status,
   };
   const at = Option.getOrElse(
-    EffectArray.findFirstIndex(index.rows, (candidate) => candidate.key === key),
+    Arr.findFirstIndex(index.rows, (candidate) => candidate.key === key),
     () => -1,
   );
   if (at === -1) index.rows.push(row);
@@ -224,7 +217,7 @@ export interface QuestionShape {
 
 const normalizePrompt = (prompt: string): string => {
   const size = bytes(prompt);
-  if (EffectString.trim(prompt).length === 0) {
+  if (Str.trim(prompt).length === 0) {
     throw refusal(`The prompt is required; a prompt may be at most ${PROMPT_MAX_BYTES} bytes.`);
   }
   if (size > PROMPT_MAX_BYTES) {
@@ -272,7 +265,7 @@ const normalizeOptions = (
           `at most ${DESCRIPTION_MAX_BYTES} bytes.`,
       );
     }
-    const folded = EffectString.toLowerCase(option.label);
+    const folded = Str.toLowerCase(option.label);
     if (labels.has(folded)) {
       throw refusal(`Option ${index} repeats the label "${option.label}"; labels must be unique.`);
     }
@@ -380,7 +373,7 @@ export const requestQuestion = Effect.fn("requestQuestion")(function* (
         doc.requestId = request.key;
         doc.conversationId = request.conversationId;
         doc.prompt = question.prompt;
-        doc.options = EffectArray.map(question.options, (option) => ({
+        doc.options = Arr.map(question.options, (option) => ({
           label: option.label,
           description: option.description,
           recommended: option.recommended,
@@ -525,10 +518,7 @@ export const requestRecords = Effect.fn("requestRecords")(function* (
 ): Effect.fn.Return<readonly RequestRecord[], never, DurableHarness> {
   const harness = yield* DurableHarness;
   const index = yield* Effect.orDie(harness.snapshot(RequestIndexDoc));
-  const rows = EffectArray.filter(
-    index?.rows ?? [],
-    (row) => runId === undefined || row.runId === runId,
-  );
+  const rows = Arr.filter(index?.rows ?? [], (row) => runId === undefined || row.runId === runId);
   const records: RequestRecord[] = [];
   for (const row of rows) {
     const record = yield* Effect.orDie(harness.snapshot(RequestDoc, row.key));
@@ -543,7 +533,7 @@ export const pendingRequests = Effect.fn("pendingRequests")(function* (
   runId?: string,
 ): Effect.fn.Return<readonly RequestRecord[], never, DurableHarness> {
   const records = yield* requestRecords(runId);
-  return EffectArray.filter(records, (record) => requestState(record, now) === "pending");
+  return Arr.filter(records, (record) => requestState(record, now) === "pending");
 });
 
 const answerRefusal = (message: string): InvalidRequestAnswer =>
@@ -558,7 +548,7 @@ const NUMBER = /^\d+$/;
  * mismatch is refused and names the allowed labels.
  */
 export const normalizeAnswer = (record: RequestRecord, raw: string): string => {
-  const trimmed = EffectString.trim(raw);
+  const trimmed = Str.trim(raw);
   if (trimmed.length === 0) {
     throw answerRefusal("An answer is required.");
   }
@@ -569,17 +559,14 @@ export const normalizeAnswer = (record: RequestRecord, raw: string): string => {
     );
   }
   // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
-  const candidate = EffectString.trim(trimmed.replace(NUMBERED, ""));
-  const folded = EffectString.toLowerCase(candidate);
+  const candidate = Str.trim(trimmed.replace(NUMBERED, ""));
+  const folded = Str.toLowerCase(candidate);
   const match = Option.getOrUndefined(
-    EffectArray.findFirst(
-      record.options,
-      (option) => EffectString.toLowerCase(option.label) === folded,
-    ),
+    Arr.findFirst(record.options, (option) => Str.toLowerCase(option.label) === folded),
   );
   if (match !== undefined) return match.label;
-  const labels = EffectArray.join(
-    EffectArray.map(record.options, (option) => option.label),
+  const labels = Arr.join(
+    Arr.map(record.options, (option) => option.label),
     ", ",
   );
   if (NUMBER.test(candidate)) {
@@ -797,8 +784,8 @@ export const cancelRequests = Effect.fn("cancelRequests")(function* (
   const commit = yield* CommitService;
   const index = yield* Effect.orDie(harness.snapshot(RequestIndexDoc));
   const now = runtime.now();
-  const keys = EffectArray.map(
-    EffectArray.filter(
+  const keys = Arr.map(
+    Arr.filter(
       index?.rows ?? [],
       (row) => row.runId === runId && requestState(row, now) === "pending",
     ),
@@ -873,7 +860,7 @@ export const pruneRequests = Effect.fn("pruneRequests")(function* (
         context,
         Effect.fnUntraced(function* (tx) {
           const next = yield* tx.doc(RequestIndexDoc);
-          next.rows = EffectArray.filter(next.rows, (row) => !drop.has(row.key));
+          next.rows = Arr.filter(next.rows, (row) => !drop.has(row.key));
           for (const key of stale) yield* tx.retireDoc(RequestDoc, key);
           return stale.length;
         }),

@@ -1,6 +1,6 @@
 /* oxlint-disable effecttsgo/prefer-effect-array -- the property corpora keep their plain fixtures */
 import { assert, it } from "@effect/vitest";
-import { String as EffectString } from "effect";
+import { String as Str } from "effect";
 import { renderStatusText } from "../../extension/tools.ts";
 import { viewOfRow } from "../view.ts";
 import {
@@ -72,10 +72,10 @@ it("the aggregate and both reviewer rows reach the status view when every row ha
     reviews: [record],
   });
 
-  assert.ok(EffectString.includes(text, "review run-1 changes_requested"), text);
-  assert.ok(EffectString.includes(text, "reviewer 0 run-1:child:0 accepted"), text);
+  assert.ok(Str.includes(text, "review run-1 changes_requested"), text);
+  assert.ok(Str.includes(text, "reviewer 0 run-1:child:0 accepted"), text);
   assert.ok(
-    EffectString.includes(text, "reviewer 1 run-1:child:1 changes_requested: tighten the intro"),
+    Str.includes(text, "reviewer 1 run-1:child:1 changes_requested: tighten the intro"),
     text,
   );
 });

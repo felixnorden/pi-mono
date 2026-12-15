@@ -8,6 +8,15 @@ export type CoexistenceVerdict =
   | { readonly kind: "clear" }
   | { readonly kind: "refused"; readonly conflict: string; readonly message: string };
 
+export const COEXISTENCE_VERDICT = {
+  clear: (): CoexistenceVerdict => ({ kind: "clear" }),
+  refused: (conflict: string, message: string): CoexistenceVerdict => ({
+    kind: "refused",
+    conflict,
+    message,
+  }),
+};
+
 const CONFLICT = "pi-subagents";
 
 /** `npm:pi-subagents`, `npm:pi-subagents@^0.70.1`, or a bare path segment. */
@@ -20,13 +29,11 @@ export const coexistenceVerdict = (signals: HostInstallSignals): CoexistenceVerd
     signals.tools.some((tool) => namesPiSubagents(tool.source)) ||
     signals.commands.some((command) => namesPiSubagents(command.source));
 
-  if (!visible) return { kind: "clear" };
-  return {
-    kind: "refused",
-    conflict: CONFLICT,
-    message:
-      `@ftrdotdev/pi-delegates cannot load while ${CONFLICT} is enabled: both packages claim the same ` +
+  if (!visible) return COEXISTENCE_VERDICT.clear();
+  return COEXISTENCE_VERDICT.refused(
+    CONFLICT,
+    `@ftrdotdev/pi-delegates cannot load while ${CONFLICT} is enabled: both packages claim the same ` +
       `delegation surface. Disable it for this run, or remove it with pi remove npm:${CONFLICT}, ` +
       `then restart Pi.`,
-  };
+  );
 };

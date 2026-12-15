@@ -6,7 +6,7 @@ import type { Context } from "@earendil-works/chord/context";
 import { assert, it } from "@effect/vitest";
 import { SessionFailed } from "@earendil-works/pi-durable";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
-import { Deferred, Effect, Fiber, Schema, String as EffectString } from "effect";
+import { Deferred, Effect, Fiber, Schema, String as Str } from "effect";
 import { sessionIdArbitrary, singleRequestArbitrary } from "../../test-support/arbitraries.ts";
 import {
   DurableBridge,
@@ -14,6 +14,7 @@ import {
   HarnessFailure,
   requestId,
   type HarnessCalls,
+  DurableBridgeLayer,
 } from "./bridge.ts";
 import { operationContext } from "./context.ts";
 
@@ -33,7 +34,7 @@ it.effect("a bridged call returns the harness value inside the effect", () => {
     assert.strictEqual(value, 42);
     assert.ok(recorded?.abortSignal instanceof AbortSignal);
     assert.strictEqual(abortedDuringCall, false);
-  }).pipe(Effect.provide(DurableBridge.layer(calls)));
+  }).pipe(Effect.provide(DurableBridgeLayer(calls)));
 });
 
 it.effect("interrupting the effect aborts the operation's signal once", () => {
@@ -56,7 +57,7 @@ it.effect("interrupting the effect aborts the operation's signal once", () => {
     yield* Deferred.await(entered);
     yield* Fiber.interrupt(fiber);
     assert.strictEqual(aborts, 1);
-  }).pipe(Effect.provide(DurableBridge.layer(calls)));
+  }).pipe(Effect.provide(DurableBridgeLayer(calls)));
 });
 
 it.effect("a storage failure reports one closed state and short-circuits", () => {
@@ -80,7 +81,7 @@ it.effect("a storage failure reports one closed state and short-circuits", () =>
     assert.strictEqual(second.reason, "disk gone");
     assert.strictEqual(callCalls, 1);
     assert.strictEqual(reported.length, 1);
-  }).pipe(Effect.provide(DurableBridge.layer(calls)));
+  }).pipe(Effect.provide(DurableBridgeLayer(calls)));
 });
 
 it.effect("a non-fatal rejection fails once and leaves the bridge open", () => {
@@ -106,7 +107,7 @@ it.effect("a non-fatal rejection fails once and leaves the bridge open", () => {
     assert.strictEqual(second, 2);
     assert.strictEqual(callCalls, 2);
     assert.strictEqual(reported.length, 0);
-  }).pipe(Effect.provide(DurableBridge.layer(calls)));
+  }).pipe(Effect.provide(DurableBridgeLayer(calls)));
 });
 
 it("the same launch identity produces the same request id", () => {
@@ -127,7 +128,7 @@ it.prop(
     const first = requestId(sessionId, request);
     assert.strictEqual(first, requestId(sessionId, { ...request }));
     assert.notStrictEqual(first, requestId(`${sessionId}x`, request));
-    if (request.task.length >= 4) assert.ok(!EffectString.includes(first, request.task), first);
+    if (request.task.length >= 4) assert.ok(!Str.includes(first, request.task), first);
   },
   { arbitrary: { runs: PROPERTY_RUNS } },
 );

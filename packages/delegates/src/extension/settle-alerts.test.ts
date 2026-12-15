@@ -19,7 +19,7 @@ import {
   startSettleAlerts,
   type SettleAlertHost,
 } from "./settle-alerts.ts";
-import { Array as EffectArray, Effect } from "effect";
+import { Array as Arr, Effect } from "effect";
 import { DurableHarness } from "../runtime/harness.ts";
 import { CommitService } from "../runtime/commit.ts";
 
@@ -141,7 +141,7 @@ it("one settled detached run is announced once, after the window", async () => {
     assert.deepStrictEqual(announced.announced, [["r#1", 7]]);
     assert.ok(
       fake.delays().includes(SETTLE_COALESCE_MS),
-      EffectArray.join(EffectArray.map(fake.delays(), String), ","),
+      Arr.join(Arr.map(fake.delays(), String), ","),
     );
   } finally {
     await watch.close();
@@ -306,7 +306,7 @@ it("a notice whose marker fails is retried without a second notice", async () =>
     await flush();
     assert.strictEqual(spied.notices.length, 1);
     assert.strictEqual(attempts.length, 1);
-    assert.ok(EffectArray.some(recorder.entries, (entry) => entry.code === "settle.notify_failed"));
+    assert.ok(Arr.some(recorder.entries, (entry) => entry.code === "settle.notify_failed"));
 
     fake.fireDelay(SETTLE_COALESCE_MS);
     await flush();
@@ -585,8 +585,8 @@ it("the start scan reaches a group child through its parent document", async () 
     await flush();
 
     assert.deepStrictEqual(
-      EffectArray.flatMap(spied.notices, (notice) =>
-        EffectArray.map(notice.rows, (row) => [row.runId, row.parentRunId]),
+      Arr.flatMap(spied.notices, (notice) =>
+        Arr.map(notice.rows, (row) => [row.runId, row.parentRunId]),
       ),
       [[childRunId, "g#1"]],
     );
@@ -619,10 +619,7 @@ it("a host that refuses the message leaves the run unannounced", async () => {
     await flush();
 
     assert.strictEqual(announced.announced.length, 0);
-    const refusals = EffectArray.filter(
-      recorder.entries,
-      (entry) => entry.code === "settle.notify_failed",
-    );
+    const refusals = Arr.filter(recorder.entries, (entry) => entry.code === "settle.notify_failed");
     assert.strictEqual(refusals.length, 1);
     assert.strictEqual(refusals[0]?.level, "warn");
     assert.strictEqual(refusals[0]?.fields.runs, "r#1");
@@ -655,7 +652,7 @@ it("the start scan reads the newest 200 run ids and logs once at info when it tr
   });
   try {
     await flush();
-    const truncations = EffectArray.filter(
+    const truncations = Arr.filter(
       recorder.entries,
       (entry) => entry.code === "settle.scan_truncated",
     );
@@ -772,7 +769,7 @@ it("a headless host writes one info line per batch and calls no surface", async 
     fake.runtime.settle.emit({ runId: "r#2" });
     fake.fireDelay(SETTLE_COALESCE_MS);
     await flush();
-    const lines = EffectArray.filter(recorder.entries, (entry) => entry.code === "run.settled");
+    const lines = Arr.filter(recorder.entries, (entry) => entry.code === "run.settled");
     assert.strictEqual(lines.length, 1);
     assert.strictEqual(lines[0]?.level, "info");
     assert.strictEqual(lines[0]?.fields.runs, "r#1,r#2");

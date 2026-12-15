@@ -3,12 +3,12 @@
 import { assert, it } from "@effect/vitest";
 import { Effect, Redacted, Schema, Stream } from "effect";
 import { TestClock } from "effect/testing";
-import { ChildLink } from "../runtime/link.ts";
+import { ChildLink, ChildLinkTestLayer } from "../runtime/link.ts";
 import type { LogSink } from "../runtime/log.ts";
 import type { BootstrapFrame, PublishedRecord } from "../transport/contract.ts";
 import { fakeSessionEndpoint } from "../../test-support/fake-session-endpoint.ts";
 import { EMPTY_POLICY } from "../../test-support/policy-fixture.ts";
-import { layerKit } from "../../test-support/layer-kit.ts";
+import { MergePlatformLayer } from "../../test-support/layer-kit.ts";
 import { FeedFull, makeFeed, type ChildFeed } from "./feed.ts";
 
 const frame: BootstrapFrame = {
@@ -47,8 +47,8 @@ const log: LogSink & { readonly lines: { code: string }[] } = {
   },
 };
 
-const linkLayer = ChildLink.layerTest(fakeSessionEndpoint({ frame, messages: [] }));
-const perTest = it.layer(layerKit(linkLayer), { buildPerTest: true });
+const linkLayer = ChildLinkTestLayer(fakeSessionEndpoint({ frame, messages: [] }));
+const PerTestLayer = it.layer(MergePlatformLayer(linkLayer), { buildPerTest: true });
 
 const record = (sequence: number): PublishedRecord => ({
   kind: "state",
@@ -71,7 +71,7 @@ const feedFor = (feedDepth: number): Effect.Effect<ChildFeed, never, ChildLink> 
     });
   });
 
-perTest("publish", (it) => {
+PerTestLayer("publish", (it) => {
   it.effect("a terminal state carries the fact it ended on and stops the heartbeat", () =>
     Effect.gen(function* () {
       const feed = yield* feedFor(8);

@@ -1,16 +1,7 @@
 /* oxlint-disable effecttsgo/async-function, effecttsgo/global-json, effecttsgo/global-json-in-effect, effecttsgo/prefer-effect-string -- the cutover is proven over a real socket and a real temp directory */
 import { assert, it } from "@effect/vitest";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
-import {
-  Arbitrary,
-  Array as EffectArray,
-  Effect,
-  Layer,
-  Option,
-  Result,
-  Schema,
-  Stream,
-} from "effect";
+import { Arbitrary, Array as Arr, Effect, Layer, Option, Result, Schema, Stream } from "effect";
 import {
   dirEntries,
   existsPath,
@@ -20,24 +11,24 @@ import {
   writeText,
 } from "../test-support/platform.ts";
 import { scanHygiene } from "../test-support/hygiene.ts";
-import { layerKit } from "../test-support/layer-kit.ts";
+import { MergePlatformLayer } from "../test-support/layer-kit.ts";
 import { generationTokenArbitrary } from "../test-support/arbitraries.ts";
-import { ControlPlane } from "./control/plane.ts";
-import { Projection } from "./control/projection.ts";
+import { ControlPlane, ControlPlaneTestLayer } from "./control/plane.ts";
+import { Projection, ProjectionLayer } from "./control/projection.ts";
 import { RUN_TASK_EXTENSION } from "./domain/names.ts";
 import { SkillsCatalogue } from "./domain/skills.ts";
-import { GroupCoordinator } from "./domain/orchestration/group.ts";
+import { GroupCoordinatorTestLayer } from "./domain/orchestration/group.ts";
 import { openSupervisorRuntime } from "./layers.ts";
 import { createDelegatesRegistry } from "./runtime/extensions.ts";
-import { Broker } from "./runtime/broker.ts";
-import { Children } from "./runtime/children.ts";
-import { ClockService } from "./runtime/clock.ts";
-import { LogSinkService, nullLogSink, type LogSink, type LogFields } from "./runtime/log.ts";
-import { ControlOutbox } from "./runtime/outbox.ts";
-import { RetentionSignal } from "./runtime/retention.ts";
-import { RunRouter } from "./runtime/router.ts";
-import { LaunchCatalog, SessionServer } from "./runtime/session-server.ts";
-import { SettleBus } from "./runtime/settle-bus.ts";
+import { BrokerTestLayer } from "./runtime/broker.ts";
+import { ChildrenTestLayer } from "./runtime/children.ts";
+import { ClockServiceLayer } from "./runtime/clock.ts";
+import { nullLogSink, type LogSink, type LogFields, LogSinkServiceLayer } from "./runtime/log.ts";
+import { ControlOutbox, ControlOutboxLayer } from "./runtime/outbox.ts";
+import { RetentionSignalTestLayer } from "./runtime/retention.ts";
+import { RunRouterTestLayer } from "./runtime/router.ts";
+import { SessionServer, LaunchCatalogLayer, SessionServerLayer } from "./runtime/session-server.ts";
+import { SettleBusTestLayer } from "./runtime/settle-bus.ts";
 import type { LaunchRefusal } from "./runtime/router.ts";
 import type { PublishedRecord, SpawnIdentity } from "./transport/contract.ts";
 
@@ -63,15 +54,12 @@ it("the supervisor opens no run store when a session starts", async () => {
 
 it("the supervisor registry installs no run task", () => {
   const installed = createDelegatesRegistry({ skills: SkillsCatalogue.make() });
-  const names = EffectArray.map(
-    installed.registry.snapshot().installed(),
-    (extension) => extension.name,
-  );
+  const names = Arr.map(installed.registry.snapshot().installed(), (extension) => extension.name);
 
   assert.ok(!names.includes(RUN_TASK_EXTENSION));
   assert.ok(!names.includes("delegates.fanout"));
   // The coding tools bring their own tasks; the run task is the one that must be absent.
-  const kinds = EffectArray.map(
+  const kinds = Arr.map(
     installed.registry.snapshot().tasks(),
     (task) => (task.definition as { readonly name?: string }).name,
   );
@@ -79,8 +67,8 @@ it("the supervisor registry installs no run task", () => {
 });
 
 it("no control-plane row carries the provider configuration when a feed folds", async () => {
-  const projection = Projection.layer.pipe(
-    Layer.provideMerge(Layer.mergeAll(ControlPlane.layerTest(), LogSinkService.layer(nullLogSink))),
+  const projection = ProjectionLayer.pipe(
+    Layer.provideMerge(Layer.mergeAll(ControlPlaneTestLayer(), LogSinkServiceLayer(nullLogSink))),
   );
   const program = Effect.gen(function* () {
     const plane = yield* ControlPlane;
@@ -117,7 +105,7 @@ it("no host source opens a store, installs a run task or opens a session graph",
   };
   const sources = [...(await collect("src")), ...(await collect("test-support"))];
 
-  const violations = EffectArray.filter(
+  const violations = Arr.filter(
     scanHygiene(sources),
     (violation) =>
       violation.kind === "store-open" ||
@@ -151,7 +139,7 @@ it("a pre-change store is named and left alone when a session starts", async () 
 
   const handle = await openSupervisorRuntime({ identity: identity(sessionDir), log });
   try {
-    const legacy = EffectArray.filter(log.lines, (line) => line.code === "store.legacy");
+    const legacy = Arr.filter(log.lines, (line) => line.code === "store.legacy");
     assert.strictEqual(legacy.length, 1, "exactly one store.legacy line");
     const fields = legacy[0]?.fields ?? {};
     assert.strictEqual(fields.path, legacyPath, "the line names the old file");
@@ -195,21 +183,21 @@ const memberArbitrary: Arbitrary.Arbitrary<Member> = Arbitrary.schema(Schema.Lit
 /** Every claim a refused token caused; the assertion is that it stays empty. */
 const claims: string[] = [];
 
-const tokenDoubles = Layer.mergeAll(
-  ControlPlane.layerTest(),
-  LaunchCatalog.layer,
-  LogSinkService.layer(nullLogSink),
-  ClockService.layer(() => 0),
-  Children.layerTest(),
-  Broker.layerTest(),
-  SettleBus.layerTest({
+const TokenDoublesLayer = Layer.mergeAll(
+  ControlPlaneTestLayer(),
+  LaunchCatalogLayer,
+  LogSinkServiceLayer(nullLogSink),
+  ClockServiceLayer(() => 0),
+  ChildrenTestLayer(),
+  BrokerTestLayer(),
+  SettleBusTestLayer({
     announce: () => Effect.succeed(false),
     wait: () => Effect.succeed({ status: "timeout" as const }),
     pass: Effect.succeed(0),
     pending: Effect.succeed([]),
   }),
-  RetentionSignal.layerTest({ note: Effect.void, burst: () => Effect.void }),
-  RunRouter.layerTest({
+  RetentionSignalTestLayer({ note: Effect.void, burst: () => Effect.void }),
+  RunRouterTestLayer({
     claim: (request) =>
       Effect.sync(() => {
         claims.push(request.kind);
@@ -228,23 +216,23 @@ const tokenDoubles = Layer.mergeAll(
         }),
       ),
   }),
-  GroupCoordinator.layerTest({
+  GroupCoordinatorTestLayer({
     open: () => Effect.die("the token check refuses before a group opens"),
     react: () => Effect.succeedNone,
     resume: () => Effect.succeedNone,
   }),
 );
 
-const tokenOutbox = ControlOutbox.layer({ feedDepth: 8, ackTimeoutMs: 1_000 }).pipe(
-  Layer.provideMerge(tokenDoubles),
+const tokenOutbox = ControlOutboxLayer({ feedDepth: 8, ackTimeoutMs: 1_000 }).pipe(
+  Layer.provideMerge(TokenDoublesLayer),
 );
-const tokenApp = SessionServer.layer.pipe(
+const tokenApp = SessionServerLayer.pipe(
   Layer.provideMerge(
-    Layer.mergeAll(Projection.layer.pipe(Layer.provideMerge(tokenDoubles)), tokenOutbox),
+    Layer.mergeAll(ProjectionLayer.pipe(Layer.provideMerge(TokenDoublesLayer)), tokenOutbox),
   ),
 );
 
-const tokenServers = it.layer(layerKit(tokenApp), { buildPerTest: true });
+const TokenServersLayer = it.layer(MergePlatformLayer(tokenApp), { buildPerTest: true });
 
 /** Send one member's payload with the given token; answers whether it was refused. */
 const send = (
@@ -307,7 +295,7 @@ const send = (
     return served.length === 0 ? "refused" : "accepted";
   });
 
-tokenServers("the token guard", (it) => {
+TokenServersLayer("the token guard", (it) => {
   // The law is only over all four members while the generator draws all four.
   it.effect("the member generator draws every payload the socket serves", () =>
     Effect.gen(function* () {

@@ -3,15 +3,15 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { assert, it } from "@effect/vitest";
-import { Context, Effect, Layer, Option, Schema, String as EffectString } from "effect";
+import { Context, Effect, Layer, Option, Schema, String as Str } from "effect";
 import { printDelegatesListing } from "../extension/commands.ts";
 import type { RefusedVerdict } from "../extension/revocation.ts";
-import { ControlPlane } from "../control/plane.ts";
+import { ControlPlane, ControlPlaneLayer } from "../control/plane.ts";
 import { SCHEMA_VERSION, type RunRow } from "../control/schema.ts";
 import { openReadOnlyReader, readPlaneView } from "../layers.ts";
 import { nullLogSink } from "./log.ts";
 import { HostModelAdapter } from "./models.ts";
-import { ReadOnlyReader, ReadOnlyRefused, SchemaTooNew } from "./reader.ts";
+import { ReadOnlyReader, ReadOnlyRefused, SchemaTooNew, ReadOnlyReaderLayer } from "./reader.ts";
 import { storePathFor, type SessionIdentity } from "./session.ts";
 import { setPlaneSchemaVersion } from "../../test-support/control-plane-fixture.ts";
 import { join, makeTempDir } from "../../test-support/platform.ts";
@@ -42,7 +42,7 @@ const runRow = (runId: string, definition = "scout"): RunRow => ({
 const seedPlane = async (path: string, rows: readonly RunRow[]): Promise<void> => {
   await Effect.runPromise(
     Effect.gen(function* () {
-      const context = yield* Layer.build(ControlPlane.layer(path));
+      const context = yield* Layer.build(ControlPlaneLayer(path));
       const plane = Context.get(context, ControlPlane);
       for (const row of rows) yield* plane.upsertRun(row);
     }).pipe(Effect.scoped),
@@ -107,14 +107,14 @@ it("a store whose schema version is unknown is refused when it is opened", async
   assert.ok(Schema.is(SchemaTooNew)(failure), String(failure));
   assert.strictEqual(failure.found, SCHEMA_VERSION + 1);
   assert.strictEqual(failure.supported, SCHEMA_VERSION);
-  assert.ok(EffectString.includes(failure.file, path), failure.file);
+  assert.ok(Str.includes(failure.file, path), failure.file);
   assert.strictEqual(read, false);
 });
 
 it("no write member is offered when the service is inspected", async () => {
   const reader = await Effect.runPromise(
     Effect.gen(function* () {
-      const context = yield* Layer.build(ReadOnlyReader.layer);
+      const context = yield* Layer.build(ReadOnlyReaderLayer);
       return Context.get(context, ReadOnlyReader);
     }).pipe(Effect.scoped),
   );
@@ -171,7 +171,7 @@ it("the listing makes no child call when a refused session reads the plane", asy
 
   assert.strictEqual(stub.notices.length, 1);
   const notice = stub.notices[0]?.message ?? "";
-  assert.ok(EffectString.endsWith(notice, "run:kept scout · queued"), notice);
+  assert.ok(Str.endsWith(notice, "run:kept scout · queued"), notice);
   // The reader holds no child link, so no child was asked: the view is the plane's rows.
   assert.deepStrictEqual(
     view.runs.map((run) => run.runId),

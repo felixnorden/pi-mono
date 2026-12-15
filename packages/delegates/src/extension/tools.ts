@@ -1,9 +1,9 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { MODEL_THINKING_LEVELS } from "@earendil-works/pi-ai/providers/model-schema";
 import { arr, lit, num, obj, oneOf, opt, str, union, type Static } from "@earendil-works/pi-schema";
-import { Array as EffectArray, Effect, Option, Predicate, Result, Schema } from "effect";
+import { Array as Arr, Effect, Option, Predicate, Result, Schema } from "effect";
 import type { SupervisorHandle } from "../runtime/supervisor.ts";
-import { RunRouter, type ClaimOptions, type ControlVerb } from "../runtime/router.ts";
+import { CONTROL_VERB, RunRouter, type ClaimOptions, type ControlVerb } from "../runtime/router.ts";
 import { ControlPlane } from "../control/plane.ts";
 import { waitForPlane } from "../runtime/plane-wait.ts";
 import {
@@ -276,17 +276,17 @@ const collapsedRow = (view: RunView | undefined, expanded: boolean): string => {
   const lines = [
     `run ${view.runId}`,
     `definition ${view.definition} · ${view.mode} · lane ${view.lane} · ${view.status}`,
-    ...(view.missing.length > 0 ? [`missing ${EffectArray.join(view.missing, ", ")}`] : []),
+    ...(view.missing.length > 0 ? [`missing ${Arr.join(view.missing, ", ")}`] : []),
     ...(view.diagnostic === null ? [] : [`diagnostic ${view.diagnostic}`]),
     ...(view.answer === null ? [] : [view.answer]),
-    ...EffectArray.map(
+    ...Arr.map(
       view.children,
       (child) =>
         `child ${child.child} ${child.runId} ${child.agent} ${child.status}` +
         (child.answer === null ? "" : `: ${child.answer}`),
     ),
   ];
-  return EffectArray.join(lines, "\n");
+  return Arr.join(lines, "\n");
 };
 
 /** Attention first: a run that waits for a person outranks one that finished. */
@@ -302,26 +302,21 @@ export const statusRank = (status: RunStatus): number =>
   })[status];
 
 export const renderStatusText = (view: SessionView, lane?: string): string => {
-  const runs =
-    lane === undefined ? view.runs : EffectArray.filter(view.runs, (run) => run.lane === lane);
+  const runs = lane === undefined ? view.runs : Arr.filter(view.runs, (run) => run.lane === lane);
   const ordered = [...runs].sort(
     (left, right) => statusRank(left.status) - statusRank(right.status),
   );
   const lanes =
-    lane === undefined
-      ? view.lanes
-      : EffectArray.filter(view.lanes, (entry) => entry.name === lane);
-  const runIds = new Set(EffectArray.map(runs, (run) => run.runId));
-  const reviews = EffectArray.filter(view.reviews, (review) => runIds.has(review.runId));
+    lane === undefined ? view.lanes : Arr.filter(view.lanes, (entry) => entry.name === lane);
+  const runIds = new Set(Arr.map(runs, (run) => run.runId));
+  const reviews = Arr.filter(view.reviews, (review) => runIds.has(review.runId));
   const lines: string[] = [];
   for (const run of ordered) {
     const group = run.mode === "fanout" || run.mode === "review";
     lines.push(
       `${run.runId} ${runStatusLine(run)}` +
-        (run.gates.length > 0 ? ` waiting on gate ${EffectArray.join(run.gates, ", ")}` : "") +
-        (run.requests.length > 0
-          ? ` waiting on request ${EffectArray.join(run.requests, ", ")}`
-          : "") +
+        (run.gates.length > 0 ? ` waiting on gate ${Arr.join(run.gates, ", ")}` : "") +
+        (run.requests.length > 0 ? ` waiting on request ${Arr.join(run.requests, ", ")}` : "") +
         (run.failure === null
           ? run.diagnostic === null
             ? ""
@@ -333,7 +328,7 @@ export const renderStatusText = (view: SessionView, lane?: string): string => {
         (run.children.length > 1 ? ` · ${run.children.length} children` : "") +
         (!group && run.answer !== null ? `: ${run.answer}` : ""),
     );
-    if (run.missing.length > 0) lines.push(`  missing: ${EffectArray.join(run.missing, ", ")}`);
+    if (run.missing.length > 0) lines.push(`  missing: ${Arr.join(run.missing, ", ")}`);
     const showChildren = run.children.length > 1 || group;
     if (showChildren) {
       for (const child of run.children) {
@@ -345,7 +340,7 @@ export const renderStatusText = (view: SessionView, lane?: string): string => {
       }
     }
   }
-  lines.push(...EffectArray.map(lanes, laneLine));
+  lines.push(...Arr.map(lanes, laneLine));
   for (const review of reviews) {
     lines.push(`review ${review.runId} ${review.aggregate}`);
     for (const row of review.reviewers) {
@@ -357,7 +352,7 @@ export const renderStatusText = (view: SessionView, lane?: string): string => {
     }
   }
   if ((view.omitted ?? 0) > 0) lines.push(omittedLine(view.omitted ?? 0));
-  return lines.length === 0 ? "No delegation runs in this session." : EffectArray.join(lines, "\n");
+  return lines.length === 0 ? "No delegation runs in this session." : Arr.join(lines, "\n");
 };
 
 export const hostFrom = (ctx: ExtensionContext, fallback: HostDefaults): HostDefaults => {
@@ -372,18 +367,18 @@ export const hostFrom = (ctx: ExtensionContext, fallback: HostDefaults): HostDef
 const verbFor = (params: ControlRequest): Result.Result<ControlVerb, string> => {
   switch (params.action) {
     case "steer":
-      return Result.succeed({ kind: "steer", message: params.message });
+      return Result.succeed(CONTROL_VERB.steer(params.message));
     case "stop":
-      return Result.succeed({ kind: "stop" });
+      return Result.succeed(CONTROL_VERB.stop());
     case "approve":
     case "deny":
-      return Result.succeed({ kind: "gate", gate: params.gate, decision: params.action });
+      return Result.succeed(CONTROL_VERB.gate(params.gate, params.action));
     case "answer":
-      return Result.succeed({ kind: "answer", askId: params.request, answer: params.answer });
+      return Result.succeed(CONTROL_VERB.answer(params.request, params.answer));
     case "decline":
-      return Result.succeed({ kind: "decline", askId: params.request });
+      return Result.succeed(CONTROL_VERB.decline(params.request));
     case "resume":
-      return Result.succeed({ kind: "resume" });
+      return Result.succeed(CONTROL_VERB.resume());
   }
 };
 
@@ -434,7 +429,7 @@ const launchThroughRouter = (
           whenAborted(options.signal).pipe(Effect.as(true)),
         );
         // An abort cancels the wait; the run stops through the one control path.
-        if (aborted) yield* router.act(runId, { kind: "stop" });
+        if (aborted) yield* router.act(runId, CONTROL_VERB.stop());
         const row = yield* router.read(runId);
         if (Option.isNone(row)) throw new Error(`Run ${runId} is not in the plane.`);
         return { view: row.value, text: textFor(row.value) };
@@ -457,7 +452,7 @@ export const groupInputFor = (request: FanoutRequest | ReviewRequest): GroupOpen
         lane: request.lane,
         policy: request.policy ?? "allSettled",
         ...(request.execution === undefined ? {} : { execution: request.execution }),
-        members: EffectArray.map(request.agents, (entry) => ({
+        members: Arr.map(request.agents, (entry) => ({
           agent: entry.agent,
           task: entry.task,
           ...budgetPart(memberBudget(entry.maxTurns, request.maxTurns)),
@@ -468,7 +463,7 @@ export const groupInputFor = (request: FanoutRequest | ReviewRequest): GroupOpen
         lane: request.lane ?? "review",
         policy: "allSettled",
         ...(request.execution === undefined ? {} : { execution: request.execution }),
-        members: EffectArray.map(request.reviewers, (entry) => ({
+        members: Arr.map(request.reviewers, (entry) => ({
           agent: entry.agent,
           // The reviewer parses its answer, so the instruction travels with the task.
           task: `${request.task}\n\n${REVIEW_INSTRUCTION}`,
@@ -685,7 +680,7 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
                   run: row.value,
                   review: reviewOfMembers(
                     row.value.runId,
-                    EffectArray.filter(members, (member) => member.groupRunId === row.value.runId),
+                    Arr.filter(members, (member) => member.groupRunId === row.value.runId),
                   ),
                 });
               }),
@@ -723,20 +718,18 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
         );
         const lane = named(params.lane);
         const runs =
-          lane === undefined
-            ? session.runs
-            : EffectArray.filter(session.runs, (run) => run.lane === lane);
+          lane === undefined ? session.runs : Arr.filter(session.runs, (run) => run.lane === lane);
         const lanes =
           lane === undefined
             ? session.lanes
-            : EffectArray.filter(session.lanes, (entry) => entry.name === lane);
-        const runIds = new Set(EffectArray.map(runs, (run) => run.runId));
+            : Arr.filter(session.lanes, (entry) => entry.name === lane);
+        const runIds = new Set(Arr.map(runs, (run) => run.runId));
         const view: SessionView = {
           runs,
           lanes,
-          gates: EffectArray.filter(session.gates, (gate) => runIds.has(gate.runId)),
-          requests: EffectArray.filter(session.requests, (record) => runIds.has(record.runId)),
-          reviews: EffectArray.filter(session.reviews, (review) => runIds.has(review.runId)),
+          gates: Arr.filter(session.gates, (gate) => runIds.has(gate.runId)),
+          requests: Arr.filter(session.requests, (record) => runIds.has(record.runId)),
+          reviews: Arr.filter(session.reviews, (review) => runIds.has(review.runId)),
           ...(session.omitted === undefined ? {} : { omitted: session.omitted }),
         };
         return {
@@ -766,10 +759,10 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
         );
       }
       return lineComponent(
-        EffectArray.join(
+        Arr.join(
           [
-            ...EffectArray.map(details.runs, (run) => collapsedRow(run, true)),
-            ...EffectArray.map(details.lanes, laneLine),
+            ...Arr.map(details.runs, (run) => collapsedRow(run, true)),
+            ...Arr.map(details.lanes, laneLine),
           ],
           "\n",
         ),

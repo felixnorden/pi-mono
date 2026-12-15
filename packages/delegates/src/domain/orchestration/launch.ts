@@ -1,7 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { ConversationId, Task, TaskOptions } from "@earendil-works/pi-durable";
-import { Array as EffectArray, Effect, Match, Schema } from "effect";
+import { Array as Arr, Effect, Match, Schema } from "effect";
 import type { SessionRuntime } from "../../runtime/session.ts";
 import { DurableHarness } from "../../runtime/harness.ts";
 import { CommitService, type Committer } from "../../runtime/commit.ts";
@@ -246,13 +246,13 @@ export const planLaunch = (
     );
   }
 
-  const widened = EffectArray.filter(inline.tools, (name) => !registered.tools.includes(name));
+  const widened = Arr.filter(inline.tools, (name) => !registered.tools.includes(name));
   if (widened.length > 0) {
     return Effect.fail(
       DefinitionWidened.make({
         message:
           `Inline definition "${inline.name}" adds tools the registered definition ` +
-          `"${registered.name}" does not allow: ${EffectArray.join(widened, ", ")}.`,
+          `"${registered.name}" does not allow: ${Arr.join(widened, ", ")}.`,
       }),
     );
   }
@@ -301,12 +301,12 @@ export const textFor = (view: RunView): string =>
     ),
     Match.when("waiting", () => {
       const parts = [
-        ...(view.gates.length > 0 ? [`gate ${EffectArray.join(view.gates, ", ")}`] : []),
-        ...(view.requests.length > 0 ? [`request ${EffectArray.join(view.requests, ", ")}`] : []),
+        ...(view.gates.length > 0 ? [`gate ${Arr.join(view.gates, ", ")}`] : []),
+        ...(view.requests.length > 0 ? [`request ${Arr.join(view.requests, ", ")}`] : []),
       ];
       // Waiting with nothing named is a group whose children run, not a decision.
       return parts.length > 0
-        ? `Run ${view.runId} waits for ${EffectArray.join(parts, " and ")}.`
+        ? `Run ${view.runId} waits for ${Arr.join(parts, " and ")}.`
         : `Run ${view.runId} is running.`;
     }),
     Match.when("running", () => `Run ${view.runId} is running.`),

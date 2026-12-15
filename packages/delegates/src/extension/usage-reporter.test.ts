@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest";
 import type { Usage } from "@earendil-works/pi-ai";
 import type { UsageRecord } from "@earendil-works/pi-coding-agent";
-import { Array as EffectArray, Record as EffectRecord } from "effect";
+import { Array as Arr, Record as Rec } from "effect";
 import { fakeDocRuntime } from "../../test-support/fake-doc-runtime.ts";
 import { waitFor } from "../../test-support/wait.ts";
 import { nullLogSink, type LogFields, type LogLevel, type LogSink } from "../runtime/log.ts";
@@ -93,7 +93,7 @@ it("subtracts the reported totals and drops a bucket with no new spend", () => {
     previous,
   );
 
-  assert.deepStrictEqual(EffectRecord.keys(delta), ["stub/stub-1"]);
+  assert.deepStrictEqual(Rec.keys(delta), ["stub/stub-1"]);
   const total = delta["stub/stub-1"]!;
   assert.strictEqual(total.input, 6);
   assert.strictEqual(total.output, 4);
@@ -275,7 +275,7 @@ it("continues the start scan after one run fails", async () => {
     assert.strictEqual(records[0]?.provider, "stub");
     assert.strictEqual(records[0]?.usage.input, 10);
     assert.ok(
-      EffectArray.some(
+      Arr.some(
         logs,
         (entry) => entry.code === "usage.report_failed" && entry.fields.runId === "r#1",
       ),

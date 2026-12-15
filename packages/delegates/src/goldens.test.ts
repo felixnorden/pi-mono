@@ -31,7 +31,12 @@ import type { RunView } from "./domain/view.ts";
 import { ControlPlane } from "./control/plane.ts";
 import type { RunRow } from "./control/schema.ts";
 import { registerDelegateTools } from "./extension/tools.ts";
-import { Inspector, liveAddress, type InspectorReadFailed } from "./presentation/inspector.ts";
+import {
+  Inspector,
+  liveAddress,
+  type InspectorReadFailed,
+  InspectorLayer,
+} from "./presentation/inspector.ts";
 import { nullLogSink } from "./runtime/log.ts";
 import { HostModelAdapter } from "./runtime/models.ts";
 import { RunRouter } from "./runtime/router.ts";
@@ -43,7 +48,7 @@ import { openTestSession, type TestSession } from "../test-support/seams.ts";
  * rework and diffed by every later slice. A plain run is verify-only: the files
  * change only under an explicit `GOLDENS=record`.
  */
-const suite = it.layer(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer));
+const SuiteLayer = it.layer(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer));
 
 const host: HostDefaults = {
   model: { provider: "stub", modelId: "stub-1" },
@@ -256,52 +261,50 @@ const withInspector = <A>(
   Effect.acquireUseRelease(
     Effect.gen(function* () {
       const scope = yield* Scope.make("sequential");
-      const built = yield* Effect.provideService(
-        Layer.build(
-          Inspector.layer({
-            runtime,
-            observe,
-            view: async () => ({
-              runs: [
-                {
-                  runId: "run:golden",
-                  definition: "deployer",
-                  mode: "single",
-                  lane: "default",
-                  conversationId: 10,
-                  taskId: 8,
-                  status: "running",
-                  answer: null,
-                  durationMs: null,
-                  children: [],
-                  missing: [],
-                  gates: [],
-                  requests: [],
-                  diagnostic: null,
-                  execution: "wait",
-                  maxTurns: null,
-                  failure: null,
-                },
-              ],
-              lanes: [],
+      const built = yield* InspectorLayer({
+        runtime,
+        observe,
+        view: async () => ({
+          runs: [
+            {
+              runId: "run:golden",
+              definition: "deployer",
+              mode: "single",
+              lane: "default",
+              conversationId: 10,
+              taskId: 8,
+              status: "running",
+              answer: null,
+              durationMs: null,
+              children: [],
+              missing: [],
               gates: [],
-              reviews: [],
               requests: [],
-            }),
-            now: () => 4_000,
-            timers: inspectorClock(),
-          }),
-        ),
-        Scope.Scope,
-        scope,
-      ).pipe(Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))));
+              diagnostic: null,
+              execution: "wait",
+              maxTurns: null,
+              failure: null,
+            },
+          ],
+          lanes: [],
+          gates: [],
+          reviews: [],
+          requests: [],
+        }),
+        now: () => 4_000,
+        timers: inspectorClock(),
+      }).pipe(
+        Layer.build,
+        Effect.provideService(Scope.Scope, scope),
+        Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
+      );
       return { inspector: Context.get(built, Inspector), scope };
     }),
     (built) => use(built.inspector),
     (built) => Scope.close(built.scope, Exit.void),
   );
 
-suite((it) => {
+SuiteLayer((it) => {
   it.effect("the launch golden matches when a gated run parks", () =>
     withSession((opened) =>
       golden(

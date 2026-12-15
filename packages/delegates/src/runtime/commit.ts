@@ -58,7 +58,7 @@ export type Committer = <T>(
  * its call.
  *
  * A rejected `tx` call dies; it surfaces through the commit's own promise, so
- * `DurableBridge` classifies it once, inside `CommitService.layer`.
+ * `DurableBridge` classifies it once, inside `CommitServiceLayer`.
  */
 export class TxService extends EffectContext.Service<
   TxService,
@@ -399,11 +399,6 @@ export class CommitService extends EffectContext.Service<
     ) => Effect.Effect<A, E | HarnessClosed | HarnessFailure, Exclude<R, TxService>>;
   }
 >()("@ftrdotdev/pi-delegates/runtime/commit/CommitService") {
-  static readonly layer: Layer.Layer<CommitService, never, DurableBridge> = Layer.effect(
-    CommitService,
-    Effect.map(DurableBridge, (bridge) => CommitService.make(bridge)),
-  );
-
   static make(bridge: DurableBridge["Service"]): CommitService["Service"] {
     const commit: CommitService["Service"]["commit"] = <A, E, R>(
       committer: Committer,
@@ -440,3 +435,8 @@ export class CommitService extends EffectContext.Service<
     return CommitService.of({ commit });
   }
 }
+
+export const CommitServiceLayer: Layer.Layer<CommitService, never, DurableBridge> = Layer.effect(
+  CommitService,
+  DurableBridge.pipe(Effect.map((bridge) => CommitService.make(bridge))),
+);

@@ -3,7 +3,7 @@ import { Effect } from "effect";
 import type { SessionGraph, SessionHandle } from "../src/runtime/handle.ts";
 import type { SessionRuntime } from "../src/runtime/session.ts";
 import {
-  makeSessionSeams,
+  SessionSeamsLayer,
   openSessionRuntime,
   type GraphOverlay,
   type SeamDoubles,
@@ -39,7 +39,7 @@ export const openTestSession = async (
   const handle: SessionHandle = await openSessionRuntime(
     config,
     undefined,
-    makeSessionSeams(config, { storage, now, timers, log, skills, mcp }),
+    SessionSeamsLayer(config, { storage, now, timers, log, skills, mcp }),
     overlay,
   );
   return Object.assign(handle.runtime, { handle, close: () => handle.close() });

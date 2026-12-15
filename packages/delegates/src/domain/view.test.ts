@@ -15,7 +15,7 @@ import { HostModelAdapter } from "../runtime/models.ts";
 import { countingHarness } from "../../test-support/counting-runtime.ts";
 import { supervisorHandleFor } from "../../test-support/supervisor-handle.ts";
 import { type SessionRuntime } from "../runtime/session.ts";
-import { Array as EffectArray, Effect, String as EffectString, Option, Result } from "effect";
+import { Array as Arr, Effect, String as Str, Option, Result } from "effect";
 
 import {
   laneViews,
@@ -393,7 +393,7 @@ it("status text shows gates, missing names, children and reviews", () => {
     "review run-1 changes_requested",
     "reviewer 0",
   ]) {
-    assert.ok(EffectString.includes(text, part), `${part}\n${text}`);
+    assert.ok(Str.includes(text, part), `${part}\n${text}`);
   }
 });
 
@@ -465,7 +465,7 @@ it("a fanout with six children builds one resolver", async () => {
     const session = await runIn(runtime, viewSession(spied.runtime));
     assert.strictEqual(spied.calls.count, 1);
     const run = Option.getOrUndefined(
-      EffectArray.findFirst(session.runs, (entry) => entry.runId === parentId),
+      Arr.findFirst(session.runs, (entry) => entry.runId === parentId),
     );
     assert.strictEqual(run?.children.length, 6);
   } finally {
@@ -615,7 +615,7 @@ it("a version 1 document reads with mode single, and one that recorded a mode ke
     const session = await runIn(runtime, viewSession(runtime));
     // The group's child stays under its parent, so the session lists two of three rows.
     assert.deepStrictEqual(
-      EffectArray.map(session.runs, (run) => run.runId),
+      Arr.map(session.runs, (run) => run.runId),
       ["run:old", "run:wf"],
     );
   } finally {
@@ -699,18 +699,18 @@ it("status lists waiting runs before finished ones", () => {
     reviews: [],
     requests: [],
   };
-  const lines = EffectString.split(renderStatusText(view), "\n");
+  const lines = Str.split(renderStatusText(view), "\n");
   // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(lines[0]?.startsWith("run:waiting"), lines[0]);
   const answered = Option.getOrElse(
-    EffectArray.findFirstIndex(lines, (line) => EffectString.startsWith(line, "run:answered")),
+    Arr.findFirstIndex(lines, (line) => Str.startsWith(line, "run:answered")),
     () => -1,
   );
   const lane = Option.getOrElse(
-    EffectArray.findFirstIndex(lines, (line) => EffectString.startsWith(line, "default:")),
+    Arr.findFirstIndex(lines, (line) => Str.startsWith(line, "default:")),
     () => -1,
   );
-  assert.ok(answered >= 0 && lane > answered, EffectArray.join(lines, "\n"));
+  assert.ok(answered >= 0 && lane > answered, Arr.join(lines, "\n"));
 });
 
 it("a waiting row names the gate it waits on", () => {
@@ -722,8 +722,8 @@ it("a waiting row names the gate it waits on", () => {
     requests: [],
   };
   const text = renderStatusText(view);
-  assert.ok(EffectString.includes(text, "waiting on gate approve-deploy"), text);
-  assert.ok(!EffectString.includes(text, "gates:"), text);
+  assert.ok(Str.includes(text, "waiting on gate approve-deploy"), text);
+  assert.ok(!Str.includes(text, "gates:"), text);
 });
 
 it("the status text reports omitted runs", () => {
@@ -736,7 +736,7 @@ it("the status text reports omitted runs", () => {
     omitted: 3,
   };
   const text = renderStatusText(view);
-  assert.ok(EffectString.endsWith(text, "3 older runs not shown."), text);
+  assert.ok(Str.endsWith(text, "3 older runs not shown."), text);
 });
 
 it("the status text shows a run's mode except for single", () => {
@@ -747,8 +747,8 @@ it("the status text shows a run's mode except for single", () => {
     reviews: [],
     requests: [],
   });
-  assert.ok(EffectString.includes(single, "run:one scout · answered"), single);
-  assert.ok(!EffectString.includes(single, "single"), single);
+  assert.ok(Str.includes(single, "run:one scout · answered"), single);
+  assert.ok(!Str.includes(single, "single"), single);
 
   const workflow = renderStatusText({
     runs: [{ ...viewRow("run:two", "answered"), definition: "composer", mode: "workflow" }],
@@ -757,7 +757,7 @@ it("the status text shows a run's mode except for single", () => {
     reviews: [],
     requests: [],
   });
-  assert.ok(EffectString.includes(workflow, "run:two composer · workflow · answered"), workflow);
+  assert.ok(Str.includes(workflow, "run:two composer · workflow · answered"), workflow);
 });
 
 it("a launched run row names its child conversation", async () => {
@@ -951,7 +951,7 @@ it("a session view from plane rows keeps the lane summary and the omitted count"
   const session = sessionViewOf([row("a", "parked", "audit"), row("b", "answered", "audit")]);
 
   assert.deepStrictEqual(
-    EffectArray.map(session.runs, (run) => run.status),
+    Arr.map(session.runs, (run) => run.status),
     ["waiting", "answered"],
   );
   assert.deepStrictEqual(session.lanes, [{ name: "audit", running: 1, queued: 0, answered: 1 }]);
@@ -1016,11 +1016,11 @@ it("a session view folds a group's members under the group row", () => {
 
   // The members are the group's children, not runs of their own.
   assert.deepStrictEqual(
-    EffectArray.map(session.runs, (run) => run.runId),
+    Arr.map(session.runs, (run) => run.runId),
     ["run:group"],
   );
   assert.deepStrictEqual(
-    EffectArray.map(session.runs[0]?.children ?? [], (child) => [child.child, child.answer]),
+    Arr.map(session.runs[0]?.children ?? [], (child) => [child.child, child.answer]),
     [
       [0, "alpha"],
       [1, "beta"],
@@ -1071,11 +1071,11 @@ it("a review group's session view carries the aggregate and its reviewer rows", 
   const session = sessionViewOf([reviewRun], members);
 
   assert.deepStrictEqual(
-    EffectArray.map(session.reviews, (review) => [review.runId, review.aggregate]),
+    Arr.map(session.reviews, (review) => [review.runId, review.aggregate]),
     [["run:review", "changes_requested"]],
   );
   assert.deepStrictEqual(
-    EffectArray.map(session.reviews[0]?.reviewers ?? [], (row) => [row.child, row.disposition]),
+    Arr.map(session.reviews[0]?.reviewers ?? [], (row) => [row.child, row.disposition]),
     [
       [0, "accepted"],
       [1, "changes_requested"],

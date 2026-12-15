@@ -2,18 +2,23 @@
 import { assert, it } from "@effect/vitest";
 import { Effect, Fiber, Layer, Result, Stream } from "effect";
 import { TestClock } from "effect/testing";
-import { ControlPlane } from "../control/plane.ts";
-import { Projection } from "../control/projection.ts";
+import { ControlPlane, ControlPlaneTestLayer } from "../control/plane.ts";
+import { Projection, ProjectionLayer } from "../control/projection.ts";
 import type { RunRow } from "../control/schema.ts";
 import { settleRequestId } from "../control/schema.ts";
 import { viewOfRow } from "../domain/view.ts";
 import type { SpawnIdentity } from "../transport/contract.ts";
-import { Children } from "./children.ts";
-import { ClockService } from "./clock.ts";
-import { LogSinkService, type LogSink } from "./log.ts";
-import { ControlOutbox, type ControlDraft } from "./outbox.ts";
-import { RunRouter } from "./router.ts";
-import { SETTLE_POLL_MS, SettleBus } from "./settle-bus.ts";
+import { Children, ChildrenTestLayer } from "./children.ts";
+import { ClockServiceLayer } from "./clock.ts";
+import { type LogSink, LogSinkServiceLayer } from "./log.ts";
+import {
+  ControlOutbox,
+  type ControlDraft,
+  ControlOutboxTestLayer,
+  ControlOutboxLayer,
+} from "./outbox.ts";
+import { RunRouter, RunRouterTestLayer } from "./router.ts";
+import { SETTLE_POLL_MS, SettleBus, SettleBusLayer } from "./settle-bus.ts";
 
 const log: LogSink & { readonly lines: { code: string; fields?: unknown }[] } = {
   lines: [],
@@ -30,13 +35,13 @@ let clock = 1_000;
 const now = () => clock;
 
 /** One layer value per double, so every merged graph shares one in-memory plane. */
-const planeLayer = ControlPlane.layerTest().pipe(Layer.orDie);
-const clockLayer = ClockService.layer(now);
-const sinkLayer = LogSinkService.layer(log);
-const childrenLayer = Children.layerTest();
-const services = Layer.mergeAll(planeLayer, clockLayer, sinkLayer, childrenLayer);
+const planeLayer = ControlPlaneTestLayer().pipe(Layer.orDie);
+const clockLayer = ClockServiceLayer(now);
+const sinkLayer = LogSinkServiceLayer(log);
+const childrenLayer = ChildrenTestLayer();
+const ServicesLayer = Layer.mergeAll(planeLayer, clockLayer, sinkLayer, childrenLayer);
 
-const routerLayer = RunRouter.layerTest({
+const routerLayer = RunRouterTestLayer({
   claim: () => Effect.die("the bus never claims"),
   read: () => Effect.succeedNone,
   rehydrate: () => Effect.die("the bus never rehydrates"),
@@ -45,7 +50,7 @@ const routerLayer = RunRouter.layerTest({
 
 /** The outbox double: it records the drafts it is handed and answers an id per draft. */
 const outboxRecorder = (drafts: ControlDraft[]) =>
-  ControlOutbox.layerTest({
+  ControlOutboxTestLayer({
     enqueue: Effect.fn("ControlOutbox.enqueueTest")((draft: ControlDraft) =>
       Effect.sync(() => {
         drafts.push(draft);
@@ -59,7 +64,7 @@ const outboxRecorder = (drafts: ControlDraft[]) =>
   });
 
 const busOverWith = (router: Layer.Layer<RunRouter>, outbox: Layer.Layer<ControlOutbox>) =>
-  SettleBus.layer.pipe(Layer.provideMerge(Layer.mergeAll(services, outbox, router)));
+  SettleBusLayer.pipe(Layer.provideMerge(Layer.mergeAll(ServicesLayer, outbox, router)));
 
 const busOver = (outbox: Layer.Layer<ControlOutbox>) => busOverWith(routerLayer, outbox);
 
@@ -113,7 +118,7 @@ it.effect("a parked host waiter is woken when its run settles", () => {
 });
 
 it.effect("a wait on a running run polls instead of resolving failed", () => {
-  const runningRouter = RunRouter.layerTest({
+  const runningRouter = RunRouterTestLayer({
     claim: () => Effect.die("the bus never claims"),
     read: () => Effect.succeedSome(viewOfRow(runOf("run-1", "running"), [])),
     rehydrate: () => Effect.die("the bus never rehydrates"),
@@ -155,12 +160,12 @@ it.effect("a repeated announcement is not new and wakes every parked waiter", ()
 });
 
 it.effect("an undelivered settle enqueues one control message when the delivery pass runs", () => {
-  const outboxLayer = ControlOutbox.layer({ feedDepth: 8, ackTimeoutMs: 1_000 }).pipe(
+  const outboxLayer = ControlOutboxLayer({ feedDepth: 8, ackTimeoutMs: 1_000 }).pipe(
     Layer.provideMerge(Layer.mergeAll(planeLayer, clockLayer, sinkLayer)),
   );
   const app = Layer.mergeAll(
     busOver(outboxLayer),
-    Projection.layer.pipe(Layer.provideMerge(Layer.mergeAll(planeLayer, sinkLayer))),
+    ProjectionLayer.pipe(Layer.provideMerge(Layer.mergeAll(planeLayer, sinkLayer))),
   );
   return Effect.gen(function* () {
     reset();
@@ -201,7 +206,7 @@ it.effect("an undelivered settle enqueues one control message when the delivery 
 });
 
 it.effect("a redelivery keeps one outbox row and the same request id", () => {
-  const outboxLayer = ControlOutbox.layer({ feedDepth: 8, ackTimeoutMs: 1_000 }).pipe(
+  const outboxLayer = ControlOutboxLayer({ feedDepth: 8, ackTimeoutMs: 1_000 }).pipe(
     Layer.provideMerge(Layer.mergeAll(planeLayer, clockLayer, sinkLayer)),
   );
   const app = busOver(outboxLayer);

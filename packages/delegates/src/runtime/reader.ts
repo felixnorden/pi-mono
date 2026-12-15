@@ -194,13 +194,12 @@ export class ReadOnlyReader extends Context.Service<
   /** The service value itself, for promise-land callers that bind one file. */
   static readonly make = (): ReadOnlyReader["Service"] =>
     ReadOnlyReader.of({ readPlane, readStoredRun });
-
-  /** A stateless layer: each call opens its own file and closes it. */
-  static readonly layer: Layer.Layer<ReadOnlyReader> = Layer.succeed(ReadOnlyReader, {
-    readPlane,
-    readStoredRun,
-  });
 }
+/** A stateless layer: each call opens its own file and closes it. */
+export const ReadOnlyReaderLayer: Layer.Layer<ReadOnlyReader> = Layer.succeed(ReadOnlyReader, {
+  readPlane,
+  readStoredRun,
+});
 
 /** A reader bound to one file: the refused session's plane, or one recorded run store. */
 export interface ReadOnlyReaderHandle {

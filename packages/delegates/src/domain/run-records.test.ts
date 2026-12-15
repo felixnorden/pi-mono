@@ -21,7 +21,7 @@ import {
   RunDoc,
   type RunInput,
 } from "./run-records.ts";
-import { Array as EffectArray, Effect } from "effect";
+import { Array as Arr, Effect } from "effect";
 
 it.prop(
   "attempt numbering is the next after every recorded one",
@@ -29,13 +29,13 @@ it.prop(
     attempts: attemptListArbitrary,
   },
   ({ attempts }) => {
-    const next = nextAttempt(EffectArray.map(attempts, (attempt) => ({ attempt })));
+    const next = nextAttempt(Arr.map(attempts, (attempt) => ({ attempt })));
     assert.ok(next >= 1);
-    const highest = EffectArray.reduce(attempts, 0, (value, attempt) => Math.max(value, attempt));
+    const highest = Arr.reduce(attempts, 0, (value, attempt) => Math.max(value, attempt));
     assert.strictEqual(next, highest + 1);
     for (const attempt of attempts) assert.ok(next > attempt);
     assert.strictEqual(
-      nextAttempt([...EffectArray.map(attempts, (attempt) => ({ attempt })), { attempt: next }]),
+      nextAttempt([...Arr.map(attempts, (attempt) => ({ attempt })), { attempt: next }]),
       next + 1,
     );
   },
@@ -170,7 +170,7 @@ it("a marker commit that fails logs and leaves the run unmarked", async () => {
     false,
   );
   assert.deepStrictEqual(
-    EffectArray.map(recorder.entries, (entry) => [entry.code, entry.fields.runId]),
+    Arr.map(recorder.entries, (entry) => [entry.code, entry.fields.runId]),
     [["settle.notify_failed", "r#1"]],
   );
 });
@@ -184,7 +184,7 @@ it("an announcement that fails logs instead of failing the call", async () => {
   const refusing = refusingRuntime(fake.runtime);
   await runRecord(refusing, announceOrLog(refusing, "r#1", 7));
   assert.deepStrictEqual(
-    EffectArray.map(recorder.entries, (entry) => [entry.level, entry.code, entry.fields.runId]),
+    Arr.map(recorder.entries, (entry) => [entry.level, entry.code, entry.fields.runId]),
     [["warn", "settle.notify_failed", "r#1"]],
   );
 });

@@ -39,7 +39,7 @@ import { CommitService } from "./commit.ts";
 import { nullLogSink, type LogSink } from "./log.ts";
 import type { SettleSignal } from "../domain/settlement.ts";
 import { systemTimers, type Timers } from "./clock.ts";
-import { Array as EffectArray } from "effect";
+import { Array as Arr } from "effect";
 import { mcpTool, type McpHost, type McpPresence } from "./mcp.ts";
 import { sandboxBashTool } from "./bash-sandbox.ts";
 
@@ -121,7 +121,7 @@ export const createDelegatesRegistry = (
   const sandbox = diagnosticSandbox(deps.sandbox ?? new CodemodeSandbox());
   const registry = createRegistry();
   // A delegated bash is bound by the OS sandbox; the host's empty policy leaves its tools unchanged.
-  const codingTools = EffectArray.map(CodingTools.tools ?? [], (tool) =>
+  const codingTools = Arr.map(CodingTools.tools ?? [], (tool) =>
     tool.name === "bash" && !isEmptyPolicy(policy)
       ? sandboxBashTool(
           policy,
@@ -141,7 +141,7 @@ export const createDelegatesRegistry = (
           name: connection.namespace,
           description: `MCP server ${connection.server}`,
         },
-        tools: EffectArray.map(connection.tools, (tool) =>
+        tools: Arr.map(connection.tools, (tool) =>
           mcpTool(connection, tool, {
             log: deps.log ?? nullLogSink,
             timers: deps.timers ?? systemTimers,
@@ -156,7 +156,7 @@ export const createDelegatesRegistry = (
   registry.install(
     defineExtension({
       name: GATE_GUARD_EXTENSION,
-      tools: EffectArray.map(codingTools, (tool) =>
+      tools: Arr.map(codingTools, (tool) =>
         guardedTool(tool, { access, policy, log, refusalText: policyRefusalText }),
       ),
     }),

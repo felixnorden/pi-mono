@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Array as EffectArray, String as EffectString } from "effect";
+import { Array as Arr, String as Str } from "effect";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { SELECTION_MARKER } from "@ftrdotdev/pi-tui";
 import type { GateRecord } from "../domain/orchestration/gates.ts";
@@ -154,10 +154,7 @@ it("the two child lines name the oldest live rows, running before waiting", () =
   assert.ok(lines[1]?.startsWith("run-old · "), lines[1]);
   // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(lines[2]?.startsWith("run-new · "), lines[2]);
-  assert.ok(
-    !EffectArray.some(lines, (line) => EffectString.includes(line, "wait-old")),
-    EffectArray.join(lines, "\n"),
-  );
+  assert.ok(!Arr.some(lines, (line) => Str.includes(line, "wait-old")), Arr.join(lines, "\n"));
 });
 
 it("the counter line names queued work only when non-zero", () => {
@@ -184,10 +181,7 @@ it("elapsed ages are pinned at seconds, minutes and hours", () => {
   assert.strictEqual(formatElapsed(3_900_000), "1h 05m");
   const snapshot = snapshotOf([fanoutWith([childView({ child: 0, runId: "run:a" })])]);
   for (const line of stripLines(snapshot)) {
-    assert.ok(
-      !EffectString.includes(line, "null") && !EffectString.includes(line, "undefined"),
-      line,
-    );
+    assert.ok(!Str.includes(line, "null") && !Str.includes(line, "undefined"), line);
   }
 });
 
@@ -217,6 +211,6 @@ it("the strip never renders the selection marker", () => {
   const snapshot = snapshotOf([fanoutWith([childView({ child: 0, runId: "run:a", agent: "a" })])]);
   const strip = makeDelegatesStrip({ getSnapshot: () => snapshot, theme: plainTheme });
   for (const line of strip.render(80)) {
-    assert.ok(!EffectString.startsWith(line, SELECTION_MARKER), line);
+    assert.ok(!Str.startsWith(line, SELECTION_MARKER), line);
   }
 });

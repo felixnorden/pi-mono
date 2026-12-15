@@ -12,7 +12,7 @@ import type { SupervisorHandle } from "../runtime/supervisor.ts";
 import { RunRouter } from "../runtime/router.ts";
 import { ControlPlane } from "../control/plane.ts";
 import { SkillsCatalogue } from "../domain/skills.ts";
-import { Array as EffectArray, DateTime, Effect, Result, String as EffectString } from "effect";
+import { Array as Arr, DateTime, Effect, Result, String as Str } from "effect";
 import { noticeFor, type RefusedVerdict } from "./revocation.ts";
 
 export interface CommandDeps {
@@ -32,14 +32,11 @@ export interface CommandDeps {
 export const parseAnswerArgs = (
   text: string,
 ): { readonly run: string; readonly request: string; readonly answer: string } | undefined => {
-  const tokens = EffectArray.filter(
-    EffectString.split(EffectString.trim(text), /\s+/),
-    (token) => token.length > 0,
-  );
+  const tokens = Arr.filter(Str.split(Str.trim(text), /\s+/), (token) => token.length > 0);
   if (tokens.length < 3) return undefined;
   const [run, request, ...rest] = tokens;
   if (run === undefined || request === undefined) return undefined;
-  return { run, request, answer: EffectArray.join(rest, " ") };
+  return { run, request, answer: Arr.join(rest, " ") };
 };
 
 const messageOf = (error: unknown): string =>
@@ -71,7 +68,7 @@ const pickAnswer = async (ctx: ExtensionContext, row: RequestRow): Promise<strin
   if (questions === undefined || questions.options.length === 0) {
     return ctx.ui.input(`Answer request ${row.requestId}`, "Type the answer");
   }
-  const labels = EffectArray.map(questions.options, (option) => option.label);
+  const labels = Arr.map(questions.options, (option) => option.label);
   const chosen = await ctx.ui.select(`Answer request ${row.requestId}`, [
     ...labels,
     ...(questions.allowOther ? [TYPE_SOMETHING] : []),
@@ -87,7 +84,7 @@ const pendingRequests = async (handle: SupervisorHandle): Promise<readonly Reque
     handle.run(Effect.flatMap(ControlPlane, (plane) => plane.allRequests().pipe(Effect.orDie))),
   );
   const now = nowMillis();
-  return EffectArray.filter(
+  return Arr.filter(
     rows,
     (row) => row.status === "pending" && !(row.deadline > 0 && now >= row.deadline),
   ).sort((left, right) => left.requestedAt - right.requestedAt);
@@ -138,7 +135,7 @@ const answerFromCommand = async (
       ctx.ui.notify("No delegation request is waiting.", "info");
       return;
     }
-    const labels = EffectArray.map(
+    const labels = Arr.map(
       pending,
       (row) => `${row.runId} · ${row.requestId} · ${questionsOf(row)?.prompt ?? ""}`,
     );
@@ -167,7 +164,7 @@ const answerFromCommand = async (
 
 /** The live text for one run; the refused listing prints the same lines. */
 const runLines = (runs: readonly RunView[]): string[] =>
-  EffectArray.map(
+  Arr.map(
     runs,
     (run) =>
       `${run.runId} ${runStatusLine(run)}` +
@@ -180,8 +177,8 @@ const nowMillis = (): number => DateTime.toEpochMillis(DateTime.nowUnsafe());
 
 /** Pending requests as list lines, oldest first; a viewer derives expiry from the deadline. */
 const requestLines = (requests: readonly RequestRecord[], now: number): string[] =>
-  EffectArray.map(
-    EffectArray.filter(requests, (record) => requestState(record, now) === "pending").sort(
+  Arr.map(
+    Arr.filter(requests, (record) => requestState(record, now) === "pending").sort(
       (left, right) => left.requestedAt - right.requestedAt,
     ),
     (record) => `request ${record.requestId} pending for ${record.runId}`,
@@ -208,7 +205,7 @@ const printRefusedListing = async (
     );
     lines.push("The stored runs could not be read.");
   }
-  ctx.ui.notify(EffectArray.join(lines, "\n"), "error");
+  ctx.ui.notify(Arr.join(lines, "\n"), "error");
 };
 
 /** The catalogue, the session's runs, lanes, pending gates and requests, in one text block. */
@@ -221,14 +218,14 @@ export const printDelegatesListing = async (
     await printRefusedListing(ctx, deps, refused);
     return;
   }
-  const lines = EffectArray.map(
+  const lines = Arr.map(
     deps.definitions,
     (definition) =>
-      `${definition.name} — ${definition.role} — tools: ${EffectArray.join(definition.tools, ", ")}` +
-      ` — skills: ${EffectArray.join(definition.skills ?? [], ", ") || "none"}` +
+      `${definition.name} — ${definition.role} — tools: ${Arr.join(definition.tools, ", ")}` +
+      ` — skills: ${Arr.join(definition.skills ?? [], ", ") || "none"}` +
       ` — gates: ${
-        EffectArray.join(
-          EffectArray.map(definition.approval.gates, (gate) => gate.name),
+        Arr.join(
+          Arr.map(definition.approval.gates, (gate) => gate.name),
           ", ",
         ) || "none"
       }`,
@@ -256,7 +253,7 @@ export const printDelegatesListing = async (
       // A viewer never fails the command; the registry is always printed.
     }
   }
-  ctx.ui.notify(EffectArray.join(lines, "\n"), "info");
+  ctx.ui.notify(Arr.join(lines, "\n"), "info");
 };
 
 /**

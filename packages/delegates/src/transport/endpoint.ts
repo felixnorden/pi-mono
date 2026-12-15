@@ -1,5 +1,5 @@
 /* oxlint-disable effecttsgo/node-builtin-import -- a socket path is joined synchronously, before any Effect runtime exists */
-import { Effect, Result, Schema, String as EffectString } from "effect";
+import { Effect, Result, Schema, String as Str } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import { basename, join } from "node:path";
 import { LogSinkService } from "../runtime/log.ts";
@@ -51,10 +51,7 @@ export const sessionPathFor = (
 
 /** A socket file's name records the pid that bound it; a foreign name records none. */
 export const pidOfSocketName = (name: string): number | undefined => {
-  if (
-    !EffectString.startsWith(name, `${SOCKET_PREFIX}-`) ||
-    !EffectString.endsWith(name, SOCKET_SUFFIX)
-  ) {
+  if (!Str.startsWith(name, `${SOCKET_PREFIX}-`) || !Str.endsWith(name, SOCKET_SUFFIX)) {
     return undefined;
   }
   const match = /-(\d+)\.sock$/.exec(name);
@@ -120,7 +117,7 @@ export const sweep = (
       const names = yield* fs.readDirectory(dir).pipe(Effect.orElseSucceed(() => []));
       for (const name of names) {
         const path = join(dir, name);
-        if (EffectString.endsWith(name, LOCK_SUFFIX)) {
+        if (Str.endsWith(name, LOCK_SUFFIX)) {
           const text = yield* fs.readFileString(path).pipe(Effect.orElseSucceed(() => undefined));
           if (text === undefined) continue;
           const pid = lockPidOf(text);

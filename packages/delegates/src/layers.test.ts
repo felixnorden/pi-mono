@@ -1,19 +1,25 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { assert, it } from "@effect/vitest";
 import { join, makeTempDir } from "../test-support/platform.ts";
-import { Array as EffectArray, Context, Effect, Layer, Ref, Schema, Option } from "effect";
+import { Array as Arr, Context, Effect, Layer, Ref, Schema, Option } from "effect";
 import { stubHostSource } from "../test-support/stub-model-source.ts";
-import { ClockService, systemTimers, TimersService } from "./runtime/clock.ts";
+import {
+  ClockService,
+  systemTimers,
+  TimersService,
+  ClockServiceLayer,
+  TimersServiceLayer,
+} from "./runtime/clock.ts";
 import { HostModelAdapter } from "./runtime/models.ts";
-import { LogSinkService, nullLogSink, type LogSink } from "./runtime/log.ts";
+import { LogSinkService, nullLogSink, type LogSink, LogSinkServiceLayer } from "./runtime/log.ts";
 import { McpHostService } from "./runtime/mcp.ts";
 import type { SessionIdentity } from "./runtime/session.ts";
 import { SkillsCatalogue } from "./domain/skills.ts";
-import { ModelSourceService } from "./domain/model-source.ts";
-import { StorageError, StorageService } from "./runtime/storage.ts";
+import { ModelSourceService, ModelSourceServiceLayer } from "./domain/model-source.ts";
+import { StorageError, StorageService, StorageServiceLayer } from "./runtime/storage.ts";
 import {
-  makeIdleWatch,
-  makeSessionSeams,
+  IdleWatchLayer,
+  SessionSeamsLayer,
   openSessionRuntime,
   openSupervisorRuntime,
   supervisorControlPlanePath,
@@ -23,15 +29,19 @@ import { SessionRuntimeTag } from "./runtime/session.ts";
 import { MemoryStorage } from "@earendil-works/pi-durable";
 import { failingStorage } from "../test-support/failing-storage.ts";
 import { storePathFor } from "./runtime/session.ts";
-import { countingLayer } from "../test-support/counting-runtime.ts";
-import { runTools, WorkflowService } from "./domain/orchestration/workflow.ts";
+import { CountingRuntimeLayer } from "../test-support/counting-runtime.ts";
+import {
+  runTools,
+  WorkflowService,
+  WorkflowServiceLayer,
+} from "./domain/orchestration/workflow.ts";
 import { TestClock } from "effect/testing";
-import { ControlPlane } from "./control/plane.ts";
-import { Children } from "./runtime/children.ts";
+import { ControlPlane, ControlPlaneTestLayer, ControlPlaneLayer } from "./control/plane.ts";
+import { Children, ChildrenTestLayer } from "./runtime/children.ts";
 import { RunRouter } from "./runtime/router.ts";
 import { readDelegatesConfig } from "./runtime/config.ts";
 
-const counted = countingLayer;
+const counted = CountingRuntimeLayer;
 
 /** One parked run as a closed supervisor left it: the row, its store and its gate. */
 const parkedRows = (sessionId: string, runId: string) =>
@@ -81,8 +91,8 @@ const identityFor = async (): Promise<SessionIdentity> => {
 
 it.effect("the clock layer reads the host's now function when it is built with one", () =>
   Effect.gen(function* () {
-    const context = yield* Layer.build(ClockService.layer(() => 42));
-    const clock = Context.get(context, ClockService);
+    const context = yield* Layer.build(ClockServiceLayer(() => 42));
+    const clock = Context.get(context, ClockService).now;
     assert.strictEqual(clock(), 42);
   }),
 );
@@ -92,7 +102,7 @@ it.effect("the model source reads the host thunk at each call, not once at build
     const first = { model: { provider: "a", modelId: "a" }, thinkingLevel: "low" } as const;
     const second = { model: { provider: "b", modelId: "b" }, thinkingLevel: "high" } as const;
     let host: typeof first | typeof second = first;
-    const context = yield* Layer.build(ModelSourceService.layer(models(), () => host));
+    const context = yield* Layer.build(ModelSourceServiceLayer(models(), () => host));
     const source = Context.get(context, ModelSourceService);
 
     host = second;
@@ -102,7 +112,7 @@ it.effect("the model source reads the host thunk at each call, not once at build
 
 it.effect("the model source refuses to invent a host model when none is given", () =>
   Effect.gen(function* () {
-    const context = yield* Layer.build(ModelSourceService.layer(models(), undefined));
+    const context = yield* Layer.build(ModelSourceServiceLayer(models(), undefined));
     assert.throws(
       () => Context.get(context, ModelSourceService).host(),
       /No host model for this session/,
@@ -117,11 +127,11 @@ it.effect("one build constructs each seam once when three tags resolve from it",
     const timers: { builds: number } = { builds: 0 };
     const layer = Layer.mergeAll(
       counted(
-        StorageService.layer(() => Promise.resolve(new MemoryStorage())),
+        StorageServiceLayer(() => Promise.resolve(new MemoryStorage())),
         storage,
       ),
-      counted(LogSinkService.layer(nullLogSink), log),
-      counted(TimersService.layer(systemTimers), timers),
+      counted(LogSinkServiceLayer(nullLogSink), log),
+      counted(TimersServiceLayer(systemTimers), timers),
     );
 
     const context = yield* Layer.build(layer);
@@ -138,12 +148,12 @@ it.effect("one build constructs each seam once when three tags resolve from it",
 
 it.effect("the storage layer fails the build with a StorageError when its open rejects", () =>
   Effect.gen(function* () {
-    const failing = Layer.build(StorageService.layer(() => Promise.reject(new Error("no store"))));
+    const failing = Layer.build(StorageServiceLayer(() => Promise.reject(new Error("no store"))));
     const error = yield* Effect.flip(failing);
     assert.ok(Schema.is(StorageError)(error), String(error));
 
     const context = yield* Layer.build(
-      makeSessionSeams({
+      SessionSeamsLayer({
         identity: yield* Effect.promise(identityFor),
         models: new HostModelAdapter(stubHostSource()),
       }),
@@ -211,7 +221,7 @@ it.effect(
         openSessionRuntime(
           { identity, models: models() },
           current,
-          makeSessionSeams({ identity, models: models() }, { storage: counted }),
+          SessionSeamsLayer({ identity, models: models() }, { storage: counted }),
         ),
       );
 
@@ -232,7 +242,7 @@ it.effect(
         openSessionRuntime(
           { identity: first, models: models() },
           current,
-          makeSessionSeams({ identity: first, models: models() }),
+          SessionSeamsLayer({ identity: first, models: models() }),
         ),
       );
       const previous = Ref.getUnsafe(current);
@@ -242,7 +252,7 @@ it.effect(
         openSessionRuntime(
           { identity: second, models: models() },
           current,
-          makeSessionSeams({ identity: second, models: models() }),
+          SessionSeamsLayer({ identity: second, models: models() }),
         ),
       );
       yield* Effect.promise(() => previous.close?.() ?? Promise.resolve());
@@ -283,7 +293,7 @@ it.effect("a test that needs a failing storage seam provides it through the laye
         await openSessionRuntime(
           { identity, models: models() },
           undefined,
-          makeSessionSeams({ identity, models: models() }, { storage }),
+          SessionSeamsLayer({ identity, models: models() }, { storage }),
         );
         return false;
       } catch {
@@ -311,7 +321,7 @@ it.effect("a failed open releases what the build acquired before failing", () =>
         await openSessionRuntime(
           { identity, models: models() },
           undefined,
-          Layer.mergeAll(makeSessionSeams({ identity, models: models() }, { storage }), acquired),
+          Layer.mergeAll(SessionSeamsLayer({ identity, models: models() }, { storage }), acquired),
         );
         return false;
       } catch {
@@ -335,16 +345,16 @@ const openCounted = (
     openSessionRuntime(
       { identity, models: models() },
       current,
-      makeSessionSeams({ identity, models: models() }),
-      { workflow: countingLayer(WorkflowService.layer, counter) },
+      SessionSeamsLayer({ identity, models: models() }),
+      { workflow: CountingRuntimeLayer(WorkflowServiceLayer, counter) },
     ),
   );
 
 /** One script tool call: a refusal still runs the whole call path inside the handle. */
 const callStatus = (current: Ref.Ref<HandleAccessor | undefined>): Promise<unknown> => {
-  const found = EffectArray.findFirst(
-    runTools(current),
-    (candidate) => candidate.name === "status",
+  const found = current.pipe(
+    runTools,
+    Arr.findFirst((candidate) => candidate.name === "status"),
   );
   const tool = Option.getOrUndefined(found);
   assert.ok(tool !== undefined);
@@ -395,7 +405,7 @@ it.effect("one more layer is built when a tool call runs after a session swap", 
 
 it.effect("the idle watch asks the reap guard about every running row once per beat", () => {
   const evaluated: string[] = [];
-  const children = Children.layerTest(undefined, (runId) => {
+  const children = ChildrenTestLayer(undefined, (runId) => {
     evaluated.push(runId);
     return "kept";
   });
@@ -419,12 +429,12 @@ it.effect("the idle watch asks the reap guard about every running row once per b
       createdAt: 0,
       updatedAt: 0,
     });
-    yield* Layer.build(makeIdleWatch(1_000));
+    yield* Layer.build(IdleWatchLayer(1_000));
     yield* TestClock.adjust(1_000);
 
     // One pass over the running rows; the terminal row is never a candidate.
     assert.deepStrictEqual([...new Set(evaluated)], ["run-a", "run-b"]);
-  }).pipe(Effect.provide([children, ControlPlane.layerTest()]), Effect.scoped);
+  }).pipe(Effect.provide([children, ControlPlaneTestLayer()]), Effect.scoped);
 });
 
 it.effect("an open group claims what its rows owe when the supervisor opens", () =>
@@ -435,7 +445,7 @@ it.effect("an open group claims what its rows owe when the supervisor opens", ()
     yield* Effect.scoped(
       Effect.gen(function* () {
         const context = yield* Layer.build(
-          ControlPlane.layer(supervisorControlPlanePath({ identity })),
+          ControlPlaneLayer(supervisorControlPlanePath({ identity })),
         );
         const plane = Context.get(context, ControlPlane);
         yield* plane.upsertGroup({
@@ -473,10 +483,7 @@ it.effect("an open group claims what its rows owe when the supervisor opens", ()
       assert.strictEqual(members.length, 1);
       assert.strictEqual(members[0]?.status, "failed");
       assert.match(members[0]?.diagnostic ?? "", /absent-agent/);
-      assert.strictEqual(
-        EffectArray.filter(lines, (line) => line.code === "group.resumed").length,
-        1,
-      );
+      assert.strictEqual(Arr.filter(lines, (line) => line.code === "group.resumed").length, 1);
     } finally {
       yield* Effect.promise(() => supervisor.close());
     }
@@ -507,7 +514,7 @@ it.effect(
         assert.strictEqual(view.value.diagnostic, "waiting on gate vault-access");
         assert.deepStrictEqual(spawned, [], "a non-terminal row is a claim, not a live process");
         assert.deepStrictEqual(
-          EffectArray.map(rows, (row) => [row.runId, row.status]),
+          Arr.map(rows, (row) => [row.runId, row.status]),
           [[runId, "parked"]],
         );
       } finally {

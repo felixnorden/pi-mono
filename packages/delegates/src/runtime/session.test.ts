@@ -2,7 +2,7 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { MemoryStorage, type Harness, type Storage } from "@earendil-works/pi-durable";
-import { Array as EffectArray, Effect, Schema, String as EffectString } from "effect";
+import { Array as Arr, Effect, Schema, String as Str } from "effect";
 import type { CodemodeSandboxBase } from "@earendil-works/pi-codemode/portable";
 import { assert, it } from "@effect/vitest";
 import { jsonText } from "@ftrdotdev/pi-test-kit";
@@ -84,8 +84,8 @@ it("opening a session creates one store under the session directory", async () =
     assert.strictEqual(runtime.storePath, storePathFor(identity));
     assert.ok(await existsPath(runtime.storePath));
     assert.strictEqual(runtime.state.kind, "ready");
-    const stores = EffectArray.filter(await readDir(identity.sessionDir), (name) =>
-      EffectString.endsWith(name, ".sqlite"),
+    const stores = Arr.filter(await readDir(identity.sessionDir), (name) =>
+      Str.endsWith(name, ".sqlite"),
     );
     assert.deepStrictEqual(stores, ["delegates-s-1.sqlite"]);
   } finally {
@@ -205,7 +205,7 @@ it("a failing storage ends the runtime with its reason", async () => {
 
   const failure = await runtime.bridge.call(async () => 1).pipe(Effect.flip, Effect.runPromise);
   assert.ok(Schema.is(HarnessClosed)(failure));
-  assert.ok(EffectString.includes(failure.reason, "storage failed"));
+  assert.ok(Str.includes(failure.reason, "storage failed"));
   unsubscribe();
   await runtime.close();
 });
@@ -233,7 +233,7 @@ it("a storage failure logs one entry and closes the runtime", async () => {
     await runtime.harness.closed;
 
     assert.deepStrictEqual(
-      EffectArray.map(entries, (entry) => entry.code),
+      Arr.map(entries, (entry) => entry.code),
       ["report.storage_failed"],
     );
     assert.strictEqual(entries[0]?.level, "error");
@@ -351,11 +351,10 @@ it("a skill scan problem reaches the log at open", async () => {
   });
   try {
     assert.ok(
-      EffectArray.some(
+      Arr.some(
         entries,
         (entry) =>
-          entry.code === "skill.warning" &&
-          EffectString.includes(jsonText(entry.fields), "absent-skills"),
+          entry.code === "skill.warning" && Str.includes(jsonText(entry.fields), "absent-skills"),
       ),
       jsonText(entries),
     );

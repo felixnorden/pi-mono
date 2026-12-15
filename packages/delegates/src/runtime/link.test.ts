@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest";
 import { Effect, Fiber, Redacted, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import type { BootstrapFrame, ControlMessage } from "../transport/contract.ts";
-import { ChildLink } from "./link.ts";
+import { ChildLink, ChildLinkTestLayer } from "./link.ts";
 import type { SpawnInvocation } from "./spawner.ts";
 import { fakeSessionEndpoint } from "../../test-support/fake-session-endpoint.ts";
 import { EMPTY_POLICY } from "../../test-support/policy-fixture.ts";
@@ -66,7 +66,7 @@ it("the link opens with its spawn identity once and returns the frame", async ()
     Effect.gen(function* () {
       const link = yield* ChildLink;
       return yield* link.bootstrap(invocation);
-    }).pipe(Effect.provide(ChildLink.layerTest(endpoint))),
+    }).pipe(Effect.provide(ChildLinkTestLayer(endpoint))),
   );
 
   assert.ok(exit._tag === "Success", String(exit));
@@ -92,7 +92,7 @@ it("a batch is published upward with its sequence and kind unchanged", async () 
     Effect.gen(function* () {
       const link = yield* ChildLink;
       return yield* link.publish(batch);
-    }).pipe(Effect.provide(ChildLink.layerTest(endpoint))),
+    }).pipe(Effect.provide(ChildLinkTestLayer(endpoint))),
   );
 
   assert.strictEqual(ack.applied, 1);
@@ -108,7 +108,7 @@ it("a call is refused as a typed value when the connection is gone", async () =>
       return yield* link
         .publish({ runId: "run-1", token: "token-1", records: [] })
         .pipe(Effect.flip);
-    }).pipe(Effect.provide(ChildLink.layerTest(endpoint))),
+    }).pipe(Effect.provide(ChildLinkTestLayer(endpoint))),
   );
 
   assert.strictEqual(failure._tag, "LinkClosed");
@@ -130,7 +130,7 @@ it("the control stream resumes after the applied cursor", async () => {
       yield* link.bootstrap(invocation);
       const served = yield* link.subscribe(3).pipe(Stream.runCollect);
       return served.map((entry) => entry.id);
-    }).pipe(Effect.provide(ChildLink.layerTest(endpoint))),
+    }).pipe(Effect.provide(ChildLinkTestLayer(endpoint))),
   );
 
   assert.deepStrictEqual(ids, [4, 5]);
@@ -146,7 +146,7 @@ it.effect("a call is interrupted when its deadline passes and the link is closed
         const link = yield* ChildLink;
         return yield* link.bootstrap(invocation);
       }).pipe(
-        Effect.provide(ChildLink.layerTest(hanging, { handshakeTimeoutMs: 1_000 })),
+        Effect.provide(ChildLinkTestLayer(hanging, { handshakeTimeoutMs: 1_000 })),
         Effect.flip,
       ),
     );

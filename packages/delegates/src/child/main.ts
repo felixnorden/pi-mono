@@ -48,11 +48,10 @@ export class ChildGraphBuilder extends Context.Service<
       invocation: SpawnInvocation,
     ) => Effect.Effect<ChildGraph, BootFailed, Scope.Scope>;
   }
->()("@ftrdotdev/pi-delegates/child/main/ChildGraphBuilder") {
-  static layerTest(handler: ChildGraphBuilder["Service"]): Layer.Layer<ChildGraphBuilder> {
-    return Layer.succeed(ChildGraphBuilder, handler);
-  }
-}
+>()("@ftrdotdev/pi-delegates/child/main/ChildGraphBuilder") {}
+export const ChildGraphBuilderTestLayer = (
+  handler: ChildGraphBuilder["Service"],
+): Layer.Layer<ChildGraphBuilder> => Layer.succeed(ChildGraphBuilder, handler);
 
 /** The child could not boot; the process exits with `exitCode`. */
 export class BootFailed extends Schema.TaggedError<BootFailed, { readonly brand: unique symbol }>()(
@@ -189,7 +188,7 @@ export const main = async (): Promise<void> => {
     process.exitCode = 1;
     return;
   }
-  const { childLive } = await import("../layers.ts");
+  const { ChildRuntimeLayer } = await import("../layers.ts");
   const program = Effect.scoped(
     Effect.gen(function* () {
       const booted = yield* bootstrap(invocation);
@@ -217,16 +216,18 @@ export const main = async (): Promise<void> => {
   );
   // A child that dies must say why: its stderr is inherited, and the session log keeps
   // the line after the terminal has scrolled.
-  await Effect.runPromise(program.pipe(Effect.provide(childLive(invocation)))).catch((cause) => {
-    // The durable line comes first: the sink never throws, and the terminal write is the one
-    // that can, so a broken stderr must not cost the only record of the cause. The exit code
-    // is set before that write for the same reason.
-    fileLogSink(sessionLogPath(invocation.storePath)).write("error", "child.crashed", {
-      runId: invocation.runId,
-      detail: crashDetailOf(cause),
-    });
-    process.exitCode = 1;
-    // The terminal keeps the whole reason; only the log's display-only `detail` is bounded.
-    process.stderr.write(`pi-delegates-child failed: ${describeFailure(cause)}\n`);
-  });
+  await Effect.runPromise(program.pipe(Effect.provide(ChildRuntimeLayer(invocation)))).catch(
+    (cause) => {
+      // The durable line comes first: the sink never throws, and the terminal write is the one
+      // that can, so a broken stderr must not cost the only record of the cause. The exit code
+      // is set before that write for the same reason.
+      fileLogSink(sessionLogPath(invocation.storePath)).write("error", "child.crashed", {
+        runId: invocation.runId,
+        detail: crashDetailOf(cause),
+      });
+      process.exitCode = 1;
+      // The terminal keeps the whole reason; only the log's display-only `detail` is bounded.
+      process.stderr.write(`pi-delegates-child failed: ${describeFailure(cause)}\n`);
+    },
+  );
 };

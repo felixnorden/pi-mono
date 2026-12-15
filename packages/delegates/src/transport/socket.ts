@@ -18,7 +18,7 @@ import { restrictSocket } from "./endpoint.ts";
  * The supervisor's server binding for one derived session path. A unix socket is
  * narrowed to its owner after the bind; the Windows named pipe has no mode.
  */
-export const socketServerLayer = (
+export const SocketServerLayer = (
   path: string,
   log?: LogSink,
 ): Layer.Layer<SocketServer.SocketServer, SocketServer.SocketServerError, FileSystem.FileSystem> =>
@@ -36,7 +36,7 @@ export const socketServerLayer = (
   );
 
 /** The child's client binding; it reconnects by default, which is how control resumes. */
-export const socketLayer = (
+export const SocketLayer = (
   path: string,
   openTimeoutMs = 2_000,
 ): Layer.Layer<Socket.Socket, Socket.SocketError> =>

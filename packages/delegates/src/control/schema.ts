@@ -1,4 +1,4 @@
-import { Option, Schema, String as EffectString } from "effect";
+import { Option, Schema, String as Str } from "effect";
 
 /**
  * The control plane's relational shape, as plain SQL and the row types the
@@ -233,15 +233,15 @@ const DIGITS = /^\d+$/;
 
 export const settleRefOf = (requestId: string): SettleRef | undefined => {
   const prefix = "settle:";
-  if (!EffectString.startsWith(requestId, prefix)) return undefined;
-  const rest = EffectString.slice(requestId, prefix.length);
+  if (!Str.startsWith(requestId, prefix)) return undefined;
+  const rest = Str.slice(requestId, prefix.length);
   // A run id may itself hold colons, so the last one separates the sequence.
-  const colon = Option.getOrUndefined(EffectString.lastIndexOf(rest, ":"));
+  const colon = Option.getOrUndefined(Str.lastIndexOf(rest, ":"));
   if (colon === undefined) return undefined;
-  const settledRunId = EffectString.slice(rest, 0, colon);
+  const settledRunId = Str.slice(rest, 0, colon);
   // The writer only ever writes a plain non-negative integer, so a tail that is not
   // digits names no settle rather than a sequence no row could match.
-  const tail = EffectString.slice(rest, colon + 1);
+  const tail = Str.slice(rest, colon + 1);
   if (settledRunId.length === 0 || !DIGITS.test(tail)) return undefined;
   const finishedSequence = Number(tail);
   if (!Number.isSafeInteger(finishedSequence)) return undefined;

@@ -2,7 +2,7 @@
 import { MemoryStorage } from "@earendil-works/pi-durable";
 import type { Message } from "@earendil-works/pi-ai";
 import { assert, it } from "@effect/vitest";
-import { Array as EffectArray, Record as EffectRecord, String as EffectString } from "effect";
+import { Array as Arr, Record as Rec, String as Str } from "effect";
 import { join, makeTempDir, writeText } from "../../test-support/platform.ts";
 import { openTestSession, runIn } from "../../test-support/seams.ts";
 import { stubHostSource } from "../../test-support/stub-model-source.ts";
@@ -91,12 +91,12 @@ const runOnce = (session: Awaited<ReturnType<typeof open>>["session"], agent: st
 
 /** The text of every tool result the model received, in order. */
 const toolTextOf = (messages: readonly Message[]): string =>
-  EffectArray.join(
-    EffectArray.map(
-      EffectArray.filter(messages, (message) => message.role === "toolResult"),
+  Arr.join(
+    Arr.map(
+      Arr.filter(messages, (message) => message.role === "toolResult"),
       (message) =>
-        EffectArray.join(
-          EffectArray.map(EffectArray.isArray(message.content) ? message.content : [], (part) =>
+        Arr.join(
+          Arr.map(Arr.isArray(message.content) ? message.content : [], (part) =>
             part.type === "text" ? part.text : "",
           ),
           "",
@@ -129,26 +129,26 @@ it("a refused read reaches the model as a tool result and writes one refusal lin
 
     assert.strictEqual(result.view.status, "answered");
     // The model saw the refusal sentence, and never the file's contents.
-    assert.ok(EffectString.includes(result.text ?? "", "The path policy refuses"));
-    assert.ok(EffectString.includes(result.text ?? "", "/**/*.json"));
-    assert.ok(!EffectString.includes(result.text ?? "", "sk-live-journey-secret"));
+    assert.ok(Str.includes(result.text ?? "", "The path policy refuses"));
+    assert.ok(Str.includes(result.text ?? "", "/**/*.json"));
+    assert.ok(!Str.includes(result.text ?? "", "sk-live-journey-secret"));
 
-    const refusals = EffectArray.filter(entries, (entry) => entry.code === "policy.refused");
+    const refusals = Arr.filter(entries, (entry) => entry.code === "policy.refused");
     assert.strictEqual(refusals.length, 1);
     assert.strictEqual(refusals[0]?.level, "warn");
     assert.strictEqual(refusals[0]?.fields.tool, "read");
     assert.strictEqual(refusals[0]?.fields.reason, "path");
     // Not one field of the line carries the file's contents.
-    const written = EffectArray.join(
-      EffectArray.map(refusals, (entry) =>
-        EffectArray.join(
-          EffectArray.map(EffectRecord.values(entry.fields), (value) => String(value ?? "")),
+    const written = Arr.join(
+      Arr.map(refusals, (entry) =>
+        Arr.join(
+          Arr.map(Rec.values(entry.fields), (value) => String(value ?? "")),
           " ",
         ),
       ),
       " ",
     );
-    assert.ok(!EffectString.includes(written, "sk-live-journey-secret"), written);
+    assert.ok(!Str.includes(written, "sk-live-journey-secret"), written);
   } finally {
     await session.close();
   }
@@ -168,7 +168,7 @@ it("an ordinary file in the same policy answers with its contents", async () => 
     const result = await runOnce(session, "journey-scout");
 
     assert.strictEqual(result.view.status, "answered");
-    assert.ok(EffectString.includes(result.text ?? "", "an ordinary file"));
+    assert.ok(Str.includes(result.text ?? "", "an ordinary file"));
   } finally {
     await session.close();
   }
@@ -187,7 +187,7 @@ it("an allow entry opens the root a deny would refuse", async () => {
     const result = await runOnce(session, "journey-scout");
 
     assert.strictEqual(result.view.status, "answered");
-    assert.ok(EffectString.includes(result.text ?? "", "sk-allowed-journey"));
+    assert.ok(Str.includes(result.text ?? "", "sk-allowed-journey"));
   } finally {
     await session.close();
   }
@@ -206,9 +206,9 @@ it("a bash child is bound by the OS sandbox, so the denied file does not reach i
     const result = await runOnce(session, "journey-builder");
 
     assert.strictEqual(result.view.status, "answered");
-    assert.ok(!EffectString.includes(result.text ?? "", "sk-bash-journey"));
+    assert.ok(!Str.includes(result.text ?? "", "sk-bash-journey"));
     assert.deepStrictEqual(
-      EffectArray.filter(entries, (entry) => entry.code === "policy.refused"),
+      Arr.filter(entries, (entry) => entry.code === "policy.refused"),
       [],
     );
   } finally {

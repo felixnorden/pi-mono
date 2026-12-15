@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Array as EffectArray, String as EffectString, Option } from "effect";
+import { Array as Arr, String as Str, Option } from "effect";
 import { jsonText } from "@ftrdotdev/pi-test-kit";
 import type { GateRecord } from "../domain/orchestration/gates.ts";
 import type { RequestRecord } from "../domain/orchestration/requests.ts";
@@ -98,7 +98,7 @@ it("the projection lists one parent row and its children, newest run first", () 
   });
 
   assert.deepStrictEqual(
-    EffectArray.map(snapshot.rows, (row) => row.id),
+    Arr.map(snapshot.rows, (row) => row.id),
     ["run:run:fanout", "child:run:fanout:child:1", "child:run:fanout:child:0", "run:run:single"],
   );
   assert.deepStrictEqual(snapshot.rows[0], {
@@ -138,7 +138,7 @@ it("a single run whose definition is named fanout stays one row", () => {
     revision: 1,
   });
   assert.deepStrictEqual(
-    EffectArray.map(snapshot.rows, (row) => row.id),
+    Arr.map(snapshot.rows, (row) => row.id),
     ["run:run:named"],
   );
   assert.strictEqual(snapshot.rows[0]?.childCount, 0);
@@ -245,7 +245,7 @@ it("a projection carries no answer text", () => {
     revision: 1,
   });
   for (const row of snapshot.rows) assert.ok(!("answer" in row));
-  assert.ok(!EffectString.includes(jsonText(snapshot), "deployed"));
+  assert.ok(!Str.includes(jsonText(snapshot), "deployed"));
 });
 
 it("lane counters in the snapshot equal the existing lane derivation", () => {
@@ -382,10 +382,10 @@ it("a child row carries only the gates whose record names that child", () => {
     revision: 1,
   });
   const waitingChild = Option.getOrUndefined(
-    EffectArray.findFirst(snapshot.rows, (row) => row.runId === "run:fanout:child:0"),
+    Arr.findFirst(snapshot.rows, (row) => row.runId === "run:fanout:child:0"),
   );
   const runningChild = Option.getOrUndefined(
-    EffectArray.findFirst(snapshot.rows, (row) => row.runId === "run:fanout:child:1"),
+    Arr.findFirst(snapshot.rows, (row) => row.runId === "run:fanout:child:1"),
   );
   assert.deepStrictEqual(waitingChild?.gates, ["deploy"]);
   assert.deepStrictEqual(runningChild?.gates, []);
@@ -522,7 +522,7 @@ it("a decided request leaves the fanout child row", () => {
   });
 
   const child = Option.getOrUndefined(
-    EffectArray.findFirst(snapshot.rows, (row) => row.id === "child:run:fanout:0"),
+    Arr.findFirst(snapshot.rows, (row) => row.id === "child:run:fanout:0"),
   );
   assert.deepStrictEqual(child?.requests, []);
   assert.strictEqual(snapshot.requests.length, 0);

@@ -7,7 +7,7 @@ import { Arbitrary, Effect, Layer, Option, Result, Schema, Stream } from "effect
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit/vitest";
 import * as FileSystem from "effect/FileSystem";
 import { TestClock } from "effect/testing";
-import { ControlPlane, type ControlPlaneFailed } from "../control/plane.ts";
+import { ControlPlane, type ControlPlaneFailed, ControlPlaneTestLayer } from "../control/plane.ts";
 import { isTerminalLifecycle, RunLifecycle, type ControlRow } from "../control/schema.ts";
 import {
   dirEntries,
@@ -17,17 +17,17 @@ import {
   readText,
   writeText,
 } from "../../test-support/platform.ts";
-import { platformLayer } from "../../test-support/layer-kit.ts";
+import { PlatformServicesLayer } from "../../test-support/layer-kit.ts";
 import {
   describeViolations,
   scanHygiene,
   type HygieneViolation,
 } from "../../test-support/hygiene.ts";
 import { LOCK_SUFFIX } from "../child/lock.ts";
-import { Children } from "./children.ts";
-import { ClockService } from "./clock.ts";
-import { LogSinkService, type LogSink } from "./log.ts";
-import { ControlOutbox } from "./outbox.ts";
+import { Children, ChildrenTestLayer } from "./children.ts";
+import { ClockServiceLayer } from "./clock.ts";
+import { type LogSink, LogSinkServiceLayer } from "./log.ts";
+import { ControlOutboxTestLayer } from "./outbox.ts";
 import {
   RETENTION_DEBOUNCE_MS,
   Retention,
@@ -35,8 +35,11 @@ import {
   eligibilityOf,
   type RetentionCandidate,
   type RetentionKeep,
+  RetentionLayer,
+  RetentionTestLayer,
+  RetentionSignalLayer,
 } from "./retention.ts";
-import { makeRetentionWatch } from "../layers.ts";
+import { RetentionWatchLayer } from "../layers.ts";
 
 /** One day, so a window and an age read as days. */
 const DAY = 24 * 60 * 60 * 1_000;
@@ -147,7 +150,7 @@ const undeliveredControl = (runId: string): ControlRow => ({
 });
 
 /** A ControlOutbox double: the pass reads `pending` and writes nothing here. */
-const outbox = ControlOutbox.layerTest({
+const outbox = ControlOutboxTestLayer({
   enqueue: () => Effect.die("the retention pass never enqueues"),
   stream: () => Stream.die("the retention pass never streams"),
   markApplied: () => Effect.die("the retention pass never marks"),
@@ -155,28 +158,27 @@ const outbox = ControlOutbox.layerTest({
   pending: Effect.sync(() => undeliveredControls),
 });
 
-const base = Layer.mergeAll(
-  ControlPlane.layerTest(),
-  Children.layerTest(),
+const BaseLayer = Layer.mergeAll(
+  ControlPlaneTestLayer(),
+  ChildrenTestLayer(),
   outbox,
-  ClockService.layer(() => now),
-  LogSinkService.layer(log),
+  ClockServiceLayer(() => now),
+  LogSinkServiceLayer(log),
 );
 
 /** One run-store directory per build, so a planted file is this build's only registry. */
-const built = Layer.unwrap(
-  Effect.map(
-    Effect.promise(() => makeTempDir("delegates-retention-")),
-    (dir) => {
+const BuiltLayer = Layer.unwrap(
+  Effect.promise(() => makeTempDir("delegates-retention-")).pipe(
+    Effect.map((dir) => {
       runStoreDir = dir;
-      return Retention.layer({ runStoreDir: dir, windowMs: WINDOW_MS, log }).pipe(
-        Layer.provideMerge(Layer.mergeAll(base, platformLayer)),
+      return RetentionLayer({ runStoreDir: dir, windowMs: WINDOW_MS, log }).pipe(
+        Layer.provideMerge(Layer.mergeAll(BaseLayer, PlatformServicesLayer)),
       );
-    },
+    }),
   ),
 );
 
-const perTest = it.layer(built, { buildPerTest: true });
+const PerTestLayer = it.layer(BuiltLayer, { buildPerTest: true });
 
 const reset = () => {
   log.lines.length = 0;
@@ -184,7 +186,7 @@ const reset = () => {
   now = 8 * DAY;
 };
 
-perTest("prune", (it) => {
+PerTestLayer("prune", (it) => {
   it.effect(
     "the store, trace rows, run-to-store row and lock file are pruned when the window has closed",
     () =>
@@ -481,14 +483,14 @@ it.prop(
 
 it.effect("the pass runs again after a run reaches terminal when the debounce elapses", () => {
   let passes = 0;
-  const counted = Retention.layerTest({
+  const counted = RetentionTestLayer({
     prune: Effect.sync(() => {
       passes += 1;
       return { pruned: [], kept: [] };
     }),
   });
-  const watch = makeRetentionWatch(RETENTION_DEBOUNCE_MS).pipe(
-    Layer.provideMerge(Layer.mergeAll(counted, RetentionSignal.layer)),
+  const watch = RetentionWatchLayer(RETENTION_DEBOUNCE_MS).pipe(
+    Layer.provideMerge(Layer.mergeAll(counted, RetentionSignalLayer)),
   );
   return Effect.gen(function* () {
     yield* Layer.build(watch);
@@ -509,7 +511,7 @@ it.effect("the pass runs again after a run reaches terminal when the debounce el
     yield* TestClock.adjust(RETENTION_DEBOUNCE_MS);
     yield* Effect.yieldNow;
     assert.strictEqual(passes, 2);
-  }).pipe(Effect.provide([counted, RetentionSignal.layer]), Effect.scoped);
+  }).pipe(Effect.provide([counted, RetentionSignalLayer]), Effect.scoped);
 });
 
 it("nothing is deleted by a child when a run goes terminal", async () => {

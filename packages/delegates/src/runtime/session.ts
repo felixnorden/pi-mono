@@ -21,7 +21,7 @@ import { RetryAttemptFailed, retryPromise, type RetryPolicy } from "./retry.ts";
 import type { DelegatesTasks } from "./extensions.ts";
 import type { DefinitionCatalogue } from "../domain/definitions.ts";
 import { sweepRequests } from "../domain/orchestration/requests.ts";
-import type { RuntimeState, RuntimeStateMachine } from "./runtime-state.ts";
+import { RUNTIME_STATE, type RuntimeState, type RuntimeStateMachine } from "./runtime-state.ts";
 import type { HostDefaults } from "../domain/orchestration/launch.ts";
 import type { CodemodeSandboxBase } from "@earendil-works/pi-codemode/portable";
 import { reasonOf, type LogSink } from "./log.ts";
@@ -187,15 +187,14 @@ export const buildSessionRuntime = Effect.fn("buildSessionRuntime")(function* (
   const bridge = yield* DurableBridge;
   const run = runOnBridge(bridge);
 
-  core.setState({ kind: "ready" });
+  core.setState(RUNTIME_STATE.ready());
   core.harness.resume();
 
   void core.harness.closed.then((end) => {
     const reason = end.kind === "failed" ? reasonOf(end.error) : undefined;
     const failing = core.state();
-    if (failing.kind !== "failing")
-      core.setState({ kind: "closed", ...(reason === undefined ? {} : { reason }) });
-    else core.setState({ kind: "closed", reason: failing.reason });
+    if (failing.kind !== "failing") core.setState(RUNTIME_STATE.closed(reason));
+    else core.setState(RUNTIME_STATE.closed(failing.reason));
   });
 
   // The runtime is the core minus its owner-only members, plus the bridge and the

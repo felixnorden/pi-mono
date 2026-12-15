@@ -1,5 +1,5 @@
 import type { CommitPublication } from "@earendil-works/pi-durable";
-import { Array as EffectArray, Effect, Option, Schema } from "effect";
+import { Array as Arr, Effect, Option, Schema } from "effect";
 import type { GatePendingRecord, RequestPendingRecord } from "../transport/contract.ts";
 
 /**
@@ -120,4 +120,4 @@ export const parkedFacts = (
         ? factOf(change.record.kind, change.value, runId, sequence, at)
         : Effect.succeedNone,
     { concurrency: 1 },
-  ).pipe(Effect.map((facts) => EffectArray.getSomes(facts)));
+  ).pipe(Effect.map((facts) => Arr.getSomes(facts)));

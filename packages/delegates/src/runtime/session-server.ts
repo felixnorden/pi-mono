@@ -1,11 +1,11 @@
-import { Array as EffectArray, Context, Effect, Layer, Option, Ref, Result, Stream } from "effect";
+import { Array as Arr, Context, Effect, Layer, Option, Ref, Result, Stream } from "effect";
 import { ControlPlane, type ControlPlaneFailed } from "../control/plane.ts";
 import { Projection } from "../control/projection.ts";
 import { isTerminalLifecycle, type RunRow } from "../control/schema.ts";
 import type { RunResult } from "../domain/run-records.ts";
 import { ControlOutbox } from "./outbox.ts";
 import { Children } from "./children.ts";
-import { Broker } from "./broker.ts";
+import { Broker, PARK_NOTICE } from "./broker.ts";
 import { SettleBus } from "./settle-bus.ts";
 import { RetentionSignal } from "./retention.ts";
 import { RunRouter } from "./router.ts";
@@ -46,16 +46,20 @@ export class LaunchCatalog extends Context.Service<
     readonly get: (runId: string) => Effect.Effect<Option.Option<LaunchEntry>>;
     readonly remove: (runId: string) => Effect.Effect<void>;
   }
->()("@ftrdotdev/pi-delegates/runtime/session-server/LaunchCatalog") {
-  static readonly layer: Layer.Layer<LaunchCatalog> = Layer.effect(
-    LaunchCatalog,
-    Effect.map(Ref.make(new Map<string, LaunchEntry>()), (entries) =>
+>()("@ftrdotdev/pi-delegates/runtime/session-server/LaunchCatalog") {}
+export const LaunchCatalogLayer: Layer.Layer<LaunchCatalog> = Layer.effect(
+  LaunchCatalog,
+  Ref.make(new Map<string, LaunchEntry>()).pipe(
+    Effect.map((entries) =>
       LaunchCatalog.of({
         put: Effect.fn("LaunchCatalog.put")((runId, entry) =>
           Ref.update(entries, (current) => new Map(current).set(runId, entry)),
         ),
         get: Effect.fn("LaunchCatalog.get")((runId) =>
-          Effect.map(Ref.get(entries), (current) => Option.fromUndefinedOr(current.get(runId))),
+          entries.pipe(
+            Ref.get,
+            Effect.map((current) => Option.fromUndefinedOr(current.get(runId))),
+          ),
         ),
         remove: Effect.fn("LaunchCatalog.remove")((runId) =>
           Ref.update(entries, (current) => {
@@ -66,8 +70,8 @@ export class LaunchCatalog extends Context.Service<
         ),
       }),
     ),
-  );
-}
+  ),
+);
 
 const refusal = (code: string, detail: string): Refusal => ({ code, detail });
 
@@ -115,7 +119,7 @@ const make = (
   router: RunRouter["Service"],
   groups: GroupCoordinator["Service"],
   log: LogSinkService["Service"],
-  now: ClockService["Service"],
+  now: () => number,
 ): SessionServer["Service"] => ({
   bootstrap: Effect.fn("SessionServer.bootstrap")(function* (identity: SpawnIdentity) {
     const verified = yield* verify(plane, identity.runId, identity.token).pipe(Effect.orDie);
@@ -181,7 +185,7 @@ const make = (
     });
     // A run whose parent names a group is one of its members: a terminal state record
     // is the settle fact the coordinator reacts to, and the rows are its only memory.
-    const settledMember = EffectArray.some(
+    const settledMember = Arr.some(
       batch.records,
       (record) => record.kind === "state" && isTerminalLifecycle(record.status),
     );
@@ -196,14 +200,10 @@ const make = (
     // One host notice per parked gate or request; the broker dedupes by row key.
     for (const record of batch.records) {
       if (record.kind === "gate") {
-        yield* broker.announcePark({ kind: "gate", runId: record.runId, gate: record.gate });
+        yield* broker.announcePark(PARK_NOTICE.gate(record.runId, record.gate));
       }
       if (record.kind === "request") {
-        yield* broker.announcePark({
-          kind: "request",
-          runId: record.runId,
-          requestId: record.requestId,
-        });
+        yield* broker.announcePark(PARK_NOTICE.request(record.runId, record.requestId));
       }
     }
     // A terminal state record is a settle fact: announce the new one, then owe the
@@ -280,57 +280,56 @@ export class SessionServer extends Context.Service<
     readonly launchRun: (sibling: SiblingLaunch) => Effect.Effect<Result.Result<string, Refusal>>;
     readonly control: (payload: ResumeControls) => Stream.Stream<ControlMessage>;
   }
->()("@ftrdotdev/pi-delegates/runtime/session-server/SessionServer") {
-  static readonly layer: Layer.Layer<
-    SessionServer,
-    never,
-    | ControlPlane
-    | Projection
-    | LaunchCatalog
-    | ControlOutbox
-    | Children
-    | Broker
-    | SettleBus
-    | RetentionSignal
-    | RunRouter
-    | GroupCoordinator
-    | LogSinkService
-    | ClockService
-  > = Layer.effect(
-    SessionServer,
-    Effect.gen(function* () {
-      const plane = yield* ControlPlane;
-      const projection = yield* Projection;
-      const catalog = yield* LaunchCatalog;
-      const outbox = yield* ControlOutbox;
-      const children = yield* Children;
-      const broker = yield* Broker;
-      const settleBus = yield* SettleBus;
-      const signal = yield* RetentionSignal;
-      const router = yield* RunRouter;
-      const groups = yield* GroupCoordinator;
-      const log = yield* LogSinkService;
-      const now = yield* ClockService;
-      return SessionServer.of(
-        make(
-          plane,
-          projection,
-          catalog,
-          outbox,
-          children,
-          broker,
-          settleBus,
-          signal,
-          router,
-          groups,
-          log,
-          now,
-        ),
-      );
-    }),
-  );
+>()("@ftrdotdev/pi-delegates/runtime/session-server/SessionServer") {}
+export const SessionServerLayer: Layer.Layer<
+  SessionServer,
+  never,
+  | ControlPlane
+  | Projection
+  | LaunchCatalog
+  | ControlOutbox
+  | Children
+  | Broker
+  | SettleBus
+  | RetentionSignal
+  | RunRouter
+  | GroupCoordinator
+  | LogSinkService
+  | ClockService
+> = Layer.effect(
+  SessionServer,
+  Effect.gen(function* () {
+    const plane = yield* ControlPlane;
+    const projection = yield* Projection;
+    const catalog = yield* LaunchCatalog;
+    const outbox = yield* ControlOutbox;
+    const children = yield* Children;
+    const broker = yield* Broker;
+    const settleBus = yield* SettleBus;
+    const signal = yield* RetentionSignal;
+    const router = yield* RunRouter;
+    const groups = yield* GroupCoordinator;
+    const log = yield* LogSinkService;
+    const { now } = yield* ClockService;
+    return SessionServer.of(
+      make(
+        plane,
+        projection,
+        catalog,
+        outbox,
+        children,
+        broker,
+        settleBus,
+        signal,
+        router,
+        groups,
+        log,
+        now,
+      ),
+    );
+  }),
+);
 
-  static layerTest(handler: SessionServer["Service"]): Layer.Layer<SessionServer> {
-    return Layer.succeed(SessionServer, handler);
-  }
-}
+export const SessionServerTestLayer = (
+  handler: SessionServer["Service"],
+): Layer.Layer<SessionServer> => Layer.succeed(SessionServer, handler);

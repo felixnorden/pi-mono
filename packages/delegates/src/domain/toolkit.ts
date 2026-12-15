@@ -9,14 +9,7 @@ import {
   type TaskId,
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
-import {
-  Array as EffectArray,
-  Effect,
-  Result,
-  Schema,
-  String as EffectString,
-  Option,
-} from "effect";
+import { Array as Arr, Effect, Result, Schema, String as Str, Option } from "effect";
 import { CODEMODE_TOOL_NAME } from "@earendil-works/pi-durable/codemode";
 import type { Skill } from "@earendil-works/pi-coding-agent";
 import {
@@ -151,18 +144,18 @@ const GATE_GUARD = GATE_GUARD_EXTENSION;
 
 /** One sentence of a refusal message; an empty unresolved list is omitted. */
 const sentence = (label: string, names: readonly string[]): string =>
-  names.length === 0 ? "" : `${label}: ${EffectArray.join(names, ", ")}.`;
+  names.length === 0 ? "" : `${label}: ${Arr.join(names, ", ")}.`;
 
 /** One sentence of a refusal message; an empty available list still says `(none)`. */
 const available = (label: string, names: readonly string[]): string =>
-  `${label}: ${EffectArray.join(names, ", ") || "(none)"}.`;
+  `${label}: ${Arr.join(names, ", ") || "(none)"}.`;
 
 /** A pattern must name its server: `mcp__<server>__*` or `mcp__<server>__<prefix>*`. */
 const MCP_PATTERN = /^mcp__[A-Za-z0-9_]+__[A-Za-z0-9_]*\*$/;
 
 const namespacesOf = (resolver: ToolkitResolver): string =>
-  EffectArray.join(
-    EffectArray.map(resolver.mcpServers, (server) => server.namespace),
+  Arr.join(
+    Arr.map(resolver.mcpServers, (server) => server.namespace),
     ", ",
   ) || "(none)";
 
@@ -177,9 +170,7 @@ const grammarFailure = (pattern: string, resolver: ToolkitResolver): ToolkitUnre
 /** A pattern that matches nothing names what this runtime has, and what is configured but down. */
 const patternMessage = (pattern: string, resolver: ToolkitResolver): string => {
   const server = Option.getOrUndefined(
-    EffectArray.findFirst(resolver.mcpServers, (entry) =>
-      EffectString.startsWith(pattern, `${entry.namespace}__`),
-    ),
+    Arr.findFirst(resolver.mcpServers, (entry) => Str.startsWith(pattern, `${entry.namespace}__`)),
   );
   const parts = [
     server === undefined
@@ -188,15 +179,13 @@ const patternMessage = (pattern: string, resolver: ToolkitResolver): string => {
     `Available namespaces: ${namespacesOf(resolver)}.`,
     ...(server === undefined
       ? []
-      : [
-          `The ${server.namespace} server offers: ${EffectArray.join(server.tools, ", ") || "(none)"}.`,
-        ]),
+      : [`The ${server.namespace} server offers: ${Arr.join(server.tools, ", ") || "(none)"}.`]),
   ];
   const unconnected = resolver.unconnected ?? [];
   if (unconnected.length > 0) {
-    parts.push(`Configured but not connected: ${EffectArray.join(unconnected, ", ")}.`);
+    parts.push(`Configured but not connected: ${Arr.join(unconnected, ", ")}.`);
   }
-  return EffectArray.join(parts, " ");
+  return Arr.join(parts, " ");
 };
 
 /** Expands the declared names: a plain name stays exact, a pattern must be an MCP pattern. */
@@ -206,7 +195,7 @@ export const expandToolNames = (
 ): Result.Result<readonly string[], ToolkitUnresolved> => {
   const expanded: string[] = [];
   for (const name of declared) {
-    if (!EffectString.includes(name, "*")) {
+    if (!Str.includes(name, "*")) {
       expanded.push(name);
       continue;
     }
@@ -233,7 +222,7 @@ export const bindToolkit = (
 ): Effect.Effect<BoundToolkit, ToolkitUnresolved> => {
   const skills = definition.skills ?? [];
   const codemode = definition.codemode === "runs";
-  const reserved = EffectArray.filter(
+  const reserved = Arr.filter(
     definition.extensions,
     (name) => name === CODEMODE_EXTENSION || name === RUNS_EXTENSION,
   );
@@ -248,21 +237,18 @@ export const bindToolkit = (
   if (Result.isFailure(expansion)) return Effect.fail(expansion.failure);
   const expanded = expansion.success;
   // A codemode-exposed tool needs the codemode extension; a deferred one needs `tool_search`.
-  const needsCodemode = EffectArray.some(expanded, (name) => resolver.codemodeTools.includes(name));
-  const needsToolSearch = EffectArray.some(
-    expanded,
-    (name) => resolver.tool(name)?.deferred ?? false,
-  );
-  const mcpExtensions = EffectArray.map(
-    EffectArray.filter(resolver.mcpServers, (server) =>
-      EffectArray.some(server.tools, (tool) => EffectArray.contains(expanded, tool)),
+  const needsCodemode = Arr.some(expanded, (name) => resolver.codemodeTools.includes(name));
+  const needsToolSearch = Arr.some(expanded, (name) => resolver.tool(name)?.deferred ?? false);
+  const mcpExtensions = Arr.map(
+    Arr.filter(resolver.mcpServers, (server) =>
+      Arr.some(server.tools, (tool) => Arr.contains(expanded, tool)),
     ),
     (server) => server.extension,
   );
   // The guard is bound whenever a tool it wraps is selected, not only when a rule
   // exists: the path policy is enforced at that one wrapper, so a preset with no
   // rules still passes through it (D1, D21).
-  const guarded = EffectArray.some(expanded, (name) => TOOL_POLICY[name] !== undefined);
+  const guarded = Arr.some(expanded, (name) => TOOL_POLICY[name] !== undefined);
   const extensionNames = [
     ...new Set([
       ...definition.extensions,
@@ -291,12 +277,12 @@ export const bindToolkit = (
     if (tool === undefined) missingTools.push(name);
     else tools.push(tool);
   }
-  const missingSkills = EffectArray.filter(skills, (name) => resolver.skill(name) === undefined);
+  const missingSkills = Arr.filter(skills, (name) => resolver.skill(name) === undefined);
   if (missingExtensions.length > 0 || missingTools.length > 0 || missingSkills.length > 0) {
     return Effect.fail(
       ToolkitUnresolved.make({
-        message: EffectArray.join(
-          EffectArray.filter(
+        message: Arr.join(
+          Arr.filter(
             [
               sentence("Unresolved extensions", missingExtensions),
               sentence("Unresolved tools", missingTools),
@@ -330,8 +316,8 @@ export const bindToolkit = (
 };
 
 export const instructionsFor = (definition: AgentDefinition): string =>
-  EffectArray.join(
-    EffectArray.filter(
+  Arr.join(
+    Arr.filter(
       [definition.prompt.shared, definition.prompt.role],
       (part): part is string => part !== undefined && part.length > 0,
     ),
@@ -357,7 +343,7 @@ export const createBoundChild = (
     doc.runTaskId = taskId;
     doc.childRunId = childRunId;
     doc.approval = {
-      gates: EffectArray.map(bound.approval.gates, (rule) => ({
+      gates: Arr.map(bound.approval.gates, (rule) => ({
         name: rule.name,
         tools: [...rule.tools],
         ...(rule.match === undefined ? {} : { match: rule.match }),
@@ -382,15 +368,15 @@ export const resolveStoredToolkit = (
   const missing: string[] = [];
   // A read-only runtime connects to nothing, so it cannot verify an MCP name.
   const verifyMcp = resolver.unconnected !== undefined;
-  if (EffectArray.isArray(state?.extensions)) {
+  if (Arr.isArray(state?.extensions)) {
     for (const name of state.extensions) {
-      if (!verifyMcp && EffectString.startsWith(name, "mcp:")) continue;
+      if (!verifyMcp && Str.startsWith(name, "mcp:")) continue;
       if (resolver.extension(name) === undefined) missing.push(name);
     }
   }
-  if (EffectArray.isArray(state?.tools)) {
+  if (Arr.isArray(state?.tools)) {
     for (const name of state.tools) {
-      if (!verifyMcp && EffectString.startsWith(name, "mcp__")) continue;
+      if (!verifyMcp && Str.startsWith(name, "mcp__")) continue;
       if (resolver.tool(name) === undefined) missing.push(name);
     }
   }

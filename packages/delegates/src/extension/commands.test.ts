@@ -6,7 +6,7 @@ import { join, makeTempDir, readText } from "../../test-support/platform.ts";
 import { makeStubPi } from "../../test-support/stub-pi.ts";
 import { supervisorHandleFor } from "../../test-support/supervisor-handle.ts";
 import { defineAgent } from "../domain/definitions.ts";
-import { Array as EffectArray, Effect, Result, String as EffectString } from "effect";
+import { Array as Arr, Effect, Result, String as Str } from "effect";
 import type { SessionView } from "../domain/view.ts";
 import { ControlPlane } from "../control/plane.ts";
 import type { RunLifecycle, RunRow } from "../control/schema.ts";
@@ -190,7 +190,7 @@ it("the delegates command lists each definition's declared skills", async () => 
   assert.ok(handler !== undefined);
   await handler("", stub.context);
   const notice = stub.notices.at(-1)?.message ?? "";
-  assert.ok(EffectString.includes(notice, "skills: alpha, beta"), notice);
+  assert.ok(Str.includes(notice, "skills: alpha, beta"), notice);
 });
 
 it("the listing prints each run's mode except for single", async () => {
@@ -208,12 +208,12 @@ it("the listing prints each run's mode except for single", async () => {
       log: () => nullLogSink,
     });
     const notice = stub.notices.at(-1)?.message ?? "";
-    assert.ok(EffectString.includes(notice, "run:wf composer · workflow · queued"), notice);
-    assert.ok(EffectString.includes(notice, "run:one scout · queued"), notice);
-    assert.ok(!EffectString.includes(notice, "single"), notice);
+    assert.ok(Str.includes(notice, "run:wf composer · workflow · queued"), notice);
+    assert.ok(Str.includes(notice, "run:one scout · queued"), notice);
+    assert.ok(!Str.includes(notice, "single"), notice);
     // The lanes come from the same rows: one line per lane the plane holds.
-    assert.ok(EffectString.includes(notice, "default: running 0, queued 1, answered 0"), notice);
-    assert.ok(EffectString.includes(notice, "workflow: running 0, queued 1, answered 0"), notice);
+    assert.ok(Str.includes(notice, "default: running 0, queued 1, answered 0"), notice);
+    assert.ok(Str.includes(notice, "workflow: running 0, queued 1, answered 0"), notice);
   } finally {
     await handle.close();
   }
@@ -232,8 +232,8 @@ it("the refused command prints the message and the runs", async () => {
   await handler("", stub.context);
 
   const notice = stub.notices.at(-1)?.message ?? "";
-  assert.ok(EffectString.startsWith(notice, refused.message), notice);
-  assert.strictEqual(EffectString.split(notice, "\n").at(-1), "run:kept scout · queued");
+  assert.ok(Str.startsWith(notice, refused.message), notice);
+  assert.strictEqual(Str.split(notice, "\n").at(-1), "run:kept scout · queued");
 });
 
 it("the refused listing prints the same run line as the live listing", async () => {
@@ -268,7 +268,7 @@ it("a refused listing on a missing store prints the message alone", async () => 
   await handler("", stub.context);
 
   assert.deepStrictEqual(
-    EffectArray.map(stub.notices, (entry) => entry.message),
+    Arr.map(stub.notices, (entry) => entry.message),
     [noticeFor(refused)],
   );
 });
@@ -287,15 +287,15 @@ it("a refused listing with a failing reader prints the message and one line", as
   await handler("", stub.context);
 
   const notice = stub.notices.at(-1)?.message ?? "";
-  assert.ok(EffectString.startsWith(notice, refused.message), notice);
-  assert.strictEqual(EffectString.split(notice, "\n").at(-1), "The stored runs could not be read.");
-  assert.ok(EffectString.startsWith(notice, noticeFor(refused)), notice);
-  const entries = EffectArray.map(
-    EffectString.split(EffectString.trim(await readText(join(sessionDir, "delegates.log"))), "\n"),
+  assert.ok(Str.startsWith(notice, refused.message), notice);
+  assert.strictEqual(Str.split(notice, "\n").at(-1), "The stored runs could not be read.");
+  assert.ok(Str.startsWith(notice, noticeFor(refused)), notice);
+  const entries = Arr.map(
+    Str.split(Str.trim(await readText(join(sessionDir, "delegates.log"))), "\n"),
     (line) => jsonValue(line) as { code: string },
   );
   assert.deepStrictEqual(
-    EffectArray.map(entries, (entry) => entry.code),
+    Arr.map(entries, (entry) => entry.code),
     ["command.viewer_failed"],
   );
 });
@@ -356,8 +356,8 @@ it("the refused listing prints a pending request", async () => {
   await handler("", stub.context);
 
   const notice = stub.notices.at(-1)?.message ?? "";
-  assert.ok(EffectString.startsWith(notice, refused.message), notice);
-  assert.ok(EffectString.includes(notice, "request 12:c1 pending for run:kept"), notice);
+  assert.ok(Str.startsWith(notice, refused.message), notice);
+  assert.ok(Str.includes(notice, "request 12:c1 pending for run:kept"), notice);
 });
 
 it("the answer command routes a direct answer through the router", async () => {
@@ -379,7 +379,7 @@ it("the answer command routes a direct answer through the router", async () => {
       { runId: "run:1", verb: { kind: "answer", askId: "12:c1", answer: "staging west" } },
     ]);
     assert.deepStrictEqual(
-      EffectArray.map(notices, (notice) => notice.message),
+      Arr.map(notices, (notice) => notice.message),
       ["answer run:1: answered"],
     );
   } finally {
@@ -488,7 +488,7 @@ it("a failed direct answer writes one command.answer_failed line", async () => {
 
     assert.deepStrictEqual(codes, ["command.answer_failed"]);
     assert.deepStrictEqual(
-      EffectArray.map(notices, (notice) => notice.message),
+      Arr.map(notices, (notice) => notice.message),
       ["Run run:1 is not in the plane."],
     );
     assert.strictEqual(notices[0]?.severity, "error");

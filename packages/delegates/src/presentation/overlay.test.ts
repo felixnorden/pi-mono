@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Array as EffectArray, DateTime, String as EffectString, Option } from "effect";
+import { Array as Arr, DateTime, String as Str, Option } from "effect";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { VimRouter } from "@ftrdotdev/pi-tui";
@@ -93,23 +93,23 @@ it("the overlay lists runs newest first under the pinned headers", () => {
   const overlay = make(() => current);
   const lines = overlay.render(80);
   const runs = Option.getOrElse(
-    EffectArray.findFirstIndex(lines, (line) => EffectString.includes(line, "Runs")),
+    Arr.findFirstIndex(lines, (line) => Str.includes(line, "Runs")),
     () => -1,
   );
   const first = Option.getOrElse(
-    EffectArray.findFirstIndex(lines, (line) => EffectString.includes(line, "deployer")),
+    Arr.findFirstIndex(lines, (line) => Str.includes(line, "deployer")),
     () => -1,
   );
   const second = Option.getOrElse(
-    EffectArray.findFirstIndex(lines, (line) => EffectString.includes(line, "scout")),
+    Arr.findFirstIndex(lines, (line) => Str.includes(line, "scout")),
     () => -1,
   );
   const gates = Option.getOrElse(
-    EffectArray.findFirstIndex(lines, (line) => EffectString.includes(line, "Gates")),
+    Arr.findFirstIndex(lines, (line) => Str.includes(line, "Gates")),
     () => -1,
   );
-  assert.ok(runs >= 0 && runs < first, EffectArray.join(lines, "\n"));
-  assert.ok(first < second && second < gates, EffectArray.join(lines, "\n"));
+  assert.ok(runs >= 0 && runs < first, Arr.join(lines, "\n"));
+  assert.ok(first < second && second < gates, Arr.join(lines, "\n"));
   // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(lines[first]?.includes("deployer · running · bash"));
   // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
@@ -152,19 +152,16 @@ it("a group row hides its children until enter opens it", () => {
 
   const collapsed = overlay.render(80);
   assert.ok(
-    EffectArray.some(collapsed, (line) => EffectString.includes(line, "fanout")),
-    EffectArray.join(collapsed, "\n"),
+    Arr.some(collapsed, (line) => Str.includes(line, "fanout")),
+    Arr.join(collapsed, "\n"),
   );
-  assert.ok(
-    !EffectArray.some(collapsed, (line) => EffectString.includes(line, "scout")),
-    EffectArray.join(collapsed, "\n"),
-  );
+  assert.ok(!Arr.some(collapsed, (line) => Str.includes(line, "scout")), Arr.join(collapsed, "\n"));
 
   overlay.handleInput("\r");
   const open = overlay.render(80);
   assert.ok(
-    EffectArray.some(open, (line) => EffectString.includes(line, "scout")),
-    EffectArray.join(open, "\n"),
+    Arr.some(open, (line) => Str.includes(line, "scout")),
+    Arr.join(open, "\n"),
   );
   assert.strictEqual(overlay.selectedId(), "run:parent");
 
@@ -172,17 +169,14 @@ it("a group row hides its children until enter opens it", () => {
   assert.strictEqual(overlay.selectedId(), "child:c1");
   overlay.handleInput("\r");
   assert.ok(
-    EffectArray.some(overlay.render(80), (line) => EffectString.includes(line, "definition scout")),
-    EffectArray.join(overlay.render(80), "\n"),
+    Arr.some(overlay.render(80), (line) => Str.includes(line, "definition scout")),
+    Arr.join(overlay.render(80), "\n"),
   );
 
   overlay.handleInput("\x1b[A");
   overlay.handleInput("\r");
   const closed = overlay.render(80);
-  assert.ok(
-    !EffectArray.some(closed, (line) => EffectString.includes(line, "scout")),
-    EffectArray.join(closed, "\n"),
-  );
+  assert.ok(!Arr.some(closed, (line) => Str.includes(line, "scout")), Arr.join(closed, "\n"));
 });
 
 it("a group row at the bottom opens its children inside the overlay window", () => {
@@ -201,16 +195,16 @@ it("a group row at the bottom opens its children inside the overlay window", () 
   overlay.handleInput("\r");
   const open = overlay.render(80);
   assert.ok(
-    EffectArray.some(open, (line) => EffectString.includes(line, "fanout")),
-    EffectArray.join(open, "\n"),
+    Arr.some(open, (line) => Str.includes(line, "fanout")),
+    Arr.join(open, "\n"),
   );
   assert.ok(
-    EffectArray.some(open, (line) => EffectString.includes(line, "scout")),
-    EffectArray.join(open, "\n"),
+    Arr.some(open, (line) => Str.includes(line, "scout")),
+    Arr.join(open, "\n"),
   );
   assert.ok(
-    EffectArray.some(open, (line) => EffectString.includes(line, "reviewer")),
-    EffectArray.join(open, "\n"),
+    Arr.some(open, (line) => Str.includes(line, "reviewer")),
+    Arr.join(open, "\n"),
   );
 });
 
@@ -237,8 +231,8 @@ it("a gate row names the children that wait on it", () => {
   });
   const overlay = make(() => current);
   assert.ok(
-    EffectArray.some(overlay.render(80), (line) => EffectString.includes(line, "2 children")),
-    EffectArray.join(overlay.render(80), "\n"),
+    Arr.some(overlay.render(80), (line) => Str.includes(line, "2 children")),
+    Arr.join(overlay.render(80), "\n"),
   );
 });
 
@@ -276,9 +270,7 @@ it("a snapshot with no rows still renders the lane summary, the footer and no cu
   const overlay = make(() => current);
   const lines = overlay.render(80);
   assert.ok(
-    EffectArray.some(lines, (line) =>
-      EffectString.includes(line, "coding: running 0, queued 0, answered 0"),
-    ),
+    Arr.some(lines, (line) => Str.includes(line, "coding: running 0, queued 0, answered 0")),
   );
   // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.strictEqual(lines.at(-2)?.includes(OVERLAY_FOOTER), true);
@@ -296,7 +288,7 @@ it("the lane summary reuses the house formatter", () => {
   const lines = overlay.render(70);
   for (const lane of lanes) {
     assert.ok(
-      EffectArray.some(lines, (line) => EffectString.includes(line, laneLine(lane))),
+      Arr.some(lines, (line) => Str.includes(line, laneLine(lane))),
       laneLine(lane),
     );
   }
@@ -305,17 +297,11 @@ it("the lane summary reuses the house formatter", () => {
 it("the omitted line reuses the house sentence", () => {
   const withOmitted = make(() => snapshot({ rows: [row({ id: "child:r1" })], omitted: 5 }));
   assert.ok(
-    EffectArray.some(withOmitted.render(60), (line) =>
-      EffectString.includes(line, "5 older runs not shown."),
-    ),
+    Arr.some(withOmitted.render(60), (line) => Str.includes(line, "5 older runs not shown.")),
   );
 
   const without = make(() => snapshot({ rows: [row({ id: "child:r1" })], omitted: 0 }));
-  assert.ok(
-    !EffectArray.some(without.render(60), (line) =>
-      EffectString.includes(line, "older runs not shown."),
-    ),
-  );
+  assert.ok(!Arr.some(without.render(60), (line) => Str.includes(line, "older runs not shown.")));
 });
 
 it("pending gates are listed oldest first", () => {
@@ -329,15 +315,15 @@ it("pending gates are listed oldest first", () => {
   });
   const overlay = make(() => current);
   const lines = overlay.render(80);
-  const order = EffectArray.map(["oldest", "middle", "later"], (name) =>
+  const order = Arr.map(["oldest", "middle", "later"], (name) =>
     Option.getOrElse(
-      EffectArray.findFirstIndex(lines, (line) => EffectString.includes(line, `gate ${name}`)),
+      Arr.findFirstIndex(lines, (line) => Str.includes(line, `gate ${name}`)),
       () => -1,
     ),
   );
   assert.ok(
     order[0]! >= 0 && order[0]! < order[1]! && order[1]! < order[2]!,
-    EffectArray.join(lines, "\n"),
+    Arr.join(lines, "\n"),
   );
 });
 
@@ -349,14 +335,10 @@ it("the overlay bounds itself and scrolls to the cursor", () => {
   overlay.handleInput("\x1b[A");
   for (let index = 0; index < 39; index += 1) overlay.handleInput("\x1b[B");
   const lines = overlay.render(80);
-  assert.ok(EffectArray.some(lines, (line) => EffectString.includes(line, "row 39")));
-  assert.ok(
-    !EffectArray.some(lines, (line) => EffectString.includes(line, "row 0")),
-    EffectArray.join(lines, "\n"),
-  );
+  assert.ok(Arr.some(lines, (line) => Str.includes(line, "row 39")));
+  assert.ok(!Arr.some(lines, (line) => Str.includes(line, "row 0")), Arr.join(lines, "\n"));
   assert.strictEqual(
-    EffectArray.filter(lines as readonly string[], (line) => EffectString.includes(line, "row "))
-      .length,
+    Arr.filter(lines as readonly string[], (line) => Str.includes(line, "row ")).length,
     12,
   );
 });
@@ -381,14 +363,14 @@ it("the status line renders above the footer when present", () => {
   });
   const lines = overlay.render(80);
   const status = Option.getOrElse(
-    EffectArray.findFirstIndex(lines, (line) => EffectString.includes(line, "stopped run run:one")),
+    Arr.findFirstIndex(lines, (line) => Str.includes(line, "stopped run run:one")),
     () => -1,
   );
   const footer = Option.getOrElse(
-    EffectArray.findFirstIndex(lines, (line) => EffectString.includes(line, OVERLAY_FOOTER)),
+    Arr.findFirstIndex(lines, (line) => Str.includes(line, OVERLAY_FOOTER)),
     () => -1,
   );
-  assert.ok(status >= 0 && status < footer, EffectArray.join(lines, "\n"));
+  assert.ok(status >= 0 && status < footer, Arr.join(lines, "\n"));
 });
 
 it("i expands the selected row into its detail block", () => {
@@ -409,17 +391,13 @@ it("i expands the selected row into its detail block", () => {
   const overlay = make(() => current);
   overlay.handleInput("i");
   const rendered = overlay.render(80);
-  const lines = EffectArray.join(rendered, "\n");
+  const lines = Arr.join(rendered, "\n");
   assert.match(lines, /definition deployer · lane coding · status waiting/);
   assert.match(lines, /conversation 7 · gates deploy/);
   assert.match(lines, /diagnostic none · age 4s/);
-  assert.ok(
-    EffectArray.some(rendered, (line) => EffectString.includes(line, "  ├ definition deployer")),
-  );
-  assert.ok(
-    EffectArray.some(rendered, (line) => EffectString.includes(line, "  └ diagnostic none")),
-  );
-  assert.ok(!EffectArray.some(rendered, (line) => EffectString.includes(line, "→ definition")));
+  assert.ok(Arr.some(rendered, (line) => Str.includes(line, "  ├ definition deployer")));
+  assert.ok(Arr.some(rendered, (line) => Str.includes(line, "  └ diagnostic none")));
+  assert.ok(!Arr.some(rendered, (line) => Str.includes(line, "→ definition")));
 });
 
 it("a finished detail block names took instead of an age", () => {
@@ -436,18 +414,18 @@ it("a finished detail block names took instead of an age", () => {
   });
   const overlay = make(() => current);
   overlay.handleInput("i");
-  const lines = EffectArray.join(overlay.render(80), "\n");
+  const lines = Arr.join(overlay.render(80), "\n");
   assert.match(lines, /took 12s/);
-  assert.ok(!EffectString.includes(lines, "age 1m"), lines);
+  assert.ok(!Str.includes(lines, "age 1m"), lines);
 });
 
 it("i again collapses it", () => {
   const current = snapshot({ rows: [row({ id: "child:r1" })] });
   const overlay = make(() => current);
   overlay.handleInput("i");
-  assert.match(EffectArray.join(overlay.render(80), "\n"), /definition/);
+  assert.match(Arr.join(overlay.render(80), "\n"), /definition/);
   overlay.handleInput("i");
-  assert.ok(!EffectString.includes(EffectArray.join(overlay.render(80), "\n"), "definition "));
+  assert.ok(!Str.includes(Arr.join(overlay.render(80), "\n"), "definition "));
   assert.strictEqual(overlay.selectedId(), "child:r1");
 });
 
@@ -460,7 +438,7 @@ it("i expands a gate row with the gate's own fields", () => {
   overlay.handleInput("\x1b[B");
   overlay.handleInput("i");
   assert.match(
-    EffectArray.join(overlay.render(80), "\n"),
+    Arr.join(overlay.render(80), "\n"),
     /gate deploy · run run:one · lane coding · bash · 40s/,
   );
 });
@@ -470,7 +448,7 @@ it("enter expands the selected run row and dispatches no action", () => {
   const actions: string[] = [];
   const overlay = make(() => current, { onAction: (id, verb) => actions.push(`${id}:${verb}`) });
   overlay.handleInput("\r");
-  assert.match(EffectArray.join(overlay.render(80), "\n"), /definition deployer/);
+  assert.match(Arr.join(overlay.render(80), "\n"), /definition deployer/);
   assert.deepStrictEqual(actions, []);
 });
 
@@ -483,7 +461,7 @@ it("enter expands a gate row and dispatches no action", () => {
   const overlay = make(() => current, { onAction: (id, verb) => actions.push(`${id}:${verb}`) });
   overlay.handleInput("\r");
   assert.match(
-    EffectArray.join(overlay.render(80), "\n"),
+    Arr.join(overlay.render(80), "\n"),
     /gate deploy · run run:one · lane coding · bash · 40s/,
   );
   assert.deepStrictEqual(actions, []);
@@ -499,19 +477,14 @@ it("a finished row names took with a fixed duration, not an age", () => {
   const overlay = make(() => current);
   const lines = overlay.render(80);
   assert.ok(
-    EffectArray.some(lines, (line) => EffectString.includes(line, "deployer · stopped · took 12s")),
-    EffectArray.join(lines, "\n"),
+    Arr.some(lines, (line) => Str.includes(line, "deployer · stopped · took 12s")),
+    Arr.join(lines, "\n"),
   );
   assert.ok(
-    EffectArray.some(lines, (line) =>
-      EffectString.includes(line, "scout · answered · took 1m 12s"),
-    ),
-    EffectArray.join(lines, "\n"),
+    Arr.some(lines, (line) => Str.includes(line, "scout · answered · took 1m 12s")),
+    Arr.join(lines, "\n"),
   );
-  assert.ok(
-    !EffectArray.some(lines, (line) => EffectString.includes(line, "ago")),
-    EffectArray.join(lines, "\n"),
-  );
+  assert.ok(!Arr.some(lines, (line) => Str.includes(line, "ago")), Arr.join(lines, "\n"));
 });
 
 it("s stops, a approves and d denies", () => {
@@ -536,7 +509,7 @@ it("the status line survives the push that settles the row", () => {
   let current = snapshot({ rows: [row({ id: "child:r1", label: "r1", status: "running" })] });
   const overlay = make(() => current, { statusLine: () => "stopped run r1" });
   current = snapshot({ rows: [row({ id: "child:r1", label: "r1", status: "stopped" })] });
-  const lines = EffectArray.join(overlay.render(80), "\n");
+  const lines = Arr.join(overlay.render(80), "\n");
   assert.match(lines, /stopped run r1/);
   assert.match(lines, /r1 · stopped/);
 });
@@ -550,19 +523,16 @@ it("one row expands at a time", () => {
   overlay.handleInput("\x1b[B");
   overlay.handleInput("i");
   const lines = overlay.render(80);
-  assert.strictEqual(
-    EffectArray.filter(lines, (line) => EffectString.includes(line, "definition ")).length,
-    1,
-  );
+  assert.strictEqual(Arr.filter(lines, (line) => Str.includes(line, "definition ")).length, 1);
   const expanded = Option.getOrElse(
-    EffectArray.findFirstIndex(lines, (line) => EffectString.includes(line, "definition ")),
+    Arr.findFirstIndex(lines, (line) => Str.includes(line, "definition ")),
     () => -1,
   );
   const second = Option.getOrElse(
-    EffectArray.findFirstIndex(lines, (line) => EffectString.includes(line, "r2 · running")),
+    Arr.findFirstIndex(lines, (line) => Str.includes(line, "r2 · running")),
     () => -1,
   );
-  assert.ok(expanded > second, EffectArray.join(lines, "\n"));
+  assert.ok(expanded > second, Arr.join(lines, "\n"));
 });
 
 it("the expansion survives a snapshot replacement", () => {
@@ -572,8 +542,8 @@ it("the expansion survives a snapshot replacement", () => {
   current = snapshot({
     rows: [row({ id: "child:r1", label: "r1", tool: "read", idleMs: 9_000 })],
   });
-  assert.match(EffectArray.join(overlay.render(80), "\n"), /r1 · running · read/);
-  assert.match(EffectArray.join(overlay.render(80), "\n"), /age 9s/);
+  assert.match(Arr.join(overlay.render(80), "\n"), /r1 · running · read/);
+  assert.match(Arr.join(overlay.render(80), "\n"), /age 9s/);
 });
 
 it("the expansion closes when its row leaves the snapshot", () => {
@@ -584,10 +554,7 @@ it("the expansion closes when its row leaves the snapshot", () => {
   overlay.handleInput("i");
   current = snapshot({ rows: [row({ id: "child:r2", label: "r2" })] });
   const lines = overlay.render(80);
-  assert.ok(
-    !EffectArray.some(lines, (line) => EffectString.includes(line, "definition ")),
-    EffectArray.join(lines, "\n"),
-  );
+  assert.ok(!Arr.some(lines, (line) => Str.includes(line, "definition ")), Arr.join(lines, "\n"));
   assert.strictEqual(overlay.selectedId(), "child:r2");
 });
 
@@ -606,35 +573,27 @@ it("the overlay names a request on its run row and in its own section", () => {
     requests: [request({ requestId: "12:c1" })],
   });
   const rows = rowsOf(current);
-  const run = Option.getOrUndefined(
-    EffectArray.findFirst(rows, (entry) => entry.id === "run:run:one"),
-  );
+  const run = Option.getOrUndefined(Arr.findFirst(rows, (entry) => entry.id === "run:run:one"));
   // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent
   assert.ok(run?.lines[0]?.endsWith("request 12:c1"), run?.lines[0] ?? "");
-  assert.strictEqual(EffectArray.filter(rows, (entry) => entry.header === GATES_HEADER).length, 0);
-  assert.strictEqual(
-    EffectArray.filter(rows, (entry) => entry.header === REQUESTS_HEADER).length,
-    1,
-  );
+  assert.strictEqual(Arr.filter(rows, (entry) => entry.header === GATES_HEADER).length, 0);
+  assert.strictEqual(Arr.filter(rows, (entry) => entry.header === REQUESTS_HEADER).length, 1);
 
   const expanded = rowsOf(current, "request:run:one:12:c1");
   const detail =
-    Option.getOrUndefined(
-      EffectArray.findFirst(expanded, (entry) => entry.id === "request:run:one:12:c1"),
-    )?.lines ?? [];
+    Option.getOrUndefined(Arr.findFirst(expanded, (entry) => entry.id === "request:run:one:12:c1"))
+      ?.lines ?? [];
   assert.ok(
-    EffectArray.some(detail, (line) => EffectString.includes(line, "Which environment?")),
-    EffectArray.join(detail, "\n"),
+    Arr.some(detail, (line) => Str.includes(line, "Which environment?")),
+    Arr.join(detail, "\n"),
   );
   assert.ok(
-    EffectArray.some(detail, (line) =>
-      EffectString.includes(line, DateTime.formatIso(DateTime.makeUnsafe(9_000))),
-    ),
-    EffectArray.join(detail, "\n"),
+    Arr.some(detail, (line) => Str.includes(line, DateTime.formatIso(DateTime.makeUnsafe(9_000)))),
+    Arr.join(detail, "\n"),
   );
   assert.ok(
-    EffectArray.some(detail, (line) => EffectString.includes(line, "staging, production")),
-    EffectArray.join(detail, "\n"),
+    Arr.some(detail, (line) => Str.includes(line, "staging, production")),
+    Arr.join(detail, "\n"),
   );
   for (const line of detail.slice(1)) assert.ok(line.length <= REQUEST_DETAIL_WIDTH, line);
 });

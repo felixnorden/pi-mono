@@ -1,6 +1,6 @@
 /* oxlint-disable effecttsgo/async-function -- drives a Promise-shaped host double, so it keeps the async form */
 import { assert, it } from "@effect/vitest";
-import { Array as EffectArray, Record as EffectRecord, String as EffectString } from "effect";
+import { Array as Arr, Record as Rec, String as Str } from "effect";
 import { jsonValue } from "@ftrdotdev/pi-test-kit";
 import { existsPath, join, readDir, readText } from "../test-support/platform.ts";
 
@@ -51,7 +51,7 @@ it("the manifest points Pi at paths that exist", async () => {
   const declared = [
     ...(manifest.pi?.extensions ?? []),
     ...(manifest.pi?.skills ?? []),
-    ...EffectRecord.values(manifest.exports ?? {}),
+    ...Rec.values(manifest.exports ?? {}),
   ];
   assert.ok(declared.length > 0, "the manifest declares at least one entry");
   for (const relative of declared) {
@@ -75,7 +75,7 @@ const hostManifestPath = async (): Promise<string> => {
 const declaredPaths = (manifest: Manifest): readonly string[] => [
   ...(manifest.pi?.extensions ?? []),
   ...(manifest.pi?.skills ?? []),
-  ...EffectRecord.values(manifest.exports ?? {}),
+  ...Rec.values(manifest.exports ?? {}),
 ];
 
 it("the platform package is a runtime dependency when production code imports it", async () => {
@@ -133,7 +133,7 @@ it("the house UI package resolves from inside this package", async () => {
       }) => { readonly render: (width: number) => string[] };
     }
   ).defineComponent({ render: () => ["row"], invalidate: () => {} });
-  assert.ok(EffectArray.isArray(component.render(10)));
+  assert.ok(Arr.isArray(component.render(10)));
 });
 
 it("the terminal types resolve from inside this package", async () => {
@@ -179,13 +179,13 @@ it("the package ships a changeset or a changelog entry, and a grouped roadmap", 
   const fixed = ["@ftrdotdev/pi-tui", "@ftrdotdev/pi-tracker", "@ftrdotdev/pi-inquiry"];
 
   const namingDelegates: string[] = [];
-  for (const entry of EffectArray.filter(entries, (name) => EffectString.endsWith(name, ".md"))) {
+  for (const entry of Arr.filter(entries, (name) => Str.endsWith(name, ".md"))) {
     const text = await readText(join(changesetDir, entry));
     const frontmatter = /^---\n([\s\S]*?)\n---/.exec(text)?.[1] ?? "";
-    if (!EffectString.includes(frontmatter, '"@ftrdotdev/pi-delegates"')) continue;
+    if (!Str.includes(frontmatter, '"@ftrdotdev/pi-delegates"')) continue;
     namingDelegates.push(entry);
     for (const name of fixed) {
-      assert.ok(!EffectString.includes(frontmatter, `"${name}"`), `${entry} names ${name}`);
+      assert.ok(!Str.includes(frontmatter, `"${name}"`), `${entry} names ${name}`);
     }
   }
 
@@ -212,6 +212,6 @@ it("the package ships a changeset or a changelog entry, and a grouped roadmap", 
     "Agent definitions and toolkits",
     "Isolation and execution",
   ]) {
-    assert.ok(EffectString.includes(roadmap, heading), `roadmap names ${heading}`);
+    assert.ok(Str.includes(roadmap, heading), `roadmap names ${heading}`);
   }
 });

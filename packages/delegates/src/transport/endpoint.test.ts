@@ -3,8 +3,8 @@
 import { assert, describe, it } from "@effect/vitest";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit";
 import { Arbitrary, Effect, Schema } from "effect";
-import { LogSinkService, type LogSink } from "../runtime/log.ts";
-import { layerKit, platformLayer } from "../../test-support/layer-kit.ts";
+import { type LogSink, LogSinkServiceLayer } from "../runtime/log.ts";
+import { MergePlatformLayer, PlatformServicesLayer } from "../../test-support/layer-kit.ts";
 import {
   chmodPath,
   existsPath,
@@ -78,7 +78,7 @@ it.effect("a unix socket is narrowed to its owner and a Windows pipe is left alo
     yield* Effect.promise(() => chmodPath(socket, 0o644));
     yield* restrictSocket(socket, "win32");
     assert.strictEqual(yield* Effect.promise(() => modeOf(socket)), 0o644);
-  }).pipe(Effect.provide(platformLayer)),
+  }).pipe(Effect.provide(PlatformServicesLayer)),
 );
 
 it.effect("a socket that cannot be narrowed says so as a value", () =>
@@ -88,7 +88,7 @@ it.effect("a socket that cannot be narrowed says so as a value", () =>
     // A path that is not there is the failure the caller must be able to report.
     const restricted = yield* restrictSocket(join(dir, "absent.sock"), "posix");
     assert.strictEqual(restricted, false);
-  }).pipe(Effect.provide(platformLayer)),
+  }).pipe(Effect.provide(PlatformServicesLayer)),
 );
 
 describe("sweep", () => {
@@ -99,7 +99,7 @@ describe("sweep", () => {
     },
   };
 
-  const perTest = it.layer(layerKit(LogSinkService.layer(log)), { buildPerTest: true });
+  const perTest = it.layer(MergePlatformLayer(LogSinkServiceLayer(log)), { buildPerTest: true });
 
   perTest("an unlinked stale socket and a reclaimed dead lock happen in one pass", (it) => {
     it.effect("both dead files are removed and both codes are logged", () =>

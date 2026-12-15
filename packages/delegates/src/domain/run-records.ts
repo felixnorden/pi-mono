@@ -13,14 +13,7 @@ import {
   type TaskRecord,
   type TaskRuntime,
 } from "@earendil-works/pi-durable";
-import {
-  Array as EffectArray,
-  Cause,
-  Effect,
-  Option,
-  Schema,
-  String as EffectString,
-} from "effect";
+import { Array as Arr, Cause, Effect, Option, Schema, String as Str } from "effect";
 import type { DelegatesConfig } from "../runtime/config.ts";
 import { CommitService, type Committer, type TxService } from "../runtime/commit.ts";
 import { DurableHarness } from "../runtime/harness.ts";
@@ -274,13 +267,13 @@ const taskCommitter =
 /** The text of the last assistant answer in a context. */
 export const answerText = (messages: readonly Message[]): string => {
   const last = Option.getOrUndefined(
-    EffectArray.findFirst(
+    Arr.findFirst(
       [...messages].reverse(),
       (message): message is AssistantMessage => message.role === "assistant",
     ),
   );
-  return EffectArray.join(
-    EffectArray.map(last?.content ?? [], (part) => (part.type === "text" ? part.text : "")),
+  return Arr.join(
+    Arr.map(last?.content ?? [], (part) => (part.type === "text" ? part.text : "")),
     "",
   );
 };
@@ -294,33 +287,32 @@ export const resolverFor = (deps: {
 }): ToolkitResolver => {
   const installed = deps.registry.installed();
   const tools = deps.registry.tools();
-  const availableTools = EffectArray.map(tools, (entry) => entry.tool.name);
-  const mcpServers: McpServerTools[] = EffectArray.flatMap(installed, (extension) => {
+  const availableTools = Arr.map(tools, (entry) => entry.tool.name);
+  const mcpServers: McpServerTools[] = Arr.flatMap(installed, (extension) => {
     const namespace = extension.namespace;
     // A server extension always has one namespace; a snapshot entry without it is not a server.
-    if (!EffectString.startsWith(extension.name, "mcp:") || namespace === undefined) return [];
+    if (!Str.startsWith(extension.name, "mcp:") || namespace === undefined) return [];
     return [
       {
         extension: extension.name,
         namespace: namespace.name,
-        tools: EffectArray.map(extension.tools ?? [], (tool) => tool.name),
+        tools: Arr.map(extension.tools ?? [], (tool) => tool.name),
       },
     ];
   });
   return {
-    availableExtensions: EffectArray.map(installed, (extension) => extension.name),
+    availableExtensions: Arr.map(installed, (extension) => extension.name),
     availableTools,
-    availableSkills: EffectArray.map(deps.skills.all(), (skill) => skill.name),
+    availableSkills: Arr.map(deps.skills.all(), (skill) => skill.name),
     extension: (name) => deps.registry.extension(name),
     tool: (name) =>
-      Option.getOrUndefined(EffectArray.findFirst(tools, (entry) => entry.tool.name === name))
-        ?.tool,
+      Option.getOrUndefined(Arr.findFirst(tools, (entry) => entry.tool.name === name))?.tool,
     skill: deps.skills.find,
     mcpServers,
     // A codemode-exposed MCP tool is callable from scripts only, so `callers` names `tools`.
-    codemodeTools: EffectArray.map(
-      EffectArray.filter(tools, (entry) => {
-        if (!EffectString.startsWith(entry.extension.name, "mcp:")) return false;
+    codemodeTools: Arr.map(
+      Arr.filter(tools, (entry) => {
+        if (!Str.startsWith(entry.extension.name, "mcp:")) return false;
         const callers = entry.tool.callers ?? ["model", "tools"];
         return callers.includes("tools") && !callers.includes("model");
       }),
@@ -328,12 +320,12 @@ export const resolverFor = (deps: {
     ),
     unconnected: deps.presence?.unconnected,
     matchTools: (pattern) => {
-      const star = Option.getOrElse(EffectString.indexOf(pattern, "*"), () => -1);
-      const prefix = EffectString.slice(pattern, 0, star);
-      const suffix = EffectString.slice(pattern, star + 1);
-      return EffectArray.filter(
+      const star = Option.getOrElse(Str.indexOf(pattern, "*"), () => -1);
+      const prefix = Str.slice(pattern, 0, star);
+      const suffix = Str.slice(pattern, star + 1);
+      return Arr.filter(
         availableTools,
-        (name) => EffectString.startsWith(name, prefix) && EffectString.endsWith(name, suffix),
+        (name) => Str.startsWith(name, prefix) && Str.endsWith(name, suffix),
       );
     },
   };
@@ -579,7 +571,7 @@ const settle = (
           }
         }
         // oxlint-disable-next-line effecttsgo/prefer-effect-array -- the optional chain short-circuits when the value is absent
-        const last = EffectArray.reduce<GateRecord, GateRecord | undefined>(
+        const last = Arr.reduce<GateRecord, GateRecord | undefined>(
           gates,
           undefined,
           (latest, gate) =>
@@ -712,7 +704,7 @@ export interface LaunchClaim {
 
 /** The next attempt after every recorded one; pure, so it can be property-tested. */
 export const nextAttempt = (attempts: readonly { readonly attempt: number }[]): number =>
-  EffectArray.reduce(attempts, 0, (highest, entry) => Math.max(highest, entry.attempt)) + 1;
+  Arr.reduce(attempts, 0, (highest, entry) => Math.max(highest, entry.attempt)) + 1;
 
 const isReusable = (task: TaskRecord<unknown, unknown, unknown> | undefined): boolean =>
   task !== undefined && task.state.status !== "terminal";

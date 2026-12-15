@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import type { ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
-import { Array as EffectArray, Effect, String as EffectString } from "effect";
+import { Array as Arr, Effect, String as Str } from "effect";
 import type { GateRow, RequestRow } from "../control/schema.ts";
 import type { LogFields, LogLevel, LogSink } from "../runtime/log.ts";
 import { makeStubPi } from "../../test-support/stub-pi.ts";
@@ -27,8 +27,8 @@ const gateRow = (input: Partial<GateRow> = {}): GateRow => ({
 
 /** The gate ids the session's metadata carries, in append order. */
 const gateIds = (entries: SessionEntry[]): (string | undefined)[] =>
-  EffectArray.map(
-    EffectArray.filter(
+  Arr.map(
+    Arr.filter(
       entries,
       (entry) => entry.type === "custom" && entry.customType === GATE_ALERT_ENTRY,
     ),
@@ -78,7 +78,7 @@ it("a pending gate posts one notice and one message", async () => {
 
     assert.strictEqual(fixture.stub.notices.length, 1);
     const line = fixture.stub.notices[0]?.message ?? "";
-    assert.ok(EffectString.includes(line, "gate deploy on run run:fan"), line);
+    assert.ok(Str.includes(line, "gate deploy on run run:fan"), line);
     assert.strictEqual(fixture.stub.notices[0]?.severity, "warning");
 
     assert.strictEqual(fixture.stub.messages.length, 1);
@@ -107,7 +107,7 @@ it("the notice names every child the row recorded", async () => {
 
     const line = fixture.stub.notices[0]?.message ?? "";
     // Two children read as a count; the first child id would read as one.
-    assert.ok(EffectString.includes(line, "2 children"), line);
+    assert.ok(Str.includes(line, "2 children"), line);
   } finally {
     await watch.close();
   }
@@ -200,8 +200,8 @@ it("a failed read is logged and the next pass still alerts", async () => {
     await poll(fixture.clock);
     assert.strictEqual(fixture.stub.notices.length, 0);
     assert.deepStrictEqual(
-      EffectArray.map(
-        EffectArray.filter(fixture.logs, (entry) => entry.code === "inspector.gate_alert_failed"),
+      Arr.map(
+        Arr.filter(fixture.logs, (entry) => entry.code === "inspector.gate_alert_failed"),
         (entry) => [entry.level, entry.fields.error, entry.fields.detail],
       ),
       [["warn", "Error", "read failed"]],
@@ -233,7 +233,7 @@ it("a refused host call is logged once and the row is not announced again", asyn
   try {
     await poll(fixture.clock);
     assert.deepStrictEqual(
-      EffectArray.map(fixture.logs, (entry) => [entry.level, entry.code, entry.fields.detail]),
+      Arr.map(fixture.logs, (entry) => [entry.level, entry.code, entry.fields.detail]),
       [["warn", "inspector.gate_alert_failed", "agent channel closed"]],
     );
 

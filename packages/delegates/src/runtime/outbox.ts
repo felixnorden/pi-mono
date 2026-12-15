@@ -1,5 +1,5 @@
 import {
-  Array as EffectArray,
+  Array as Arr,
   Context,
   Duration,
   Effect,
@@ -86,113 +86,109 @@ export class ControlOutbox extends Context.Service<
     readonly await: (id: ControlId) => Effect.Effect<Result.Result<ControlApplied, Unacknowledged>>;
     readonly pending: Effect.Effect<readonly PendingControl[]>;
   }
->()("@ftrdotdev/pi-delegates/runtime/outbox/ControlOutbox") {
-  static layer(options: {
-    readonly feedDepth: number;
-    readonly ackTimeoutMs: number;
-  }): Layer.Layer<ControlOutbox, never, ControlPlane | LogSinkService | ClockService> {
-    return Layer.effect(
-      ControlOutbox,
-      Effect.gen(function* () {
-        const plane = yield* ControlPlane;
-        const log = yield* LogSinkService;
-        const now = yield* ClockService;
-        const live = yield* PubSub.unbounded<ControlMessage>();
+>()("@ftrdotdev/pi-delegates/runtime/outbox/ControlOutbox") {}
+export const ControlOutboxLayer = (options: {
+  readonly feedDepth: number;
+  readonly ackTimeoutMs: number;
+}): Layer.Layer<ControlOutbox, never, ControlPlane | LogSinkService | ClockService> =>
+  Layer.effect(
+    ControlOutbox,
+    Effect.gen(function* () {
+      const plane = yield* ControlPlane;
+      const log = yield* LogSinkService;
+      const { now } = yield* ClockService;
+      const live = yield* PubSub.unbounded<ControlMessage>();
 
-        const enqueue = Effect.fn("ControlOutbox.enqueue")(function* (draft: ControlDraft) {
-          const buffered = yield* plane.countPendingControls(draft.runId).pipe(Effect.orDie);
-          if (buffered >= options.feedDepth) {
-            return Result.fail<OutboxRefused>({
-              code: "full",
-              detail: `run ${draft.runId} has ${buffered} undelivered control rows`,
-            });
-          }
-          const payload = yield* encodeDraft(draft);
-          const at = now();
-          const id = yield* plane
-            .enqueueControl({
-              runId: draft.runId,
-              kind: draft.kind,
-              payload,
-              requestId: draft.requestId,
-              createdAt: at,
-            })
-            .pipe(Effect.orDie);
-          yield* PubSub.publish(live, { ...draft, id } as ControlMessage);
-          return Result.succeed(id);
-        });
-
-        const stream = (
-          runId: string,
-          from: ControlId,
-        ): Stream.Stream<ControlMessage, OutboxClosed> =>
-          Stream.unwrap(
-            Effect.gen(function* () {
-              // Subscribe before the replay read: a message enqueued between the
-              // read and a later subscription would otherwise fall into the gap.
-              // `Stream.unwrap` provides the stream's scope, so the subscription
-              // is released when the stream ends.
-              const subscription = yield* PubSub.subscribe(live);
-              const rows = yield* plane.pendingControls(runId, from).pipe(Effect.orDie);
-              const replayed = EffectArray.flatMap(rows, (row) =>
-                Option.match(messageOf(row), {
-                  onNone: () => [],
-                  onSome: (message) => [message],
-                }),
-              );
-              const last = rows.at(-1)?.id ?? from;
-              const liveAfter = Stream.fromSubscription(subscription).pipe(
-                Stream.filter(
-                  (message) => message.runId === runId && message.id > Math.max(from, last),
-                ),
-              );
-              return Stream.concat(Stream.fromIterable(replayed), liveAfter);
-            }),
-          );
-
-        const markApplied = Effect.fn("ControlOutbox.markApplied")(function* (id: ControlId) {
-          const changed = yield* plane.markControlApplied(id, now()).pipe(Effect.orDie);
-          return changed ? ("applied" as const) : ("duplicate" as const);
-        });
-
-        const awaitApplied = Effect.fn("ControlOutbox.await")(function* (id: ControlId) {
-          const wait = Effect.gen(function* () {
-            while (true) {
-              const row = yield* plane.controlRow(id).pipe(Effect.orDie);
-              if (Option.isSome(row) && row.value.appliedAt !== undefined) return row.value;
-              yield* Effect.sleep(Duration.millis(ACK_POLL_MS));
-            }
+      const enqueue = Effect.fn("ControlOutbox.enqueue")(function* (draft: ControlDraft) {
+        const buffered = yield* plane.countPendingControls(draft.runId).pipe(Effect.orDie);
+        if (buffered >= options.feedDepth) {
+          return Result.fail<OutboxRefused>({
+            code: "full",
+            detail: `run ${draft.runId} has ${buffered} undelivered control rows`,
           });
-          const found = yield* wait.pipe(
-            Effect.timeoutOption(Duration.millis(options.ackTimeoutMs)),
-          );
-          return yield* Option.match(found, {
-            onNone: () =>
-              Effect.sync(() => {
-                log.write("warn", "control.unacked", { controlId: id });
-                return Result.fail<Unacknowledged>(Unacknowledged.make({ id }));
+        }
+        const payload = yield* encodeDraft(draft);
+        const at = now();
+        const id = yield* plane
+          .enqueueControl({
+            runId: draft.runId,
+            kind: draft.kind,
+            payload,
+            requestId: draft.requestId,
+            createdAt: at,
+          })
+          .pipe(Effect.orDie);
+        yield* PubSub.publish(live, { ...draft, id } as ControlMessage);
+        return Result.succeed(id);
+      });
+
+      const stream = (
+        runId: string,
+        from: ControlId,
+      ): Stream.Stream<ControlMessage, OutboxClosed> =>
+        Stream.unwrap(
+          Effect.gen(function* () {
+            // Subscribe before the replay read: a message enqueued between the
+            // read and a later subscription would otherwise fall into the gap.
+            // `Stream.unwrap` provides the stream's scope, so the subscription
+            // is released when the stream ends.
+            const subscription = yield* PubSub.subscribe(live);
+            const rows = yield* plane.pendingControls(runId, from).pipe(Effect.orDie);
+            const replayed = Arr.flatMap(rows, (row) =>
+              Option.match(messageOf(row), {
+                onNone: () => [],
+                onSome: (message) => [message],
               }),
-            onSome: (row) =>
-              Effect.succeed<Result.Result<ControlApplied, Unacknowledged>>(
-                Result.succeed({ id: row.id, requestId: row.requestId }),
+            );
+            const last = rows.at(-1)?.id ?? from;
+            const liveAfter = Stream.fromSubscription(subscription).pipe(
+              Stream.filter(
+                (message) => message.runId === runId && message.id > Math.max(from, last),
               ),
-          });
+            );
+            return Stream.concat(Stream.fromIterable(replayed), liveAfter);
+          }),
+        );
+
+      const markApplied = Effect.fn("ControlOutbox.markApplied")(function* (id: ControlId) {
+        const changed = yield* plane.markControlApplied(id, now()).pipe(Effect.orDie);
+        return changed ? ("applied" as const) : ("duplicate" as const);
+      });
+
+      const awaitApplied = Effect.fn("ControlOutbox.await")(function* (id: ControlId) {
+        const wait = Effect.gen(function* () {
+          while (true) {
+            const row = yield* plane.controlRow(id).pipe(Effect.orDie);
+            if (Option.isSome(row) && row.value.appliedAt !== undefined) return row.value;
+            yield* Effect.sleep(Duration.millis(ACK_POLL_MS));
+          }
         });
-
-        const pending = plane.allPendingControls().pipe(Effect.orDie);
-
-        return ControlOutbox.of({
-          enqueue,
-          stream,
-          markApplied,
-          await: awaitApplied,
-          pending,
+        const found = yield* wait.pipe(Effect.timeoutOption(Duration.millis(options.ackTimeoutMs)));
+        return yield* Option.match(found, {
+          onNone: () =>
+            Effect.sync(() => {
+              log.write("warn", "control.unacked", { controlId: id });
+              return Result.fail<Unacknowledged>(Unacknowledged.make({ id }));
+            }),
+          onSome: (row) =>
+            Effect.succeed<Result.Result<ControlApplied, Unacknowledged>>(
+              Result.succeed({ id: row.id, requestId: row.requestId }),
+            ),
         });
-      }),
-    );
-  }
+      });
 
-  static layerTest(handler: ControlOutbox["Service"]): Layer.Layer<ControlOutbox> {
-    return Layer.succeed(ControlOutbox, handler);
-  }
-}
+      const pending = plane.allPendingControls().pipe(Effect.orDie);
+
+      return ControlOutbox.of({
+        enqueue,
+        stream,
+        markApplied,
+        await: awaitApplied,
+        pending,
+      });
+    }),
+  );
+
+export const ControlOutboxTestLayer = (
+  handler: ControlOutbox["Service"],
+): Layer.Layer<ControlOutbox> => Layer.succeed(ControlOutbox, handler);

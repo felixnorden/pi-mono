@@ -23,14 +23,7 @@ import { RunRouter, type ClaimedRun, type ControlVerb } from "../runtime/router.
 import { GroupCoordinator, type GroupOpenInput } from "../domain/orchestration/group.ts";
 import { ControlPlane } from "../control/plane.ts";
 import type { RunRow } from "../control/schema.ts";
-import {
-  Array as EffectArray,
-  Effect,
-  Record as EffectRecord,
-  String as EffectString,
-  Option,
-  Result,
-} from "effect";
+import { Array as Arr, Effect, Record as Rec, String as Str, Option, Result } from "effect";
 
 const host: HostDefaults = {
   model: { provider: "stub", modelId: "stub-1" },
@@ -201,7 +194,7 @@ const registeredTools = (_runtime?: SessionRuntime, definitions = createCatalogu
 
 /** Every `maxTurns` description the schema carries, wherever a request shape nests it. */
 const maxTurnsDescriptions = (value: unknown, found: string[] = []): string[] => {
-  if (EffectArray.isArray(value)) {
+  if (Arr.isArray(value)) {
     for (const item of value) maxTurnsDescriptions(item, found);
     return found;
   }
@@ -215,7 +208,7 @@ const maxTurnsDescriptions = (value: unknown, found: string[] = []): string[] =>
       if (typeof description === "string") found.push(description);
     }
   }
-  for (const child of EffectRecord.values(record)) maxTurnsDescriptions(child, found);
+  for (const child of Rec.values(record)) maxTurnsDescriptions(child, found);
   return found;
 };
 
@@ -243,11 +236,11 @@ it("every tool schema carries the budget floor on every maxTurns field", async (
     );
     for (const description of descriptions) {
       assert.ok(
-        EffectString.includes(description, "never goes below one round"),
+        Str.includes(description, "never goes below one round"),
         `the budget description states the floor: ${description}`,
       );
       assert.ok(
-        EffectString.includes(description, "configured ceiling"),
+        Str.includes(description, "configured ceiling"),
         `the budget description states the ceiling: ${description}`,
       );
     }
@@ -266,24 +259,18 @@ it("the launch tool carries the sizing and notice rules as prompt guidelines", a
     };
     const guidelines = tool.promptGuidelines ?? [];
     assert.ok(guidelines.length >= 3, `the tool declares guidelines: ${guidelines.length}`);
-    const text = EffectArray.join(guidelines, "\n");
+    const text = Arr.join(guidelines, "\n");
+    assert.ok(Str.includes(text, "one round is one tool call"), "the guidelines define a round");
+    assert.ok(Str.includes(text, "120"), "the guidelines state the default budget");
+    assert.ok(Str.includes(text, "400"), "the guidelines state the ceiling");
+    assert.ok(Str.includes(text, "maxTurns"), "the guidelines name the field to raise");
+    assert.ok(Str.includes(text, "pi-delegates skill"), "the guidelines point at the skill");
     assert.ok(
-      EffectString.includes(text, "one round is one tool call"),
-      "the guidelines define a round",
-    );
-    assert.ok(EffectString.includes(text, "120"), "the guidelines state the default budget");
-    assert.ok(EffectString.includes(text, "400"), "the guidelines state the ceiling");
-    assert.ok(EffectString.includes(text, "maxTurns"), "the guidelines name the field to raise");
-    assert.ok(
-      EffectString.includes(text, "pi-delegates skill"),
-      "the guidelines point at the skill",
-    );
-    assert.ok(
-      EffectString.includes(text, "starts a turn") && EffectString.includes(text, "end the turn"),
+      Str.includes(text, "starts a turn") && Str.includes(text, "end the turn"),
       "the guidelines state how to treat a settle notice",
     );
     assert.ok(
-      EffectString.includes(text, "Never run `sleep`"),
+      Str.includes(text, "Never run `sleep`"),
       "the guidelines forbid sleeping while a run works",
     );
   } finally {
@@ -500,8 +487,8 @@ it("a review group's status prints the aggregate and both reviewer rows", async 
       ) => Promise<{ content: readonly { readonly text: string }[] }>;
     };
     const result = await tool.execute("call-1", { run: run.runId }, undefined, undefined, {});
-    const text = EffectArray.join(
-      EffectArray.map(result.content, (part) => part.text),
+    const text = Arr.join(
+      Arr.map(result.content, (part) => part.text),
       "\n",
     );
     assert.match(text, /review run:review changes_requested/);
@@ -558,7 +545,7 @@ it("a launch answers the child's reply when the child settles", async () => {
     assert.strictEqual(result.content[0]?.text, "hello");
     assert.strictEqual(result.details?.run?.runId, row.runId);
     assert.deepStrictEqual(
-      EffectArray.map(router.calls, (call) => call.kind),
+      Arr.map(router.calls, (call) => call.kind),
       ["claim", "read"],
     );
   } finally {
@@ -599,7 +586,7 @@ it("a status read contacts no child when the run is paused", async () => {
       stub.context,
     );
     const text = status.content[0]?.text ?? "";
-    assert.ok(EffectString.includes(text, `${row.runId} scout · waiting`), text);
+    assert.ok(Str.includes(text, `${row.runId} scout · waiting`), text);
     assert.deepStrictEqual(router.calls, [{ kind: "read", runId: row.runId }]);
   } finally {
     await handle.close();
@@ -641,7 +628,7 @@ it("status prints the answer of an answered single run", async () => {
       stub.context,
     );
     const text = status.content[0]?.text ?? "";
-    assert.ok(EffectString.includes(text, `${row.runId} scout · answered: done`), text);
+    assert.ok(Str.includes(text, `${row.runId} scout · answered: done`), text);
   } finally {
     await handle.close();
   }
@@ -680,7 +667,7 @@ it("status for a single run prints no lane line", async () => {
     );
     const text = status.content[0]?.text ?? "";
     assert.ok(!/running \d+, queued/.test(text), text);
-    assert.ok(!EffectString.includes(text, "review:"), text);
+    assert.ok(!Str.includes(text, "review:"), text);
   } finally {
     await handle.close();
   }
@@ -730,8 +717,8 @@ it("an unknown definition name fails and lists the valid names", async () => {
       runIn(runtime, launch({ kind: "single", agent: "nope", task: "look" }, depsFor(runtime))),
       (error: unknown) =>
         error instanceof Error &&
-        EffectArray.every(["nope", "scout", "builder", "reviewer"], (part) =>
-          EffectString.includes(error.message, part),
+        Arr.every(["nope", "scout", "builder", "reviewer"], (part) =>
+          Str.includes(error.message, part),
         ),
     );
     const index = await runtime.snapshot(RunIndexDoc);
@@ -965,7 +952,7 @@ it("an unresolved toolkit name is refused at launch", async () => {
         ),
       ),
       (error: unknown) =>
-        error instanceof Error && EffectString.includes(error.message, "missing-extension"),
+        error instanceof Error && Str.includes(error.message, "missing-extension"),
     );
     const index = await runtime.snapshot(RunIndexDoc);
     assert.deepStrictEqual(index?.runIds ?? [], []);
@@ -1001,7 +988,7 @@ it("a launch past the soft deadline returns running", async () => {
       launch({ kind: "single", agent: "scout", task: "look around" }, depsFor(runtime, 50)),
     );
     assert.strictEqual(result.view.status, "running");
-    assert.ok(EffectString.includes(result.text, result.view.runId), result.text);
+    assert.ok(Str.includes(result.text, result.view.runId), result.text);
     const index = await runtime.snapshot(RunIndexDoc);
     assert.strictEqual(index?.runIds.length, 1);
     const doc = await runtime.snapshot(RunDoc, result.view.runId);
@@ -1030,7 +1017,7 @@ it("the same launch after reopen reuses the unfinished run", async () => {
     assert.strictEqual(index?.runIds.length, 1);
     const secondDoc = await second.snapshot(RunDoc, secondResult.view.runId);
     assert.strictEqual(secondDoc?.childConversationId, firstDoc?.childConversationId);
-    assert.ok(EffectString.endsWith(storePathFor(identity), "delegates-s-1.sqlite"));
+    assert.ok(Str.endsWith(storePathFor(identity), "delegates-s-1.sqlite"));
   } finally {
     await second.close();
   }
@@ -1051,7 +1038,7 @@ it("cancelling the launch aborts the run", async () => {
     setTimeout(() => controller.abort(), 25);
     const result = await pending;
     assert.strictEqual(result.view.status, "stopped");
-    assert.ok(EffectString.includes(result.text, "is stopped"), result.text);
+    assert.ok(Str.includes(result.text, "is stopped"), result.text);
     const doc = await runtime.snapshot(RunDoc, result.view.runId);
     assert.ok(doc?.childConversationId !== null);
   } finally {
@@ -1220,12 +1207,7 @@ it("each delegate tool logs its name and the error", async () => {
   await execute("delegate_status", {});
 
   assert.deepStrictEqual(
-    EffectArray.map(entries, (entry) => [
-      entry.level,
-      entry.code,
-      entry.fields.tool,
-      entry.fields.action,
-    ]),
+    Arr.map(entries, (entry) => [entry.level, entry.code, entry.fields.tool, entry.fields.action]),
     [
       ["error", "tool.not_ready", "delegate_launch", undefined],
       ["error", "tool.not_ready", "delegate_control", "stop"],
@@ -1270,7 +1252,7 @@ it("malformed tool arguments are refused and logged", async () => {
     assert.ok((status.content[0]?.text ?? "").length > 0);
 
     assert.deepStrictEqual(
-      EffectArray.map(entries, (entry) => [entry.code, entry.fields.tool]),
+      Arr.map(entries, (entry) => [entry.code, entry.fields.tool]),
       [
         ["tool.not_ready", "delegate_launch"],
         ["tool.not_ready", "delegate_control"],
@@ -1316,7 +1298,7 @@ it("status reads only the requested run", async () => {
   try {
     const status = await runStatus(stub, { run: "run:target" });
     const text = status.content[0]?.text ?? "";
-    assert.ok(EffectString.includes(text, "run:target scout · answered: done"), text);
+    assert.ok(Str.includes(text, "run:target scout · answered: done"), text);
     assert.deepStrictEqual(router.calls, [{ kind: "read", runId: "run:target" }]);
   } finally {
     await handle.close();
@@ -1344,7 +1326,7 @@ it("status without a run never looks up the id null", async () => {
     for (const params of [{}, { run: null }, { run: "" }, { run: null, lane: null }]) {
       const status = await runStatus(stub, params);
       const text = status.content[0]?.text ?? "";
-      assert.ok(!EffectString.includes(text, "not found"), `${params.run}: ${text}`);
+      assert.ok(!Str.includes(text, "not found"), `${params.run}: ${text}`);
     }
     // No params shape reached the single-run read.
     assert.deepStrictEqual(router.calls, []);
@@ -1388,7 +1370,7 @@ it("the launch card prints the run mode in both forms", async () => {
     );
     const expanded = tool.renderResult({ details: { run } }, { expanded: true }).render()[0] ?? "";
     assert.ok(
-      EffectString.includes(expanded, "definition composer · workflow · lane workflow · answered"),
+      Str.includes(expanded, "definition composer · workflow · lane workflow · answered"),
       expanded,
     );
   } finally {
@@ -1441,7 +1423,7 @@ it("a tool call registered before a swap runs in the new supervisor", async () =
     assert.strictEqual(result.details?.run?.runId, "run:second");
     assert.deepStrictEqual(first.calls, []);
     assert.deepStrictEqual(
-      EffectArray.map(second.calls, (call) => call.kind),
+      Arr.map(second.calls, (call) => call.kind),
       ["claim", "read"],
     );
   } finally {
@@ -1478,7 +1460,7 @@ it("status prints the detail after the reason on the run and child lines", async
       ).test(text),
       text,
     );
-    assert.strictEqual(EffectString.split(text, "failed (model_error)").length - 1, 1, text);
+    assert.strictEqual(Str.split(text, "failed (model_error)").length - 1, 1, text);
   } finally {
     await handle.close();
   }
@@ -1596,10 +1578,7 @@ it("status prints the resolved budget on the child line", async () => {
     const text = status.content[0]?.text ?? "";
     for (const child of [0, 1]) {
       assert.ok(
-        EffectString.includes(
-          text,
-          `child ${child} run:fanout:child:${child} scout answered · turns 120`,
-        ),
+        Str.includes(text, `child ${child} run:fanout:child:${child} scout answered · turns 120`),
         text,
       );
     }
@@ -1616,7 +1595,7 @@ it("status prints a single run's budget on its run line", async () => {
     const status = await runStatus(stub, { run: view.runId });
     const text = status.content[0]?.text ?? "";
     // A single run prints no child line, so its budget rides on the run line.
-    assert.ok(EffectString.includes(text, "scout · answered · turns 60: done"), text);
+    assert.ok(Str.includes(text, "scout · answered · turns 60: done"), text);
   } finally {
     await handle.close();
   }

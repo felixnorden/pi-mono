@@ -2,17 +2,17 @@
 /* oxlint-disable effecttsgo/yield-in-call-argument -- a fixture asserts the yielded value in the same line it reads */
 import { assert, it } from "@effect/vitest";
 import { Effect, Layer, Option, Result } from "effect";
-import { ControlPlane } from "../../control/plane.ts";
+import { ControlPlane, ControlPlaneTestLayer } from "../../control/plane.ts";
 import type { RunLifecycle, RunRow } from "../../control/schema.ts";
-import { AdmissionRefused, AdmissionService } from "../../runtime/admission-service.ts";
-import { ClockService } from "../../runtime/clock.ts";
-import { RunRouter, type ClaimOptions } from "../../runtime/router.ts";
+import { AdmissionRefused, AdmissionServiceTestLayer } from "../../runtime/admission-service.ts";
+import { ClockServiceLayer } from "../../runtime/clock.ts";
+import { type ClaimOptions, RunRouterTestLayer } from "../../runtime/router.ts";
 import { textFor, type HostDefaults, type LaunchRequest } from "./launch.ts";
-import { GroupCoordinator, type GroupOpenInput } from "./group.ts";
+import { GroupCoordinator, type GroupOpenInput, GroupCoordinatorLayer } from "./group.ts";
 import { decodeGroupAccessPolicy } from "./group-policy.ts";
 import type { ResolvedPolicy } from "../../transport/contract.ts";
 import { viewOfRow } from "../view.ts";
-import { layerKit } from "../../../test-support/layer-kit.ts";
+import { MergePlatformLayer } from "../../../test-support/layer-kit.ts";
 
 const NOW = 1_000;
 
@@ -80,15 +80,15 @@ const runOf = (runId: string, status: RunLifecycle, groupRunId: string): RunRow 
   ...(status === "answered" ? { answer: "hello", terminalAt: NOW } : {}),
 });
 
-const base = Layer.mergeAll(
-  ControlPlane.layerTest(),
-  ClockService.layer(() => NOW),
+const BaseLayer = Layer.mergeAll(
+  ControlPlaneTestLayer(),
+  ClockServiceLayer(() => NOW),
 );
 
-const router = Layer.unwrap(
+const RouterLayer = Layer.unwrap(
   Effect.gen(function* () {
     const plane = yield* ControlPlane;
-    return RunRouter.layerTest({
+    return RunRouterTestLayer({
       claim: Effect.fnUntraced(function* (request, _host, options) {
         const runId = `run-${nextRun + 1}`;
         nextRun += 1;
@@ -122,9 +122,9 @@ const router = Layer.unwrap(
         }),
     });
   }),
-).pipe(Layer.provideMerge(base));
+).pipe(Layer.provideMerge(BaseLayer));
 
-const admission = AdmissionService.layerTest(
+const admission = AdmissionServiceTestLayer(
   (lane) =>
     live < caps.laneCap
       ? Result.succeed({ laneLive: live, sessionLive: live })
@@ -135,15 +135,15 @@ const admission = AdmissionService.layerTest(
           }),
         ),
   caps,
-).pipe(Layer.provideMerge(base));
+).pipe(Layer.provideMerge(BaseLayer));
 
-const app = GroupCoordinator.layer({ host: () => host, policy: groupAccessPolicy }).pipe(
-  Layer.provideMerge(Layer.mergeAll(base, router, admission)),
+const app = GroupCoordinatorLayer({ host: () => host, policy: groupAccessPolicy }).pipe(
+  Layer.provideMerge(Layer.mergeAll(BaseLayer, RouterLayer, admission)),
 );
 
-const perTest = it.layer(layerKit(app), { buildPerTest: true });
+const PerTestLayer = it.layer(MergePlatformLayer(app), { buildPerTest: true });
 
-perTest("open", (it) => {
+PerTestLayer("open", (it) => {
   it.effect("the members are recorded and the first admits when the lane has room", () =>
     Effect.gen(function* () {
       reset();
@@ -187,7 +187,7 @@ perTest("open", (it) => {
   );
 });
 
-perTest("react", (it) => {
+PerTestLayer("react", (it) => {
   it.effect("the queued member is claimed when a settle fact frees a slot", () =>
     Effect.gen(function* () {
       reset();
@@ -311,7 +311,7 @@ perTest("react", (it) => {
   );
 });
 
-perTest("resume", (it) => {
+PerTestLayer("resume", (it) => {
   it.effect("the group re-admits from rows after a restart when its members are still live", () =>
     Effect.gen(function* () {
       reset();

@@ -7,8 +7,8 @@ import { dirEntries, join, readText } from "../test-support/platform.ts";
  * rules off. The header is only true while the file imports no Effect module, so
  * this guard fails when one gains an import and the header outlives its reason.
  *
- * The scan is workspace-wide: the exempt set spans all five packages and
- * `oxlint-plugins/`, so a package-scoped walk would miss most of it.
+ * The scan is workspace-wide: the exempt set spans all five packages, so a
+ * package-scoped walk would miss most of it.
  */
 const WORKSPACE_ROOT = join(import.meta.dirname, "../../..");
 
@@ -21,12 +21,12 @@ const HEADER = /^\/\* oxlint-disable [^*]*imports no Effect module/m;
 /**
  * An Effect module import. It must start with an `import` or `export` keyword at
  * a line start and reach `from "effect…"` before a `;`, so a message that
- * quotes an example (`oxlint-plugins/effect-conventions.ts:220`) does not count.
+ * quotes an example does not count.
  */
 const EFFECT_IMPORT = /(?:^|\n)[ \t]*(?:import|export)\b[^;]*?\bfrom\s+"effect(?:\/[^"]*)?"/;
 
-/** The plugin this guard must always see, as the anchor that the walk works. */
-const ANCHOR = /oxlint-plugins\/effect-conventions\.ts$/;
+/** A source file the guard must always see, as the anchor that the walk works. */
+const ANCHOR = /packages\/delegates\/src\/extension\/guard\.ts$/;
 
 const collect = (absolute: string): Effect.Effect<readonly string[]> =>
   Effect.gen(function* () {
@@ -49,14 +49,14 @@ it.effect("no file under a no-Effect-module header imports an Effect module", ()
   Effect.gen(function* () {
     const marked: string[] = [];
     const stale: string[] = [];
-    let seesPlugin = false;
+    let seesAnchor = false;
 
     for (const path of yield* collect(WORKSPACE_ROOT)) {
       if (!isSource(path)) continue;
       const text = yield* Effect.promise(() => readText(path));
       if (!HEADER.test(text)) continue;
       marked.push(path);
-      if (ANCHOR.test(path)) seesPlugin = true;
+      if (ANCHOR.test(path)) seesAnchor = true;
       if (EFFECT_IMPORT.test(text)) stale.push(path);
     }
 
@@ -66,6 +66,6 @@ it.effect("no file under a no-Effect-module header imports an Effect module", ()
       "these files carry a no-Effect-module header and import an Effect module; delete the header",
     );
     assert.ok(marked.length > 0, "the no-Effect-module header set is empty");
-    assert.ok(seesPlugin, "the guard cannot see oxlint-plugins/effect-conventions.ts");
+    assert.ok(seesAnchor, "the guard cannot see packages/delegates/src/extension/guard.ts");
   }),
 );

@@ -2,23 +2,16 @@
 /* oxlint-disable effecttsgo/async-function, effecttsgo/strict-effect-provide -- the test drives the graph through Effect.runPromise and provides its layers at this entry, as the child's own entry does */
 import { assert, it } from "@effect/vitest";
 import { getBuiltinModels, getBuiltinProviders } from "@earendil-works/pi-ai/providers/all";
-import {
-  Context,
-  Effect,
-  Layer,
-  Record as EffectRecord,
-  Redacted,
-  String as EffectString,
-} from "effect";
+import { Context, Effect, Layer, Record as Rec, Redacted, String as Str } from "effect";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { BootstrapFrame } from "../transport/contract.ts";
 import type { SpawnInvocation } from "../runtime/spawner.ts";
-import { childGraphBuilder } from "../layers.ts";
-import { ChildLink } from "../runtime/link.ts";
-import { ClockService } from "../runtime/clock.ts";
+import { ChildGraphBuilderFromInvocationLayer } from "../layers.ts";
+import { ChildLinkTestLayer } from "../runtime/link.ts";
+import { ClockServiceLayer } from "../runtime/clock.ts";
 import { SessionRuntimeTag } from "../runtime/session.ts";
 import { ChildGraphBuilder } from "./main.ts";
-import { LogSinkService, nullLogSink, type LogSink } from "../runtime/log.ts";
+import { nullLogSink, type LogSink, LogSinkServiceLayer } from "../runtime/log.ts";
 import { fakeSessionEndpoint } from "../../test-support/fake-session-endpoint.ts";
 import { EMPTY_POLICY } from "../../test-support/policy-fixture.ts";
 import { callingApi, guardedToolOf, resultText } from "../../test-support/child-tools.ts";
@@ -77,13 +70,13 @@ it("a built child graph fills the session accessor its run task reads", async ()
   // undefined, so the run task's commit service threw "not ready" three milliseconds
   // in and no real delegation could run.
   const invocation = await invocationFor();
-  const link = ChildLink.layerTest(fakeSessionEndpoint({ frame, messages: [] }));
-  const layers = childGraphBuilder(invocation).pipe(
+  const link = ChildLinkTestLayer(fakeSessionEndpoint({ frame, messages: [] }));
+  const layers = ChildGraphBuilderFromInvocationLayer(invocation).pipe(
     Layer.provideMerge(
       Layer.mergeAll(
         link,
-        ClockService.layer(() => 1_000),
-        LogSinkService.layer(nullLogSink),
+        ClockServiceLayer(() => 1_000),
+        LogSinkServiceLayer(nullLogSink),
       ),
     ),
   );
@@ -132,12 +125,12 @@ it("a child refuses read of the agent dir's auth.json and reads an ordinary file
     env: "inherit",
     paths: { deny: [`${agentDir}/*.json`], allow: [] },
   });
-  const layers = childGraphBuilder(invocation).pipe(
+  const layers = ChildGraphBuilderFromInvocationLayer(invocation).pipe(
     Layer.provideMerge(
       Layer.mergeAll(
-        ChildLink.layerTest(fakeSessionEndpoint({ frame: denied, messages: [] })),
-        ClockService.layer(() => 1_000),
-        LogSinkService.layer(log),
+        ChildLinkTestLayer(fakeSessionEndpoint({ frame: denied, messages: [] })),
+        ClockServiceLayer(() => 1_000),
+        LogSinkServiceLayer(log),
       ),
     ),
   );
@@ -158,18 +151,18 @@ it("a child refuses read of the agent dir's auth.json and reads an ordinary file
   const observed = await Effect.runPromise(program);
   assert.ok(!("kind" in observed.refused), "a refusal is a result, never a park");
   assert.strictEqual("isError" in observed.refused ? observed.refused.isError : undefined, true);
-  assert.ok(EffectString.includes(resultText(observed.refused), "path policy"));
-  assert.ok(!EffectString.includes(resultText(observed.refused), "sk-live-child-secret"));
+  assert.ok(Str.includes(resultText(observed.refused), "path policy"));
+  assert.ok(!Str.includes(resultText(observed.refused), "sk-live-child-secret"));
   assert.ok("output" in observed.allowed);
-  assert.ok(EffectString.includes(resultText(observed.allowed), "an ordinary file"));
+  assert.ok(Str.includes(resultText(observed.allowed), "an ordinary file"));
 
   const refusedLines = lines.filter((line) => line.code === "policy.refused");
   assert.strictEqual(refusedLines.length, 1);
   assert.strictEqual(refusedLines[0]?.fields?.tool, "read");
   assert.strictEqual(refusedLines[0]?.fields?.reason, "path");
   for (const line of lines) {
-    for (const value of EffectRecord.values(line.fields ?? {})) {
-      assert.ok(!EffectString.includes(String(value), "sk-live-child-secret"));
+    for (const value of Rec.values(line.fields ?? {})) {
+      assert.ok(!Str.includes(String(value), "sk-live-child-secret"));
     }
   }
 });
@@ -182,12 +175,12 @@ it("a child refuses read @<agentDir>/auth.json", async () => {
     env: "inherit",
     paths: { deny: [`${agentDir}/*.json`], allow: [] },
   });
-  const layers = childGraphBuilder(invocation).pipe(
+  const layers = ChildGraphBuilderFromInvocationLayer(invocation).pipe(
     Layer.provideMerge(
       Layer.mergeAll(
-        ChildLink.layerTest(fakeSessionEndpoint({ frame: denied, messages: [] })),
-        ClockService.layer(() => 1_000),
-        LogSinkService.layer(nullLogSink),
+        ChildLinkTestLayer(fakeSessionEndpoint({ frame: denied, messages: [] })),
+        ClockServiceLayer(() => 1_000),
+        LogSinkServiceLayer(nullLogSink),
       ),
     ),
   );
@@ -205,6 +198,6 @@ it("a child refuses read @<agentDir>/auth.json", async () => {
   const refused = await Effect.runPromise(program);
   assert.ok(!("kind" in refused), "a refusal is a result, never a park");
   assert.strictEqual("isError" in refused ? refused.isError : undefined, true);
-  assert.ok(EffectString.includes(resultText(refused), "path policy"));
-  assert.ok(!EffectString.includes(resultText(refused), "sk-live-child-secret"));
+  assert.ok(Str.includes(resultText(refused), "path policy"));
+  assert.ok(!Str.includes(resultText(refused), "sk-live-child-secret"));
 });

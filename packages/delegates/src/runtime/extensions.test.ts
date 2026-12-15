@@ -1,7 +1,7 @@
 /* oxlint-disable effecttsgo/async-function -- drives the Promise-shaped session entry, as the harness does */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { assert, it } from "@effect/vitest";
-import { Array as EffectArray, Effect, Option, String as EffectString } from "effect";
+import { Array as Arr, Effect, Option, String as Str } from "effect";
 import { throws } from "../../test-support/assertions.ts";
 import { join, makeTempDir, realPath, writeText } from "../../test-support/platform.ts";
 import { openTestSession, runIn } from "../../test-support/seams.ts";
@@ -50,7 +50,7 @@ const install = () => {
 };
 
 it("the registry installs the eight extensions in contract order", () => {
-  const installed = EffectArray.map(
+  const installed = Arr.map(
     install().registry.snapshot().installed(),
     (extension) => extension.name,
   );
@@ -68,7 +68,7 @@ it("the registry installs the eight extensions in contract order", () => {
 });
 
 it("code mode is installed before the run tools that script it", () => {
-  const installed = EffectArray.map(
+  const installed = Arr.map(
     install().registry.snapshot().installed(),
     (extension) => extension.name,
   );
@@ -84,10 +84,7 @@ it("the registry registers the run task itself", () => {
 });
 
 it("the registry carries the skills and workflow sections", () => {
-  const keys = EffectArray.map(
-    install().registry.snapshot().sections(),
-    (entry) => entry.section.key,
-  );
+  const keys = Arr.map(install().registry.snapshot().sections(), (entry) => entry.section.key);
 
   assert.ok(keys.includes(SKILLS_EXTENSION));
   assert.ok(keys.includes(WORKFLOW_SECTION_KEY));
@@ -163,10 +160,10 @@ const readUnderPolicy = async (mode: "denied" | "unrestricted"): Promise<ReadOut
     );
     const context = await conversation!.context(BACKGROUND_CONTEXT);
     const toolResult = Option.getOrUndefined(
-      EffectArray.findFirst(context.messages, (message) => message.role === "toolResult"),
+      Arr.findFirst(context.messages, (message) => message.role === "toolResult"),
     );
-    const toolText = EffectArray.join(
-      EffectArray.map(toolResult?.content ?? [], (part) => (part.type === "text" ? part.text : "")),
+    const toolText = Arr.join(
+      Arr.map(toolResult?.content ?? [], (part) => (part.type === "text" ? part.text : "")),
       "",
     );
     return { status: result.view.status, toolText, codes };
@@ -180,21 +177,15 @@ it("the registry takes the session's policy, not the definition's copy", async (
   // definition's own copy (D18, D39).
   const outcome = await readUnderPolicy("denied");
   assert.strictEqual(outcome.status, "answered");
-  assert.ok(EffectString.includes(outcome.toolText, "path policy"), outcome.toolText);
-  assert.ok(!EffectString.includes(outcome.toolText, "sk-live-registry-secret"));
-  assert.strictEqual(
-    EffectArray.filter(outcome.codes, (code) => code === "policy.refused").length,
-    1,
-  );
+  assert.ok(Str.includes(outcome.toolText, "path policy"), outcome.toolText);
+  assert.ok(!Str.includes(outcome.toolText, "sk-live-registry-secret"));
+  assert.strictEqual(Arr.filter(outcome.codes, (code) => code === "policy.refused").length, 1);
 });
 
 it("the host session's tools are never refused", async () => {
   const outcome = await readUnderPolicy("unrestricted");
   assert.strictEqual(outcome.status, "answered");
   // The same read that a child's policy refuses is an ordinary read here (D18).
-  assert.ok(EffectString.includes(outcome.toolText, "sk-live-registry-secret"), outcome.toolText);
-  assert.strictEqual(
-    EffectArray.filter(outcome.codes, (code) => code === "policy.refused").length,
-    0,
-  );
+  assert.ok(Str.includes(outcome.toolText, "sk-live-registry-secret"), outcome.toolText);
+  assert.strictEqual(Arr.filter(outcome.codes, (code) => code === "policy.refused").length, 0);
 });

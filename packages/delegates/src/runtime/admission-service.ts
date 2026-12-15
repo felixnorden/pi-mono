@@ -1,4 +1,4 @@
-import { Array as EffectArray, Context, Effect, Layer, Result, Schema } from "effect";
+import { Array as Arr, Context, Effect, Layer, Result, Schema } from "effect";
 import { available } from "../domain/orchestration/admission.ts";
 import { isTerminalLifecycle, type RunLifecycle } from "../control/schema.ts";
 import { ControlPlane } from "../control/plane.ts";
@@ -35,8 +35,8 @@ const liveOf = (
   }[],
   lane: string | undefined,
 ): number =>
-  EffectArray.reduce(
-    EffectArray.filter(
+  Arr.reduce(
+    Arr.filter(
       counts,
       (count) => !isTerminalLifecycle(count.status) && (lane === undefined || count.lane === lane),
     ),
@@ -52,61 +52,59 @@ export class AdmissionService extends Context.Service<
     readonly check: (lane: string) => Effect.Effect<Result.Result<AdmissionRoom, AdmissionRefused>>;
     readonly caps: () => AdmissionCaps;
   }
->()("@ftrdotdev/pi-delegates/runtime/admission-service/AdmissionService") {
-  static layer(
-    caps: AdmissionCaps,
-  ): Layer.Layer<AdmissionService, never, ControlPlane | ClockService> {
-    return Layer.effect(
-      AdmissionService,
-      Effect.gen(function* () {
-        const plane = yield* ControlPlane;
-        const now = yield* ClockService;
+>()("@ftrdotdev/pi-delegates/runtime/admission-service/AdmissionService") {}
+export const AdmissionServiceLayer = (
+  caps: AdmissionCaps,
+): Layer.Layer<AdmissionService, never, ControlPlane | ClockService> =>
+  Layer.effect(
+    AdmissionService,
+    Effect.gen(function* () {
+      const plane = yield* ControlPlane;
+      const { now } = yield* ClockService;
 
-        const counts = Effect.fn("AdmissionService.counts")(function* (lane: string) {
-          const rows = yield* plane.laneCounts().pipe(Effect.orDie);
-          return { laneLive: liveOf(rows, lane), sessionLive: liveOf(rows, undefined) };
-        });
+      const counts = Effect.fn("AdmissionService.counts")(function* (lane: string) {
+        const rows = yield* plane.laneCounts().pipe(Effect.orDie);
+        return { laneLive: liveOf(rows, lane), sessionLive: liveOf(rows, undefined) };
+      });
 
-        const check = Effect.fn("AdmissionService.check")(function* (lane: string) {
-          const room = yield* counts(lane);
-          if (available(caps.laneCap, room.laneLive, caps.sessionCeiling, room.sessionLive) <= 0) {
-            return Result.fail(
-              AdmissionRefused.make({
-                message: `Lane "${lane}" is at its capacity: ${room.laneLive} of ${caps.laneCap} live, ${room.sessionLive} of ${caps.sessionCeiling} in the session.`,
-                retryAt: now() + caps.pollMs,
-              }),
-            );
-          }
-          return Result.succeed(room);
-        });
+      const check = Effect.fn("AdmissionService.check")(function* (lane: string) {
+        const room = yield* counts(lane);
+        if (available(caps.laneCap, room.laneLive, caps.sessionCeiling, room.sessionLive) <= 0) {
+          return Result.fail(
+            AdmissionRefused.make({
+              message: `Lane "${lane}" is at its capacity: ${room.laneLive} of ${caps.laneCap} live, ${room.sessionLive} of ${caps.sessionCeiling} in the session.`,
+              retryAt: now() + caps.pollMs,
+            }),
+          );
+        }
+        return Result.succeed(room);
+      });
 
-        return AdmissionService.of({ counts, check, caps: () => caps });
-      }),
-    );
-  }
+      return AdmissionService.of({ counts, check, caps: () => caps });
+    }),
+  );
 
-  /** A scripted answer for a caller's test: the row read is the caller's double. */
-  static layerTest(
-    answer: (lane: string) => Result.Result<AdmissionRoom, AdmissionRefused>,
-    caps: AdmissionCaps = { laneCap: 3, sessionCeiling: 9, pollMs: 1_000 },
-  ): Layer.Layer<AdmissionService> {
-    return Layer.succeed(
-      AdmissionService,
-      AdmissionService.of({
-        // A refusal means the lane is full, so the counts it stands for sit at the cap.
-        counts: Effect.fn("AdmissionService.countsTest")((lane: string) =>
-          Effect.succeed(
-            Result.getOrElse(answer(lane), () => ({
-              laneLive: caps.laneCap,
-              sessionLive: caps.sessionCeiling,
-            })),
-          ),
+/** A scripted answer for a caller's test: the row read is the caller's double. */
+export const AdmissionServiceTestLayer = (
+  answer: (lane: string) => Result.Result<AdmissionRoom, AdmissionRefused>,
+  caps: AdmissionCaps = { laneCap: 3, sessionCeiling: 9, pollMs: 1_000 },
+): Layer.Layer<AdmissionService> =>
+  Layer.succeed(
+    AdmissionService,
+    AdmissionService.of({
+      // A refusal means the lane is full, so the counts it stands for sit at the cap.
+      counts: Effect.fn("AdmissionService.countsTest")((lane: string) =>
+        answer(lane).pipe(
+          Result.getOrElse(() => ({
+            laneLive: caps.laneCap,
+            sessionLive: caps.sessionCeiling,
+          })),
+          Effect.succeed,
         ),
-        check: Effect.fn("AdmissionService.checkTest")((lane: string) =>
-          Effect.succeed(answer(lane)),
-        ),
-        caps: () => caps,
-      }),
-    );
-  }
-}
+      ),
+      check: Effect.fn("AdmissionService.checkTest")((lane: string) =>
+        Effect.succeed(answer(lane)),
+      ),
+      caps: () => caps,
+    }),
+  );

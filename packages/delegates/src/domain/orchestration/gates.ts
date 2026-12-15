@@ -11,14 +11,7 @@ import {
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
 import { obj, oneOf, opt, str } from "@earendil-works/pi-schema";
-import {
-  Array as EffectArray,
-  Effect,
-  Predicate,
-  Schema,
-  String as EffectString,
-  Option,
-} from "effect";
+import { Array as Arr, Effect, Predicate, Schema, String as Str, Option } from "effect";
 import type { SessionRuntime } from "../../runtime/session.ts";
 import type { SessionAccess } from "../../runtime/access.ts";
 import { CommitService, type Committer } from "../../runtime/commit.ts";
@@ -128,10 +121,10 @@ export const matchRule = (
   const record = Predicate.isObject(args) ? args : {};
   const command = typeof record.command === "string" ? record.command : undefined;
   return Option.getOrUndefined(
-    EffectArray.findFirst(rules, (rule) => {
+    Arr.findFirst(rules, (rule) => {
       if (!rule.tools.includes(tool)) return false;
       if (rule.match === undefined) return true;
-      return tool === "bash" && command !== undefined && EffectString.includes(command, rule.match);
+      return tool === "bash" && command !== undefined && Str.includes(command, rule.match);
     }),
   );
 };
@@ -485,9 +478,9 @@ export const gateRecords = Effect.fn("gateRecords")(function* (
   const harness = yield* DurableHarness;
   const index = yield* Effect.orDie(harness.snapshot(GateIndexDoc));
   const prefix = runId === undefined ? undefined : `${runId}:`;
-  const keys = EffectArray.filter(
+  const keys = Arr.filter(
     index?.keys ?? [],
-    (key) => prefix === undefined || EffectString.startsWith(key, prefix),
+    (key) => prefix === undefined || Str.startsWith(key, prefix),
   );
   const gates: GateRecord[] = [];
   for (const key of keys) {
@@ -503,5 +496,5 @@ export const pendingGates = Effect.fn("pendingGates")(function* (
   runId?: string,
 ): Effect.fn.Return<readonly GateRecord[], never, DurableHarness> {
   const records = yield* gateRecords(runId);
-  return EffectArray.filter(records, (record) => record.status === "pending");
+  return Arr.filter(records, (record) => record.status === "pending");
 });

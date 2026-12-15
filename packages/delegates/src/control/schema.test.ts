@@ -2,11 +2,11 @@
 import { assert, it } from "@effect/vitest";
 import { PROPERTY_RUNS } from "@ftrdotdev/pi-test-kit/vitest";
 import { textFrom } from "@ftrdotdev/pi-test-kit";
-import { Arbitrary, Schema, String as EffectString } from "effect";
+import { Arbitrary, Schema, String as Str } from "effect";
 import { settleRefOf, settleRequestId } from "./schema.ts";
 
 /** A run id as the plane writes it: a group's colon and hash both reach the request id. */
-const runIdArbitrary = textFrom(EffectString.split("abc0189-_:.#", ""), {
+const runIdArbitrary = textFrom(Str.split("abc0189-_:.#", ""), {
   minLength: 1,
   maxLength: 24,
 });

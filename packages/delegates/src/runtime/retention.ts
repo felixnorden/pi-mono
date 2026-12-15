@@ -1,4 +1,4 @@
-import { Array as EffectArray, Context, Duration, Effect, Layer, Queue, Result } from "effect";
+import { Array as Arr, Context, Duration, Effect, Layer, Queue, Result } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { LOCK_SUFFIX, lockWriterOf } from "../child/lock.ts";
@@ -125,29 +125,28 @@ export class RetentionSignal extends Context.Service<
      */
     readonly burst: (debounceMs: number) => Effect.Effect<void>;
   }
->()("@ftrdotdev/pi-delegates/runtime/retention/RetentionSignal") {
-  static readonly layer: Layer.Layer<RetentionSignal> = Layer.effect(
-    RetentionSignal,
-    Effect.gen(function* () {
-      // One token per burst is enough: a fact that arrives while a pass is
-      // pending only has to keep it pending.
-      const facts = yield* Queue.sliding<void>(1);
-      return RetentionSignal.of({
-        note: Queue.offer(facts, undefined).pipe(Effect.asVoid),
-        burst: Effect.fnUntraced(function* (debounceMs: number) {
-          yield* Queue.take(facts);
-          yield* Effect.sleep(Duration.millis(debounceMs));
-          yield* Queue.clear(facts);
-        }),
-      });
-    }),
-  );
+>()("@ftrdotdev/pi-delegates/runtime/retention/RetentionSignal") {}
+export const RetentionSignalLayer: Layer.Layer<RetentionSignal> = Layer.effect(
+  RetentionSignal,
+  Effect.gen(function* () {
+    // One token per burst is enough: a fact that arrives while a pass is
+    // pending only has to keep it pending.
+    const facts = yield* Queue.sliding<void>(1);
+    return RetentionSignal.of({
+      note: Queue.offer(facts, undefined).pipe(Effect.asVoid),
+      burst: Effect.fnUntraced(function* (debounceMs: number) {
+        yield* Queue.take(facts);
+        yield* Effect.sleep(Duration.millis(debounceMs));
+        yield* Queue.clear(facts);
+      }),
+    });
+  }),
+);
 
-  /** A signal a test records rather than waits on: the reaction is the subject. */
-  static layerTest(handler: RetentionSignal["Service"]): Layer.Layer<RetentionSignal> {
-    return Layer.succeed(RetentionSignal, handler);
-  }
-}
+/** A signal a test records rather than waits on: the reaction is the subject. */
+export const RetentionSignalTestLayer = (
+  handler: RetentionSignal["Service"],
+): Layer.Layer<RetentionSignal> => Layer.succeed(RetentionSignal, handler);
 
 export class Retention extends Context.Service<
   Retention,
@@ -155,129 +154,124 @@ export class Retention extends Context.Service<
     /** One delete pass over every run the plane holds, and one report. */
     readonly prune: Effect.Effect<RetentionReport>;
   }
->()("@ftrdotdev/pi-delegates/runtime/retention") {
-  static layer(
-    options: RetentionOptions,
-  ): Layer.Layer<
+>()("@ftrdotdev/pi-delegates/runtime/retention") {}
+export const RetentionLayer = (
+  options: RetentionOptions,
+): Layer.Layer<
+  Retention,
+  never,
+  | ControlPlane
+  | Children
+  | ControlOutbox
+  | ClockService
+  | LogSinkService
+  | FileSystem.FileSystem
+  | Path.Path
+> =>
+  Layer.effect(
     Retention,
-    never,
-    | ControlPlane
-    | Children
-    | ControlOutbox
-    | ClockService
-    | LogSinkService
-    | FileSystem.FileSystem
-    | Path.Path
-  > {
-    return Layer.effect(
-      Retention,
-      Effect.gen(function* () {
-        const plane = yield* ControlPlane;
-        const children = yield* Children;
-        const outbox = yield* ControlOutbox;
-        const now = yield* ClockService;
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const log = options.log ?? nullLogSink;
+    Effect.gen(function* () {
+      const plane = yield* ControlPlane;
+      const children = yield* Children;
+      const outbox = yield* ControlOutbox;
+      const { now } = yield* ClockService;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const log = options.log ?? nullLogSink;
 
-        /** The lock file's writer, or `absent` when there is no file to read. */
-        const lockAt = (lockPath: string): Effect.Effect<RetentionLock> =>
-          fs.readFileString(lockPath).pipe(
-            Effect.map((text): RetentionLock => lockWriterOf(text)),
-            Effect.orElseSucceed((): RetentionLock => "absent"),
-          );
+      /** The lock file's writer, or `absent` when there is no file to read. */
+      const lockAt = (lockPath: string): Effect.Effect<RetentionLock> =>
+        fs.readFileString(lockPath).pipe(
+          Effect.map((text): RetentionLock => lockWriterOf(text)),
+          Effect.orElseSucceed((): RetentionLock => "absent"),
+        );
 
-        /** One line per reason per pass: a pass over many rows is still one report. */
-        const report = (pruned: readonly string[], kept: readonly RetentionKept[]): void => {
-          if (pruned.length > 0) {
-            log.write("info", "retention.pruned", {
-              count: pruned.length,
-              runIds: EffectArray.join(pruned, ","),
-            });
+      /** One line per reason per pass: a pass over many rows is still one report. */
+      const report = (pruned: readonly string[], kept: readonly RetentionKept[]): void => {
+        if (pruned.length > 0) {
+          log.write("info", "retention.pruned", {
+            count: pruned.length,
+            runIds: Arr.join(pruned, ","),
+          });
+        }
+        const byReason = new Map<RetentionKeep, string[]>();
+        for (const entry of kept) {
+          const group = byReason.get(entry.reason);
+          if (group === undefined) byReason.set(entry.reason, [entry.runId]);
+          else group.push(entry.runId);
+        }
+        for (const [reason, runIds] of byReason) {
+          const fields = { count: runIds.length, runIds: Arr.join(runIds, ",") };
+          // A mismatch is the one reason a person has to act on: the record is wrong.
+          if (reason === "path_mismatch") log.write("warn", "retention.path_mismatch", fields);
+          else log.write("info", "retention.kept", { ...fields, reason });
+        }
+      };
+
+      const prune = Effect.fn("Retention.prune")(function* () {
+        const at = now();
+        const rows = yield* plane.allRuns().pipe(Effect.orDie);
+        const stores = yield* plane.allStores().pipe(Effect.orDie);
+        const storePathOf = new Map(Arr.map(stores, (row) => [row.runId, row.storePath] as const));
+        const held = yield* children.list;
+        const inTable = new Set(Arr.map(held, (identity) => identity.runId));
+        const settles = yield* plane.undeliveredSettles().pipe(Effect.orDie);
+        const settleOwed = new Set(Arr.map(settles, (row) => row.settledRunId));
+        const controls = yield* outbox.pending;
+        const controlOwed = new Set(Arr.map(controls, (row) => row.runId));
+
+        const pruned: string[] = [];
+        const kept: RetentionKept[] = [];
+        for (const row of rows) {
+          const decision = eligibilityOf({
+            runId: row.runId,
+            status: row.status,
+            terminalAt: row.terminalAt,
+            now: at,
+            windowMs: options.windowMs,
+            recordedStorePath: storePathOf.get(row.runId),
+            derivedStorePath: path.join(options.runStoreDir, `${row.runId}${STORE_SUFFIX}`),
+            inSpawnTable: inTable.has(row.runId),
+            settleUndelivered: settleOwed.has(row.runId),
+            controlUndelivered: controlOwed.has(row.runId),
+          });
+          if (Result.isFailure(decision)) {
+            kept.push({ runId: row.runId, reason: decision.failure });
+            continue;
           }
-          const byReason = new Map<RetentionKeep, string[]>();
-          for (const entry of kept) {
-            const group = byReason.get(entry.reason);
-            if (group === undefined) byReason.set(entry.reason, [entry.runId]);
-            else group.push(entry.runId);
-          }
-          for (const [reason, runIds] of byReason) {
-            const fields = { count: runIds.length, runIds: EffectArray.join(runIds, ",") };
-            // A mismatch is the one reason a person has to act on: the record is wrong.
-            if (reason === "path_mismatch") log.write("warn", "retention.path_mismatch", fields);
-            else log.write("info", "retention.kept", { ...fields, reason });
-          }
-        };
-
-        const prune = Effect.fn("Retention.prune")(function* () {
-          const at = now();
-          const rows = yield* plane.allRuns().pipe(Effect.orDie);
-          const stores = yield* plane.allStores().pipe(Effect.orDie);
-          const storePathOf = new Map(
-            EffectArray.map(stores, (row) => [row.runId, row.storePath] as const),
-          );
-          const held = yield* children.list;
-          const inTable = new Set(EffectArray.map(held, (identity) => identity.runId));
-          const settles = yield* plane.undeliveredSettles().pipe(Effect.orDie);
-          const settleOwed = new Set(EffectArray.map(settles, (row) => row.settledRunId));
-          const controls = yield* outbox.pending;
-          const controlOwed = new Set(EffectArray.map(controls, (row) => row.runId));
-
-          const pruned: string[] = [];
-          const kept: RetentionKept[] = [];
-          for (const row of rows) {
-            const decision = eligibilityOf({
+          const target = decision.success;
+          const lock = yield* lockAt(target.lockPath);
+          if (lock === "live" || lock === "foreign") {
+            kept.push({
               runId: row.runId,
-              status: row.status,
-              terminalAt: row.terminalAt,
-              now: at,
-              windowMs: options.windowMs,
-              recordedStorePath: storePathOf.get(row.runId),
-              derivedStorePath: path.join(options.runStoreDir, `${row.runId}${STORE_SUFFIX}`),
-              inSpawnTable: inTable.has(row.runId),
-              settleUndelivered: settleOwed.has(row.runId),
-              controlUndelivered: controlOwed.has(row.runId),
+              reason: lock === "live" ? "lock_held" : "lock_unreadable",
             });
-            if (Result.isFailure(decision)) {
-              kept.push({ runId: row.runId, reason: decision.failure });
-              continue;
-            }
-            const target = decision.success;
-            const lock = yield* lockAt(target.lockPath);
-            if (lock === "live" || lock === "foreign") {
-              kept.push({
-                runId: row.runId,
-                reason: lock === "live" ? "lock_held" : "lock_unreadable",
-              });
-              continue;
-            }
-            // The four go together, and only now that no writer holds the lock.
-            yield* fs.remove(target.storePath).pipe(Effect.orElseSucceed(() => undefined));
-            const stillThere = yield* fs
-              .exists(target.storePath)
-              .pipe(Effect.orElseSucceed(() => true));
-            // A file system that refused the delete keeps the row: purging the record
-            // first would leave a file nothing names and nothing ever retries.
-            if (stillThere) {
-              kept.push({ runId: target.runId, reason: "remove_failed" });
-              continue;
-            }
-            yield* plane.purgeRun(target.runId).pipe(Effect.orDie);
-            yield* fs.remove(target.lockPath).pipe(Effect.orElseSucceed(() => undefined));
-            pruned.push(target.runId);
+            continue;
           }
+          // The four go together, and only now that no writer holds the lock.
+          yield* fs.remove(target.storePath).pipe(Effect.orElseSucceed(() => undefined));
+          const stillThere = yield* fs
+            .exists(target.storePath)
+            .pipe(Effect.orElseSucceed(() => true));
+          // A file system that refused the delete keeps the row: purging the record
+          // first would leave a file nothing names and nothing ever retries.
+          if (stillThere) {
+            kept.push({ runId: target.runId, reason: "remove_failed" });
+            continue;
+          }
+          yield* plane.purgeRun(target.runId).pipe(Effect.orDie);
+          yield* fs.remove(target.lockPath).pipe(Effect.orElseSucceed(() => undefined));
+          pruned.push(target.runId);
+        }
 
-          report(pruned, kept);
-          return { pruned, kept } satisfies RetentionReport;
-        });
+        report(pruned, kept);
+        return { pruned, kept } satisfies RetentionReport;
+      });
 
-        return Retention.of({ prune: prune() });
-      }),
-    );
-  }
+      return Retention.of({ prune: prune() });
+    }),
+  );
 
-  /** A pass over a handed-back report, for a caller that owns no plane and no store. */
-  static layerTest(handler: Retention["Service"]): Layer.Layer<Retention> {
-    return Layer.succeed(Retention, handler);
-  }
-}
+/** A pass over a handed-back report, for a caller that owns no plane and no store. */
+export const RetentionTestLayer = (handler: Retention["Service"]): Layer.Layer<Retention> =>
+  Layer.succeed(Retention, handler);

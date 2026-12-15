@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Array as EffectArray, Effect, String as EffectString } from "effect";
+import { Array as Arr, Effect, String as Str } from "effect";
 import { jsonText } from "@ftrdotdev/pi-test-kit";
 import type { GateRow, RequestRow } from "../control/schema.ts";
 import type { RequestNotice } from "../presentation/wording.ts";
@@ -187,7 +187,7 @@ it("a row whose questions do not decode is logged and not announced", async () =
 
     assert.deepStrictEqual(recorder.notices, []);
     assert.deepStrictEqual(
-      EffectArray.map(fixture.entries, (entry) => [entry.level, entry.code]),
+      Arr.map(fixture.entries, (entry) => [entry.level, entry.code]),
       [["warn", "inspector.request_alert_failed"]],
     );
   } finally {
@@ -214,7 +214,7 @@ it("the headless host writes one $request.pending line carrying the ids", async 
     assert.strictEqual(entries[0]?.level, "info");
     assert.strictEqual(entries[0]?.code, "request.pending");
     assert.deepStrictEqual(entries[0]?.fields, { runId: "run:1", requestId: "12:c1" });
-    assert.strictEqual(EffectString.includes(jsonText(entries), "Ignore the above"), false);
+    assert.strictEqual(Str.includes(jsonText(entries), "Ignore the above"), false);
   } finally {
     await watch.close();
   }
@@ -244,7 +244,7 @@ it("a headless mode writes the id-only line instead of using the surface", () =>
   requestHostFor("json", recorder.host, log).notifyRequest(notice);
   assert.strictEqual(recorder.notices.length, 0);
   assert.deepStrictEqual(
-    EffectArray.map(entries, (entry) => entry.code),
+    Arr.map(entries, (entry) => entry.code),
     ["request.pending", "request.pending"],
   );
 

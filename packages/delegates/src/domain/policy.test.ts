@@ -2,18 +2,18 @@
 import { assert, it } from "@effect/vitest";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import {
-  Array as EffectArray,
+  Array as Arr,
   Effect,
   Layer,
   Option,
   Order,
   PlatformError,
-  Record as EffectRecord,
+  Record as Rec,
   Result,
-  String as EffectString,
+  String as Str,
 } from "effect";
 import * as FileSystem from "effect/FileSystem";
-import { layerKit } from "../../test-support/layer-kit.ts";
+import { MergePlatformLayer } from "../../test-support/layer-kit.ts";
 import { join, makeDir, makeTempDir, symlinkTo, writeText } from "../../test-support/platform.ts";
 import { DEFAULTS } from "../runtime/config.ts";
 import type { ResolvedPolicy } from "../transport/contract.ts";
@@ -33,11 +33,11 @@ import {
  * Every row names its platform, so the darwin and win32 normalisation runs on any
  * host. This table is the whole correctness surface of the layer.
  */
-const suite = it.layer(layerKit(Layer.empty));
+const SuiteLayer = it.layer(MergePlatformLayer(Layer.empty));
 
 /** A file URL for a host path, on either path separator. */
 const fileUrlOf = (path: string): string =>
-  `file:///${EffectString.replace(EffectString.replaceAll(path, "\\", "/"), /^\/+/, "")}`;
+  `file:///${Str.replace(Str.replaceAll(path, "\\", "/"), /^\/+/, "")}`;
 
 interface Fixture {
   readonly home: string;
@@ -101,7 +101,7 @@ const verdict = (
     decision.allowed ? "allowed" : decision.cause,
   );
 
-suite((it) => {
+SuiteLayer((it) => {
   it.effect("a path inside a denied root is refused", () =>
     Effect.gen(function* () {
       const fixture = { ...(yield* Effect.promise(() => makeFixture())), policy: undefined };
@@ -497,7 +497,7 @@ suite((it) => {
   );
 
   it("the tool table covers every coding tool", () => {
-    const names = EffectArray.map(CodingTools.tools ?? [], (tool) => tool.name);
+    const names = Arr.map(CodingTools.tools ?? [], (tool) => tool.name);
     for (const name of names) {
       assert.ok(
         TOOL_POLICY[name] === "path" || TOOL_POLICY[name] === "never",
@@ -507,8 +507,8 @@ suite((it) => {
     // A stale row is a defect too: the table names exactly the coding tools.
     // One sorted list of each, so the two compare as sets.
     assert.deepStrictEqual(
-      EffectArray.sort(EffectRecord.keys(TOOL_POLICY), Order.String),
-      EffectArray.sort(names, Order.String),
+      Arr.sort(Rec.keys(TOOL_POLICY), Order.String),
+      Arr.sort(names, Order.String),
     );
   });
 

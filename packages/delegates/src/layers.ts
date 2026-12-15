@@ -31,26 +31,37 @@ import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodePath from "@effect/platform-node/NodePath";
-import { ControlPlane } from "./control/plane.ts";
-import { Projection } from "./control/projection.ts";
+import { ControlPlane, ControlPlaneLayer } from "./control/plane.ts";
+import { ProjectionLayer } from "./control/projection.ts";
 import type { GateRow, RequestRow } from "./control/schema.ts";
 import { SessionRpc, type ResolvedPolicy } from "./transport/contract.ts";
 import { sessionPathFor, sweep } from "./transport/endpoint.ts";
-import { socketServerLayer } from "./transport/socket.ts";
-import { ChildLink } from "./runtime/link.ts";
-import { LaunchCatalog, SessionServer } from "./runtime/session-server.ts";
-import { ControlOutbox } from "./runtime/outbox.ts";
-import { Spawner, type SpawnInvocation } from "./runtime/spawner.ts";
-import { Children } from "./runtime/children.ts";
-import { AdmissionService } from "./runtime/admission-service.ts";
-import { RunRouter } from "./runtime/router.ts";
-import { bindReadOnlyReader, ReadOnlyReader, type ReadOnlyReaderHandle } from "./runtime/reader.ts";
-import { Broker } from "./runtime/broker.ts";
-import { SettleBus } from "./runtime/settle-bus.ts";
-import { RETENTION_DEBOUNCE_MS, Retention, RetentionSignal } from "./runtime/retention.ts";
-import { GroupCoordinator } from "./domain/orchestration/group.ts";
+import { SocketServerLayer } from "./transport/socket.ts";
+import { ChildLink, ChildLinkLayer } from "./runtime/link.ts";
+import { SessionServer, LaunchCatalogLayer, SessionServerLayer } from "./runtime/session-server.ts";
+import { ControlOutboxLayer } from "./runtime/outbox.ts";
+import { type SpawnInvocation, SpawnerLayer } from "./runtime/spawner.ts";
+import { Children, ChildrenLayer } from "./runtime/children.ts";
+import { AdmissionServiceLayer } from "./runtime/admission-service.ts";
+import { RunRouterLayer } from "./runtime/router.ts";
+import {
+  bindReadOnlyReader,
+  ReadOnlyReader,
+  type ReadOnlyReaderHandle,
+  ReadOnlyReaderLayer,
+} from "./runtime/reader.ts";
+import { BrokerLayer } from "./runtime/broker.ts";
+import { SettleBus, SettleBusLayer } from "./runtime/settle-bus.ts";
+import {
+  RETENTION_DEBOUNCE_MS,
+  Retention,
+  RetentionSignal,
+  RetentionSignalLayer,
+  RetentionLayer,
+} from "./runtime/retention.ts";
+import { GroupCoordinator, GroupCoordinatorLayer } from "./domain/orchestration/group.ts";
 import { providerFor, providerUnavailable, unavailableModels } from "./runtime/provider.ts";
-import { StoreLock } from "./child/lock.ts";
+import { StoreLock, StoreLockLayer } from "./child/lock.ts";
 import { makeFeed } from "./child/feed.ts";
 import { BootFailed, ChildGraphBuilder } from "./child/main.ts";
 import { childModels } from "./child/models.ts";
@@ -61,32 +72,46 @@ import type {
   SupervisorRuntime,
 } from "./runtime/supervisor.ts";
 import { createCatalogue, type DefinitionCatalogue } from "./domain/definitions.ts";
-import { ModelSourceService } from "./domain/model-source.ts";
+import { ModelSourceService, ModelSourceServiceLayer } from "./domain/model-source.ts";
 import type { HostDefaults } from "./domain/orchestration/launch.ts";
-import { SkillsCatalogue, type SkillRoots } from "./domain/skills.ts";
+import { SkillsCatalogue, type SkillRoots, SkillsCatalogueLayer } from "./domain/skills.ts";
 import { sessionViewOf, type SessionView } from "./domain/view.ts";
 import type { DelegatesConfig } from "./runtime/config.ts";
-import { ClockService, systemTimers, TimersService, type Timers } from "./runtime/clock.ts";
+import {
+  ClockService,
+  systemTimers,
+  TimersService,
+  type Timers,
+  ClockServiceLayer,
+  TimersServiceLayer,
+} from "./runtime/clock.ts";
 import {
   LogSinkService,
+  LogSinkServiceLayer,
   fileLogSink,
+  logReport,
   nullLogSink,
+  reasonOf,
   sessionLogPath,
   type LogSink,
 } from "./runtime/log.ts";
-import { McpHostService, type McpClientFactory, type McpHost } from "./runtime/mcp.ts";
-import { DurableBridge, type HarnessCalls } from "./runtime/bridge.ts";
-import { CommitService } from "./runtime/commit.ts";
-import { DurableHarness } from "./runtime/harness.ts";
-import { makeRuntimeState } from "./runtime/runtime-state.ts";
+import {
+  McpHostService,
+  type McpClientFactory,
+  type McpHost,
+  McpHostServiceLayer,
+  McpHostServiceAdoptLayer,
+} from "./runtime/mcp.ts";
+import { DurableBridge, type HarnessCalls, DurableBridgeLayer } from "./runtime/bridge.ts";
+import { CommitService, CommitServiceLayer } from "./runtime/commit.ts";
+import { DurableHarness, DurableHarnessLayer } from "./runtime/harness.ts";
+import { makeRuntimeState, RUNTIME_STATE } from "./runtime/runtime-state.ts";
 import { operationContext } from "./runtime/context.ts";
-import { reasonOf } from "./runtime/log.ts";
 import { policyDiagnostics, readDelegatesConfig } from "./runtime/config.ts";
 import { resolveRoots } from "./domain/policy.ts";
 import { conversationEnv } from "./runtime/execution-env.ts";
-import { logReport } from "./runtime/log.ts";
 import { makeSettleSignal } from "./domain/settlement.ts";
-import { WorkflowService } from "./domain/orchestration/workflow.ts";
+import { WorkflowService, WorkflowServiceLayer } from "./domain/orchestration/workflow.ts";
 import {
   createDelegatesRegistry,
   installRunTasks,
@@ -112,11 +137,12 @@ import type {
   SessionSeams,
 } from "./runtime/handle.ts";
 import { SessionCore } from "./runtime/handle.ts";
-import { StorageError, StorageService } from "./runtime/storage.ts";
+import { StorageError, StorageService, StorageServiceLayer } from "./runtime/storage.ts";
 import {
   Inspector,
   type InspectorDeps,
   type InspectorReadFailed,
+  InspectorLayer,
 } from "./presentation/inspector.ts";
 
 /**
@@ -184,20 +210,20 @@ export type DomainSeams =
  * the model source, skills and MCP. The supervisor graph builds this alone, so
  * a host read never opens a store.
  */
-export const makeDomainSeams = (
+export const DomainSeamsLayer = (
   config: SessionConfig,
   doubles: SeamDoubles = {},
 ): Layer.Layer<DomainSeams> => {
   const base = Layer.mergeAll(
-    ClockService.layer(doubles.now ?? Date.now),
-    TimersService.layer(doubles.timers ?? systemTimers),
-    LogSinkService.layer(doubles.log ?? nullLogSink),
-    ModelSourceService.layer(config.models, config.host),
-    SkillsCatalogue.layer(doubles.skills ?? rootsFor(config)),
+    ClockServiceLayer(doubles.now ?? Date.now),
+    TimersServiceLayer(doubles.timers ?? systemTimers),
+    LogSinkServiceLayer(doubles.log ?? nullLogSink),
+    ModelSourceServiceLayer(config.models, config.host),
+    SkillsCatalogueLayer(doubles.skills ?? rootsFor(config)),
   );
   const mcp =
     doubles.mcp === undefined
-      ? McpHostService.layer({
+      ? McpHostServiceLayer({
           agentDir: config.identity.agentDir,
           cwd: config.identity.cwd,
           sessionDir: config.identity.sessionDir,
@@ -206,16 +232,16 @@ export const makeDomainSeams = (
           mcpFactory: config.mcpFactory,
           notify: config.notify,
         })
-      : McpHostService.adopt(doubles.mcp);
+      : McpHostServiceAdoptLayer(doubles.mcp);
   return mcp.pipe(Layer.provideMerge(base));
 };
 
-export const makeSessionSeams = (
+export const SessionSeamsLayer = (
   config: SessionConfig,
   doubles: SeamDoubles = {},
 ): Layer.Layer<SessionSeams, StorageError> => {
   const storage = doubles.storage;
-  const storageLayer = StorageService.layer(
+  const storageLayer = StorageServiceLayer(
     storage === undefined
       ? () => openNodeSqliteStorage(storePathFor(config.identity))
       : () => Promise.resolve(storage),
@@ -226,7 +252,7 @@ export const makeSessionSeams = (
     storageLayer,
     NodeFileSystem.layer,
     NodePath.layer,
-    makeDomainSeams(config, doubles),
+    DomainSeamsLayer(config, doubles),
   );
 };
 
@@ -241,7 +267,7 @@ const openParts = (
 ): Effect.Effect<HarnessParts, never, SessionSeams> =>
   Effect.gen(function* () {
     const storage = yield* StorageService;
-    const now = yield* ClockService;
+    const { now } = yield* ClockService;
     const timers = yield* TimersService;
     const log = yield* LogSinkService;
     const skills = yield* SkillsCatalogue;
@@ -303,7 +329,7 @@ const openParts = (
             onReport: (report) => {
               logReport(log, report);
               if (report.kind === "storage_failed") {
-                setState({ kind: "failing", reason: reasonOf(report.error) });
+                setState(RUNTIME_STATE.failing(reasonOf(report.error)));
               }
             },
           },
@@ -427,40 +453,40 @@ export interface GraphOverlay {
  * the runtime's own scope. The harness service and the commit service are
  * graph-internal nodes between the bridge and the runtime.
  */
-export const makeSessionGraph = (
+export const SessionGraphFromConfigLayer = (
   config: SessionConfig,
   current: Ref.Ref<HandleAccessor | undefined>,
   seams?: Layer.Layer<SessionSeams, StorageError>,
   overlay: GraphOverlay = {},
 ): SessionGraphLayer => {
   const BridgeLayer = Layer.unwrap(
-    Effect.map(SessionCore, (core) => DurableBridge.layer(core.calls)),
+    SessionCore.pipe(Effect.map((core) => DurableBridgeLayer(core.calls))),
   );
   // The read service and the commit service are graph-internal: no seam field
   // names them, and a test substitutes the harness binding through the overlay.
   const HarnessServiceLayer =
     overlay.harness ??
-    Layer.unwrap(Effect.map(SessionCore, (core) => DurableHarness.layer(core.harness)));
+    Layer.unwrap(SessionCore.pipe(Effect.map((core) => DurableHarnessLayer(core.harness))));
   const ServicesLayer = Layer.mergeAll(
     BridgeLayer,
     // Memoised per layer value: one `BridgeLayer`, one build, one bridge.
     HarnessServiceLayer.pipe(Layer.provide(BridgeLayer)),
     // Built after the bridge, composed beside the harness service.
-    CommitService.layer.pipe(Layer.provide(BridgeLayer)),
+    CommitServiceLayer.pipe(Layer.provide(BridgeLayer)),
   );
   const RuntimeLayer = Layer.effect(
     SessionRuntimeTag,
     // The assembly reads the bridge and the harness service from the graph.
-    Effect.flatMap(SessionCore, (core) => buildSessionRuntime(core)),
+    SessionCore.pipe(Effect.flatMap((core) => buildSessionRuntime(core))),
   );
   return Layer.merge(
     RuntimeLayer,
-    (overlay.workflow ?? WorkflowService.layer).pipe(Layer.provide(RuntimeLayer)),
+    (overlay.workflow ?? WorkflowServiceLayer).pipe(Layer.provide(RuntimeLayer)),
   ).pipe(
     Layer.provideMerge(ServicesLayer),
     Layer.provideMerge(HarnessLayer(config, current)),
     // replaced, never merged: `Layer.mergeAll` would build both sides and open the real store
-    Layer.provideMerge(seams ?? makeSessionSeams(config)),
+    Layer.provideMerge(seams ?? SessionSeamsLayer(config)),
   );
 };
 
@@ -479,18 +505,19 @@ export const openSessionRuntime = async (
   seams?: Layer.Layer<SessionSeams, StorageError>,
   overlay?: GraphOverlay,
 ): Promise<SessionHandle> => {
-  const managed = ManagedRuntime.make(makeSessionGraph(config, current, seams, overlay));
+  const managed = ManagedRuntime.make(SessionGraphFromConfigLayer(config, current, seams, overlay));
   const resolved = await managed.runPromise(SessionRuntimeTag);
   const handle: SessionHandle = {
     runtime: resolved,
     run: (effect) =>
-      Effect.flatMap(Effect.orDie(managed.contextEffect), (context) =>
-        Effect.provide(effect, context),
+      managed.contextEffect.pipe(
+        Effect.orDie,
+        Effect.flatMap((context) => Effect.provide(effect, context)),
       ),
     close: () => managed.dispose(),
   };
   // Filled before the entry can observe a half-open session.
-  Effect.runSync(Ref.set(current, handle));
+  current.pipe(Ref.set<HandleAccessor | undefined>(handle), Effect.runSync);
   return handle;
 };
 
@@ -542,7 +569,7 @@ export const openInspectorActivation = (
     const scope = yield* Scope.make("sequential");
     const context = yield* handle.run(
       Effect.provideService(
-        Inspector.layer({ runtime: handle.runtime, ...deps }).pipe(Layer.fresh, Layer.build),
+        InspectorLayer({ runtime: handle.runtime, ...deps }).pipe(Layer.fresh, Layer.build),
         Scope.Scope,
         scope,
       ),
@@ -572,12 +599,9 @@ export const supervisorControlPlanePath = (config: SupervisorConfig): string =>
  * never builds one from its own scope.
  */
 export const readPlaneView = async (path: string): Promise<SessionView> =>
-  Effect.runPromise(
-    Effect.map(
-      openReadOnlyReader(path).readPlane((tx) => tx.allRuns().pipe(Effect.orDie)),
-      sessionViewOf,
-    ),
-  );
+  openReadOnlyReader(path)
+    .readPlane((tx) => tx.allRuns().pipe(Effect.orDie))
+    .pipe(Effect.map(sessionViewOf), Effect.runPromise);
 
 /** The park rows one read returns: both kinds, from the one plane. */
 export interface PlaneParks {
@@ -617,14 +641,14 @@ export const supervisorRunStoreDir = (config: SupervisorConfig): string =>
   join(config.identity.sessionDir, "runs");
 
 /** The child's graph builder: its store opens here, after the lock. */
-export const childGraphBuilder = (
+export const ChildGraphBuilderFromInvocationLayer = (
   invocation: SpawnInvocation,
 ): Layer.Layer<ChildGraphBuilder, never, ChildLink | ClockService | LogSinkService> =>
   Layer.effect(
     ChildGraphBuilder,
     Effect.gen(function* () {
       const link = yield* ChildLink;
-      const now = yield* ClockService;
+      const { now } = yield* ClockService;
       // The child's own sink, so a policy refusal reaches the session's log file: the
       // graph builds its seams below, and a fresh default sink would drop the line.
       const sink = yield* LogSinkService;
@@ -673,10 +697,10 @@ export const childGraphBuilder = (
           const current = Ref.makeUnsafe<HandleAccessor | undefined>(undefined);
           // The child's one link is provided by name: a workflow script's launch crosses it.
           const context = yield* Layer.build(
-            makeSessionGraph(
+            SessionGraphFromConfigLayer(
               config,
               current,
-              makeSessionSeams(config, { storage, log: sink }),
+              SessionSeamsLayer(config, { storage, log: sink }),
             ).pipe(Layer.provideMerge(Layer.succeed(ChildLink, link))),
           ).pipe(
             Effect.mapError(() => BootFailed.make({ detail: "graph open failed", exitCode: 1 })),
@@ -707,18 +731,18 @@ export const childGraphBuilder = (
   );
 
 /** The child's graph: one link, one lock and the store the child opens for itself. */
-export const childLive = (
+export const ChildRuntimeLayer = (
   invocation: SpawnInvocation,
 ): Layer.Layer<ChildLink | StoreLock | ChildGraphBuilder | LogSinkService | ClockService> => {
   // The child logs to the session's own file, beside the supervisor's lines: a child
   // that fails must say so somewhere a person can read.
   const base = Layer.mergeAll(
-    LogSinkService.layer(fileLogSink(sessionLogPath(invocation.storePath))),
-    ClockService.layer(Date.now),
+    LogSinkServiceLayer(fileLogSink(sessionLogPath(invocation.storePath))),
+    ClockServiceLayer(Date.now),
   );
-  const link = ChildLink.layer(invocation.socketPath);
-  const lock = StoreLock.layer.pipe(Layer.provide(base));
-  const builder = childGraphBuilder(invocation).pipe(
+  const link = ChildLinkLayer(invocation.socketPath);
+  const lock = StoreLockLayer.pipe(Layer.provide(base));
+  const builder = ChildGraphBuilderFromInvocationLayer(invocation).pipe(
     Layer.provideMerge(Layer.mergeAll(base, link)),
   );
   return Layer.mergeAll(link, lock, builder, base);
@@ -729,7 +753,7 @@ export const childLive = (
  * a burst of terminals inside one window is one pass. The first pass runs at
  * supervisor open; this one runs after the terminal reaction's quiet window.
  */
-export const makeRetentionWatch = (
+export const RetentionWatchLayer = (
   debounceMs: number,
 ): Layer.Layer<never, never, Retention | RetentionSignal> =>
   Layer.effectDiscard(
@@ -747,7 +771,7 @@ export const makeRetentionWatch = (
  * row. A child this supervisor holds and that stopped beating is reaped for
  * idleness; the row stays `running`, so a later action re-derives it.
  */
-export const makeIdleWatch = (
+export const IdleWatchLayer = (
   heartbeatMs: number,
 ): Layer.Layer<never, never, Children | ControlPlane> =>
   Layer.effectDiscard(
@@ -780,7 +804,7 @@ export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLa
 
   // The host reads skills and MCP through the same seams as a session, but no
   // storage layer exists here, so no run store can open.
-  const domain = makeDomainSeams(
+  const domain = DomainSeamsLayer(
     {
       identity: config.identity,
       models: config.models ?? unavailableModels,
@@ -793,22 +817,22 @@ export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLa
     { log },
   );
   const base = Layer.mergeAll(
-    ControlPlane.layer(controlPlanePath),
-    ReadOnlyReader.layer,
-    LaunchCatalog.layer,
+    ControlPlaneLayer(controlPlanePath),
+    ReadOnlyReaderLayer,
+    LaunchCatalogLayer,
     domain,
     NodeFileSystem.layer,
     NodePath.layer,
   );
-  const projection = Projection.layer.pipe(Layer.provideMerge(base));
-  const outbox = ControlOutbox.layer({
+  const projection = ProjectionLayer.pipe(Layer.provideMerge(base));
+  const outbox = ControlOutboxLayer({
     feedDepth: delegates.process.feedDepth,
     ackTimeoutMs: delegates.process.controlAckTimeoutMs,
   }).pipe(Layer.provideMerge(base));
-  const spawner = Spawner.layer(delegates.process.childRuntime, delegates.policy.env).pipe(
+  const spawner = SpawnerLayer(delegates.process.childRuntime, delegates.policy.env).pipe(
     Layer.provideMerge(base),
   );
-  const children = Children.layer({
+  const children = ChildrenLayer({
     entry: join(import.meta.dirname, "child/launcher.mjs"),
     socketPath,
     agentDir: config.identity.agentDir,
@@ -821,13 +845,13 @@ export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLa
     idleMs: delegates.process.idleMs,
     log,
   }).pipe(Layer.provideMerge(Layer.mergeAll(spawner, base)));
-  const broker = Broker.layer(config.notify === undefined ? {} : { notify: config.notify }).pipe(
+  const broker = BrokerLayer(config.notify === undefined ? {} : { notify: config.notify }).pipe(
     Layer.provideMerge(base),
   );
   // The two tables the handlers read; the session server is built last, because it
   // requires the router and the settle bus rather than owning them.
   const tables = Layer.mergeAll(projection, outbox, spawner, children, broker, base);
-  const admission = AdmissionService.layer({
+  const admission = AdmissionServiceLayer({
     laneCap: delegates.laneCap,
     sessionCeiling: delegates.sessionCeiling,
     pollMs: 1_000,
@@ -849,7 +873,7 @@ export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLa
       const installed = createDelegatesRegistry({ skills, mcp, log, session });
       const host =
         config.host ?? (() => ({ model: { provider: "", modelId: "" }, thinkingLevel: "low" }));
-      const router = RunRouter.layer({
+      const router = RunRouterLayer({
         identity: config.identity,
         host,
         catalogue: config.catalogue ?? createCatalogue([]),
@@ -864,27 +888,27 @@ export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLa
         policyDiagnostics: policyDiagnostics(delegates),
         providerFor: config.models === undefined ? providerUnavailable : providerFor(config.models),
       });
-      const groups = GroupCoordinator.layer({ host, policy });
+      const groups = GroupCoordinatorLayer({ host, policy });
       return Layer.merge(router, groups.pipe(Layer.provide(router)));
     }),
   ).pipe(Layer.provideMerge(Layer.mergeAll(tables, children, admission)));
-  const settleBus = SettleBus.layer.pipe(
+  const settleBus = SettleBusLayer.pipe(
     Layer.provideMerge(Layer.mergeAll(tables, routing, children)),
   );
   // The terminal reaction: a closed run notes the fact, and the debounced pass follows.
-  const retentionSignal = RetentionSignal.layer;
-  const sessionServer = SessionServer.layer.pipe(
+  const retentionSignal = RetentionSignalLayer;
+  const sessionServer = SessionServerLayer.pipe(
     Layer.provideMerge(Layer.mergeAll(tables, routing, settleBus, retentionSignal)),
   );
-  const idleWatch = makeIdleWatch(delegates.process.heartbeatMs).pipe(
+  const idleWatch = IdleWatchLayer(delegates.process.heartbeatMs).pipe(
     Layer.provideMerge(Layer.mergeAll(children, base)),
   );
-  const retention = Retention.layer({
+  const retention = RetentionLayer({
     runStoreDir: supervisorRunStoreDir(config),
     windowMs: delegates.retention.windowMs,
     log,
   }).pipe(Layer.provideMerge(tables));
-  const retentionWatch = makeRetentionWatch(RETENTION_DEBOUNCE_MS).pipe(
+  const retentionWatch = RetentionWatchLayer(RETENTION_DEBOUNCE_MS).pipe(
     Layer.provideMerge(Layer.mergeAll(retention, retentionSignal)),
   );
   const seams = Layer.mergeAll(
@@ -911,7 +935,7 @@ export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLa
   );
   const protocol = RpcServer.layerProtocolSocketServer.pipe(
     Layer.provideMerge(
-      Layer.mergeAll(socketServerLayer(socketPath, log), RpcSerialization.layerSchemaBinary()),
+      Layer.mergeAll(SocketServerLayer(socketPath, log), RpcSerialization.layerSchemaBinary()),
     ),
   );
   const bound = RpcServer.layer(SessionRpc).pipe(
@@ -960,7 +984,7 @@ export const openSupervisorRuntime = async (
   }
 
   const sweeper = ManagedRuntime.make(
-    Layer.mergeAll(NodeFileSystem.layer, NodePath.layer, LogSinkService.layer(log)),
+    Layer.mergeAll(NodeFileSystem.layer, NodePath.layer, LogSinkServiceLayer(log)),
   );
   await sweeper.runPromise(sweep([config.identity.sessionDir, runStoreDir]));
   await sweeper.dispose();
@@ -978,7 +1002,7 @@ export const openSupervisorRuntime = async (
       yield* Effect.flatMap(SettleBus, (bus) => bus.pass);
       // Expiry moves to the supervisor: a pending gate or request past its deadline
       // is marked at open, on the same clock the fold reads.
-      const clock = yield* ClockService;
+      const { now: clock } = yield* ClockService;
       const expired = yield* Effect.flatMap(ControlPlane, (plane) =>
         plane.sweepExpired(clock()).pipe(Effect.orDie),
       );
@@ -1011,8 +1035,9 @@ export const openSupervisorRuntime = async (
   return {
     runtime,
     run: (effect) =>
-      Effect.flatMap(Effect.orDie(managed.contextEffect), (context) =>
-        Effect.provide(effect, context),
+      managed.contextEffect.pipe(
+        Effect.orDie,
+        Effect.flatMap((context) => Effect.provide(effect, context)),
       ),
     close: () => managed.dispose(),
   };

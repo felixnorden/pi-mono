@@ -72,14 +72,6 @@ export class DurableHarness extends EffectContext.Service<
     readonly commit: Harness["commit"];
   }
 >()("@ftrdotdev/pi-delegates/runtime/harness/DurableHarness") {
-  /** The service over one opened harness; the bridge is the layer's own requirement. */
-  static layer(harness: Harness): Layer.Layer<DurableHarness, never, DurableBridge> {
-    return Layer.effect(
-      DurableHarness,
-      Effect.map(DurableBridge, (bridge) => DurableHarness.make(harness, bridge)),
-    );
-  }
-
   static make(harness: Harness, bridge: DurableBridge["Service"]): DurableHarness["Service"] {
     function snapshot<T extends JsonObject>(
       token: SessionDocToken<T>,
@@ -177,3 +169,12 @@ export class DurableHarness extends EffectContext.Service<
     });
   }
 }
+
+/** The service over one opened harness; the bridge is the layer's own requirement. */
+export const DurableHarnessLayer = (
+  harness: Harness,
+): Layer.Layer<DurableHarness, never, DurableBridge> =>
+  Layer.effect(
+    DurableHarness,
+    DurableBridge.pipe(Effect.map((bridge) => DurableHarness.make(harness, bridge))),
+  );

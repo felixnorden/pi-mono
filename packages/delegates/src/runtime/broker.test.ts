@@ -1,8 +1,8 @@
 /* oxlint-disable effecttsgo/prefer-effect-array, effecttsgo/strict-effect-provide -- a fixture inspects plain arrays and builds one broker layer per host double */
 import { assert, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
-import { Broker, type ParkNotice } from "./broker.ts";
-import { LogSinkService, type LogSink } from "./log.ts";
+import { Broker, type ParkNotice, BrokerLayer } from "./broker.ts";
+import { type LogSink, LogSinkServiceLayer } from "./log.ts";
 
 const log: LogSink & { readonly lines: { code: string; fields?: unknown }[] } = {
   lines: [],
@@ -12,7 +12,7 @@ const log: LogSink & { readonly lines: { code: string; fields?: unknown }[] } = 
 };
 
 const appFor = (options: { readonly notify?: (message: string) => void }) =>
-  Broker.layer(options).pipe(Layer.provideMerge(LogSinkService.layer(log)));
+  BrokerLayer(options).pipe(Layer.provideMerge(LogSinkServiceLayer(log)));
 
 const reset = () => {
   log.lines.length = 0;

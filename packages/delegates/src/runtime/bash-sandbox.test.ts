@@ -2,7 +2,7 @@
 /* oxlint-disable effecttsgo/global-json -- a failed assertion prints the mask list as JSON */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { assert, it } from "@effect/vitest";
-import { Array as EffectArray, Option, String as EffectString } from "effect";
+import { Array as Arr, Option, String as Str } from "effect";
 import {
   chmodPath,
   fileSystemService,
@@ -43,7 +43,7 @@ const fakeBwrap = async (dir: string, log: string): Promise<{ readonly bin: stri
   const bin = join(dir, "bin");
   await makeDir(bin);
   const bwrap = join(bin, "bwrap");
-  const quotedLog = `'${EffectString.replaceAll(log, "'", "'\\''")}'`;
+  const quotedLog = `'${Str.replaceAll(log, "'", "'\\''")}'`;
   await writeText(
     bwrap,
     `#!/bin/sh\nprintf '%s\\n' "$@" >> ${quotedLog}\nwhile [ "$#" -gt 0 ]; do\n  if [ "$1" = "--" ]; then\n    shift\n    exec "$@"\n  fi\n  shift\ndone\nexit 0\n`,
@@ -79,17 +79,17 @@ it("the bash sandbox refuses a denied path, honours an allow, and keeps ordinary
   const tool = sandboxBashTool(policy, { filesystem: await fileSystemService() });
 
   const denied = await runCommand(tool, dir, `cat ${join(vault, "secret.txt")}`);
-  assert.ok(!EffectString.includes(denied.text, "sandbox-secret"), denied.text);
+  assert.ok(!Str.includes(denied.text, "sandbox-secret"), denied.text);
 
   const allowed = await runCommand(tool, dir, `cat ${join(vault, "allowed.txt")}`);
-  assert.ok(EffectString.includes(allowed.text, "allowed-content"), allowed.text);
+  assert.ok(Str.includes(allowed.text, "allowed-content"), allowed.text);
 
   const ordinary = await runCommand(tool, dir, `cat ${join(dir, "ordinary.txt")}`);
-  assert.ok(EffectString.includes(ordinary.text, "ordinary-content"), ordinary.text);
+  assert.ok(Str.includes(ordinary.text, "ordinary-content"), ordinary.text);
 
   const echo = await runCommand(tool, dir, "echo sandbox-ok");
   assert.strictEqual(echo.isError, false, echo.text);
-  assert.ok(EffectString.includes(echo.text, "sandbox-ok"), echo.text);
+  assert.ok(Str.includes(echo.text, "sandbox-ok"), echo.text);
 
   const marker = join(vault, "new.txt");
   await runCommand(tool, dir, `touch ${marker}`);
@@ -123,10 +123,10 @@ it("the bash sandbox applies a glob deny root and its allow root", async () => {
   const tool = sandboxBashTool(policy, { filesystem: await fileSystemService() });
 
   const denied = await runCommand(tool, dir, `cat ${join(nested, "private.secret")}`);
-  assert.ok(!EffectString.includes(denied.text, "glob-secret"), denied.text);
+  assert.ok(!Str.includes(denied.text, "glob-secret"), denied.text);
 
   const allowed = await runCommand(tool, dir, `cat ${join(nested, "public.secret")}`);
-  assert.ok(EffectString.includes(allowed.text, "public-content"), allowed.text);
+  assert.ok(Str.includes(allowed.text, "public-content"), allowed.text);
 });
 
 it.skipIf(!linuxHost)(
@@ -143,11 +143,11 @@ it.skipIf(!linuxHost)(
     const literal = policyOf({ deny: [vault], allow: [join(vault, "allowed.txt")] });
     const literalMasks = await runFileSystem(bwrapMasks(literal));
     assert.ok(
-      EffectArray.some(literalMasks, (mask) => mask.path === vault && mask.kind === "dir"),
+      Arr.some(literalMasks, (mask) => mask.path === vault && mask.kind === "dir"),
       JSON.stringify(literalMasks),
     );
     assert.ok(
-      !EffectArray.some(literalMasks, (mask: BashMask) => mask.path === join(vault, "allowed.txt")),
+      !Arr.some(literalMasks, (mask: BashMask) => mask.path === join(vault, "allowed.txt")),
       JSON.stringify(literalMasks),
     );
 
@@ -157,7 +157,7 @@ it.skipIf(!linuxHost)(
     });
     const globMasks = await runFileSystem(bwrapMasks(glob));
     assert.ok(
-      EffectArray.some(
+      Arr.some(
         globMasks,
         (mask) => mask.path === join(nested, "deep.secret") && mask.kind === "file",
       ),
@@ -182,7 +182,7 @@ it.skipIf(!linuxHost)(
     const first = await runCommand(tool, dir, "true");
     assert.strictEqual(first.isError, false, first.text);
     assert.ok(
-      !EffectString.includes(await readText(log), secret),
+      !Str.includes(await readText(log), secret),
       "the first call had no mask before the denied file existed",
     );
 
@@ -190,10 +190,7 @@ it.skipIf(!linuxHost)(
     const second = await runCommand(tool, dir, "true");
     assert.strictEqual(second.isError, false, second.text);
     const logged = await readText(log);
-    assert.ok(
-      EffectString.includes(logged, "--ro-bind") && EffectString.includes(logged, secret),
-      logged,
-    );
+    assert.ok(Str.includes(logged, "--ro-bind") && Str.includes(logged, secret), logged);
   },
 );
 
@@ -216,7 +213,7 @@ it.skipIf(!unprivilegedLinuxHost)(
 
     const masks = await runFileSystem(bwrapMasks(policy));
     assert.ok(
-      EffectArray.some(masks, (mask) => mask.path === locked && mask.kind === "dir"),
+      Arr.some(masks, (mask) => mask.path === locked && mask.kind === "dir"),
       JSON.stringify(masks),
     );
     const tool = sandboxBashTool(policy, {
@@ -226,14 +223,11 @@ it.skipIf(!unprivilegedLinuxHost)(
     });
     const result = await runCommand(tool, dir, "echo bash-allowed");
     assert.strictEqual(result.isError, false, result.text);
-    assert.ok(EffectString.includes(result.text, "bash-allowed"), result.text);
+    assert.ok(Str.includes(result.text, "bash-allowed"), result.text);
     const logged = await readText(log);
+    assert.ok(Str.includes(logged, "--tmpfs") && Str.includes(logged, locked), logged);
     assert.ok(
-      EffectString.includes(logged, "--tmpfs") && EffectString.includes(logged, locked),
-      logged,
-    );
-    assert.ok(
-      EffectString.includes(logged, "--bind") && EffectString.includes(logged, allowed),
+      Str.includes(logged, "--bind") && Str.includes(logged, allowed),
       "an allowed path under an unlistable directory was not restored",
     );
   },
@@ -251,7 +245,7 @@ it.skipIf(!unprivilegedLinuxHost)(
 
     const masks = await runFileSystem(bwrapMasks(policy));
     assert.ok(
-      !EffectArray.some(masks, (mask) => mask.path === unrelated),
+      !Arr.some(masks, (mask) => mask.path === unrelated),
       `an unrelated unlistable directory was masked: ${JSON.stringify(masks)}`,
     );
   },
@@ -264,14 +258,14 @@ it("the seatbelt profile denies every deny root and allows each allow root after
     allow: [join(dir, "vault", "allowed.txt")],
   });
   const profile = seatbeltProfile(policy);
-  assert.ok(EffectString.includes(profile, "(deny file-read* file-write* (regex"), profile);
-  assert.ok(EffectString.includes(profile, "(allow file-read* file-write* (regex"), profile);
+  assert.ok(Str.includes(profile, "(deny file-read* file-write* (regex"), profile);
+  assert.ok(Str.includes(profile, "(allow file-read* file-write* (regex"), profile);
   const denyAt = Option.getOrElse(
-    EffectString.indexOf(profile, "(deny file-read* file-write* (regex"),
+    Str.indexOf(profile, "(deny file-read* file-write* (regex"),
     () => -1,
   );
   const allowAt = Option.getOrElse(
-    EffectString.indexOf(profile, "(allow file-read* file-write* (regex"),
+    Str.indexOf(profile, "(allow file-read* file-write* (regex"),
     () => -1,
   );
   assert.ok(denyAt >= 0 && allowAt > denyAt, profile);
@@ -289,7 +283,7 @@ it("a missing OS sandbox refuses bash without running the command", async () => 
   ]) {
     const result = await runCommand(tool, dir, `touch ${marker}`);
     assert.strictEqual(result.isError, true, "an unavailable sandbox did not refuse bash");
-    assert.ok(EffectString.includes(result.text, "sandbox is unavailable"), result.text);
+    assert.ok(Str.includes(result.text, "sandbox is unavailable"), result.text);
     assert.strictEqual(await existsPath(marker), false, "bash ran without a sandbox");
   }
 });

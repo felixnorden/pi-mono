@@ -3,11 +3,11 @@
 import { assert, it } from "@effect/vitest";
 import { Context, Effect, Fiber, Layer, Result, Stream } from "effect";
 import { TestClock } from "effect/testing";
-import { ControlPlane } from "../control/plane.ts";
-import { ClockService } from "./clock.ts";
-import { LogSinkService, type LogSink } from "./log.ts";
-import { ControlOutbox, type ControlDraft } from "./outbox.ts";
-import { layerKit } from "../../test-support/layer-kit.ts";
+import { ControlPlane, ControlPlaneTestLayer } from "../control/plane.ts";
+import { ClockService, ClockServiceLayer } from "./clock.ts";
+import { LogSinkService, type LogSink, LogSinkServiceLayer } from "./log.ts";
+import { ControlOutbox, type ControlDraft, ControlOutboxLayer } from "./outbox.ts";
+import { MergePlatformLayer } from "../../test-support/layer-kit.ts";
 
 const log: LogSink & { readonly lines: { code: string; fields?: unknown }[] } = {
   lines: [],
@@ -17,15 +17,15 @@ const log: LogSink & { readonly lines: { code: string; fields?: unknown }[] } = 
 };
 
 let now = 1_000;
-const base = Layer.mergeAll(
-  ControlPlane.layerTest(),
-  LogSinkService.layer(log),
-  ClockService.layer(() => now),
+const BaseLayer = Layer.mergeAll(
+  ControlPlaneTestLayer(),
+  LogSinkServiceLayer(log),
+  ClockServiceLayer(() => now),
 );
-const outbox = ControlOutbox.layer({ feedDepth: 2, ackTimeoutMs: 1_000 }).pipe(
-  Layer.provideMerge(base),
+const outbox = ControlOutboxLayer({ feedDepth: 2, ackTimeoutMs: 1_000 }).pipe(
+  Layer.provideMerge(BaseLayer),
 );
-const perTest = it.layer(layerKit(outbox), { buildPerTest: true });
+const PerTestLayer = it.layer(MergePlatformLayer(outbox), { buildPerTest: true });
 
 const steer = (requestId: string): ControlDraft => ({
   kind: "steer",
@@ -37,7 +37,7 @@ const steer = (requestId: string): ControlDraft => ({
 const ids = (messages: readonly { readonly id: number }[]): readonly number[] =>
   messages.map((message) => message.id);
 
-perTest("enqueue", (it) => {
+PerTestLayer("enqueue", (it) => {
   it.effect("the row exists before the stream carries the message", () =>
     Effect.gen(function* () {
       const plane = yield* ControlPlane;
@@ -79,7 +79,7 @@ perTest("enqueue", (it) => {
     // A recording plane: it takes the replay snapshot, then publishes the next row
     // before answering, which is the gap the old subscribe-after-read left open.
     let publish: (() => Effect.Effect<void>) | undefined;
-    const innerPlane = ControlPlane.layerTest();
+    const innerPlane = ControlPlaneTestLayer();
     const recordingPlane = Layer.effect(
       ControlPlane,
       Effect.gen(function* () {
@@ -96,12 +96,12 @@ perTest("enqueue", (it) => {
         });
       }),
     ).pipe(Layer.provide(innerPlane));
-    const outboxLayer = ControlOutbox.layer({ feedDepth: 8, ackTimeoutMs: 1_000 }).pipe(
+    const outboxLayer = ControlOutboxLayer({ feedDepth: 8, ackTimeoutMs: 1_000 }).pipe(
       Layer.provideMerge(
         Layer.mergeAll(
           recordingPlane,
-          LogSinkService.layer(log),
-          ClockService.layer(() => now),
+          LogSinkServiceLayer(log),
+          ClockServiceLayer(() => now),
         ),
       ),
     );
@@ -138,7 +138,7 @@ perTest("enqueue", (it) => {
   );
 });
 
-perTest("resume", (it) => {
+PerTestLayer("resume", (it) => {
   it.effect("delivery resumes after the applied cursor", () =>
     Effect.gen(function* () {
       const box = yield* ControlOutbox;
@@ -177,7 +177,7 @@ perTest("resume", (it) => {
         const ambient = yield* Effect.context<ControlPlane | LogSinkService | ClockService>();
         const restarted = Context.get(
           yield* Effect.scoped(
-            ControlOutbox.layer({ feedDepth: 2, ackTimeoutMs: 1_000 }).pipe(
+            ControlOutboxLayer({ feedDepth: 2, ackTimeoutMs: 1_000 }).pipe(
               Layer.build,
               Effect.provide(ambient),
             ),

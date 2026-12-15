@@ -1,4 +1,4 @@
-import { Array as EffectArray, Result, Schema, Option } from "effect";
+import { Array as Arr, Result, Schema, Option } from "effect";
 import { MODEL_THINKING_LEVELS } from "@earendil-works/pi-ai/providers/model-schema";
 import { CODING_EXTENSION } from "../domain/names.ts";
 import { ApprovalRule } from "./toolkit.ts";
@@ -170,25 +170,23 @@ export interface DefinitionCatalogue {
 export const createCatalogue = (
   definitions: readonly AgentDefinition[] = [],
 ): DefinitionCatalogue => {
-  const registered = new Map(
-    EffectArray.map(definitions, (definition) => [definition.name, definition]),
-  );
-  const promptPresets = EffectArray.map(presets, (entry) => registered.get(entry.name) ?? entry);
+  const registered = new Map(Arr.map(definitions, (definition) => [definition.name, definition]));
+  const promptPresets = Arr.map(presets, (entry) => registered.get(entry.name) ?? entry);
   const all = [...promptPresets];
   for (const [name, definition] of registered) {
-    if (!EffectArray.some(presets, (entry) => entry.name === name)) all.push(definition);
+    if (!Arr.some(presets, (entry) => entry.name === name)) all.push(definition);
   }
   return {
     all,
     presets: promptPresets,
     find: (name) =>
       registered.get(name) ??
-      Option.getOrUndefined(EffectArray.findFirst(presets, (entry) => entry.name === name)),
+      Option.getOrUndefined(Arr.findFirst(presets, (entry) => entry.name === name)),
   };
 };
 
 export const availableDefinitionNames = (catalogue: DefinitionCatalogue): string =>
-  EffectArray.join(
-    EffectArray.map(catalogue.all, (definition) => definition.name),
+  Arr.join(
+    Arr.map(catalogue.all, (definition) => definition.name),
     ", ",
   );

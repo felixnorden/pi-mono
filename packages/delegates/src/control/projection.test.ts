@@ -2,11 +2,11 @@
 import { assert, it } from "@effect/vitest";
 import { Context, Effect, Fiber, Layer, Option } from "effect";
 import { TestClock } from "effect/testing";
-import { LogSinkService, type LogSink } from "../runtime/log.ts";
+import { LogSinkService, type LogSink, LogSinkServiceLayer } from "../runtime/log.ts";
 import type { PublishedRecord } from "../transport/contract.ts";
-import { layerKit } from "../../test-support/layer-kit.ts";
-import { ControlPlane } from "./plane.ts";
-import { GAP_ATTEMPTS, Projection } from "./projection.ts";
+import { MergePlatformLayer } from "../../test-support/layer-kit.ts";
+import { ControlPlane, ControlPlaneTestLayer } from "./plane.ts";
+import { GAP_ATTEMPTS, Projection, ProjectionLayer } from "./projection.ts";
 
 const log: LogSink & { readonly lines: { code: string; fields?: unknown }[] } = {
   lines: [],
@@ -45,11 +45,11 @@ const request = (sequence: number, runId = "run-1"): PublishedRecord => ({
   deadline: 1_000,
 });
 
-const services = Layer.mergeAll(ControlPlane.layerTest(), LogSinkService.layer(log));
-const projectionLayer = Projection.layer.pipe(Layer.provideMerge(services));
-const perTest = it.layer(layerKit(projectionLayer), { buildPerTest: true });
+const ServicesLayer = Layer.mergeAll(ControlPlaneTestLayer(), LogSinkServiceLayer(log));
+const projectionLayer = ProjectionLayer.pipe(Layer.provideMerge(ServicesLayer));
+const PerTestLayer = it.layer(MergePlatformLayer(projectionLayer), { buildPerTest: true });
 
-perTest("apply", (it) => {
+PerTestLayer("apply", (it) => {
   it.effect("a control-applied record marks the outbox row and advances the applied cursor", () =>
     Effect.gen(function* () {
       const plane = yield* ControlPlane;
@@ -266,7 +266,7 @@ perTest("apply", (it) => {
   );
 });
 
-perTest("cursor resume", (it) => {
+PerTestLayer("cursor resume", (it) => {
   it.effect(
     "the fold continues from the plane's cursor when a fresh supervisor reads a resumed feed",
     () =>
@@ -281,7 +281,7 @@ perTest("cursor resume", (it) => {
         // A restarted supervisor holds a fresh projection over the same plane.
         const ambient = yield* Effect.context<ControlPlane | LogSinkService>();
         const resumed = Context.get(
-          yield* Effect.scoped(Projection.layer.pipe(Layer.build, Effect.provide(ambient))),
+          yield* Effect.scoped(ProjectionLayer.pipe(Layer.build, Effect.provide(ambient))),
           Projection,
         );
 
@@ -308,8 +308,8 @@ perTest("cursor resume", (it) => {
 
 let underlying: ControlPlane["Service"] | undefined;
 
-const realPlane = ControlPlane.layerTest();
-const failingPlane = Layer.effect(
+const realPlane = ControlPlaneTestLayer();
+const FailingPlaneLayer = Layer.effect(
   ControlPlane,
   Effect.gen(function* () {
     const plane = yield* ControlPlane;
@@ -322,12 +322,12 @@ const failingPlane = Layer.effect(
   }),
 ).pipe(Layer.provide(realPlane));
 
-const failingLayer = Projection.layer.pipe(
-  Layer.provideMerge(Layer.mergeAll(failingPlane, LogSinkService.layer(log))),
+const failingLayer = ProjectionLayer.pipe(
+  Layer.provideMerge(Layer.mergeAll(FailingPlaneLayer, LogSinkServiceLayer(log))),
 );
-const failingTest = it.layer(layerKit(failingLayer), { buildPerTest: true });
+const FailingTestLayer = it.layer(MergePlatformLayer(failingLayer), { buildPerTest: true });
 
-failingTest("apply", (it) => {
+FailingTestLayer("apply", (it) => {
   it.effect("neither the rows nor the cursor land when the transaction fails", () =>
     Effect.gen(function* () {
       const projection = yield* Projection;
@@ -343,7 +343,7 @@ failingTest("apply", (it) => {
   );
 });
 
-perTest("park facts", (it) => {
+PerTestLayer("park facts", (it) => {
   it.effect("a gate record at the state's own sequence writes its row", () =>
     Effect.gen(function* () {
       const plane = yield* ControlPlane;
@@ -384,7 +384,7 @@ perTest("park facts", (it) => {
   );
 });
 
-perTest("settles", (it) => {
+PerTestLayer("settles", (it) => {
   it.effect("a terminal state record writes one settle row for the run that launched it", () =>
     Effect.gen(function* () {
       const plane = yield* ControlPlane;

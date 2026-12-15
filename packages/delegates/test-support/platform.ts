@@ -1,14 +1,14 @@
 import { Effect, Layer, ManagedRuntime, PlatformError } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import { layerKit } from "./layer-kit.ts";
+import { MergePlatformLayer } from "./layer-kit.ts";
 
 /**
  * One platform runtime for the test tree, so a test file never imports a
  * `node:` module for a temp directory, a file read or a path join. The
  * runtime holds no resource, so nothing has to dispose it.
  */
-const platform = ManagedRuntime.make(Layer.empty.pipe(layerKit));
+const platform = ManagedRuntime.make(Layer.empty.pipe(MergePlatformLayer));
 
 const throughFileSystem = <A>(
   use: (fs: FileSystem.FileSystem) => Effect.Effect<A, PlatformError.PlatformError>,

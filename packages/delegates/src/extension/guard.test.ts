@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { String as EffectString } from "effect";
+import { String as Str } from "effect";
 import { coexistenceVerdict } from "./guard.ts";
 
 const REMOVAL = "pi remove npm:pi-subagents";
@@ -12,10 +12,10 @@ it("the verdict refuses a tool from pi-subagents", () => {
   assert.strictEqual(verdict.kind, "refused");
   if (verdict.kind !== "refused") return;
   assert.strictEqual(verdict.conflict, "pi-subagents");
-  assert.ok(EffectString.includes(verdict.message, "pi-delegates"), verdict.message);
-  assert.ok(EffectString.includes(verdict.message, "pi-subagents"), verdict.message);
-  assert.ok(EffectString.includes(verdict.message, "enabled"), verdict.message);
-  assert.ok(EffectString.includes(verdict.message, REMOVAL), verdict.message);
+  assert.ok(Str.includes(verdict.message, "pi-delegates"), verdict.message);
+  assert.ok(Str.includes(verdict.message, "pi-subagents"), verdict.message);
+  assert.ok(Str.includes(verdict.message, "enabled"), verdict.message);
+  assert.ok(Str.includes(verdict.message, REMOVAL), verdict.message);
 });
 
 it("the verdict refuses a command from pi-subagents", () => {
@@ -32,7 +32,7 @@ it("the verdict refuses a command from pi-subagents", () => {
   for (const verdict of verdicts) {
     assert.strictEqual(verdict.kind, "refused");
     if (verdict.kind !== "refused") continue;
-    assert.ok(EffectString.includes(verdict.message, REMOVAL), verdict.message);
+    assert.ok(Str.includes(verdict.message, REMOVAL), verdict.message);
   }
 });
 

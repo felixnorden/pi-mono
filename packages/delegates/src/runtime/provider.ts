@@ -1,5 +1,5 @@
 import type { Models } from "@earendil-works/pi-ai/models";
-import { Array as EffectArray, Effect, Record as EffectRecord, Redacted } from "effect";
+import { Array as Arr, Effect, Record as Rec, Redacted } from "effect";
 import type { ProviderConfiguration } from "../transport/contract.ts";
 import { ProviderUnavailable } from "./router.ts";
 
@@ -39,9 +39,9 @@ export const providerFor =
       const carriedHeaders =
         headers === undefined
           ? undefined
-          : EffectRecord.fromEntries(
-              EffectArray.filter(
-                EffectRecord.toEntries(headers),
+          : Rec.fromEntries(
+              Arr.filter(
+                Rec.toEntries(headers),
                 (entry): entry is [string, string] => typeof entry[1] === "string",
               ),
             );

@@ -1,12 +1,5 @@
 /* oxlint-disable effecttsgo/node-builtin-import -- the home a `~` expands to and the lexical path resolution a tool applies are read synchronously, with no Effect service for them */
-import {
-  Array as EffectArray,
-  Effect,
-  Option,
-  Predicate,
-  Result,
-  String as EffectString,
-} from "effect";
+import { Array as Arr, Effect, Option, Predicate, Result, String as Str } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Glob from "effect/Glob";
 import { homedir } from "node:os";
@@ -56,24 +49,24 @@ export interface PolicyConfig {
 // an accepted `[` root would deny nothing (D10, D35).
 const GLOB_SYNTAX_MARKS = ["{", "}", "[", "]"] as const;
 const hasGlobSyntax = (root: string): boolean =>
-  EffectArray.some(GLOB_SYNTAX_MARKS, (mark) => EffectString.includes(root, mark));
+  Arr.some(GLOB_SYNTAX_MARKS, (mark) => Str.includes(root, mark));
 const ROOT_DRIVE = /^[A-Za-z]:[\\/]/;
 const DRIVE_PREFIX = /^[A-Za-z]:/;
 
 /** `/`-separated text, so one ancestor walk serves every platform. */
-const posixForm = (path: string): string => EffectString.replaceAll(path, "\\", "/");
+const posixForm = (path: string): string => Str.replaceAll(path, "\\", "/");
 
 /** Every `<...>` token in a root must be `<agentDir>`; a lone `<` is refused too. */
 const tokensAreValid = (root: string): Result.Result<string, string> => {
   let cursor = 0;
   while (true) {
-    const open = EffectString.indexOf(root, "<", cursor);
+    const open = Str.indexOf(root, "<", cursor);
     if (Option.isNone(open)) return Result.succeed(root);
-    const close = EffectString.indexOf(root, ">", open.value + 1);
+    const close = Str.indexOf(root, ">", open.value + 1);
     if (Option.isNone(close)) {
       return Result.fail(`a root cannot hold "<" outside the ${PATH_ROOT} token.`);
     }
-    const token = EffectString.slice(root, open.value, close.value + 1);
+    const token = Str.slice(root, open.value, close.value + 1);
     if (token !== PATH_ROOT) {
       return Result.fail(`unknown token "${token}"; only ${PATH_ROOT} is resolved.`);
     }
@@ -95,18 +88,18 @@ export const parseRoot = (root: string): Result.Result<string, string> => {
     return Result.fail(`a root cannot hold "{", "}", "[" or "]"; write a literal path.`);
   }
   const slashed = posixForm(root);
-  if (EffectString.endsWith(slashed, "/")) {
+  if (Str.endsWith(slashed, "/")) {
     return Result.fail(`a root cannot end with "/".`);
   }
-  if (EffectArray.some(EffectString.split(slashed, "/"), (segment) => segment === "..")) {
+  if (Arr.some(Str.split(slashed, "/"), (segment) => segment === "..")) {
     return Result.fail(`a root cannot hold ".."; name the path you mean.`);
   }
   const rooted =
-    EffectString.startsWith(root, "/") ||
+    Str.startsWith(root, "/") ||
     root === "~" ||
-    EffectString.startsWith(root, "~/") ||
+    Str.startsWith(root, "~/") ||
     root === PATH_ROOT ||
-    EffectString.startsWith(root, `${PATH_ROOT}/`) ||
+    Str.startsWith(root, `${PATH_ROOT}/`) ||
     ROOT_DRIVE.test(root);
   if (!rooted) {
     // `Glob` roots a pattern on `/`, so `**/.env` matches a relative path only and
@@ -125,8 +118,8 @@ export const parseRoot = (root: string): Result.Result<string, string> => {
  * `/C:rel/x`, which parses and then matches nothing).
  */
 const driveHint = (root: string): string => {
-  const letter = EffectString.slice(root, 0, 1);
-  const rest = EffectString.slice(root, 2);
+  const letter = Str.slice(root, 0, 1);
+  const rest = Str.slice(root, 2);
   return rest === ""
     ? `a root on a drive starts with "${letter}:/"`
     : `a root on a drive is "${letter}:/<path>", so write "${letter}:/${rest}"`;
@@ -138,9 +131,9 @@ const driveHint = (root: string): string => {
  * so a `~`, a token or a drive entry gets its own reading instead (D35).
  */
 const absoluteHint = (root: string): string =>
-  EffectString.startsWith(root, "~")
-    ? `a "~" root is "~" or "~/<path>", so write "~/${EffectString.slice(root, 1)}" if you meant a path under the home directory`
-    : EffectString.startsWith(root, "<")
+  Str.startsWith(root, "~")
+    ? `a "~" root is "~" or "~/<path>", so write "~/${Str.slice(root, 1)}" if you meant a path under the home directory`
+    : Str.startsWith(root, "<")
       ? `a token root is ${PATH_ROOT} alone or followed by "/", so write "${PATH_ROOT}/<path>"`
       : DRIVE_PREFIX.test(root)
         ? driveHint(root)
@@ -156,10 +149,8 @@ export interface PolicyRootContext {
 /** One root, lexically expanded: `<agentDir>` substituted and `~` expanded, with no `realpath` yet. */
 export const expandRoot = (root: string, context: PolicyRootContext): string => {
   const home = context.home ?? hostHome();
-  const substituted = EffectString.replaceAll(root, PATH_ROOT, context.agentDir);
-  return EffectString.startsWith(substituted, "~")
-    ? `${home}${EffectString.slice(substituted, 1)}`
-    : substituted;
+  const substituted = Str.replaceAll(root, PATH_ROOT, context.agentDir);
+  return Str.startsWith(substituted, "~") ? `${home}${Str.slice(substituted, 1)}` : substituted;
 };
 
 /** A policy with no deny root refuses nothing: the host session's registry carries it (D18). */
@@ -232,8 +223,8 @@ const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
  * the raw argument would let `@~/.ssh/id_rsa` match no root.
  */
 export const normalizeCallPath = (path: string): string => {
-  const folded = EffectString.replaceAll(path, UNICODE_SPACES, " ");
-  return EffectString.startsWith(folded, "@") ? EffectString.slice(folded, 1) : folded;
+  const folded = Str.replaceAll(path, UNICODE_SPACES, " ");
+  return Str.startsWith(folded, "@") ? Str.slice(folded, 1) : folded;
 };
 
 /**
@@ -243,9 +234,9 @@ export const normalizeCallPath = (path: string): string => {
  * filesystems ignore it.
  */
 export const toMatchForm = (path: string, platform: PlatformKind): string => {
-  const slashed = EffectString.replaceAll(path, "\\", "/");
+  const slashed = Str.replaceAll(path, "\\", "/");
   const driven = /^[A-Za-z]:\//.test(slashed) ? `/${slashed}` : slashed;
-  return platform === "linux" ? driven : EffectString.toLowerCase(driven);
+  return platform === "linux" ? driven : Str.toLowerCase(driven);
 };
 
 /** One compiled glob per distinct root string: a root never changes after it is resolved. */
@@ -255,10 +246,10 @@ const compiledRoots = new Map<string, CompiledGlob>();
 
 /** The path itself, then every parent up to the mount root (D37). */
 export const ancestorsOf = (path: string): readonly string[] => {
-  const parts = EffectString.split(path, "/");
+  const parts = Str.split(path, "/");
   const found: string[] = [path];
   for (let end = parts.length - 1; end > 0; end -= 1) {
-    const parent = EffectArray.join(EffectArray.take(parts, end), "/");
+    const parent = Arr.join(Arr.take(parts, end), "/");
     if (parent !== "" && parent !== path) found.push(parent);
   }
   return found;
@@ -270,7 +261,7 @@ export const matchesRoot = (root: string, target: string): boolean =>
   // is the one matcher the plan measured; our own parseRoot pins what the
   // experimental tag leaves free (D10, D35).
   // oxlint-disable-next-line effecttsgo/experimental-api-usage -- the same matcher, matched once per ancestor
-  EffectArray.some(ancestorsOf(target), (ancestor) => Glob.match(compiledRoot(root), ancestor));
+  Arr.some(ancestorsOf(target), (ancestor) => Glob.match(compiledRoot(root), ancestor));
 
 /**
  * The compiled form of one root. A root is a fixed string once resolved, so a child
@@ -291,17 +282,17 @@ const BARE_DRIVE = /^[A-Za-z]:$/;
 const ancestorsWithRest = (
   form: string,
 ): readonly { readonly candidate: string; readonly rest: readonly string[] }[] => {
-  const parts = EffectString.split(form, "/");
+  const parts = Str.split(form, "/");
   const found: { readonly candidate: string; readonly rest: readonly string[] }[] = [];
   for (let end = parts.length; end > 0; end -= 1) {
-    const candidate = EffectArray.join(EffectArray.take(parts, end), "/");
+    const candidate = Arr.join(Arr.take(parts, end), "/");
     if (candidate === "" || BARE_DRIVE.test(candidate)) continue;
-    found.push({ candidate, rest: EffectArray.drop(parts, end) });
+    found.push({ candidate, rest: Arr.drop(parts, end) });
   }
   // The mount root is the last ancestor that can exist, on either platform.
   found.push({
     candidate: parts[0] === "" ? "/" : `${parts[0]}/`,
-    rest: EffectArray.drop(parts, 1),
+    rest: Arr.drop(parts, 1),
   });
   // A drive this host does not have still anchors at its own root, so an injected
   // win32 row is refused the same way on a posix host (D26, D36).
@@ -325,11 +316,9 @@ const canonicalPath = (
       if (rest.length === 0) return Option.some(real.value);
       const slashed = posixForm(real.value);
       const base =
-        EffectString.length(slashed) > 1 && EffectString.endsWith(slashed, "/")
-          ? EffectString.slice(slashed, 0, -1)
-          : slashed;
+        Str.length(slashed) > 1 && Str.endsWith(slashed, "/") ? Str.slice(slashed, 0, -1) : slashed;
       const root = base === "/" ? "" : base;
-      return Option.some(`${root}/${EffectArray.join(rest, "/")}`);
+      return Option.some(`${root}/${Arr.join(rest, "/")}`);
     }
     return Option.none();
   });
@@ -345,12 +334,12 @@ const expandCallPath = (path: string, home: string, platform: PlatformKind): str
   const normalized = normalizeCallPath(path);
   if (normalized === "~") return home;
   if (
-    EffectString.startsWith(normalized, "~/") ||
-    (platform === "win32" && EffectString.startsWith(normalized, "~\\"))
+    Str.startsWith(normalized, "~/") ||
+    (platform === "win32" && Str.startsWith(normalized, "~\\"))
   ) {
-    return pathApiFor(platform).join(home, EffectString.slice(normalized, 2));
+    return pathApiFor(platform).join(home, Str.slice(normalized, 2));
   }
-  if (EffectString.startsWith(normalized, "file://")) {
+  if (Str.startsWith(normalized, "file://")) {
     try {
       return fileURLToPath(normalized, { windows: platform === "win32" });
     } catch {
@@ -371,19 +360,19 @@ const rawCallPath = (expanded: string, cwd: string, platform: PlatformKind): str
   const pathApi = pathApiFor(platform);
   if (pathApi.isAbsolute(expanded)) return expanded;
   const separator = platform === "win32" ? "\\" : "/";
-  const cwdEnds = EffectString.endsWith(cwd, "/") || EffectString.endsWith(cwd, "\\");
+  const cwdEnds = Str.endsWith(cwd, "/") || Str.endsWith(cwd, "\\");
   return cwdEnds ? `${cwd}${expanded}` : `${cwd}${separator}${expanded}`;
 };
 
 const hasParentSegment = (path: string): boolean =>
-  EffectArray.some(EffectString.split(posixForm(path), "/"), (segment) => segment === "..");
+  Arr.some(Str.split(posixForm(path), "/"), (segment) => segment === "..");
 
 /** The variants `resolveReadToolPath` tries, in its order, after the exact path. */
 const readVariants = (resolved: string): readonly string[] => {
-  const narrow = EffectString.replace(resolved, / (AM|PM)\./gi, "\u202F$1.");
-  const nfd = EffectString.normalize("NFD")(resolved);
-  const curly = EffectString.replace(resolved, /'/g, "\u2019");
-  return [resolved, narrow, nfd, curly, EffectString.replace(nfd, /'/g, "\u2019")];
+  const narrow = Str.replace(resolved, / (AM|PM)\./gi, "\u202F$1.");
+  const nfd = Str.normalize("NFD")(resolved);
+  const curly = Str.replace(resolved, /'/g, "\u2019");
+  return [resolved, narrow, nfd, curly, Str.replace(nfd, /'/g, "\u2019")];
 };
 
 /** The first existing `resolveReadToolPath` variant, or the exact path when none exists. */
@@ -486,11 +475,11 @@ export const decide = (
     if (Result.isFailure(resolved)) return resolved.failure;
     const target = resolved.success;
     // An allow entry is checked first, so a narrow allow beats a broad deny (D4, D37).
-    const allowed = EffectArray.findFirst(policy.paths.allow, (root) =>
+    const allowed = Arr.findFirst(policy.paths.allow, (root) =>
       matchesRoot(toMatchForm(root, platform), target),
     );
     if (Option.isSome(allowed)) return ALLOWED;
-    const denied = EffectArray.findFirst(policy.paths.deny, (root) =>
+    const denied = Arr.findFirst(policy.paths.deny, (root) =>
       matchesRoot(toMatchForm(root, platform), target),
     );
     return Option.isSome(denied) ? refused("root", denied.value) : ALLOWED;
@@ -530,12 +519,12 @@ export const launchPolicy = (
       readonly root: string;
       readonly index: number;
     }[] = [
-      ...EffectArray.map(definition.deny, (root, index) => ({
+      ...Arr.map(definition.deny, (root, index) => ({
         list: "deny" as const,
         root,
         index,
       })),
-      ...EffectArray.map(definition.allow, (root, index) => ({
+      ...Arr.map(definition.allow, (root, index) => ({
         list: "allow" as const,
         root,
         index,
@@ -561,10 +550,7 @@ export const launchPolicy = (
       { env: inherited.env, paths: { deny: [], allow: definition.allow } },
       context,
     );
-    const extra = EffectArray.filter(
-      allowed.paths.allow,
-      (root) => !inherited.paths.allow.includes(root),
-    );
+    const extra = Arr.filter(allowed.paths.allow, (root) => !inherited.paths.allow.includes(root));
     if (nested && extra.length > 0) {
       const rule = extra[0] ?? "";
       return Result.fail({

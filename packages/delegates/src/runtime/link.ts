@@ -11,7 +11,7 @@ import {
   type SiblingLaunch,
   type SpawnIdentity,
 } from "../transport/contract.ts";
-import { socketLayer } from "../transport/socket.ts";
+import { SocketLayer } from "../transport/socket.ts";
 import type { SpawnInvocation } from "./spawner.ts";
 
 /**
@@ -148,6 +148,7 @@ export interface SessionEndpointFake {
 }
 
 /** The one client value, so the RPC client is built once per layer. */
+// oxlint-disable-next-line @ftrdotdev/effect-conventions/inline-service-shape -- RpcClient.FromGroup derives the RPC surface; spelling it out would drift from SessionRpc
 class LinkClient extends Context.Service<
   LinkClient,
   RpcClient.FromGroup<typeof SessionRpc, RpcClientError.RpcClientError>
@@ -167,63 +168,65 @@ export class ChildLink extends Context.Service<
   }
 >()("@ftrdotdev/pi-delegates/runtime/link/ChildLink") {
   /** The production link: an RPC client over the one session socket. */
-  static layer(socketPath: string, handshakeTimeoutMs = 5_000): Layer.Layer<ChildLink> {
-    const protocol = RpcClient.layerProtocolSocket().pipe(
-      Layer.provideMerge(
-        Layer.mergeAll(socketLayer(socketPath), RpcSerialization.layerSchemaBinary()),
-      ),
-    );
-    // oxlint-disable-next-line effecttsgo/missed-pipeable-opportunity -- the RPC client is built from a scoped effect and provided as a layer, not from a pipeable call
-    const client = Layer.unwrap(
-      RpcClient.make(SessionRpc).pipe(Effect.map((built) => Layer.succeed(LinkClient, built))),
-    ).pipe(Layer.provide(protocol));
-    return Layer.effect(
-      ChildLink,
-      Effect.gen(function* () {
-        const built = yield* LinkClient;
-        const service = yield* make(
-          {
-            bootstrap: built.bootstrap,
-            publish: built.publish,
-            launchRun: built.launchRun,
-            control: built.control,
-            abandon: Effect.void,
-          },
-          socketPath,
-          handshakeTimeoutMs,
-        );
-        return ChildLink.of(service);
-      }),
-    ).pipe(Layer.provide(client), Layer.orDie);
-  }
 
   /** The link's behaviour over a fake endpoint, which answers from a script. */
-  static layerTest(
-    endpoint: SessionEndpointFake,
-    options: {
-      readonly socketPath?: string;
-      readonly handshakeTimeoutMs?: number;
-      /** The identity a bootstrap would have recorded, for a graph that launches without booting. */
-      readonly identity?: SpawnIdentity;
-    } = {},
-  ): Layer.Layer<ChildLink> {
-    return Layer.effect(
-      ChildLink,
-      Effect.gen(function* () {
-        const service = yield* make(
-          {
-            bootstrap: endpoint.bootstrap,
-            publish: endpoint.publish,
-            launchRun: endpoint.launchRun,
-            control: (payload) => endpoint.control(payload.from),
-            abandon: Effect.sync(() => endpoint.close()),
-          },
-          options.socketPath ?? "test",
-          options.handshakeTimeoutMs ?? 5_000,
-          options.identity,
-        );
-        return ChildLink.of(service);
-      }),
-    );
-  }
 }
+export const ChildLinkLayer = (
+  socketPath: string,
+  handshakeTimeoutMs = 5_000,
+): Layer.Layer<ChildLink> => {
+  const protocol = RpcClient.layerProtocolSocket().pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(SocketLayer(socketPath), RpcSerialization.layerSchemaBinary()),
+    ),
+  );
+  // oxlint-disable-next-line effecttsgo/missed-pipeable-opportunity -- the RPC client is built from a scoped effect and provided as a layer, not from a pipeable call
+  const client = Layer.unwrap(
+    RpcClient.make(SessionRpc).pipe(Effect.map((built) => Layer.succeed(LinkClient, built))),
+  ).pipe(Layer.provide(protocol));
+  return Layer.effect(
+    ChildLink,
+    Effect.gen(function* () {
+      const built = yield* LinkClient;
+      const service = yield* make(
+        {
+          bootstrap: built.bootstrap,
+          publish: built.publish,
+          launchRun: built.launchRun,
+          control: built.control,
+          abandon: Effect.void,
+        },
+        socketPath,
+        handshakeTimeoutMs,
+      );
+      return ChildLink.of(service);
+    }),
+  ).pipe(Layer.provide(client), Layer.orDie);
+};
+export const ChildLinkTestLayer = (
+  endpoint: SessionEndpointFake,
+  options: {
+    readonly socketPath?: string;
+    readonly handshakeTimeoutMs?: number;
+    /** The identity a bootstrap would have recorded, for a graph that launches without booting. */
+    readonly identity?: SpawnIdentity;
+  } = {},
+): Layer.Layer<ChildLink> =>
+  Layer.effect(
+    ChildLink,
+    Effect.gen(function* () {
+      const service = yield* make(
+        {
+          bootstrap: endpoint.bootstrap,
+          publish: endpoint.publish,
+          launchRun: endpoint.launchRun,
+          control: (payload) => endpoint.control(payload.from),
+          abandon: Effect.sync(() => endpoint.close()),
+        },
+        options.socketPath ?? "test",
+        options.handshakeTimeoutMs ?? 5_000,
+        options.identity,
+      );
+      return ChildLink.of(service);
+    }),
+  );

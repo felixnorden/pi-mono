@@ -1,5 +1,5 @@
 import type { JsonValue } from "@earendil-works/chord/json";
-import { Array as EffectArray, Effect, Match, Option, Predicate, Result, Schema } from "effect";
+import { Array as Arr, Effect, Match, Option, Predicate, Result, Schema } from "effect";
 import type { SessionRuntime } from "../../runtime/session.ts";
 import { DurableHarness } from "../../runtime/harness.ts";
 import { CommitService, type TxService } from "../../runtime/commit.ts";
@@ -197,7 +197,7 @@ export const answerText = (
 ): string =>
   requests.length === 0
     ? `answer ${run}: ${status}`
-    : `answer ${run}: waits for request ${EffectArray.join(requests, ", ")}`;
+    : `answer ${run}: waits for request ${Arr.join(requests, ", ")}`;
 
 /** The settle policy's view; the commit policy performs no post-write read. */
 const resultOf = Effect.fnUntraced(function* (
@@ -261,8 +261,8 @@ const missingFor = Effect.fnUntraced(function* (
   return {
     missing: resolved.missing,
     available:
-      `extensions: ${EffectArray.join(resolved.available.extensions, ", ") || "(none)"}; ` +
-      `tools: ${EffectArray.join(resolved.available.tools, ", ") || "(none)"}`,
+      `extensions: ${Arr.join(resolved.available.extensions, ", ") || "(none)"}; ` +
+      `tools: ${Arr.join(resolved.available.tools, ", ") || "(none)"}`,
   };
 });
 
@@ -295,7 +295,7 @@ const recordMissing = Effect.fnUntraced(function* (
   ).pipe(Effect.orDie);
   runtime.log.write("warn", "control.missing_names", {
     runId,
-    missing: EffectArray.join(missing, ", "),
+    missing: Arr.join(missing, ", "),
   });
 });
 
@@ -344,7 +344,7 @@ export const control = Effect.fn("control")(function* (
     if (missing.missing.length > 0) {
       yield* recordMissing(request.run, doc, missing.missing, runtime);
       throw RunNotRunning.make({
-        message: `Run ${request.run} is missing ${EffectArray.join(missing.missing, ", ")}; ${missing.available}.`,
+        message: `Run ${request.run} is missing ${Arr.join(missing.missing, ", ")}; ${missing.available}.`,
       });
     }
     if (status !== "running" && status !== "waiting") {
@@ -491,7 +491,7 @@ export const control = Effect.fn("control")(function* (
     if (missing.missing.length > 0) {
       yield* recordMissing(request.run, doc, missing.missing, runtime);
       throw RunNotResumable.make({
-        message: `Run ${request.run} is missing ${EffectArray.join(missing.missing, ", ")}; ${missing.available}.`,
+        message: `Run ${request.run} is missing ${Arr.join(missing.missing, ", ")}; ${missing.available}.`,
       });
     }
     const previousTask = task;

@@ -2,25 +2,22 @@
 import { assert, it } from "@effect/vitest";
 import { ChildProcessSpawner } from "effect/process";
 import { TestClock } from "effect/testing";
-import {
-  Deferred,
-  Duration,
-  Effect,
-  Fiber,
-  Layer,
-  Option,
-  Record as EffectRecord,
-  Result,
-} from "effect";
+import { Deferred, Duration, Effect, Fiber, Layer, Option, Record as Rec, Result } from "effect";
 import type { SpawnIdentity } from "../transport/contract.ts";
-import { platformLayer } from "../../test-support/layer-kit.ts";
+import { PlatformServicesLayer } from "../../test-support/layer-kit.ts";
 import { existsPath, join, makeTempDir, writeText } from "../../test-support/platform.ts";
-import { ControlPlane } from "../control/plane.ts";
+import { ControlPlane, ControlPlaneTestLayer } from "../control/plane.ts";
 import { DEFAULTS } from "./config.ts";
-import { Children, HANDSHAKE_TIMEOUT, forgetRecord, type ChildProcesses } from "./children.ts";
-import { ClockService, TimersService, systemTimers } from "./clock.ts";
-import { LogSinkService, type LogSink } from "./log.ts";
-import { Spawner, fakeSpawnRegistry, spawnEnv, type SpawnedChild } from "./spawner.ts";
+import {
+  Children,
+  HANDSHAKE_TIMEOUT,
+  forgetRecord,
+  type ChildProcesses,
+  ChildrenLayer,
+} from "./children.ts";
+import { systemTimers, ClockServiceLayer, TimersServiceLayer } from "./clock.ts";
+import { type LogSink, LogSinkServiceLayer } from "./log.ts";
+import { fakeSpawnRegistry, spawnEnv, type SpawnedChild, SpawnerTestLayer } from "./spawner.ts";
 
 /** Where the run stores and their lock files live; one fresh directory per build. */
 let runStoreDir = "";
@@ -61,21 +58,20 @@ const log: LogSink & { readonly lines: { code: string; fields?: unknown }[] } = 
 
 const registry = fakeSpawnRegistry();
 
-const base = Layer.mergeAll(
-  Spawner.layerTest(registry),
-  ControlPlane.layerTest(),
-  ClockService.layer(() => now),
-  TimersService.layer(systemTimers),
-  LogSinkService.layer(log),
+const BaseLayer = Layer.mergeAll(
+  SpawnerTestLayer(registry),
+  ControlPlaneTestLayer(),
+  ClockServiceLayer(() => now),
+  TimersServiceLayer(systemTimers),
+  LogSinkServiceLayer(log),
 );
 
 /** One temp directory per build, so a lock file a test plants is this build's only registry. */
-const built = Layer.unwrap(
-  Effect.map(
-    Effect.promise(() => makeTempDir("delegates-children-")),
-    (dir) => {
+const BuiltLayer = Layer.unwrap(
+  Effect.promise(() => makeTempDir("delegates-children-")).pipe(
+    Effect.map((dir) => {
       runStoreDir = dir;
-      return Children.layer({
+      return ChildrenLayer({
         entry: "/tmp/launcher.mjs",
         socketPath: "/tmp/sessions/pi-delegates-s-1-7.sock",
         agentDir: "/tmp/agent",
@@ -89,17 +85,16 @@ const built = Layer.unwrap(
         processes,
         log,
       });
-    },
+    }),
   ),
-).pipe(Layer.provideMerge(Layer.mergeAll(base, platformLayer)));
+).pipe(Layer.provideMerge(Layer.mergeAll(BaseLayer, PlatformServicesLayer)));
 
 /** A second table whose idle window is shorter than three beats, so the cap is the bound. */
-const cappedBuilt = Layer.unwrap(
-  Effect.map(
-    Effect.promise(() => makeTempDir("delegates-children-capped-")),
-    (dir) => {
+const CappedBuiltLayer = Layer.unwrap(
+  Effect.promise(() => makeTempDir("delegates-children-capped-")).pipe(
+    Effect.map((dir) => {
       runStoreDir = dir;
-      return Children.layer({
+      return ChildrenLayer({
         entry: "/tmp/launcher.mjs",
         socketPath: "/tmp/sessions/pi-delegates-s-1-7.sock",
         agentDir: "/tmp/agent",
@@ -113,17 +108,16 @@ const cappedBuilt = Layer.unwrap(
         processes,
         log,
       });
-    },
+    }),
   ),
-).pipe(Layer.provideMerge(Layer.mergeAll(base, platformLayer)));
+).pipe(Layer.provideMerge(Layer.mergeAll(BaseLayer, PlatformServicesLayer)));
 
 /** A third table whose spawn budget is a few milliseconds, so the bound is observable. */
-const timedBuilt = Layer.unwrap(
-  Effect.map(
-    Effect.promise(() => makeTempDir("delegates-children-timed-")),
-    (dir) => {
+const TimedBuiltLayer = Layer.unwrap(
+  Effect.promise(() => makeTempDir("delegates-children-timed-")).pipe(
+    Effect.map((dir) => {
       runStoreDir = dir;
-      return Children.layer({
+      return ChildrenLayer({
         entry: "/tmp/launcher.mjs",
         socketPath: "/tmp/sessions/pi-delegates-s-1-7.sock",
         agentDir: "/tmp/agent",
@@ -137,13 +131,13 @@ const timedBuilt = Layer.unwrap(
         processes,
         log,
       });
-    },
+    }),
   ),
-).pipe(Layer.provideMerge(Layer.mergeAll(base, platformLayer)));
+).pipe(Layer.provideMerge(Layer.mergeAll(BaseLayer, PlatformServicesLayer)));
 
-const perTest = it.layer(built, { buildPerTest: true });
-const cappedPerTest = it.layer(cappedBuilt, { buildPerTest: true });
-const timedPerTest = it.layer(timedBuilt, { buildPerTest: true });
+const PerTestLayer = it.layer(BuiltLayer, { buildPerTest: true });
+const CappedPerTestLayer = it.layer(CappedBuiltLayer, { buildPerTest: true });
+const TimedPerTestLayer = it.layer(TimedBuiltLayer, { buildPerTest: true });
 
 const reset = () => {
   registry.invocations.length = 0;
@@ -231,7 +225,7 @@ const seedRow = (
       .pipe(Effect.orDie),
   );
 
-perTest("the spawn table", (it) => {
+PerTestLayer("the spawn table", (it) => {
   it.effect("a claim's ensure spawns one child from its identity and no credential", () =>
     Effect.gen(function* () {
       reset();
@@ -248,7 +242,7 @@ perTest("the spawn table", (it) => {
       assert.strictEqual(invocation.storePath, join(runStoreDir, "run-1.sqlite"));
       assert.strictEqual(invocation.lockPath, join(runStoreDir, "run-1.sqlite.lock"));
       const env = spawnEnv(invocation);
-      const secrets = EffectRecord.keys(env).filter((key) => /key/i.test(key));
+      const secrets = Rec.keys(env).filter((key) => /key/i.test(key));
       assert.deepStrictEqual(secrets, []);
     }),
   );
@@ -399,7 +393,7 @@ perTest("the spawn table", (it) => {
   );
 });
 
-timedPerTest("the spawn bound", (it) => {
+TimedPerTestLayer("the spawn bound", (it) => {
   it.effect("a spawn that outlives its budget fails and kills the writer it started", () =>
     Effect.gen(function* () {
       reset();
@@ -448,7 +442,7 @@ timedPerTest("the spawn bound", (it) => {
   );
 });
 
-perTest("the spawn table", (it) => {
+PerTestLayer("the spawn table", (it) => {
   it("a forgotten row is only the one the caller named", () => {
     const child = (pid: number): SpawnedChild => ({
       pid,
@@ -467,7 +461,7 @@ perTest("the spawn table", (it) => {
   });
 });
 
-perTest("the orphan sweep", (it) => {
+PerTestLayer("the orphan sweep", (it) => {
   it.effect("a dead pid's lock is reclaimed and nothing is killed when the supervisor starts", () =>
     Effect.gen(function* () {
       reset();
@@ -618,7 +612,7 @@ perTest("the orphan sweep", (it) => {
   );
 });
 
-cappedPerTest("the idle cap", (it) => {
+CappedPerTestLayer("the idle cap", (it) => {
   it.effect("a configured idle window shorter than three beats reaps the child", () =>
     Effect.gen(function* () {
       reset();
@@ -650,7 +644,7 @@ cappedPerTest("the idle cap", (it) => {
   );
 });
 
-perTest("the idle reap", (it) => {
+PerTestLayer("the idle reap", (it) => {
   it.effect("a fresh heartbeat keeps the child", () =>
     Effect.gen(function* () {
       reset();
