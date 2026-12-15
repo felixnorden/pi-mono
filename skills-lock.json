@@ -1,19 +1,26 @@
 {
-  "version": 2,
   "skills": {
+    "effect-conventions": {
+      "commit": "c929c534912ff89c5d0a5ef6ca8234adf79db0d6",
+      "computedHash": "ef18251c538fc29bbb8f23b9d10aa321074d935e20751c69c9990cec3f2d1491",
+      "skillPath": "skills/effect-conventions/SKILL.md",
+      "source": "felixnorden/effect-conventions",
+      "sourceType": "github"
+    },
     "effect-ts": {
-      "source": "effect-ts/skills",
       "commit": "155c50c911f9c99c294ef8a4461981c5bbe6453e",
-      "sourceType": "github",
+      "computedHash": "0e5d926566561f7fe206f5f60c1c53e21d1519fd6de8408a7e3c9934d55ad04f",
       "skillPath": "skills/effect-ts/SKILL.md",
-      "computedHash": "0e5d926566561f7fe206f5f60c1c53e21d1519fd6de8408a7e3c9934d55ad04f"
+      "source": "effect-ts/skills",
+      "sourceType": "github"
     },
     "vitest": {
-      "source": "felixnorden/skills",
       "commit": "c06c085bf70b0b1bf97e924473281ca8d14ce471",
-      "sourceType": "github",
+      "computedHash": "b4eff8bb49dbd1ebc3572cb4660bcc0f4b46b48fade5ff3466f55951ffb3ce28",
       "skillPath": "skills/vitest/SKILL.md",
-      "computedHash": "b4eff8bb49dbd1ebc3572cb4660bcc0f4b46b48fade5ff3466f55951ffb3ce28"
+      "source": "felixnorden/skills",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }
