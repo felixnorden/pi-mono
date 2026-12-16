@@ -1,7 +1,7 @@
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { MODEL_THINKING_LEVELS } from "@earendil-works/pi-ai/providers/model-schema";
 import { arr, lit, num, obj, oneOf, opt, str, union, type Static } from "@earendil-works/pi-schema";
-import { Array as Arr, Effect, Option, Predicate, Result, Schema } from "effect";
+import { Array as Arr, Effect, Option, Predicate, Result, Schema, String as Str } from "effect";
 import type { SupervisorHandle } from "../runtime/supervisor.ts";
 import { CONTROL_VERB, RunRouter, type ClaimOptions, type ControlVerb } from "../runtime/router.ts";
 import { ControlPlane } from "../control/plane.ts";
@@ -253,6 +253,168 @@ const StatusParams = Schema.Struct({
 /** The run or lane a status call names: an absent, null or empty value names none. */
 const named = (value: string | null | undefined): string | undefined =>
   value === null || value === undefined || value === "" ? undefined : value;
+
+/** Call rows can render while the model is still streaming partial arguments. */
+const CALL_TEXT_CHARS = 80;
+
+const callRecord = (value: unknown): Record<string, unknown> | undefined =>
+  Predicate.isObject(value) && !Arr.isArray(value) ? value : undefined;
+
+const callString = (value: unknown): string | undefined => {
+  if (typeof value !== "string") return undefined;
+  const text = Str.trim(value);
+  return text === "" ? undefined : text;
+};
+
+const callPreview = (text: string, expanded: boolean): string => {
+  const flat = Str.trim(Str.replace(text, /\s+/g, " "));
+  return expanded || flat.length <= CALL_TEXT_CHARS
+    ? flat
+    : `${Str.slice(flat, 0, CALL_TEXT_CHARS - 3)}...`;
+};
+
+const callTurns = (request: Record<string, unknown>): string =>
+  typeof request.maxTurns === "number" && Number.isFinite(request.maxTurns)
+    ? turnsPart(request.maxTurns)
+    : "";
+
+const callExecution = (request: Record<string, unknown>): string =>
+  request.execution === "detached" ? " · detached" : "";
+
+const memberCall = (value: unknown, expanded: boolean): Result.Result<string, void> => {
+  const member = callRecord(value);
+  if (member === undefined) return Result.failVoid;
+  const agent = callString(member.agent);
+  const task = callString(member.task);
+  if (agent === undefined && task === undefined) return Result.failVoid;
+  return Result.succeed(
+    (agent === undefined
+      ? callPreview(task ?? "", expanded)
+      : task === undefined
+        ? agent
+        : `${agent}: ${callPreview(task, expanded)}`) + callTurns(member),
+  );
+};
+
+const reviewerCall = (value: unknown): Result.Result<string, void> => {
+  const member = callRecord(value);
+  if (member === undefined) return Result.failVoid;
+  const agent = callString(member.agent);
+  return agent === undefined ? Result.failVoid : Result.succeed(agent + callTurns(member));
+};
+
+/** The readable plan a launch call row carries before its result exists. */
+const launchCallLine = (args: unknown, theme: Theme, expanded: boolean): string => {
+  const title = theme.style("delegate_launch", { fg: "toolTitle", bold: true });
+  const request = callRecord(callRecord(args)?.request);
+  if (request === undefined) return title;
+  const kind = callString(request.kind);
+  switch (kind) {
+    case "single": {
+      const agent = callString(request.agent);
+      const task = callString(request.task);
+      let text = `${title} single`;
+      if (agent !== undefined) text += ` ${agent}`;
+      if (task !== undefined) text += `: ${callPreview(task, expanded)}`;
+      return text + callTurns(request) + callExecution(request);
+    }
+    case "fanout": {
+      const lane = callString(request.lane);
+      const agents = Arr.isArray(request.agents) ? request.agents : [];
+      const members = Arr.filterMap(agents, (entry) => memberCall(entry, expanded));
+      let text = `${title} fanout`;
+      if (lane !== undefined) text += ` ${lane}`;
+      if (agents.length > 0) {
+        text += ` · ${agents.length} ${agents.length === 1 ? "agent" : "agents"}`;
+      }
+      if (members.length > 0) text += ` · ${Arr.join(members, "; ")}`;
+      if (request.policy === "failFast") text += " · failFast";
+      return text + callTurns(request) + callExecution(request);
+    }
+    case "review": {
+      const lane = callString(request.lane);
+      const task = callString(request.task);
+      const reviewers = Arr.isArray(request.reviewers) ? request.reviewers : [];
+      const names = Arr.filterMap(reviewers, reviewerCall);
+      let text = `${title} review`;
+      if (lane !== undefined) text += ` · lane ${lane}`;
+      if (reviewers.length > 0) {
+        text += ` · ${reviewers.length} ${reviewers.length === 1 ? "reviewer" : "reviewers"}`;
+      }
+      if (names.length > 0) text += ` (${Arr.join(names, ", ")})`;
+      if (task !== undefined) text += `: ${callPreview(task, expanded)}`;
+      return text + callTurns(request) + callExecution(request);
+    }
+    case "workflow": {
+      const agent = callString(request.agent);
+      const script = callString(request.script);
+      const lane = callString(request.lane);
+      let text = `${title} workflow`;
+      if (agent !== undefined) text += ` ${agent}`;
+      if (script !== undefined) text += `: ${callPreview(script, expanded)}`;
+      if (lane !== undefined) text += ` · lane ${lane}`;
+      return text;
+    }
+    default:
+      return kind === undefined ? title : `${title} ${kind}`;
+  }
+};
+
+/** The control action and its target, before the result arrives. */
+const controlCallLine = (args: unknown, theme: Theme, expanded: boolean): string => {
+  const title = theme.style("delegate_control", { fg: "toolTitle", bold: true });
+  const params = callRecord(args);
+  if (params === undefined) return title;
+  const action = callString(params.action);
+  const run = callString(params.run);
+  let text = title;
+  if (action !== undefined) text += ` ${action}`;
+  if (run !== undefined) text += ` ${run}`;
+  switch (action) {
+    case "steer": {
+      const message = callString(params.message);
+      if (message !== undefined) text += `: ${callPreview(message, expanded)}`;
+      break;
+    }
+    case "approve":
+    case "deny": {
+      const gate = callString(params.gate);
+      if (gate !== undefined) text += ` gate ${gate}`;
+      const note = callString(params.note);
+      if (note !== undefined) text += `: ${callPreview(note, expanded)}`;
+      break;
+    }
+    case "answer": {
+      const request = callString(params.request);
+      if (request !== undefined) text += ` request ${request}`;
+      const answer = callString(params.answer);
+      if (answer !== undefined) text += `: ${callPreview(answer, expanded)}`;
+      break;
+    }
+    case "decline": {
+      const request = callString(params.request);
+      if (request !== undefined) text += ` request ${request}`;
+      break;
+    }
+    case "resume":
+      text += callTurns(params);
+      break;
+    default:
+      break;
+  }
+  return text;
+};
+
+/** The status target, before the view arrives. */
+const statusCallLine = (args: unknown, theme: Theme): string => {
+  const title = theme.style("delegate_status", { fg: "toolTitle", bold: true });
+  const params = callRecord(args);
+  if (params === undefined) return title;
+  const run = callString(params.run);
+  if (run !== undefined) return `${title} ${run}`;
+  const lane = callString(params.lane);
+  return lane === undefined ? title : `${title} lane ${lane}`;
+};
 
 /** What a tool records for its renderer; a stored value from another build reads as absent. */
 const LaunchDetails = Schema.Struct({ run: RunView });
@@ -582,6 +744,9 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
         };
       }
     },
+    renderCall(args, theme, context) {
+      return lineComponent(launchCallLine(args, theme, context.expanded));
+    },
     renderResult(result, options) {
       const details = detailsOf(LaunchDetails, result.details);
       return lineComponent(collapsedRow(details?.run, options.expanded));
@@ -637,6 +802,9 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
         });
         return { content: [{ type: "text", text: message }], details: { error: message } };
       }
+    },
+    renderCall(args, theme, context) {
+      return lineComponent(controlCallLine(args, theme, context.expanded));
     },
     renderResult(result, options) {
       const details = detailsOf(LaunchDetails, result.details);
@@ -747,6 +915,9 @@ export const registerDelegateTools = (pi: ExtensionAPI, deps: ToolDeps): void =>
           details: { error: message },
         };
       }
+    },
+    renderCall(args, theme, _context) {
+      return lineComponent(statusCallLine(args, theme));
     },
     renderResult(result, options) {
       const details = detailsOf(StatusDetails, result.details);

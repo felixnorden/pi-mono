@@ -102,6 +102,12 @@ reads only that run, prints what it waits on and its review rows, and prints no
 lane line. Without `run` it returns the newest 50 runs, prints how many older
 runs it left out, and lists what needs a person first.
 
+Each delegate tool renders its call row before the result arrives. A
+`delegate_launch` row names the kind, lane, agents, turn budgets, and task or
+script; a `delegate_control` row names the action and run; a `delegate_status`
+row names its run or lane target. The launch row updates as the model streams
+the arguments and clips a long task unless the call row is expanded.
+
 A launch needs a host model. When the session has no model and the definition
 sets none, the launch fails with `HostModelMissing` before a task or a run is
 written. The error names the definition, `model.provider` and `model.modelId`.

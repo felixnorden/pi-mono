@@ -8,6 +8,7 @@ import { makeTempDir } from "../../test-support/platform.ts";
 import { stubHostSource, type StubModelSource } from "../../test-support/stub-model-source.ts";
 import { makeStubPi } from "../../test-support/stub-pi.ts";
 import { supervisorHandleFor } from "../../test-support/supervisor-handle.ts";
+import { themeDouble } from "@ftrdotdev/pi-test-kit";
 import { createCatalogue, defineAgent, type DefinitionCatalogue } from "../domain/definitions.ts";
 import { registerDelegateTools } from "./tools.ts";
 import { viewOfRow, type ChildView, type RunView } from "../domain/view.ts";
@@ -29,6 +30,19 @@ const host: HostDefaults = {
   model: { provider: "stub", modelId: "stub-1" },
   thinkingLevel: "low",
 };
+
+interface RenderCallTool {
+  readonly renderCall: (
+    args: unknown,
+    theme: ReturnType<typeof themeDouble>,
+    context: { readonly expanded: boolean },
+  ) => { readonly render: () => string[] };
+}
+
+const callTheme = themeDouble();
+
+const renderCallLine = (tool: RenderCallTool, args: unknown, expanded = false): string =>
+  Str.replace(Arr.join(tool.renderCall(args, callTheme, { expanded }).render(), "\n"), /\s+/g, " ");
 
 const identityFor = async (sessionId: string): Promise<SessionIdentity> => {
   const sessionDir = await makeTempDir("delegates-launch-");
@@ -307,6 +321,141 @@ it("the control resume action admits an optional budget", async () => {
     assert.strictEqual(validator.check({ action: "resume", run: "r-1" }), true);
     assert.strictEqual(validator.check({ action: "resume", run: "r-1", maxTurns: 5 }), true);
     assert.strictEqual(validator.check({ action: "resume", run: "r-1", maxTurns: "x" }), false);
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("the launch call row renders the plan from complete and partial arguments", async () => {
+  const runtime = await open();
+  try {
+    const tool = registeredTools(runtime).registrations.toolDefinitions.get("delegate_launch") as
+      | RenderCallTool
+      | undefined;
+    assert.ok(tool !== undefined);
+    assert.strictEqual(renderCallLine(tool, {}), "delegate_launch");
+    assert.strictEqual(
+      renderCallLine(tool, { request: { kind: "single", agent: "scout" } }),
+      "delegate_launch single scout",
+    );
+    assert.strictEqual(
+      renderCallLine(tool, {
+        request: {
+          kind: "single",
+          agent: "scout",
+          task: "inspect\nthe repo",
+          maxTurns: 30,
+          execution: "detached",
+        },
+      }),
+      "delegate_launch single scout: inspect the repo · turns 30 · detached",
+    );
+    assert.strictEqual(
+      renderCallLine(tool, {
+        request: {
+          kind: "fanout",
+          lane: "audit",
+          agents: [
+            { agent: "scout", task: "inspect" },
+            { agent: "builder", task: "fix" },
+          ],
+          policy: "failFast",
+        },
+      }),
+      "delegate_launch fanout audit · 2 agents · scout: inspect; builder: fix · failFast",
+    );
+    assert.strictEqual(
+      renderCallLine(tool, {
+        request: {
+          kind: "fanout",
+          lane: "audit",
+          agents: [
+            { agent: "scout", task: "inspect", maxTurns: 40 },
+            { agent: "builder", task: "fix", maxTurns: 60 },
+          ],
+          maxTurns: 30,
+        },
+      }),
+      "delegate_launch fanout audit · 2 agents · scout: inspect · turns 40; builder: fix · turns 60 · turns 30",
+    );
+    assert.strictEqual(
+      renderCallLine(tool, {
+        request: {
+          kind: "review",
+          task: "audit auth",
+          reviewers: [{ agent: "reviewer" }, { agent: "scout" }],
+        },
+      }),
+      "delegate_launch review · 2 reviewers (reviewer, scout): audit auth",
+    );
+    assert.strictEqual(
+      renderCallLine(tool, {
+        request: {
+          kind: "review",
+          lane: "security",
+          task: "audit auth",
+          reviewers: [{ agent: "reviewer", maxTurns: 40 }, { agent: "scout" }],
+          maxTurns: 30,
+          execution: "detached",
+        },
+      }),
+      "delegate_launch review · lane security · 2 reviewers (reviewer · turns 40, scout): audit auth · turns 30 · detached",
+    );
+    assert.strictEqual(
+      renderCallLine(tool, {
+        request: { kind: "workflow", agent: "composer", script: "return 1", lane: "custom" },
+      }),
+      "delegate_launch workflow composer: return 1 · lane custom",
+    );
+    const long = Str.repeat("x", 100);
+    const collapsed = renderCallLine(tool, {
+      request: { kind: "single", agent: "scout", task: long },
+    });
+    assert.ok(Str.endsWith(collapsed, "..."), collapsed);
+    assert.strictEqual(
+      Str.includes(
+        renderCallLine(tool, { request: { kind: "single", agent: "scout", task: long } }, true),
+        "...",
+      ),
+      false,
+    );
+  } finally {
+    await runtime.close();
+  }
+});
+
+it("the control and status call rows name their action and target", async () => {
+  const runtime = await open();
+  try {
+    const definitions = registeredTools(runtime).registrations.toolDefinitions;
+    const control = definitions.get("delegate_control") as RenderCallTool | undefined;
+    const status = definitions.get("delegate_status") as RenderCallTool | undefined;
+    assert.ok(control !== undefined);
+    assert.ok(status !== undefined);
+    assert.strictEqual(
+      renderCallLine(control, { action: "approve", run: "run:1", gate: "deploy" }),
+      "delegate_control approve run:1 gate deploy",
+    );
+    assert.strictEqual(
+      renderCallLine(control, { action: "steer", run: "run:1", message: "move\non" }),
+      "delegate_control steer run:1: move on",
+    );
+    assert.strictEqual(
+      renderCallLine(control, {
+        action: "answer",
+        run: "run:1",
+        request: "12:c1",
+        answer: "yes",
+      }),
+      "delegate_control answer run:1 request 12:c1: yes",
+    );
+    assert.strictEqual(
+      renderCallLine(control, { action: "resume", run: "run:1", maxTurns: 60 }),
+      "delegate_control resume run:1 · turns 60",
+    );
+    assert.strictEqual(renderCallLine(status, { run: "run:1" }), "delegate_status run:1");
+    assert.strictEqual(renderCallLine(status, { lane: "review" }), "delegate_status lane review");
+    assert.strictEqual(renderCallLine(status, { run: null, lane: "" }), "delegate_status");
   } finally {
     await runtime.close();
   }
