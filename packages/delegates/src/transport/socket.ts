@@ -1,4 +1,5 @@
-import { NodeSocket, NodeSocketServer } from "@effect/platform-node";
+import * as NodeSocket from "@effect/platform-node/NodeSocket";
+import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
 import { Effect, Layer } from "effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Socket from "effect/socket/Socket";

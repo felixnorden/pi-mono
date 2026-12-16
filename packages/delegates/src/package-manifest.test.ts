@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest";
 import { Array as Arr, Record as Rec, String as Str } from "effect";
 import { jsonValue } from "@ftrdotdev/pi-test-kit";
-import { existsPath, join, readDir, readText } from "../test-support/platform.ts";
+import { dirEntries, existsPath, join, readDir, readText } from "../test-support/platform.ts";
 
 const PACKAGE_ROOT = join(import.meta.dirname, "..");
 const PACKAGE_MANIFEST = join(PACKAGE_ROOT, "package.json");
@@ -87,6 +87,41 @@ it("the platform package is a runtime dependency when production code imports it
     manifest.devDependencies?.["@effect/platform-node"],
     undefined,
     "the platform package is not a dev dependency",
+  );
+});
+
+it("package sources import platform subpaths, never the barrel", async () => {
+  const collect = async (relative: string): Promise<readonly string[]> => {
+    const found: string[] = [];
+    for (const entry of await dirEntries(join(PACKAGE_ROOT, relative))) {
+      const path = join(relative, entry.name);
+      if (entry.directory) found.push(...(await collect(path)));
+      else if (/\.[cm]?[jt]sx?$/.test(entry.name)) found.push(path);
+    }
+    return found;
+  };
+
+  const barrelImport =
+    /(?:^|\n)[ \t]*(?:import|export)\b(?:[^;]*?\bfrom\s+|\s*)"@effect\/platform-node"/;
+  assert.ok(barrelImport.test('import { NodeSocket } from "@effect/platform-node";'));
+  assert.ok(barrelImport.test('import "@effect/platform-node";'));
+  assert.ok(
+    !barrelImport.test('import * as NodeSocket from "@effect/platform-node/NodeSocket";'),
+    "a subpath import is allowed",
+  );
+
+  const violations: string[] = [];
+  for (const relative of [...(await collect("src")), ...(await collect("test-support"))]) {
+    const source = await readText(join(PACKAGE_ROOT, relative));
+    if (barrelImport.test(source)) violations.push(relative);
+  }
+
+  // The barrel re-exports NodeRedis, whose module imports `redis`. Loading it
+  // fails when the optional peer dependency is absent, before any layer runs.
+  assert.deepStrictEqual(
+    violations,
+    [],
+    "import @effect/platform-node/<Module> instead of the barrel",
   );
 });
 

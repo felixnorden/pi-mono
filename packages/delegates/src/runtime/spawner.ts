@@ -1,4 +1,4 @@
-import { NodeChildProcessSpawner } from "@effect/platform-node";
+import * as NodeChildProcessSpawner from "@effect/platform-node/NodeChildProcessSpawner";
 import type { ChildRuntime } from "./config.ts";
 import type { PolicyEnvMode } from "../domain/policy.ts";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
