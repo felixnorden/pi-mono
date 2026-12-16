@@ -1,7 +1,8 @@
-/* oxlint-disable effecttsgo/async-function, effecttsgo/prefer-effect-array -- imports no Effect module, so the Effect-native form is unavailable */
+/* oxlint-disable effecttsgo/async-function, effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-number, effecttsgo/prefer-effect-string -- imports no Effect module, so the Effect-native form is unavailable */
 import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import {
   Container,
+  Input,
   Key,
   matchesKey,
   SelectList,
@@ -57,6 +58,8 @@ const COPY = {
       telemetry: "Telemetry",
     },
     hint: "Tab/Shift+Tab/←/→/h/l: tabs · ↑/↓/j/k: move · Enter/Space: change · +/−: step value · Esc/q: close",
+    editHint: "Type a value · Enter: save · Esc: cancel",
+    invalidNumberHint: "Not a number · Enter: save · Esc: cancel",
     labels: {
       enabled: "Enabled",
       vim: "Vim mode",
@@ -236,6 +239,123 @@ const formatMaxCandidates = (value: number): string => String(value);
 /** Integer display for the token threshold rows. */
 const formatContextTokens = (value: number): string => String(value);
 
+/** One editable numeric row: read, write, step and clamp live in one place. */
+interface NumericField {
+  readonly read: (config: TuiConfig) => number;
+  readonly write: (config: TuiConfig, value: number) => TuiConfig;
+  readonly format: (value: number) => string;
+  readonly step: number;
+  readonly integer: boolean;
+  readonly normalize: (value: number) => number;
+}
+
+const probabilityField = (
+  read: (config: TuiConfig) => number,
+  write: (config: TuiConfig, value: number) => TuiConfig,
+): NumericField => ({
+  read,
+  write,
+  format: formatProbability,
+  step: SMART_COMPACTION_PROBABILITY_STEP,
+  integer: false,
+  normalize: (value) => adjustSmartCompactionProbability(value, 0),
+});
+
+const NUMERIC_FIELDS = new Map<string, NumericField>([
+  [
+    "smartCompactionNeedsContextProbability",
+    probabilityField(
+      (config) => config.smartCompaction.needsContextProbabilityThreshold,
+      (config, value) => ({
+        ...config,
+        smartCompaction: { ...config.smartCompaction, needsContextProbabilityThreshold: value },
+      }),
+    ),
+  ],
+  [
+    "smartCompactionMinAnswerConfidence",
+    probabilityField(
+      (config) => config.smartCompaction.minAnswerConfidence,
+      (config, value) => ({
+        ...config,
+        smartCompaction: { ...config.smartCompaction, minAnswerConfidence: value },
+      }),
+    ),
+  ],
+  [
+    "smartCompactionMinContextTokens",
+    {
+      read: (config) => config.smartCompaction.minContextTokens,
+      write: (config, value) => ({
+        ...config,
+        smartCompaction: { ...config.smartCompaction, minContextTokens: value },
+      }),
+      format: formatContextTokens,
+      step: CONTEXT_TOKENS_STEP,
+      integer: true,
+      normalize: (value) =>
+        adjustContextTokens(value, 0, MIN_CONTEXT_TOKENS_MIN, MIN_CONTEXT_TOKENS_MAX),
+    },
+  ],
+  [
+    "smartCompactionMinContextFraction",
+    probabilityField(
+      (config) => config.smartCompaction.minContextFraction,
+      (config, value) => ({
+        ...config,
+        smartCompaction: { ...config.smartCompaction, minContextFraction: value },
+      }),
+    ),
+  ],
+  [
+    "smartCompactionNudgeContextTokens",
+    {
+      read: (config) => config.smartCompaction.nudgeContextTokens,
+      write: (config, value) => ({
+        ...config,
+        smartCompaction: { ...config.smartCompaction, nudgeContextTokens: value },
+      }),
+      format: formatContextTokens,
+      step: CONTEXT_TOKENS_STEP,
+      integer: true,
+      normalize: (value) =>
+        adjustContextTokens(value, 0, NUDGE_CONTEXT_TOKENS_MIN, NUDGE_CONTEXT_TOKENS_MAX),
+    },
+  ],
+  [
+    "smartCompactionNudgeContextFraction",
+    probabilityField(
+      (config) => config.smartCompaction.nudgeContextFraction,
+      (config, value) => ({
+        ...config,
+        smartCompaction: { ...config.smartCompaction, nudgeContextFraction: value },
+      }),
+    ),
+  ],
+  [
+    "smartCompactionMaxCandidates",
+    {
+      read: (config) => config.smartCompaction.maxCandidates,
+      write: (config, value) => ({
+        ...config,
+        smartCompaction: { ...config.smartCompaction, maxCandidates: value },
+      }),
+      format: formatMaxCandidates,
+      step: MAX_CANDIDATES_STEP,
+      integer: true,
+      normalize: (value) => adjustMaxCandidates(value, 0),
+    },
+  ],
+]);
+
+const parseNumericInput = (text: string, integer: boolean): number | undefined => {
+  const trimmed = text.trim();
+  const pattern = integer ? /^[+-]?\d+$/ : /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
+  if (!pattern.test(trimmed)) return undefined;
+  const value = Number(trimmed);
+  return Number.isFinite(value) ? value : undefined;
+};
+
 function buildCompactionItems(
   config: TuiConfig,
   copy: SettingsCopy,
@@ -392,6 +512,7 @@ export const makeSettingsUi = (
   onChange: (config: TuiConfig) => void,
   onClose: () => void,
   router: VimRouter["Service"],
+  terminalRows: () => number = () => Number.POSITIVE_INFINITY,
 ): SettingsUiHandle => {
   const tabs = tabsFor(hasTracker);
   let tab: Tab = "features";
@@ -402,128 +523,73 @@ export const makeSettingsUi = (
   const body = new Container();
   let cachedWidth: number | undefined;
   let cachedLines: readonly string[] | undefined;
+  let cachedRows = terminalRows();
+  let bodyWidth = 120;
   let compact = false;
+  let editId: string | undefined;
+  let editInput: Input | undefined;
+  let editError: string | undefined;
 
-  const adjustNeedsContextProbability = (delta: number): void => {
-    currentConfig = {
-      ...currentConfig,
-      smartCompaction: {
-        ...currentConfig.smartCompaction,
-        needsContextProbabilityThreshold: adjustSmartCompactionProbability(
-          currentConfig.smartCompaction.needsContextProbabilityThreshold,
-          delta,
-        ),
-      },
-    };
-    onChange(currentConfig);
-    rebuild("smartCompactionNeedsContextProbability");
+  const cancelEdit = (): void => {
+    const preferredItemId = editId;
+    editId = undefined;
+    editInput = undefined;
+    editError = undefined;
+    rebuild(preferredItemId);
   };
 
-  const adjustMinAnswerConfidence = (delta: number): void => {
-    currentConfig = {
-      ...currentConfig,
-      smartCompaction: {
-        ...currentConfig.smartCompaction,
-        minAnswerConfidence: adjustSmartCompactionProbability(
-          currentConfig.smartCompaction.minAnswerConfidence,
-          delta,
-        ),
-      },
+  const beginEdit = (itemId: string): void => {
+    const field = NUMERIC_FIELDS.get(itemId);
+    if (field === undefined) return;
+    editId = itemId;
+    editError = undefined;
+    const input = new Input({
+      prompt: "  Value: ",
+      placeholder: field.format(field.read(currentConfig)),
+      placeholderStyle: (text) => theme.fg("dim", text),
+    });
+    input.onSubmit = (text) => {
+      const activeId = editId;
+      const activeField = activeId === undefined ? undefined : NUMERIC_FIELDS.get(activeId);
+      if (activeId === undefined || activeField === undefined) return;
+      if (text.trim() === "") {
+        cancelEdit();
+        return;
+      }
+      const parsed = parseNumericInput(text, activeField.integer);
+      if (parsed === undefined) {
+        editError = COPY[currentConfig.settingsLanguage].invalidNumberHint;
+        rebuild(activeId);
+        return;
+      }
+      editId = undefined;
+      editInput = undefined;
+      editError = undefined;
+      currentConfig = activeField.write(currentConfig, activeField.normalize(parsed));
+      onChange(currentConfig);
+      rebuild(activeId);
     };
-    onChange(currentConfig);
-    rebuild("smartCompactionMinAnswerConfidence");
-  };
-
-  const adjustMaxCandidatesBy = (delta: number): void => {
-    currentConfig = {
-      ...currentConfig,
-      smartCompaction: {
-        ...currentConfig.smartCompaction,
-        maxCandidates: adjustMaxCandidates(currentConfig.smartCompaction.maxCandidates, delta),
-      },
+    input.onEscape = () => {
+      cancelEdit();
     };
-    onChange(currentConfig);
-    rebuild("smartCompactionMaxCandidates");
-  };
-
-  /** Step one of the four threshold rows by `delta` and repaint it. */
-  const adjustThreshold = (itemId: string, patch: Partial<TuiConfig["smartCompaction"]>): void => {
-    currentConfig = {
-      ...currentConfig,
-      smartCompaction: { ...currentConfig.smartCompaction, ...patch },
-    };
-    onChange(currentConfig);
+    editInput = input;
     rebuild(itemId);
   };
 
-  const adjustMinContextTokens = (delta: number): void => {
-    const current = currentConfig.smartCompaction.minContextTokens;
-    adjustThreshold("smartCompactionMinContextTokens", {
-      minContextTokens: adjustContextTokens(
-        current,
-        delta,
-        MIN_CONTEXT_TOKENS_MIN,
-        MIN_CONTEXT_TOKENS_MAX,
-      ),
-    });
-  };
-
-  const adjustMinContextFraction = (delta: number): void => {
-    const current = currentConfig.smartCompaction.minContextFraction;
-    adjustThreshold("smartCompactionMinContextFraction", {
-      minContextFraction: adjustSmartCompactionProbability(current, delta),
-    });
-  };
-
-  const adjustNudgeContextTokens = (delta: number): void => {
-    const current = currentConfig.smartCompaction.nudgeContextTokens;
-    adjustThreshold("smartCompactionNudgeContextTokens", {
-      nudgeContextTokens: adjustContextTokens(
-        current,
-        delta,
-        NUDGE_CONTEXT_TOKENS_MIN,
-        NUDGE_CONTEXT_TOKENS_MAX,
-      ),
-    });
-  };
-
-  const adjustNudgeContextFraction = (delta: number): void => {
-    const current = currentConfig.smartCompaction.nudgeContextFraction;
-    adjustThreshold("smartCompactionNudgeContextFraction", {
-      nudgeContextFraction: adjustSmartCompactionProbability(current, delta),
-    });
+  const adjustNumeric = (itemId: string, direction: 1 | -1): boolean => {
+    const field = NUMERIC_FIELDS.get(itemId);
+    if (field === undefined) return false;
+    const next = field.normalize(field.read(currentConfig) + direction * field.step);
+    currentConfig = field.write(currentConfig, next);
+    onChange(currentConfig);
+    rebuild(itemId);
+    return true;
   };
 
   const applySetting = (itemId: string): void => {
     selectedItemByTab[tab] = itemId;
-    // The numeric rows have no enumerated value: Enter/Space steps them up, and
-    // the +/− keys step them either way.
-    if (itemId === "smartCompactionNeedsContextProbability") {
-      adjustNeedsContextProbability(SMART_COMPACTION_PROBABILITY_STEP);
-      return;
-    }
-    if (itemId === "smartCompactionMinAnswerConfidence") {
-      adjustMinAnswerConfidence(SMART_COMPACTION_PROBABILITY_STEP);
-      return;
-    }
-    if (itemId === "smartCompactionMaxCandidates") {
-      adjustMaxCandidatesBy(MAX_CANDIDATES_STEP);
-      return;
-    }
-    if (itemId === "smartCompactionMinContextTokens") {
-      adjustMinContextTokens(CONTEXT_TOKENS_STEP);
-      return;
-    }
-    if (itemId === "smartCompactionMinContextFraction") {
-      adjustMinContextFraction(SMART_COMPACTION_PROBABILITY_STEP);
-      return;
-    }
-    if (itemId === "smartCompactionNudgeContextTokens") {
-      adjustNudgeContextTokens(CONTEXT_TOKENS_STEP);
-      return;
-    }
-    if (itemId === "smartCompactionNudgeContextFraction") {
-      adjustNudgeContextFraction(SMART_COMPACTION_PROBABILITY_STEP);
+    if (NUMERIC_FIELDS.has(itemId)) {
+      beginEdit(itemId);
       return;
     }
     currentConfig = handleSettingChange(tab, itemId, currentConfig, classifierChoices);
@@ -537,6 +603,16 @@ export const makeSettingsUi = (
     rebuild();
   };
 
+  const listRowBudget = (tabBarRows: number, hintRows: number): number => {
+    const rows = terminalRows();
+    // Mirror the dialog overlay: 80% of the terminal, clamped to the rows left
+    // after its 1-row top and bottom margin.
+    const overlayRows = Math.max(1, Math.min(Math.floor(rows * 0.8), rows - 2));
+    // Top and bottom borders, the wrapped tab bar and hint; the editor adds one.
+    const fixedRows = 2 + tabBarRows + hintRows + (editInput === undefined ? 0 : 1);
+    return Math.max(0, Math.min(10, overlayRows - fixedRows));
+  };
+
   const rebuild = (preferredItemId = selectedItemByTab[tab]): void => {
     const copy = COPY[currentConfig.settingsLanguage];
     body.clear();
@@ -548,8 +624,9 @@ export const makeSettingsUi = (
         return active ? theme.fg("accent", label) : theme.fg("dim", label);
       })
       .join(" ");
-    body.addChild(new Text(tabBar, 0, 0));
-    body.addChild(new Text(theme.fg("dim", copy.hint), 0, 0));
+    const tabBarView = new Text(tabBar, 0, 0);
+    const tabBarRows = tabBarView.render(bodyWidth).length;
+    body.addChild(tabBarView);
 
     const items = buildItems(tab, currentConfig, classifierChoices).map(
       (item) =>
@@ -559,9 +636,18 @@ export const makeSettingsUi = (
           description: compact ? undefined : item.currentValue,
         }) as SelectItem,
     );
+    const hintText = editId === undefined ? copy.hint : (editError ?? copy.editHint);
+    const hint = new Text(theme.fg(editError === undefined ? "dim" : "warning", hintText), 0, 0);
+    const hintRows = hint.render(bodyWidth).length;
+    const budget = listRowBudget(tabBarRows, hintRows);
+    // SelectList adds a scroll-info line when some rows are out of view.
+    const maxVisible = Math.min(
+      items.length,
+      Math.max(1, budget - (items.length > budget ? 1 : 0)),
+    );
     selectList = new SelectList(
       items,
-      Math.min(items.length, 10),
+      maxVisible,
       {
         selectedPrefix: (t) => theme.fg("accent", t),
         selectedText: (t) => theme.fg("accent", t),
@@ -590,7 +676,18 @@ export const makeSettingsUi = (
     selectList.onCancel = () => {
       onClose();
     };
-    body.addChild(selectList);
+    if (budget > 0) {
+      body.addChild({
+        render: (width: number): string[] => selectList.render(width).slice(0, budget),
+        invalidate: () => {
+          selectList.invalidate();
+        },
+      });
+    }
+    if (editInput !== undefined && editId !== undefined) {
+      body.addChild(editInput);
+    }
+    body.addChild(hint);
 
     bordered = makeBorderedBox(body, theme, {
       label: theme.style(copy.title, { fg: "accent", bold: true }),
@@ -618,6 +715,16 @@ export const makeSettingsUi = (
   };
 
   const handleInput = (data: string): void => {
+    if (editId !== undefined && editInput !== undefined) {
+      if (matchesKey(data, Key.escape)) {
+        cancelEdit();
+        invalidate();
+        return;
+      }
+      editInput.handleInput(data);
+      invalidate();
+      return;
+    }
     const intent = router.decodeNavigation(data);
     if (intent?.kind === "move") {
       if (intent.dir === "down") moveSelection(1);
@@ -646,22 +753,8 @@ export const makeSettingsUi = (
       if (selected !== null) applySetting(selected.value);
     } else if (data === "+" || data === "=" || data === "-" || data === "_") {
       const selected = selectList.getSelectedItem()?.value;
-      const sign = data === "+" || data === "=" ? 1 : -1;
-      if (selected === "smartCompactionNeedsContextProbability") {
-        adjustNeedsContextProbability(sign * SMART_COMPACTION_PROBABILITY_STEP);
-      } else if (selected === "smartCompactionMinAnswerConfidence") {
-        adjustMinAnswerConfidence(sign * SMART_COMPACTION_PROBABILITY_STEP);
-      } else if (selected === "smartCompactionMaxCandidates") {
-        adjustMaxCandidatesBy(sign * MAX_CANDIDATES_STEP);
-      } else if (selected === "smartCompactionMinContextTokens") {
-        adjustMinContextTokens(sign * CONTEXT_TOKENS_STEP);
-      } else if (selected === "smartCompactionMinContextFraction") {
-        adjustMinContextFraction(sign * SMART_COMPACTION_PROBABILITY_STEP);
-      } else if (selected === "smartCompactionNudgeContextTokens") {
-        adjustNudgeContextTokens(sign * CONTEXT_TOKENS_STEP);
-      } else if (selected === "smartCompactionNudgeContextFraction") {
-        adjustNudgeContextFraction(sign * SMART_COMPACTION_PROBABILITY_STEP);
-      } else {
+      const direction: 1 | -1 = data === "+" || data === "=" ? 1 : -1;
+      if (selected === undefined || !adjustNumeric(selected, direction)) {
         selectList.handleInput?.(data);
       }
     } else {
@@ -673,11 +766,15 @@ export const makeSettingsUi = (
   const render = (width: number): readonly string[] => {
     // The body renders at contentWidth = width - 4 (2 rails + 2×paddingX),
     // mirroring makeBorderedBox's default paddingX of 1.
-    const widthCompact = Math.max(1, width - 4) <= 60;
-    if (widthCompact !== compact) {
-      compact = widthCompact;
-      rebuild();
-    }
+    const nextBodyWidth = Math.max(1, width - 4);
+    const widthCompact = nextBodyWidth <= 60;
+    const rows = terminalRows();
+    const rowsChanged = rows !== cachedRows;
+    const widthChanged = nextBodyWidth !== bodyWidth || widthCompact !== compact;
+    if (rowsChanged) cachedRows = rows;
+    bodyWidth = nextBodyWidth;
+    compact = widthCompact;
+    if (rowsChanged || widthChanged) rebuild();
     if (cachedLines !== undefined && cachedWidth === width) return cachedLines;
     cachedWidth = width;
     cachedLines = bordered.render(width);
@@ -719,6 +816,7 @@ export function registerSettingsCommand(
             (config) => hooks.onConfigChanged(config),
             () => done(undefined),
             router,
+            () => tui.terminal.rows,
           );
           return {
             render: (w: number) => ui.render(w),

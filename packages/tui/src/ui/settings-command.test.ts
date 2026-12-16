@@ -60,6 +60,7 @@ const makeUi = (
   overrides: Partial<TuiConfig> = {},
   choices: readonly ClassifierChoice[] = defaultChoices,
   hasTracker = true,
+  terminalRows: () => number = () => Number.POSITIVE_INFINITY,
 ): UiSpy => {
   const spy: UiSpy = { ui: undefined!, changes: [], closes: 0 };
   spy.ui = makeSettingsUi(
@@ -74,6 +75,7 @@ const makeUi = (
       spy.closes += 1;
     },
     settingsRouter,
+    terminalRows,
   );
   return spy;
 };
@@ -316,6 +318,99 @@ it("Space still toggles the selected setting", () => {
   assert.strictEqual(closes, 0);
 });
 
+it("renders the keybinding hint below the list at the bottom of the modal", () => {
+  const { ui } = makeUi();
+  const lines = rendered(ui);
+  const hintIndex =
+    Option.getOrUndefined(
+      Arr.findFirstIndex(lines, (line) => Str.includes(line, "Enter/Space: change")),
+    ) ?? -1;
+  assert.ok(hintIndex > 0);
+  assert.strictEqual(hintIndex, lines.length - 2);
+  assert.strictEqual(Str.includes(lines[hintIndex - 1]!, "Language"), true);
+
+  goToTab(ui, 3);
+  const footerLines = rendered(ui);
+  assert.strictEqual(Str.includes(footerLines[footerLines.length - 2]!, "Esc/q: close"), true);
+});
+
+it("caps the list to the terminal and keeps the hint visible while scrolling", () => {
+  let rows = 24;
+  const { ui } = makeUi({}, defaultChoices, true, () => rows);
+  goToCompaction(ui);
+  assert.strictEqual(rendered(ui).length, 13);
+
+  rows = 12;
+  const available = Math.min(Math.floor(rows * 0.8), rows - 2);
+  const lines = rendered(ui);
+  assert.strictEqual(lines.length, available);
+  assert.strictEqual(Str.includes(lines[lines.length - 2]!, "Esc/q: close"), true);
+
+  for (let step = 0; step < 8; step += 1) ui.handleInput("j");
+  const scrolled = rendered(ui);
+  assert.strictEqual(scrolled.length, available);
+  assert.strictEqual(Str.includes(scrolled[scrolled.length - 2]!, "Esc/q: close"), true);
+  assert.strictEqual(selectedShows(ui, "Max items judged"), true);
+
+  rows = 24;
+  assert.strictEqual(rendered(ui).length, 13);
+});
+
+it("keeps the edit hint visible when editing on a short terminal", () => {
+  const { ui } = makeUi({}, defaultChoices, true, () => 12);
+  goToCompaction(ui);
+  ui.handleInput("j");
+  ui.handleInput("j");
+  ui.handleInput("\r");
+
+  const lines = rendered(ui);
+  assert.strictEqual(lines.length, 9);
+  assert.strictEqual(Str.includes(lines[lines.length - 2]!, "Type a value"), true);
+});
+
+it("reserves space for the hint when it wraps at real overlay widths", () => {
+  for (const width of [48, 72]) {
+    const { ui } = makeUi({}, defaultChoices, true, () => 12);
+    goToCompaction(ui);
+    const available = Math.min(Math.floor(12 * 0.8), 12 - 2);
+    const lines = ui.render(width);
+    assert.strictEqual(lines.length, available, `width ${width}`);
+    assert.strictEqual(
+      Str.includes(lines[lines.length - 2]!, "Esc/q: close"),
+      true,
+      `width ${width}`,
+    );
+  }
+});
+
+it("keeps the hint visible on 6- and 7-row terminals", () => {
+  for (const rows of [6, 7]) {
+    const { ui } = makeUi({}, defaultChoices, true, () => rows);
+    goToCompaction(ui);
+    const available = Math.min(Math.floor(rows * 0.8), rows - 2);
+    const lines = rendered(ui);
+    assert.strictEqual(lines.length, available, `rows ${rows}`);
+    assert.strictEqual(
+      Str.includes(lines[lines.length - 2]!, "Esc/q: close"),
+      true,
+      `rows ${rows}`,
+    );
+  }
+});
+
+it("keeps the edit hint visible on a 7-row terminal", () => {
+  const { ui } = makeUi({}, defaultChoices, true, () => 7);
+  goToCompaction(ui);
+  ui.handleInput("j");
+  ui.handleInput("j");
+  ui.handleInput("\r");
+
+  const available = Math.min(Math.floor(7 * 0.8), 7 - 2);
+  const lines = rendered(ui);
+  assert.strictEqual(lines.length, available);
+  assert.strictEqual(Str.includes(lines[lines.length - 2]!, "Type a value"), true);
+});
+
 it("unrelated letters are ignored", () => {
   const { ui, changes, closes } = makeUi();
   ui.handleInput("x");
@@ -471,15 +566,52 @@ it("the needs-context probability row shows the current value with two decimals"
   );
 });
 
-it("Enter on the needs-context probability row steps the value up by 0.05", () => {
+it("Enter on the needs-context probability row opens an editor and saves the typed value", () => {
   const { ui, changes } = makeUi();
   selectCompactionRow(ui, "probability");
   assert.strictEqual(selectedShows(ui, "Needs-context probability"), true);
 
   ui.handleInput("\r");
+  assert.strictEqual(changes.length, 0);
+  assert.strictEqual(
+    Arr.some(rendered(ui), (line) => Str.includes(line, "Type a value")),
+    true,
+  );
+  for (const char of "0.60") ui.handleInput(char);
+  ui.handleInput("\r");
 
   assert.strictEqual(changes.length, 1);
-  assert.strictEqual(changes[0]!.smartCompaction.needsContextProbabilityThreshold, 0.55);
+  assert.strictEqual(changes[0]!.smartCompaction.needsContextProbabilityThreshold, 0.6);
+});
+
+it("an invalid numeric entry stays in the editor and Escape cancels only the editor", () => {
+  const { ui, changes, closes } = makeUi();
+  selectCompactionRow(ui, "probability");
+  ui.handleInput("\r");
+  ui.handleInput("abc");
+  ui.handleInput("\r");
+
+  assert.strictEqual(changes.length, 0);
+  assert.strictEqual(
+    Arr.some(rendered(ui), (line) => Str.includes(line, "Not a number")),
+    true,
+  );
+
+  ui.handleInput("\x1b");
+  assert.strictEqual(closes, 0);
+  assert.strictEqual(changes.length, 0);
+  ui.handleInput("j");
+  assert.strictEqual(selectedShows(ui, "Minimum answer confidence"), true);
+});
+
+it("typed numeric entries clamp to the row bounds", () => {
+  const { ui, changes } = makeUi();
+  selectCompactionRow(ui, "probability");
+  ui.handleInput("\r");
+  ui.handleInput("2");
+  ui.handleInput("\r");
+
+  assert.strictEqual(changes.at(-1)?.smartCompaction.needsContextProbabilityThreshold, 0.95);
 });
 
 it("the +/- keys adjust the needs-context probability row and clamp inside the open interval", () => {
@@ -508,15 +640,17 @@ it("the minimum answer confidence row shows the current value with two decimals"
   );
 });
 
-it("Enter on the minimum answer confidence row steps the value up by 0.05", () => {
+it("Space on the minimum answer confidence row opens the editor and saves the typed value", () => {
   const { ui, changes } = makeUi();
   selectCompactionRow(ui, "answerConfidence");
   assert.strictEqual(selectedShows(ui, "Minimum answer confidence"), true);
 
+  ui.handleInput(" ");
+  ui.handleInput("0.85");
   ui.handleInput("\r");
 
   assert.strictEqual(changes.length, 1);
-  assert.strictEqual(changes[0]!.smartCompaction.minAnswerConfidence, 0.55);
+  assert.strictEqual(changes[0]!.smartCompaction.minAnswerConfidence, 0.85);
 });
 
 it("the +/- keys adjust the minimum answer confidence row and clamp inside the open interval", () => {
@@ -545,14 +679,16 @@ it("the max items judged row shows the integer value", () => {
   );
 });
 
-it("Enter on the max items judged row steps the value up by one", () => {
+it("Enter on the max items judged row accepts a typed integer", () => {
   const { ui, changes } = makeUi();
   selectCompactionRow(ui, "cap");
 
   ui.handleInput("\r");
+  ui.handleInput("5");
+  ui.handleInput("\r");
 
   assert.strictEqual(changes.length, 1);
-  assert.strictEqual(changes[0]!.smartCompaction.maxCandidates, 9);
+  assert.strictEqual(changes[0]!.smartCompaction.maxCandidates, 5);
 });
 
 it("the +/- keys adjust the max items judged row and clamp to the bounds", () => {
@@ -587,15 +723,17 @@ it("the four threshold rows show their configured values", () => {
   assert.strictEqual(shows("Context warning (window fraction)", "0.75"), true);
 });
 
-it("Enter on a token threshold row steps the value up by 10,000", () => {
+it("Enter on a token threshold row accepts a typed value", () => {
   const { ui, changes } = makeUi();
   selectCompactionRow(ui, "minContextTokens");
   assert.strictEqual(selectedShows(ui, "Compaction minimum (tokens)"), true);
 
   ui.handleInput("\r");
+  for (const char of "120000") ui.handleInput(char);
+  ui.handleInput("\r");
 
   assert.strictEqual(changes.length, 1);
-  assert.strictEqual(changes[0]!.smartCompaction.minContextTokens, 110_000);
+  assert.strictEqual(changes[0]!.smartCompaction.minContextTokens, 120_000);
 });
 
 it("the +/- keys adjust a token threshold row and clamp to the bounds", () => {
@@ -610,11 +748,13 @@ it("the +/- keys adjust a token threshold row and clamp to the bounds", () => {
   assert.strictEqual(changes.at(-1)?.smartCompaction.minContextTokens, 990_000);
 });
 
-it("Enter on a window fraction row steps the value up by 0.05", () => {
+it("Enter on a window fraction row accepts a typed value", () => {
   const { ui, changes } = makeUi();
   selectCompactionRow(ui, "nudgeContextFraction");
   assert.strictEqual(selectedShows(ui, "Context warning (window fraction)"), true);
 
+  ui.handleInput("\r");
+  ui.handleInput("0.75");
   ui.handleInput("\r");
 
   assert.strictEqual(changes.length, 1);
@@ -629,14 +769,16 @@ it.effect(
       const directory = yield* fs.makeTempDirectory({ prefix: "tui-thresholds-" });
       const path = join(directory, "tui.json");
 
-      // Step each of the four threshold rows once through the real dialog, then
-      // take the config the dialog hands to its `onChange`. The rows are
-      // consecutive, so one pass down the list reaches all four.
+      // Enter a typed value on each of the four threshold rows through the real
+      // dialog, then take the config the dialog hands to its `onChange`. The
+      // rows are consecutive, so one pass down the list reaches all four.
       const { ui, changes } = makeUi();
       goToCompaction(ui);
       for (let step = 0; step < ROW_OFFSET.minContextTokens; step += 1) ui.handleInput("j");
-      for (let row = 0; row < 4; row += 1) {
+      for (const [row, value] of ["110000", "0.25", "460000", "0.75"].entries()) {
         if (row > 0) ui.handleInput("j");
+        ui.handleInput("\r");
+        for (const char of value) ui.handleInput(char);
         ui.handleInput("\r");
       }
       const written = changes.at(-1);
