@@ -1,6 +1,6 @@
 {
   "name": "@ftrdotdev/pi-delegates",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Durable agent delegation for Pi",
   "keywords": [
     "durable",

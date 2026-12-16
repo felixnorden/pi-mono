@@ -32,7 +32,7 @@
     "fmt:check": "oxfmt --check ."
   },
   "devDependencies": {
-    "@changesets/cli": "^3.0.3",
+    "@changesets/cli": "^3.2.0",
     "@effect/tsgo": "catalog:effect",
     "@effect/vitest": "catalog:effect",
     "@ftrdotdev/effect-conventions": "catalog:tooling",
