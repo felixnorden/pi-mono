@@ -71,21 +71,83 @@ that work is not deferred.
 
 ## Durability and hosts
 
+- **A project-local store.** `storePathFor` puts the SQLite file under the Pi
+  sessions directory (`<sessionDir>/delegates-control.sqlite` plus one
+  `runs/<runId>.sqlite` per run), a hashed slug away from the checkout it
+  describes, while the sibling package keeps `.pi/subagents/` inside the
+  project. Moving the layout to `<cwd>/.pi/delegates/<sessionId>/` needs the
+  `.pi/mcp.json` trust gate, a fallback open of the old path for a session that
+  is mid-upgrade, a documented `.gitignore` line, and the failure log and MCP
+  result files moved with it. The coordinator index and every delegate store
+  move together. `docs/issues/project-local-store.md` records the details.
 - **Store migration between package versions.** Durable task and document
   migrations are supported today. A store migration between
   `@ftrdotdev/pi-delegates` versions is not, and the move to a control plane plus
   one store per run is a deliberate hard cutover: a session's earlier store is
-  named once and left byte-for-byte where it is.
-- **A second writer.** The single-writer question is closed from the outside: the
-  supervisor is the control plane's only writer, each child is its own store's
-  only writer, and a lock file carries that fact across a restart. What remains
-  is two supervisors over one session, which needs a lease over the control plane
-  and a decision about which process owns the socket; nothing needs it yet.
+  named once and left byte-for-byte where it is. Per-delegate hosting adds a
+  coordinator index and one store per delegate, so a migration must version
+  both and decide how legacy runs enter the new layout.
+- **A second writer.** The single-writer question is closed from the outside:
+  the supervisor is the control plane's only writer, each child is its own
+  store's only writer, and a lock file carries that fact across a restart. What
+  remains is two supervisors over one session, which needs a lease over the
+  control plane and a decision about which process owns the socket; nothing
+  needs it yet. A delegate host would read its store directly while the main
+  process reads it through RPC or a read-only view, never read-write; a store
+  lease would still be required so a respawn cannot race a live host.
+- **Per-delegate retention.** The current layout prunes closed run stores once
+  their window closes. A per-delegate host multiplies stores, so its retention
+  command must discover the coordinator index and every delegate store, prune
+  terminal stores, and keep parked or resumable ones.
 - **Progress without an open Pi process.** Closing Pi pauses delegated work.
-  A daemon needs the cooperation of the session file, which Pi owns.
+  A daemon needs the cooperation of the session file, which Pi owns. A
+  per-delegate host can outlive Pi only after a supervisor, leases and the
+  session-file ownership are settled; the first host slice stops its workers on
+  shutdown, and a daemon that starts runs on its own remains the scheduled-launch
+  item below.
 - **Scheduled launches (cron and one-shot).** Nothing starts a run without a
   tool call. A timer surface needs a process that runs while Pi is closed, so
-  it depends on the daemon item above.
+  it depends on the progress item above.
+
+## Per-delegate hosts
+
+- **One host and one store per delegate.** A delegate runs in its own worker
+  thread or child process with its own `Harness`, `ManagedRuntime` and SQLite
+  file. This is feasible with the current APIs: `Harness` and its SQLite
+  storage do not need Pi's extension context, and `ModelRuntime.create` can
+  rebuild the model list and auth from the agent directory. The new work is the
+  RPC boundary, the coordinator index, store leases and the group claim. The
+  main Pi process keeps a coordinator index that maps a run id to its
+  store, host state and last read view; it never writes a delegate store. The
+  host creates its model runtime from the agent directory with
+  `ModelRuntime.create({ authPath, modelsPath })`, so built-in providers,
+  `models.json` and stored auth work without a Pi extension context. Providers
+  registered dynamically by other Pi extensions and virtual models are not
+  visible until a model-registration RPC exists.
+  - **Lifecycle.** Spawn at launch, one host per delegate. Exit at terminal or
+    when the task parks on a gate, request or sleep; the coordinator respawns on
+    resume, an answer, a gate decision or a settle retry. A per-store lease keeps
+    two hosts from opening the same file.
+  - **Isolation.** Choose worker thread or child process after a prototype.
+    Worker threads are the cheaper isolation and share the process; child
+    processes add crash and memory isolation. Effect has no process or thread
+    pool: keep Effect fibers inside one `ManagedRuntime` per host and use
+    `worker_threads` or `effect/process` only at the boundary.
+  - **IPC.** Launch, control, status, gate decisions, request answers, usage
+    records, settle events and logs cross the boundary. `pi.appendUsage`,
+    `pi.sendMessage` and `ctx.ui` stay in the main process; the host sends the
+    record or event and main performs the host action.
+  - **Store layout.** One file per delegate, for example
+    `<sessionDir>/delegates-<sessionId>/<hashed-run-id>.sqlite`; the exact name
+    is settled in the design. The coordinator index is a separate store. The
+    current single store becomes a legacy read-only view for sessions with old
+    runs until an import or migration exists.
+  - **Open constraint: groups.** A fanout, review or workflow claim currently
+    writes the parent document and child task in one commit. Across separate
+    stores that transaction cannot stay atomic. Decide between a
+    coordinator-owned group store, an idempotent two-phase claim, or a lease
+    that gives the coordinator the only write of the group document before it
+    spawns children.
 
 ## Work items and authorization
 
@@ -109,21 +171,25 @@ that work is not deferred.
   adds a failure mode without an audience.
 - **A bounded status read.** A session status returns the newest 50 runs and
   prints how many it left out. A paging cursor, a wider bound and concurrent
-  reads wait until sessions routinely exceed 50 runs.
-- **Progress inside the parent conversation.** A delegate reports a final
-  answer, or a settle notice that starts a turn. Streaming partial text into the
-  parent turn needs an event path from a child conversation to the host, which
-  the durable task model does not carry today.
+  reads wait until sessions routinely exceed 50 runs. Per-delegate stores make
+  this a merge across the coordinator index and each delegate store.
+- **Progress inside the parent conversation.** A per-delegate host has an IPC
+  event path; streaming partial child text into the parent turn is now a
+  transport and render surface rather than a missing durable task event. It
+  waits for a measured need.
 - **A setup check.** `/delegates` lists runs and nothing else. No command
-  reports the resolved registry, the config diagnostics, the store path and the
-  version verdict together, though the runtime records each part.
+  reports the resolved registry, the config diagnostics, the coordinator and
+  delegate store paths and the version verdict together, though the runtime
+  records each part.
 - **The CLI.** `pi delegates runs|lanes|gates|reviews|spend|diagnostics` would
-  open a store read-only, aggregate sessions and reject writes.
-- **Cross-session aggregation.** Every view reads one session's store. A merge
-  across stores must decide its order, its bound, and where it finds the stores;
-  run ids already carry the session id, so they do not collide.
-- **The panel.** A read-only local page over the same view model, refreshed on
-  an interval.
+  open the coordinator index, then each delegate store read-only, aggregate
+  and reject writes.
+- **Cross-store aggregation.** Every view currently reads one store.
+  Per-delegate stores require the coordinator index to merge run, task and
+  child rows across files; the store id becomes part of the view key.
+  Cross-session aggregation still needs an order and a bound.
+- **The panel.** A read-only local page over the coordinator view model,
+  refreshed on an interval.
 - **A live inspector.** Transcript paging and per-turn evidence are not in the
   first release.
 
@@ -146,22 +212,25 @@ that work is not deferred.
 
 ## Isolation and execution
 
-- **One session runtime with logger, tracer, metrics and clock layers.** No
-  domain code consumes Effect services, so a session `ManagedRuntime` would
-  add a layer without a consumer. Cancellation needs a signal, not a runtime.
+- **One runtime per host.** The session graph already uses a `ManagedRuntime`
+  and services. A delegate host reuses that composition root; Effect fibers stay
+  inside it, and the IPC boundary carries signals rather than an Effect runtime.
+  Do not add a second layer style for the host.
 - **A live task-graph watch.** The wait attaches to the gate index and the
   request index and resolves on a commit; a 5 s backstop re-checks after a
   missed push. A stream lifecycle replaces it only when a measured need
   appears.
-- **`Effect.Semaphore` admission.** The durable task count is the correct
-  source across restarts; a semaphore is process-local. Do not add it.
+- **A coordinator admission ledger.** Per-delegate stores break the one durable
+  task count the current admission check reads. A semaphore is host-local. The
+  coordinator needs a durable lane/session ledger or a lease per live host,
+  shared across stores.
 - **A cumulative spawn budget.** The admission caps bound live runs per lane
   and per session, not the total. A resumed run creates a new task each time,
   so one run can spawn without a counter. A per-run-tree cap needs a durable
-  count beside the launch index.
-- **Per-part health entries.** One `RuntimeState` covers the whole runtime. The
-  log carries config diagnostics; a per-part health surface needs its own
-  reader.
+  count in the coordinator store beside the worker index.
+- **Per-part health entries.** One `RuntimeState` covers one host. The
+  coordinator must aggregate host state and the log carries config diagnostics;
+  a per-part health surface needs its own reader.
 - **Worktrees per child.** Every child in a run shares one working directory.
   The package records no lane merge evidence.
 - **Multi-repo runs.** A run uses one repository. Runs across several

@@ -1,5 +1,15 @@
 # @ftrdotdev/pi-tracker
 
+## 0.13.0
+
+### Patch Changes
+
+- 16d6f26: Show smart compaction before it starts. The tracker posts one
+  `tracker: smart compaction` info notice immediately before calling Pi's
+  compaction; keep and nudge decisions do not add it.
+- Updated dependencies [147faf1]
+  - @ftrdotdev/pi-tui@0.13.0
+
 ## 0.12.0
 
 ### Minor Changes

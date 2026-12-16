@@ -1,5 +1,12 @@
 # @ftrdotdev/pi-inquiry
 
+## 0.13.0
+
+### Patch Changes
+
+- Updated dependencies [147faf1]
+  - @ftrdotdev/pi-tui@0.13.0
+
 ## 0.12.0
 
 ### Patch Changes
