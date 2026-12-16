@@ -506,6 +506,9 @@ export default function (pi: ExtensionAPI, options: TrackerExtensionOptions = {}
           { triggerTurn: true },
         );
       };
+      // One notice only when compaction is about to start; keep and nudge
+      // decisions already name their own notice.
+      ctx.ui.notify("tracker: smart compaction", "info");
       compactionAborted = false;
       ctx.compact({
         onComplete: () => once(),

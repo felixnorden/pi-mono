@@ -65,6 +65,8 @@ interface Harness {
   readonly appendTypes: string[];
   /** Every `ctx.compact` call's options, in order. */
   readonly compacts: CompactOptions[];
+  /** How many notifications existed when each `ctx.compact` call began. */
+  readonly compactNoticeCounts: number[];
   /** Every `ctx.ui.notify` call. */
   readonly notifications: Array<{ readonly message: string; readonly severity?: string }>;
   /** Every `pi.sendMessage` call. */
@@ -189,6 +191,7 @@ const makeHarness = async (options: HarnessOptions = {}): Promise<Harness> => {
   const appends: unknown[] = [];
   const appendTypes: string[] = [];
   const compacts: CompactOptions[] = [];
+  const compactNoticeCounts: number[] = [];
   const notifications: Array<{ message: string; severity?: string }> = [];
   const sends: Array<{ message: any; options?: any }> = [];
   const userSends: unknown[] = [];
@@ -239,6 +242,7 @@ const makeHarness = async (options: HarnessOptions = {}): Promise<Harness> => {
     modelRegistry: registry,
     signal: undefined,
     compact: (opts?: CompactOptions) => {
+      compactNoticeCounts.push(notifications.length);
       compacts.push(opts ?? {});
     },
     getContextUsage: () => usage,
@@ -328,6 +332,7 @@ const makeHarness = async (options: HarnessOptions = {}): Promise<Harness> => {
     appends,
     appendTypes,
     compacts,
+    compactNoticeCounts,
     notifications,
     sends,
     userSends,
@@ -991,6 +996,10 @@ describe("tracker smart-compaction bridge", () => {
     await harness.settle({ outcome: "completed" });
 
     expect(harness.compacts).toHaveLength(1);
+    expect(harness.notifications).toEqual([
+      { message: "tracker: smart compaction", severity: "info" },
+    ]);
+    expect(harness.compactNoticeCounts).toEqual([1]);
     expect(harness.compacts[0]?.customInstructions).toBeUndefined();
     expect(typeof harness.compacts[0]?.onComplete).toBe("function");
     expect(typeof harness.compacts[0]?.onError).toBe("function");
@@ -1616,8 +1625,12 @@ describe("tracker smart-compaction bridge", () => {
     await harness.compactFailed(false);
     harness.compacts[0]?.onError?.(new Error("boom"));
 
-    expect(harness.notifications).toHaveLength(1);
-    expect(harness.notifications[0]?.severity).toBe("warning");
+    expect(harness.notifications).toHaveLength(2);
+    expect(harness.notifications[0]).toEqual({
+      message: "tracker: smart compaction",
+      severity: "info",
+    });
+    expect(harness.notifications[1]?.severity).toBe("warning");
     expect(harness.sends).toHaveLength(1);
   });
 
@@ -1630,8 +1643,8 @@ describe("tracker smart-compaction bridge", () => {
     harness.compacts[0]?.onError?.(new Error("cancelled"));
 
     expect(harness.sends).toHaveLength(0);
-    expect(harness.notifications).toHaveLength(1);
-    expect(harness.notifications[0]?.severity).toBe("warning");
+    expect(harness.notifications).toHaveLength(2);
+    expect(harness.notifications[1]?.severity).toBe("warning");
   });
 
   it("the resume turn is delivered once even if the completion callback fires twice", async () => {

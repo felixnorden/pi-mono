@@ -270,7 +270,9 @@ classifier, which judges up to `maxCandidates` entries, dependents first. Each
 candidate gets one two-label choice question: `needs-context` or `stands-alone`.
 The answer carries a probability and a `confidence`. When no ready item needs
 the detail, pi-tracker starts Pi's compaction when the item's work closes and
-then resumes the session with a pointer to the next ready item.
+then resumes the session with a pointer to the next ready item. Immediately
+before it starts that compaction, it posts one `tracker: smart compaction` info
+notice.
 
 The feature reads nine keys from `tui.json`, under `smartCompaction`:
 
