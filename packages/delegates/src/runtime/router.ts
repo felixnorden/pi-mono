@@ -370,6 +370,18 @@ export const RunRouterLayer = (
         const spawned = yield* children.ensure(identity, policy.env).pipe(Effect.result);
         if (Result.isFailure(spawned)) {
           log.write("error", "run.spawn_failed", { runId });
+          const failedAt = now();
+          // The row is terminal even though no child ran: a claim left in the plane
+          // would read as `queued` forever with no process to answer it.
+          yield* plane
+            .upsertRun({
+              ...row,
+              status: "failed",
+              diagnostic: "spawn_failed",
+              updatedAt: failedAt,
+              terminalAt: failedAt,
+            })
+            .pipe(Effect.orDie);
           return Result.fail(refusal("spawn", `The child for run ${runId} did not start.`));
         }
         return Result.succeed({ runId, storePath, lockPath, generation });

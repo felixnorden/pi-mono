@@ -52,6 +52,15 @@ const frame = (apiKey: string): BootstrapFrame => ({
     apiKey: Redacted.make(apiKey),
   },
   policy: EMPTY_POLICY,
+  skills: [
+    {
+      name: "alpha",
+      description: "The alpha skill",
+      filePath: "/skills/alpha/SKILL.md",
+      baseDir: "/skills/alpha",
+      disableModelInvocation: false,
+    },
+  ],
   resumeFrom: 3,
   lastAppliedControl: 5,
 });

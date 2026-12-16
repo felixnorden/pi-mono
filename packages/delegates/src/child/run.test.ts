@@ -103,6 +103,7 @@ const frame = (definitionModel?: {
   },
   provider: { provider: "demo", model: "demo-1", apiKey: Redacted.make("test-key") },
   policy: EMPTY_POLICY,
+  skills: [],
   resumeFrom: 0,
   lastAppliedControl: 0,
 });

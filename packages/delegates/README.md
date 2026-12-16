@@ -26,6 +26,18 @@ pi install npm:@ftrdotdev/pi-delegates
   start and prints both versions.
 - Node `22.19.0` or newer. The store uses `node:sqlite`.
 
+## Skills metadata
+
+A definition declares skills by name. The host supplies the matching skill
+metadata—`name`, `description`, `filePath`, `baseDir` and
+`disableModelInvocation`—plus scan diagnostics. The installed extension does this
+at session start by scanning Pi's configured skill paths with Pi's own
+`loadSkills`; an embedder that opens the supervisor graph itself must pass the
+same metadata in `SupervisorConfig.skills`; an empty scan resolves no skill. The child
+receives only the metadata for the skills its run declares, because it runs
+outside Pi's extension loader and cannot import the host package. Skill bodies
+stay on disk and are read by the child's `read` tool.
+
 ## Inspector shortcut
 
 `ctrl+space` opens the inspector overlay while the inspector is active. Change

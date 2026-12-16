@@ -10,6 +10,7 @@ import { Spawner, type SpawnInvocation } from "../src/runtime/spawner.ts";
 import { retryEffect } from "../src/runtime/retry.ts";
 import { sweep } from "../src/transport/endpoint.ts";
 import { openSupervisorRuntime } from "../src/layers.ts";
+import { EMPTY_SKILL_SCAN } from "../src/domain/skills.ts";
 import { getBuiltinModels, getBuiltinProviders } from "@earendil-works/pi-ai/providers/all";
 import type { LaunchPlan } from "../src/transport/contract.ts";
 
@@ -39,6 +40,7 @@ const plan = (runId: string): LaunchPlan => ({
 const sessionDir = mkdtempSync(join(tmpdir(), "pi-delegates-probe-"));
 const handle = await openSupervisorRuntime({
   identity: { sessionId: "probe", sessionDir, cwd: process.cwd(), agentDir: process.cwd() },
+  skills: EMPTY_SKILL_SCAN,
 });
 const runId = "probe-run";
 const token = "probe-token";

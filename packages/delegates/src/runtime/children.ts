@@ -7,10 +7,12 @@ import {
   Exit,
   Layer,
   Option,
+  PubSub,
   Ref,
   Result,
   Schema,
   Scope,
+  Stream,
   String as Str,
 } from "effect";
 import * as FileSystem from "effect/FileSystem";
@@ -18,6 +20,7 @@ import * as Path from "effect/Path";
 import type { ChildProcessSpawner } from "effect/process";
 import type { SpawnIdentity } from "../transport/contract.ts";
 import { ControlPlane } from "../control/plane.ts";
+import type { RunRow } from "../control/schema.ts";
 import type { PolicyEnvMode } from "../domain/policy.ts";
 import { isUnresponsive } from "../domain/orchestration/liveness.ts";
 import { LOCK_SUFFIX, lockRecordOf, type LockRecord } from "../child/lock.ts";
@@ -37,7 +40,7 @@ import { Spawner, type SpawnedChild } from "./spawner.ts";
  * live pid the table does not hold. Nothing is adopted.
  */
 
-/** The spawn failed; the claim row stays and the reconcile pass names it later. */
+/** The spawn failed; the router marks the claim row failed with diagnostic spawn_failed. */
 export class ChildSpawnFailed extends Schema.TaggedError<
   ChildSpawnFailed,
   { readonly runId: string; readonly cause: Schema.Defect }
@@ -85,6 +88,9 @@ export type IdleEvaluation = "reaped" | "kept";
 
 /** The failure a claim that never said a word is named with. */
 export const HANDSHAKE_TIMEOUT = "handshake_timeout";
+
+/** The failure a claim is named with when its child exits before it handshook. */
+export const CHILD_EXITED = "child_exited";
 
 /** How long a reaped child's exit is waited for after the `SIGKILL` escalation. */
 const REAP_EXIT_MS = 2_000;
@@ -182,6 +188,8 @@ export class Children extends Context.Service<
     readonly reconcile: (runId: string, envMode?: PolicyEnvMode) => Effect.Effect<ClaimReconcile>;
     /** Reap a running child past three missed beats; a parked row is never a candidate. */
     readonly evaluateIdle: (runId: string) => Effect.Effect<IdleEvaluation>;
+    /** Every claim this supervisor failed because its child exited before handshake. */
+    readonly exitedBeforeBoot: Stream.Stream<RunRow>;
   }
 >()("@ftrdotdev/pi-delegates/runtime/children") {}
 
@@ -190,6 +198,8 @@ export const ChildrenTestLayer = (
   recorder: ChildrenRecorder = childrenRecorder(),
   /** Overrides the idle guard's answer, so a watcher test can record its calls. */
   evaluateIdle: (runId: string) => IdleEvaluation = () => "kept",
+  /** The pre-boot failure facts a test injects for the session server's reactions. */
+  exitedBeforeBoot: Stream.Stream<RunRow> = Stream.empty,
 ): Layer.Layer<Children> =>
   Layer.effect(
     Children,
@@ -252,6 +262,7 @@ export const ChildrenTestLayer = (
         evaluateIdle: Effect.fn("Children.evaluateIdleTest")((runId: string) =>
           Effect.sync(() => evaluateIdle(runId)),
         ),
+        exitedBeforeBoot,
       });
     }),
   );
@@ -288,6 +299,7 @@ export const ChildrenLayer = (
       const inflight = yield* Ref.make(
         new Map<string, Deferred.Deferred<SpawnedChild, ChildSpawnFailed>>(),
       );
+      const bootFailures = yield* PubSub.unbounded<RunRow>();
 
       /** The text a lock file holds, or nothing when the file is gone. */
       const lockText = (lockPath: string): Effect.Effect<string | undefined> =>
@@ -310,6 +322,35 @@ export const ChildrenLayer = (
           if (record === undefined) return false;
           return yield* reclaimLock(lockPath, record);
         });
+
+      /**
+       * A child that exits before it folds any state cannot handshake. The claim
+       * is failed at once so the view is not left waiting as `queued`; a child
+       * that did publish is left to the running row and its own resume path.
+       */
+      const failUnbooted = (identity: SpawnIdentity, exitCode: number): Effect.Effect<void> =>
+        Effect.gen(function* () {
+          const row = yield* plane.run(identity.runId);
+          if (Option.isNone(row)) return;
+          if (row.value.status !== "claimed" || row.value.feedCursor > 0) return;
+          if (row.value.generation !== undefined && row.value.generation !== identity.token) {
+            return;
+          }
+          const at = now();
+          const failed: RunRow = {
+            ...row.value,
+            status: "failed",
+            diagnostic: CHILD_EXITED,
+            updatedAt: at,
+            terminalAt: at,
+          };
+          yield* plane.upsertRun(failed);
+          log.write("warn", "child.exited_before_boot", {
+            runId: identity.runId,
+            exitCode,
+          });
+          yield* PubSub.publish(bootFailures, failed);
+        }).pipe(Effect.orDie);
 
       /** `SIGTERM`, one grace, then `SIGKILL`: the wait is the host's, not the test clock's. */
       const terminate = (pid: number): Effect.Effect<void> =>
@@ -394,6 +435,7 @@ export const ChildrenLayer = (
                     runId: identity.runId,
                     exitCode: Number(code),
                   });
+                  yield* failUnbooted(identity, Number(code));
                 }),
               ),
               Effect.ignore,
@@ -620,6 +662,7 @@ export const ChildrenLayer = (
         sweepOrphans: sweep(),
         reconcile,
         evaluateIdle,
+        exitedBeforeBoot: Stream.fromPubSub(bootFailures),
       };
     }),
   );

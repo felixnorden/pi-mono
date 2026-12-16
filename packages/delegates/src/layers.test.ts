@@ -14,7 +14,7 @@ import { HostModelAdapter } from "./runtime/models.ts";
 import { LogSinkService, nullLogSink, type LogSink, LogSinkServiceLayer } from "./runtime/log.ts";
 import { McpHostService } from "./runtime/mcp.ts";
 import type { SessionIdentity } from "./runtime/session.ts";
-import { SkillsCatalogue } from "./domain/skills.ts";
+import { EMPTY_SKILL_SCAN, SkillsCatalogue } from "./domain/skills.ts";
 import { ModelSourceService, ModelSourceServiceLayer } from "./domain/model-source.ts";
 import { StorageError, StorageService, StorageServiceLayer } from "./runtime/storage.ts";
 import {
@@ -156,6 +156,7 @@ it.effect("the storage layer fails the build with a StorageError when its open r
       SessionSeamsLayer({
         identity: yield* Effect.promise(identityFor),
         models: new HostModelAdapter(stubHostSource()),
+        skills: EMPTY_SKILL_SCAN,
       }),
     );
     assert.deepStrictEqual(Context.get(context, SkillsCatalogue).all(), []);
@@ -188,7 +189,9 @@ it.effect("the supervisor resolves the configured policy once", () =>
       },
     };
 
-    const supervisor = yield* Effect.promise(() => openSupervisorRuntime({ identity, config }));
+    const supervisor = yield* Effect.promise(() =>
+      openSupervisorRuntime({ identity, config, skills: EMPTY_SKILL_SCAN }),
+    );
     try {
       assert.strictEqual(denyReads, 1);
     } finally {
@@ -219,9 +222,12 @@ it.effect(
       });
       const handle = yield* Effect.promise(() =>
         openSessionRuntime(
-          { identity, models: models() },
+          { identity, models: models(), skills: EMPTY_SKILL_SCAN },
           current,
-          SessionSeamsLayer({ identity, models: models() }, { storage: counted }),
+          SessionSeamsLayer(
+            { identity, models: models(), skills: EMPTY_SKILL_SCAN },
+            { storage: counted },
+          ),
         ),
       );
 
@@ -240,9 +246,9 @@ it.effect(
       const second = yield* nextIdentity("b");
       yield* Effect.promise(() =>
         openSessionRuntime(
-          { identity: first, models: models() },
+          { identity: first, models: models(), skills: EMPTY_SKILL_SCAN },
           current,
-          SessionSeamsLayer({ identity: first, models: models() }),
+          SessionSeamsLayer({ identity: first, models: models(), skills: EMPTY_SKILL_SCAN }),
         ),
       );
       const previous = Ref.getUnsafe(current);
@@ -250,9 +256,9 @@ it.effect(
 
       yield* Effect.promise(() =>
         openSessionRuntime(
-          { identity: second, models: models() },
+          { identity: second, models: models(), skills: EMPTY_SKILL_SCAN },
           current,
-          SessionSeamsLayer({ identity: second, models: models() }),
+          SessionSeamsLayer({ identity: second, models: models(), skills: EMPTY_SKILL_SCAN }),
         ),
       );
       yield* Effect.promise(() => previous.close?.() ?? Promise.resolve());
@@ -271,7 +277,7 @@ it.effect("a session opens from the graph when no overrides are passed", () =>
     const identity = yield* nextIdentity("s-1");
     const current = Ref.makeUnsafe<HandleAccessor | undefined>(undefined);
     const handle = yield* Effect.promise(() =>
-      openSessionRuntime({ identity, models: models() }, current),
+      openSessionRuntime({ identity, models: models(), skills: EMPTY_SKILL_SCAN }, current),
     );
 
     assert.strictEqual(handle.runtime.storePath, storePathFor(identity));
@@ -291,9 +297,9 @@ it.effect("a test that needs a failing storage seam provides it through the laye
     const failed = yield* Effect.promise(async () => {
       try {
         await openSessionRuntime(
-          { identity, models: models() },
+          { identity, models: models(), skills: EMPTY_SKILL_SCAN },
           undefined,
-          SessionSeamsLayer({ identity, models: models() }, { storage }),
+          SessionSeamsLayer({ identity, models: models(), skills: EMPTY_SKILL_SCAN }, { storage }),
         );
         return false;
       } catch {
@@ -319,9 +325,15 @@ it.effect("a failed open releases what the build acquired before failing", () =>
     const failed = yield* Effect.promise(async () => {
       try {
         await openSessionRuntime(
-          { identity, models: models() },
+          { identity, models: models(), skills: EMPTY_SKILL_SCAN },
           undefined,
-          Layer.mergeAll(SessionSeamsLayer({ identity, models: models() }, { storage }), acquired),
+          Layer.mergeAll(
+            SessionSeamsLayer(
+              { identity, models: models(), skills: EMPTY_SKILL_SCAN },
+              { storage },
+            ),
+            acquired,
+          ),
         );
         return false;
       } catch {
@@ -343,9 +355,9 @@ const openCounted = (
 ): Effect.Effect<SessionHandle> =>
   Effect.promise(() =>
     openSessionRuntime(
-      { identity, models: models() },
+      { identity, models: models(), skills: EMPTY_SKILL_SCAN },
       current,
-      SessionSeamsLayer({ identity, models: models() }),
+      SessionSeamsLayer({ identity, models: models(), skills: EMPTY_SKILL_SCAN }),
       { workflow: CountingRuntimeLayer(WorkflowServiceLayer, counter) },
     ),
   );
@@ -473,7 +485,9 @@ it.effect("an open group claims what its rows owe when the supervisor opens", ()
       },
     };
 
-    const supervisor = yield* Effect.promise(() => openSupervisorRuntime({ identity, log: sink }));
+    const supervisor = yield* Effect.promise(() =>
+      openSupervisorRuntime({ identity, log: sink, skills: EMPTY_SKILL_SCAN }),
+    );
     try {
       const members = yield* supervisor.run(
         Effect.flatMap(ControlPlane, (plane) => plane.membersOf(groupId).pipe(Effect.orDie)),
@@ -496,12 +510,16 @@ it.effect(
     Effect.gen(function* () {
       const identity = yield* nextIdentity("s-restart");
       const runId = "run-gate";
-      const first = yield* Effect.promise(() => openSupervisorRuntime({ identity }));
+      const first = yield* Effect.promise(() =>
+        openSupervisorRuntime({ identity, skills: EMPTY_SKILL_SCAN }),
+      );
       yield* first.run(parkedRows(identity.sessionId, runId));
       yield* Effect.promise(() => first.close());
 
       // The same plane, a new supervisor: the rows are the record and the child is gone.
-      const second = yield* Effect.promise(() => openSupervisorRuntime({ identity }));
+      const second = yield* Effect.promise(() =>
+        openSupervisorRuntime({ identity, skills: EMPTY_SKILL_SCAN }),
+      );
       try {
         const view = yield* second.run(Effect.flatMap(RunRouter, (router) => router.read(runId)));
         const spawned = yield* second.run(Effect.flatMap(Children, (children) => children.list));

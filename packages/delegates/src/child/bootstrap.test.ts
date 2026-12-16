@@ -65,6 +65,7 @@ const frame = (runId = "run-1"): BootstrapFrame => ({
     apiKey: Redacted.make("sk-live-SECRET"),
   },
   policy: EMPTY_POLICY,
+  skills: [],
   resumeFrom: 2,
   lastAppliedControl: 3,
 });

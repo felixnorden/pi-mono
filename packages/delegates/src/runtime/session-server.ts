@@ -1,4 +1,4 @@
-import { Array as Arr, Context, Effect, Layer, Option, Ref, Result, Stream } from "effect";
+import { Array as Arr, Context, Effect, Layer, Option, Ref, Result, Schema, Stream } from "effect";
 import { ControlPlane, type ControlPlaneFailed } from "../control/plane.ts";
 import { Projection } from "../control/projection.ts";
 import { isTerminalLifecycle, type RunRow } from "../control/schema.ts";
@@ -10,6 +10,7 @@ import { SettleBus } from "./settle-bus.ts";
 import { RetentionSignal } from "./retention.ts";
 import { RunRouter } from "./router.ts";
 import { LogSinkService } from "./log.ts";
+import { SkillsCatalogue } from "../domain/skills.ts";
 import { ClockService } from "./clock.ts";
 import { decodeLaunchRequest } from "../domain/orchestration/launch.ts";
 import { GroupCoordinator } from "../domain/orchestration/group.ts";
@@ -107,6 +108,75 @@ const verify = (
       ),
     );
 
+interface SessionReactions {
+  /** A terminal member changes its group's rows. */
+  readonly reactToGroup: (row: RunRow) => Effect.Effect<void>;
+  /** Announce one terminal fact, then run the settle delivery and retention reactions. */
+  readonly announceTerminal: (
+    runId: string,
+    sequence: number,
+    outcome: RunResult,
+  ) => Effect.Effect<void>;
+  /** A child that exited before handshake has no publish call: react to its failed row here. */
+  readonly reactToPreBootExit: (row: RunRow) => Effect.Effect<void>;
+}
+
+const reactionsOf = (
+  plane: ControlPlane["Service"],
+  groups: GroupCoordinator["Service"],
+  settleBus: SettleBus["Service"],
+  signal: RetentionSignal["Service"],
+  log: LogSinkService["Service"],
+  now: () => number,
+): SessionReactions => {
+  const reactToGroup = Effect.fnUntraced(function* (row: RunRow) {
+    if (row.parentRunId === undefined) return;
+    const group = yield* plane.groupByRun(row.parentRunId).pipe(Effect.orDie);
+    if (Option.isSome(group)) yield* groups.react({ runId: row.runId });
+  });
+
+  const announceTerminal = Effect.fnUntraced(function* (
+    runId: string,
+    sequence: number,
+    outcome: RunResult,
+  ) {
+    const fresh = yield* settleBus.announce({ runId, sequence, outcome });
+    if (!fresh) return;
+    // The delivery pass runs before the child is reaped: reaping closes the
+    // connection whose handler is running, which would otherwise interrupt the
+    // settle enqueue a waiting workflow parent needs.
+    // The closed run schedules the retention pass; the burst is one pass.
+    yield* signal.note;
+    yield* settleBus.pass;
+    // A terminal fold is where a late decision would still be pending: one
+    // sweep on the supervisor's clock, and one line only when it changed a row.
+    const expired = yield* plane.sweepExpired(now()).pipe(Effect.orDie);
+    if (expired > 0) log.write("info", "expiry.swept", { count: expired });
+  });
+
+  const reactToPreBootExit = Effect.fnUntraced(function* (row: RunRow) {
+    const outcome = outcomeOf(row);
+    if (row.parentRunId !== undefined) {
+      const encoded = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(
+        outcome,
+      ).pipe(Effect.orDie);
+      yield* plane
+        .upsertSettle({
+          settledRunId: row.runId,
+          finishedSequence: row.feedCursor,
+          recipientRunId: row.parentRunId,
+          outcome: encoded,
+          announcedAt: row.updatedAt,
+        })
+        .pipe(Effect.orDie);
+    }
+    yield* reactToGroup(row);
+    yield* announceTerminal(row.runId, row.feedCursor, outcome);
+  });
+
+  return { reactToGroup, announceTerminal, reactToPreBootExit };
+};
+
 const make = (
   plane: ControlPlane["Service"],
   projection: Projection["Service"],
@@ -114,12 +184,10 @@ const make = (
   outbox: ControlOutbox["Service"],
   children: Children["Service"],
   broker: Broker["Service"],
-  settleBus: SettleBus["Service"],
-  signal: RetentionSignal["Service"],
   router: RunRouter["Service"],
-  groups: GroupCoordinator["Service"],
+  skills: SkillsCatalogue["Service"],
   log: LogSinkService["Service"],
-  now: () => number,
+  reactions: SessionReactions,
 ): SessionServer["Service"] => ({
   bootstrap: Effect.fn("SessionServer.bootstrap")(function* (identity: SpawnIdentity) {
     const verified = yield* verify(plane, identity.runId, identity.token).pipe(Effect.orDie);
@@ -159,11 +227,16 @@ const make = (
       });
       return resultFailure<BootstrapFrame>("no_plan", `run ${identity.runId} has no launch plan`);
     }
+    const declared = entry.value.plan.definition.skills ?? [];
+    // Select the run's declared names: a child needs no other metadata to bind its
+    // toolkit and render its prompt section.
+    const records = Arr.filter(skills.all(), (skill) => Arr.contains(declared, skill.name));
     return Result.succeed({
       plan: entry.value.plan,
       provider: entry.value.provider,
       // The child reads the frame's own field, never the definition's copy (D18).
       policy: entry.value.plan.policy,
+      skills: records,
       resumeFrom: verified.value.feedCursor,
       lastAppliedControl: verified.value.appliedControl,
     });
@@ -189,9 +262,8 @@ const make = (
       batch.records,
       (record) => record.kind === "state" && isTerminalLifecycle(record.status),
     );
-    if (settledMember && Option.isSome(after) && after.value.parentRunId !== undefined) {
-      const group = yield* plane.groupByRun(after.value.parentRunId).pipe(Effect.orDie);
-      if (Option.isSome(group)) yield* groups.react({ runId: batch.runId });
+    if (settledMember && Option.isSome(after)) {
+      yield* reactions.reactToGroup(after.value);
     }
     // A run that parks exits its child: the decision's ensure starts the next one.
     if (Option.isSome(after) && after.value.status === "parked") {
@@ -210,23 +282,7 @@ const make = (
     // run it launched its delivery in the same pass, and let the child exit.
     for (const record of batch.records) {
       if (record.kind !== "state" || !isTerminalLifecycle(record.status)) continue;
-      const fresh = yield* settleBus.announce({
-        runId: record.runId,
-        sequence: record.sequence,
-        outcome: outcomeOf(record),
-      });
-      if (fresh) {
-        // The delivery pass runs before the reap: reaping this child closes the
-        // connection whose handler is running, which would otherwise interrupt
-        // the settle enqueue a waiting workflow parent needs.
-        // The closed run schedules the retention pass; the burst is one pass.
-        yield* signal.note;
-        yield* settleBus.pass;
-        // A terminal fold is where a late decision would still be pending: one
-        // sweep on the supervisor's clock, and one line only when it changed a row.
-        const expired = yield* plane.sweepExpired(now()).pipe(Effect.orDie);
-        if (expired > 0) log.write("info", "expiry.swept", { count: expired });
-      }
+      yield* reactions.announceTerminal(record.runId, record.sequence, outcomeOf(record));
       // A settled child has no live task and no parked call left, so it exits now:
       // its lock leaves with it, which is what lets the retention pass prune the
       // store. A parked run never reaches this line, because parking is not terminal.
@@ -294,6 +350,7 @@ export const SessionServerLayer: Layer.Layer<
   | RetentionSignal
   | RunRouter
   | GroupCoordinator
+  | SkillsCatalogue
   | LogSinkService
   | ClockService
 > = Layer.effect(
@@ -309,23 +366,15 @@ export const SessionServerLayer: Layer.Layer<
     const signal = yield* RetentionSignal;
     const router = yield* RunRouter;
     const groups = yield* GroupCoordinator;
+    const skills = yield* SkillsCatalogue;
     const log = yield* LogSinkService;
     const { now } = yield* ClockService;
+    const reactions = reactionsOf(plane, groups, settleBus, signal, log, now);
+    yield* Stream.runForEach(children.exitedBeforeBoot, reactions.reactToPreBootExit).pipe(
+      Effect.forkScoped,
+    );
     return SessionServer.of(
-      make(
-        plane,
-        projection,
-        catalog,
-        outbox,
-        children,
-        broker,
-        settleBus,
-        signal,
-        router,
-        groups,
-        log,
-        now,
-      ),
+      make(plane, projection, catalog, outbox, children, broker, router, skills, log, reactions),
     );
   }),
 );

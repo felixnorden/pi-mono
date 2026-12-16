@@ -1573,6 +1573,7 @@ const bootstrapFrame = (): BootstrapFrame => ({
   },
   provider: { provider: "demo", model: "demo-model", apiKey: Redacted.make("sk-live-SECRET") },
   policy: EMPTY_POLICY,
+  skills: [],
   resumeFrom: 0,
   lastAppliedControl: 0,
 });

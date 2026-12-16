@@ -11,7 +11,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { Array as Arr, Effect, Result, Schema, String as Str, Option } from "effect";
 import { CODEMODE_TOOL_NAME } from "@earendil-works/pi-durable/codemode";
-import type { Skill } from "@earendil-works/pi-coding-agent";
+import type { Skill } from "./skills.ts";
 import {
   CODEMODE_EXTENSION,
   GATE_GUARD_EXTENSION,

@@ -1,10 +1,12 @@
 /* oxlint-disable effecttsgo/prefer-effect-array, effecttsgo/yield-in-call-argument -- a fixture asserts the yielded value in the same line it reads */
 /* oxlint-disable effecttsgo/global-json-in-effect -- a fixture seeds the persisted plan as the row stores it, a JSON string */
 import { assert, it } from "@effect/vitest";
-import { Array as Arr, Effect, Layer, Option, Redacted, Result, Stream } from "effect";
+import { Array as Arr, Effect, Layer, Option, Queue, Redacted, Result, Stream } from "effect";
 import { ControlPlane, ControlPlaneTestLayer } from "../control/plane.ts";
 import { ProjectionLayer } from "../control/projection.ts";
 import type { LaunchPlan, SiblingLaunch } from "../transport/contract.ts";
+import type { RunRow } from "../control/schema.ts";
+import { CHILD_EXITED } from "./children.ts";
 import { ClockServiceLayer } from "./clock.ts";
 import { type LogSink, LogSinkServiceLayer } from "./log.ts";
 import { ControlOutbox, ControlOutboxLayer } from "./outbox.ts";
@@ -21,6 +23,7 @@ import { SettleBusTestLayer } from "./settle-bus.ts";
 import { RetentionSignalTestLayer } from "./retention.ts";
 import { type ClaimOptions, RunRouterTestLayer } from "./router.ts";
 import { GroupCoordinatorTestLayer } from "../domain/orchestration/group.ts";
+import { SkillsCatalogueLayer } from "../domain/skills.ts";
 import { MergePlatformLayer } from "../../test-support/layer-kit.ts";
 import { EMPTY_POLICY } from "../../test-support/policy-fixture.ts";
 
@@ -67,6 +70,9 @@ const claims: { request: unknown; options: ClaimOptions | undefined }[] = [];
 
 /** The reap calls the server made: a terminal fold ends the child that produced it. */
 const childRecords = childrenRecorder();
+
+/** Pre-boot exit facts the children double hands the server, as the real table does. */
+const bootFailures = Effect.runSync(Queue.unbounded<RunRow>());
 
 const planeLayer = ControlPlaneTestLayer();
 
@@ -115,12 +121,31 @@ const BaseLayer = Layer.mergeAll(
   LaunchCatalogLayer,
   LogSinkServiceLayer(log),
   ClockServiceLayer(() => now),
-  ChildrenTestLayer(childRecords),
+  ChildrenTestLayer(childRecords, undefined, Stream.fromQueue(bootFailures)),
   BrokerTestLayer(),
   settleBus,
   retentionSignal,
   RouterLayer,
   groupCoordinator,
+  SkillsCatalogueLayer({
+    skills: [
+      {
+        name: "alpha",
+        description: "The alpha skill",
+        filePath: "/skills/alpha/SKILL.md",
+        baseDir: "/skills/alpha",
+        disableModelInvocation: false,
+      },
+      {
+        name: "beta",
+        description: "The beta skill",
+        filePath: "/skills/beta/SKILL.md",
+        baseDir: "/skills/beta",
+        disableModelInvocation: true,
+      },
+    ],
+    diagnostics: [],
+  }),
 );
 const outbox = ControlOutboxLayer({ feedDepth: 8, ackTimeoutMs: 1_000 }).pipe(
   Layer.provideMerge(BaseLayer),
@@ -352,6 +377,94 @@ PerTestLayer("publish", (it) => {
     }),
   );
 
+  it.effect("a pre-boot fanout member reacts to its group and settles", () =>
+    Effect.gen(function* () {
+      reactions.length = 0;
+      settles.announcements.length = 0;
+      settles.passes = 0;
+      terminals.length = 0;
+      const plane = yield* ControlPlane;
+      yield* plane.upsertGroup({
+        groupId: "group-1",
+        runId: "run-group",
+        mode: "fanout",
+        lane: "audit",
+        policy: "allSettled",
+        status: "open",
+        openedAt: 0,
+      });
+      yield* plane.upsertGroupMember({
+        groupId: "group-1",
+        position: 1,
+        childRunId: "run-1",
+        agent: "scout",
+        task: "inspect",
+        status: "claimed",
+      });
+      const failed: RunRow = {
+        runId: "run-1",
+        parentRunId: "run-group",
+        status: "failed",
+        diagnostic: CHILD_EXITED,
+        generation: "token-1",
+        feedCursor: 0,
+        appliedControl: 0,
+        createdAt: 0,
+        updatedAt: 20,
+        terminalAt: 20,
+      };
+      yield* plane.upsertRun(failed);
+
+      yield* Queue.offer(bootFailures, failed);
+      yield* Effect.repeat(Effect.yieldNow, { times: 5 });
+
+      assert.deepStrictEqual(reactions, [{ runId: "run-1" }]);
+      assert.deepStrictEqual(settles.announcements, [{ runId: "run-1", sequence: 0 }]);
+      assert.strictEqual(settles.passes, 1);
+      assert.strictEqual(terminals.length, 1);
+      const pending = yield* plane.undeliveredSettles();
+      assert.strictEqual(pending.length, 1);
+      assert.strictEqual(pending[0]?.recipientRunId, "run-group");
+      assert.strictEqual(pending[0]?.finishedSequence, 0);
+    }),
+  );
+
+  it.effect("a pre-boot workflow sibling writes the settle row its waiting parent needs", () =>
+    Effect.gen(function* () {
+      reactions.length = 0;
+      settles.announcements.length = 0;
+      settles.passes = 0;
+      terminals.length = 0;
+      const plane = yield* ControlPlane;
+      const failed: RunRow = {
+        runId: "run-1",
+        parentRunId: "run-workflow",
+        status: "failed",
+        diagnostic: CHILD_EXITED,
+        generation: "token-1",
+        feedCursor: 0,
+        appliedControl: 0,
+        createdAt: 0,
+        updatedAt: 20,
+        terminalAt: 20,
+      };
+      yield* plane.upsertRun(failed);
+
+      yield* Queue.offer(bootFailures, failed);
+      yield* Effect.repeat(Effect.yieldNow, { times: 5 });
+
+      assert.deepStrictEqual(reactions, []);
+      assert.deepStrictEqual(settles.announcements, [{ runId: "run-1", sequence: 0 }]);
+      assert.strictEqual(settles.passes, 1);
+      assert.strictEqual(terminals.length, 1);
+      const pending = yield* plane.undeliveredSettles();
+      assert.strictEqual(pending.length, 1);
+      assert.strictEqual(pending[0]?.settledRunId, "run-1");
+      assert.strictEqual(pending[0]?.recipientRunId, "run-workflow");
+      assert.match(pending[0]?.outcome ?? "", /child_exited/);
+    }),
+  );
+
   it.effect("a run outside a group publishes without a reaction", () =>
     Effect.gen(function* () {
       reactions.length = 0;
@@ -426,6 +539,46 @@ PerTestLayer("bootstrap", (it) => {
       assert.deepStrictEqual(outcome.success.plan, plan);
       assert.strictEqual(outcome.success.provider.model, "demo-model");
       assert.strictEqual(Redacted.value(outcome.success.provider.apiKey), "sk-live-SECRET");
+    }),
+  );
+
+  it.effect("the frame carries only the declared skills' metadata", () =>
+    Effect.gen(function* () {
+      const plane = yield* ControlPlane;
+      const catalog = yield* LaunchCatalog;
+      const server = yield* SessionServer;
+      yield* claim(plane);
+      yield* plane.upsertRun({
+        runId: "run-1",
+        status: "running",
+        generation: "token-1",
+        feedCursor: 0,
+        appliedControl: 0,
+        createdAt: 0,
+        updatedAt: 0,
+      });
+      const selective: LaunchPlan = {
+        ...plan,
+        definition: { ...plan.definition, skills: ["alpha"] },
+        toolkit: { ...plan.toolkit, skills: ["alpha"] },
+      };
+      yield* catalog.put("run-1", { ...entry, plan: selective });
+
+      const outcome = yield* server.bootstrap({
+        version: 1,
+        runId: "run-1",
+        sessionId: "s-1",
+        token: "token-1",
+        cwd: "/tmp/project",
+        storePath: "/tmp/runs/run-1.sqlite",
+        lockPath: "/tmp/runs/run-1.sqlite.lock",
+      });
+
+      assert.ok(Result.isSuccess(outcome), String(outcome));
+      assert.deepStrictEqual(
+        outcome.success.skills.map((skill) => skill.name),
+        ["alpha"],
+      );
     }),
   );
 

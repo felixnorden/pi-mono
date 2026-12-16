@@ -61,6 +61,7 @@ const frame: BootstrapFrame = {
   },
   provider: { provider, model, apiKey: Redacted.make("test-key") },
   policy: EMPTY_POLICY,
+  skills: [],
   resumeFrom: 0,
   lastAppliedControl: 0,
 };

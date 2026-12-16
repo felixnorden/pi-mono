@@ -16,7 +16,7 @@ import { generationTokenArbitrary } from "../test-support/arbitraries.ts";
 import { ControlPlane, ControlPlaneTestLayer } from "./control/plane.ts";
 import { Projection, ProjectionLayer } from "./control/projection.ts";
 import { RUN_TASK_EXTENSION } from "./domain/names.ts";
-import { SkillsCatalogue } from "./domain/skills.ts";
+import { EMPTY_SKILL_SCAN, SkillsCatalogue, SkillsCatalogueLayer } from "./domain/skills.ts";
 import { GroupCoordinatorTestLayer } from "./domain/orchestration/group.ts";
 import { openSupervisorRuntime } from "./layers.ts";
 import { createDelegatesRegistry } from "./runtime/extensions.ts";
@@ -41,7 +41,10 @@ const identity = (sessionDir: string) => ({
 
 it("the supervisor opens no run store when a session starts", async () => {
   const sessionDir = await makeTempDir("delegates-cutover-");
-  const handle = await openSupervisorRuntime({ identity: identity(sessionDir) });
+  const handle = await openSupervisorRuntime({
+    identity: identity(sessionDir),
+    skills: EMPTY_SKILL_SCAN,
+  });
   try {
     // The control plane is the only store the host touches; a run store would be a second writer.
     assert.strictEqual(await existsPath(join(sessionDir, "delegates-s-1.sqlite")), false);
@@ -137,7 +140,11 @@ it("a pre-change store is named and left alone when a session starts", async () 
   await writeText(legacyPath, bytes);
   const log = recordingLog();
 
-  const handle = await openSupervisorRuntime({ identity: identity(sessionDir), log });
+  const handle = await openSupervisorRuntime({
+    identity: identity(sessionDir),
+    skills: EMPTY_SKILL_SCAN,
+    log,
+  });
   try {
     const legacy = Arr.filter(log.lines, (line) => line.code === "store.legacy");
     assert.strictEqual(legacy.length, 1, "exactly one store.legacy line");
@@ -223,12 +230,16 @@ const TokenDoublesLayer = Layer.mergeAll(
   }),
 );
 
+const TokenInputsLayer = Layer.mergeAll(
+  TokenDoublesLayer,
+  SkillsCatalogueLayer({ skills: [], diagnostics: [] }),
+);
 const tokenOutbox = ControlOutboxLayer({ feedDepth: 8, ackTimeoutMs: 1_000 }).pipe(
-  Layer.provideMerge(TokenDoublesLayer),
+  Layer.provideMerge(TokenInputsLayer),
 );
 const tokenApp = SessionServerLayer.pipe(
   Layer.provideMerge(
-    Layer.mergeAll(ProjectionLayer.pipe(Layer.provideMerge(TokenDoublesLayer)), tokenOutbox),
+    Layer.mergeAll(ProjectionLayer.pipe(Layer.provideMerge(TokenInputsLayer)), tokenOutbox),
   ),
 );
 

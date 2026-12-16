@@ -129,6 +129,7 @@ const frame: BootstrapFrame = {
     apiKey: Redacted.make("check-key"),
   },
   policy,
+  skills: [],
   resumeFrom: 0,
   lastAppliedControl: 0,
 };

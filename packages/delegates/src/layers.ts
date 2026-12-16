@@ -74,7 +74,12 @@ import type {
 import { createCatalogue, type DefinitionCatalogue } from "./domain/definitions.ts";
 import { ModelSourceService, ModelSourceServiceLayer } from "./domain/model-source.ts";
 import type { HostDefaults } from "./domain/orchestration/launch.ts";
-import { SkillsCatalogue, type SkillRoots, SkillsCatalogueLayer } from "./domain/skills.ts";
+import {
+  SkillsCatalogue,
+  SkillsCatalogueLayer,
+  type SkillScan,
+  type SkillsSource,
+} from "./domain/skills.ts";
 import { sessionViewOf, type SessionView } from "./domain/view.ts";
 import type { DelegatesConfig } from "./runtime/config.ts";
 import {
@@ -146,10 +151,9 @@ import {
 } from "./presentation/inspector.ts";
 
 /**
- * The production inputs the session graph needs. Not an alias for the old
- * override bag: no seam field (`storage`, `now`, `timers`, `log`, `skills`,
- * `mcp`) lives here, so a test double has exactly one way in, and it is a
- * layer.
+ * The production inputs the session graph needs. The consumer supplies the skill
+ * metadata in `skills`; the remaining seams (`storage`, `now`, `timers`, `log`,
+ * `mcp`) have one way in, and a test double replaces them through a layer.
  */
 export interface SessionConfig {
   readonly identity: SessionIdentity;
@@ -158,8 +162,12 @@ export interface SessionConfig {
   readonly catalogue?: DefinitionCatalogue;
   /** Read at each launch, as today. */
   readonly host?: () => HostDefaults;
-  /** Extra skill paths; the seam layer builds the roots from the identity. */
-  readonly skillsRoots?: readonly string[];
+  /**
+   * The skill metadata this graph exposes. Required: the consumer supplies it.
+   * The host extension scans Pi's configured skill paths and hands the result
+   * here. A child graph receives the run's subset in its bootstrap frame instead.
+   */
+  readonly skills: SkillsSource;
   readonly sandbox?: CodemodeSandboxBase;
   /** The runtime reads `.pi/mcp.json` only when the project is trusted. */
   readonly projectTrusted?: boolean;
@@ -172,13 +180,6 @@ export interface SessionConfig {
   readonly policy?: ResolvedPolicy;
 }
 
-/** The roots Pi scans for skills, from the identity and the config's extra paths. */
-const rootsFor = (config: SessionConfig): SkillRoots => ({
-  cwd: config.identity.cwd,
-  agentDir: config.identity.agentDir,
-  skillPaths: config.skillsRoots ?? [],
-});
-
 /** The named doubles a seam layer may replace: one field per seam, and nothing else. */
 export interface SeamDoubles {
   /** A storage instance instead of the session's sqlite file. */
@@ -186,8 +187,8 @@ export interface SeamDoubles {
   readonly now?: (() => number) | undefined;
   readonly timers?: Timers | undefined;
   readonly log?: LogSink | undefined;
-  /** The full roots, when a test scans a directory that is not the identity's. */
-  readonly skills?: SkillRoots | undefined;
+  /** Replaces the metadata source, for a test that scans other roots or holds a fixed list. */
+  readonly skills?: SkillsSource | undefined;
   /** A connected host instead of the `mcp.json` scan. */
   readonly mcp?: McpHost | undefined;
 }
@@ -219,7 +220,7 @@ export const DomainSeamsLayer = (
     TimersServiceLayer(doubles.timers ?? systemTimers),
     LogSinkServiceLayer(doubles.log ?? nullLogSink),
     ModelSourceServiceLayer(config.models, config.host),
-    SkillsCatalogueLayer(doubles.skills ?? rootsFor(config)),
+    SkillsCatalogueLayer(doubles.skills ?? config.skills),
   );
   const mcp =
     doubles.mcp === undefined
@@ -578,11 +579,13 @@ export const openInspectorActivation = (
   });
 
 /** The supervisor's generation: its pid unless a test names one. */
-const supervisorGeneration = (config: SupervisorConfig): string =>
+const supervisorGeneration = (config: Pick<SupervisorConfig, "identity" | "generation">): string =>
   config.generation ?? String(process.pid);
 
 /** The one session socket path, derived from the session and the supervisor generation. */
-export const supervisorSocketPath = (config: SupervisorConfig): string =>
+export const supervisorSocketPath = (
+  config: Pick<SupervisorConfig, "identity" | "generation">,
+): string =>
   sessionPathFor({
     sessionId: config.identity.sessionId,
     sessionDir: config.identity.sessionDir,
@@ -590,7 +593,7 @@ export const supervisorSocketPath = (config: SupervisorConfig): string =>
   });
 
 /** The supervisor's own control plane, beside the session's per-run stores. */
-export const supervisorControlPlanePath = (config: SupervisorConfig): string =>
+export const supervisorControlPlanePath = (config: Pick<SupervisorConfig, "identity">): string =>
   join(config.identity.sessionDir, "delegates-control.sqlite");
 
 /**
@@ -637,7 +640,7 @@ export const accessorOf = (
 });
 
 /** The directory the per-run stores live in, and the sweep's lock registry. */
-export const supervisorRunStoreDir = (config: SupervisorConfig): string =>
+export const supervisorRunStoreDir = (config: Pick<SupervisorConfig, "identity">): string =>
   join(config.identity.sessionDir, "runs");
 
 /** The child's graph builder: its store opens here, after the lock. */
@@ -682,6 +685,9 @@ export const ChildGraphBuilderFromInvocationLayer = (
             // file the child can edit widens nothing (D18, D24).
             policy: frame.policy,
             catalogue: createCatalogue([frame.plan.definition]),
+            // The frame is the only skill source a child reads: it cannot import
+            // Pi's host package, and the supervisor already selected this run's names.
+            skills: { skills: frame.skills, diagnostics: [] } satisfies SkillScan,
             host: () => ({
               model: {
                 provider: frame.provider.provider,
@@ -810,7 +816,7 @@ export const makeSupervisorGraph = (config: SupervisorConfig): SupervisorGraphLa
       models: config.models ?? unavailableModels,
       ...(config.catalogue === undefined ? {} : { catalogue: config.catalogue }),
       ...(config.host === undefined ? {} : { host: config.host }),
-      ...(config.skillsRoots === undefined ? {} : { skillsRoots: config.skillsRoots }),
+      skills: config.skills,
       ...(config.projectTrusted === undefined ? {} : { projectTrusted: config.projectTrusted }),
       ...(config.notify === undefined ? {} : { notify: config.notify }),
     },

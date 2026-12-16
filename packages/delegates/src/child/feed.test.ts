@@ -36,6 +36,7 @@ const frame: BootstrapFrame = {
   },
   provider: { provider: "demo", model: "demo-model", apiKey: Redacted.make("secret") },
   policy: EMPTY_POLICY,
+  skills: [],
   resumeFrom: 0,
   lastAppliedControl: 0,
 };

@@ -5,6 +5,7 @@ import { POLICY_ENV_MODES } from "../domain/policy.ts";
 import { HostDefaultsSchema, RunResultSchema } from "../domain/run-records.ts";
 import { LaunchRequestSchema } from "../domain/orchestration/launch.ts";
 import { ToolkitRecord } from "../domain/toolkit.ts";
+import { SkillRecord } from "../domain/skills.ts";
 import { RunLifecycle } from "../control/schema.ts";
 
 /**
@@ -75,6 +76,11 @@ export const BootstrapFrame = Schema.Struct({
    * (D18). Required: an absent value would decode as "nothing denied" (D27).
    */
   policy: ResolvedPolicy,
+  /**
+   * The metadata for the skills this run declares. Only metadata crosses: a body
+   * stays on disk and the child reads it with its read tool.
+   */
+  skills: Schema.Array(SkillRecord),
   /** The supervisor's per-run feed cursor: the child replays records after it. */
   resumeFrom: Schema.Finite,
   /** The child subscribes to control after this id. */

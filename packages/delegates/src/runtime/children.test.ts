@@ -2,13 +2,24 @@
 import { assert, it } from "@effect/vitest";
 import { ChildProcessSpawner } from "effect/process";
 import { TestClock } from "effect/testing";
-import { Deferred, Duration, Effect, Fiber, Layer, Option, Record as Rec, Result } from "effect";
+import {
+  Deferred,
+  Duration,
+  Effect,
+  Fiber,
+  Layer,
+  Option,
+  Record as Rec,
+  Result,
+  Stream,
+} from "effect";
 import type { SpawnIdentity } from "../transport/contract.ts";
 import { PlatformServicesLayer } from "../../test-support/layer-kit.ts";
 import { existsPath, join, makeTempDir, writeText } from "../../test-support/platform.ts";
 import { ControlPlane, ControlPlaneTestLayer } from "../control/plane.ts";
 import { DEFAULTS } from "./config.ts";
 import {
+  CHILD_EXITED,
   Children,
   HANDSHAKE_TIMEOUT,
   forgetRecord,
@@ -338,6 +349,35 @@ PerTestLayer("the spawn table", (it) => {
       yield* children.ensure(identity("run-1"));
 
       assert.strictEqual(registry.invocations.length, 2);
+    }),
+  );
+
+  it.effect("a child that exits before handshake fails the claimed row", () =>
+    Effect.gen(function* () {
+      reset();
+      const children = yield* Children;
+      const plane = yield* ControlPlane;
+      yield* claimRow("run-1", 1_000);
+      const handle = yield* children.ensure({ ...identity("run-1"), token: "gen-1" });
+      const observed = yield* children.exitedBeforeBoot.pipe(
+        Stream.take(1),
+        Stream.runHead,
+        Effect.forkChild,
+      );
+      yield* Effect.repeat(Effect.yieldNow, { times: 5 });
+
+      yield* Deferred.succeed(handle.exited, ChildProcessSpawner.ExitCode(1)).pipe(Effect.orDie);
+      yield* Effect.repeat(Effect.yieldNow, { times: 5 });
+
+      const row = yield* plane.run("run-1").pipe(Effect.orDie);
+      assert.ok(Option.isSome(row));
+      assert.strictEqual(row.value.status, "failed");
+      assert.strictEqual(row.value.diagnostic, CHILD_EXITED);
+      assert.ok(codes().includes("child.exited_before_boot"), codes().join(","));
+      const fact = yield* Fiber.join(observed);
+      assert.ok(Option.isSome(fact), "the failed row is announced for the terminal reactions");
+      assert.strictEqual(fact.value.runId, "run-1");
+      assert.strictEqual(fact.value.diagnostic, CHILD_EXITED);
     }),
   );
 

@@ -15,6 +15,7 @@ import type { StubPi } from "../../test-support/stub-pi.ts";
 import { supervisorHandleFor } from "../../test-support/supervisor-handle.ts";
 import { registerDelegatesCommand } from "./commands.ts";
 import { createDelegatesExtension } from "./entry.ts";
+import { EMPTY_SKILL_SCAN } from "../domain/skills.ts";
 import { defineAgent } from "../domain/definitions.ts";
 import type { RunRouter } from "../runtime/router.ts";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -56,7 +57,7 @@ const socketIsFree = async (identity: {
   readonly agentDir: string;
 }): Promise<boolean> => {
   try {
-    const reopened = await openSupervisorRuntime({ identity });
+    const reopened = await openSupervisorRuntime({ identity, skills: EMPTY_SKILL_SCAN });
     await reopened.close();
     return true;
   } catch {

@@ -37,6 +37,7 @@ const frame: BootstrapFrame = {
     apiKey: Redacted.make("secret-value"),
   },
   policy: EMPTY_POLICY,
+  skills: [],
   resumeFrom: 2,
   lastAppliedControl: 3,
 };

@@ -22,6 +22,7 @@ import type {
 } from "../runtime/supervisor.ts";
 import { DEFAULTS } from "../runtime/config.ts";
 import { registerDelegatesCommand } from "./commands.ts";
+import { scanSkills } from "./skills-host.ts";
 import { startGateAlerts, type GateAlertWatch } from "./gate-alerts.ts";
 import { coexistenceVerdict } from "./guard.ts";
 import { hostFor, type InspectorOverrides } from "./inspector-command.ts";
@@ -269,20 +270,27 @@ export const createDelegatesExtension =
           detail: "The pi-ai version could not be read; the identity check did not run.",
         });
       }
+      const identity = {
+        sessionId: ctx.sessionManager.getSessionId(),
+        sessionDir: ctx.sessionManager.getSessionDir(),
+        cwd: ctx.cwd,
+        agentDir: options.agentDir ?? getAgentDir(),
+      };
       const config: SupervisorConfig = {
         log,
-        identity: {
-          sessionId: ctx.sessionManager.getSessionId(),
-          sessionDir: ctx.sessionManager.getSessionDir(),
-          cwd: ctx.cwd,
-          agentDir: options.agentDir ?? getAgentDir(),
-        },
+        identity,
         models: new HostModelAdapter(ctx.modelRegistry),
         catalogue,
         host: () => currentHost,
         projectTrusted: ctx.isProjectTrusted(),
         notify: (message) => ctx.ui.notify(message, "warning"),
-        skillsRoots: pi.getSettings().skills ?? [],
+        // The consumer supplies the metadata: only this host-side entry can import
+        // Pi's scanner, and a later child receives its declared subset in the frame.
+        skills: scanSkills({
+          cwd: identity.cwd,
+          agentDir: identity.agentDir,
+          skillPaths: pi.getSettings().skills ?? [],
+        }),
       };
       handle = await openSupervisorRuntime(config);
       alerts = startAlerts(ctx, log, supervisorControlPlanePath(config));

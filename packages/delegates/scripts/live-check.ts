@@ -7,6 +7,7 @@ import { ControlPlane } from "../src/control/plane.ts";
 import { LaunchCatalog } from "../src/runtime/session-server.ts";
 import { Children } from "../src/runtime/children.ts";
 import { Retention } from "../src/runtime/retention.ts";
+import { EMPTY_SKILL_SCAN } from "../src/domain/skills.ts";
 import { retryEffect } from "../src/runtime/retry.ts";
 import { openSupervisorRuntime } from "../src/layers.ts";
 import { getBuiltinModels, getBuiltinProviders } from "@earendil-works/pi-ai/providers/all";
@@ -56,6 +57,7 @@ const settle = (ms: number): Promise<void> => new Promise((done) => setTimeout(d
 
 const handle = await openSupervisorRuntime({
   identity: { sessionId, sessionDir, cwd: process.cwd(), agentDir },
+  skills: EMPTY_SKILL_SCAN,
   log,
 });
 

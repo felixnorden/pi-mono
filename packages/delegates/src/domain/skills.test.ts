@@ -19,6 +19,7 @@ import { AgentDoc } from "@earendil-works/pi-durable";
 import { RunDoc, RunIndexDoc } from "./run-records.ts";
 import { resolverFor } from "./run-records.ts";
 import { SkillsCatalogue } from "./skills.ts";
+import { scanSkills } from "../extension/skills-host.ts";
 import { bindToolkit, ToolkitDoc, ToolkitUnresolved, type ToolkitResolver } from "./toolkit.ts";
 import { HostModelAdapter } from "../runtime/models.ts";
 import { createDelegatesRegistry } from "../runtime/extensions.ts";
@@ -363,7 +364,9 @@ it("the skills section renders nothing without declared skills", async () => {
 it("the skills reload hands back its diagnostics when one root cannot be read", async () => {
   const root = await skillRoot(["alpha"]);
   const missing = join(root, "missing-root");
-  const skills = SkillsCatalogue.make({ cwd: root, agentDir: root, skillPaths: [root, missing] });
+  const skills = SkillsCatalogue.make(() =>
+    scanSkills({ cwd: root, agentDir: root, skillPaths: [root, missing] }),
+  );
   const diagnostics = await Effect.runPromise(skills.reload);
   assert.strictEqual(diagnostics.length, 1);
   // oxlint-disable-next-line effecttsgo/prefer-effect-string -- the optional chain short-circuits when the value is absent

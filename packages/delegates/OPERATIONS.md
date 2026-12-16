@@ -51,8 +51,8 @@ Each entry has `ts`, `level`, `code` and primitive fields. `level` is `debug`,
 - `run.retry`, `run.failed`, `run.settled`, `run.claimed` and `run.rehydrated` for a
   run's lifecycle.
 - `child.<event>` for the spawn table and the child's own boot: `child.spawned`,
-  `child.exited`, `child.reaped`, `child.respawned`, `child.handshake_timeout`,
-  `child.boot_failed` and `child.crashed`.
+  `child.exited`, `child.exited_before_boot`, `child.reaped`, `child.respawned`,
+  `child.handshake_timeout`, `child.boot_failed` and `child.crashed`.
 - `group.resumed` for a group the supervisor re-derived from its rows at open.
 - `expiry.swept` for a pass that marked pending gates and requests expired.
 - `lock.reclaimed`, `lock.held`, `socket.stale` and `orphan.reaped` for the lock
@@ -183,6 +183,14 @@ credential.
   platform could not report one: a signalled process leaves none). The field is
   not named `code`: the sink writes the record's own `code` first, and a field of
   that name would replace the line's name.
+- `child.exited_before_boot` — `warn`: one line per claimed run whose child exited
+  before it published any state. The row is marked failed with diagnostic
+  `child_exited`, so a boot failure never stays queued until a read or deadline.
+  The same reaction a published terminal state gets then runs: a group member is
+  failed through its coordinator, a waiting workflow parent gets a settle row and
+  delivery pass, and the retention signal notes the run. Fields: `runId`,
+  `exitCode`. A claim whose spawn call itself fails is marked failed with
+  diagnostic `spawn_failed` beside `run.spawn_failed`.
 - `child.boot_failed` — `error`: written by the child, one line per boot that
   stopped before a store opened. Fields: `detail`, one of `handshake refused`,
   `identity mismatch`, `lock held`, `lock failed` or the graph's own reason. The
@@ -535,6 +543,15 @@ domain seams (`ClockService`, `TimersService`, `LogSinkService`,
 `ModelSourceService`, `SkillsCatalogue`, `McpHostService`) and the platform's
 `FileSystem` and `Path`. No storage seam exists here, so no run store can open in
 the supervisor's process.
+
+The consumer supplies the skill metadata (`SupervisorConfig.skills` or
+`SessionConfig.skills`). A host extension scans Pi's configured skill paths with
+the host package's `loadSkills` and passes the resulting `{ skills, diagnostics }`;
+the child cannot import that package because Pi installs extensions with peers
+suppressed and the child runs outside Pi's loader aliases. The bootstrap frame
+carries only the metadata for the run's declared skills, and the child builds its
+catalogue from that frame. Both config fields are required; an embedder that
+supplies an empty scan resolves no skill.
 
 The session socket is not a tag. [`transport/endpoint.ts`](./src/transport/endpoint.ts)
 derives its one path from the session id and the supervisor's generation, and

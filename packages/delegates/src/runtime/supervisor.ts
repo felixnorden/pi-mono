@@ -16,7 +16,7 @@ import type { AdmissionService } from "./admission-service.ts";
 import type { GroupCoordinator } from "../domain/orchestration/group.ts";
 import type { Broker } from "./broker.ts";
 import type { ModelSourceService } from "../domain/model-source.ts";
-import type { SkillsCatalogue } from "../domain/skills.ts";
+import type { SkillsCatalogue, SkillsSource } from "../domain/skills.ts";
 import type { McpHostService } from "./mcp.ts";
 import type { DefinitionCatalogue } from "../domain/definitions.ts";
 import type { HostDefaults } from "../domain/orchestration/launch.ts";
@@ -98,8 +98,12 @@ export interface SupervisorConfig {
   readonly catalogue?: DefinitionCatalogue;
   /** The host model a launch inherits when the definition names none. */
   readonly host?: () => HostDefaults;
-  /** Extra skill paths; a child scans its own agent dir from the identity. */
-  readonly skillsRoots?: readonly string[];
+  /**
+   * Skill metadata the host exposes. Required from the consumer: the extension
+   * entry scans Pi's configured skill paths with the host package and passes the
+   * result; an embedder supplies the pair itself so no skill is silently missed.
+   */
+  readonly skills: SkillsSource;
   /** The runtime reads `.pi/mcp.json` only when the project is trusted. */
   readonly projectTrusted?: boolean;
   /** A missing MCP server is a notice, as in the session graph. */

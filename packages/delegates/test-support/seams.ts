@@ -2,6 +2,8 @@
 import { Effect } from "effect";
 import type { SessionGraph, SessionHandle } from "../src/runtime/handle.ts";
 import type { SessionRuntime } from "../src/runtime/session.ts";
+import { EMPTY_SKILL_SCAN, type SkillsSource } from "../src/domain/skills.ts";
+import { scanSkills, type SkillRoots } from "../src/extension/skills-host.ts";
 import {
   SessionSeamsLayer,
   openSessionRuntime,
@@ -10,8 +12,18 @@ import {
   type SessionConfig,
 } from "../src/layers.ts";
 
-/** A fixture's overrides: the session config plus the named seam doubles. */
-export type TestSessionDeps = SessionConfig & SeamDoubles;
+/**
+ * A fixture's overrides: the session config plus the named seam doubles. A
+ * fixture may pass skill roots and let the test scanner build the source, which
+ * keeps reload tests on the same host path production uses.
+ */
+export type TestSessionDeps = Omit<SessionConfig, "skills"> &
+  Omit<SeamDoubles, "skills"> & {
+    readonly skills?: SkillsSource | SkillRoots | undefined;
+  };
+
+const isSkillRoots = (value: SkillsSource | SkillRoots): value is SkillRoots =>
+  "skillPaths" in value;
 
 /** A fixture's session: every runtime field, the handle, and the handle's close. */
 export type TestSession = SessionRuntime & {
@@ -36,10 +48,17 @@ export const openTestSession = async (
   overlay?: GraphOverlay,
 ): Promise<TestSession> => {
   const { storage, now, timers, log, skills, mcp, ...config } = deps;
+  const skillSource: SkillsSource =
+    skills === undefined
+      ? EMPTY_SKILL_SCAN
+      : isSkillRoots(skills)
+        ? () => scanSkills(skills)
+        : skills;
+  const withSkills = { ...config, skills: skillSource };
   const handle: SessionHandle = await openSessionRuntime(
-    config,
+    withSkills,
     undefined,
-    SessionSeamsLayer(config, { storage, now, timers, log, skills, mcp }),
+    SessionSeamsLayer(withSkills, { storage, now, timers, log, skills: skillSource, mcp }),
     overlay,
   );
   return Object.assign(handle.runtime, { handle, close: () => handle.close() });

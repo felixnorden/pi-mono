@@ -14,6 +14,7 @@ import { RunRouter } from "../../src/runtime/router.ts";
 import { Retention } from "../../src/runtime/retention.ts";
 import type { SupervisorHandle } from "../../src/runtime/supervisor.ts";
 import { createCatalogue, defineAgent } from "../../src/domain/definitions.ts";
+import { EMPTY_SKILL_SCAN } from "../../src/domain/skills.ts";
 import type { HostDefaults } from "../../src/domain/orchestration/launch.ts";
 import { fileLogSink, type LogSink } from "../../src/runtime/log.ts";
 import type { Models } from "@earendil-works/pi-ai/models";
@@ -90,6 +91,7 @@ const bootAndReap = async (sessionId: string, config?: Record<string, unknown>):
   }
   const handle = await openSupervisorRuntime({
     identity: { sessionId, sessionDir, cwd: process.cwd(), agentDir },
+    skills: EMPTY_SKILL_SCAN,
   });
   const runId = `run-${sessionId}`;
   const token = `token-${sessionId}`;
@@ -278,6 +280,7 @@ const runModelTurn = async (
   } as unknown as Models;
   const handle = await openSupervisorRuntime({
     identity: { sessionId, sessionDir, cwd: sessionDir, agentDir },
+    skills: EMPTY_SKILL_SCAN,
     models,
     host: () => host,
     log: fileLogSink(join(sessionDir, "delegates.log")),
@@ -529,6 +532,7 @@ it.skipIf(skipped)(
     });
     const handle = await openSupervisorRuntime({
       identity: { sessionId: "workflow", sessionDir, cwd: sessionDir, agentDir },
+      skills: EMPTY_SKILL_SCAN,
       models,
       catalogue: createCatalogue([composer]),
       host: () => host,
@@ -673,6 +677,7 @@ it.skipIf(skipped)(
     const open = (): Promise<SupervisorHandle> =>
       openSupervisorRuntime({
         identity: { sessionId, sessionDir, cwd: process.cwd(), agentDir },
+        skills: EMPTY_SKILL_SCAN,
         models,
         catalogue,
         host: () => host,
